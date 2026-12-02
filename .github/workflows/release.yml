@@ -64,7 +64,13 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # Node 24 = the version the battery is certified on (the dev
+          # sandbox toolchain). Node-version-sensitive suite behaviors
+          # exist: web/test/use-catalog-query.test.ts's realm guard
+          # relies on Node 24's undici Request rejecting cross-realm
+          # signals (Node 22's bundled undici accepts them — run 5
+          # failed exactly there, 2537/2538 otherwise green).
+          node-version: 24
           cache: npm
 
       - name: npm ci
@@ -141,7 +147,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: npm ci (tsx for the release scripts)
@@ -208,7 +214,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: npm ci (tsx for the release scripts)
