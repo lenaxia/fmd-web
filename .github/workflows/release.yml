@@ -83,11 +83,14 @@ jobs:
                 server/src/sync/modules/config.ts)
           REPO=$(grep -oP "FMD2_REPO: string = '\K[^']+" server/src/sync/pin.ts)
           echo "FMD2 pin: $REPO @ $PIN"
-          mkdir -p .fmd2-pin
+          # Extract OUTSIDE the workspace ($RUNNER_TEMP): `eslint .`
+          # (the battery's lint leg) scans the whole repo tree and must
+          # never see the vendored lua/js of the FMD2 tarball.
+          mkdir -p "$RUNNER_TEMP/fmd2-pin"
           curl -fsSL "https://codeload.github.com/${REPO}/tar.gz/${PIN}" \
-            | tar -xz --strip-components=1 -C .fmd2-pin
-          test -d .fmd2-pin/baseunits/lua
-          echo "FMD2_LUA_DIR=${PWD}/.fmd2-pin/baseunits/lua" >> "$GITHUB_ENV"
+            | tar -xz --strip-components=1 -C "$RUNNER_TEMP/fmd2-pin"
+          test -d "$RUNNER_TEMP/fmd2-pin/baseunits/lua"
+          echo "FMD2_LUA_DIR=${RUNNER_TEMP}/fmd2-pin/baseunits/lua" >> "$GITHUB_ENV"
 
       - name: Install Playwright browsers (chromium)
         run: node_modules/.bin/playwright install --with-deps chromium
