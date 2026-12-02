@@ -70,6 +70,25 @@ jobs:
       - name: npm ci
         run: npm ci
 
+      - name: Fetch FMD2 lua tree at the D9 pin (contract drift-check input)
+        run: |
+          # scripts/contract-drift-check.ts (the contract:check gate leg)
+          # compares contract.json against FMD2/baseunits/lua + the shim
+          # loader registry. The lua tree is a runtime-synced artifact
+          # (D9), not repo content — a fresh CI checkout has none, so
+          # fetch the tarball at the SAME pin the syncer would use
+          # (read from the config constant — no drift possible), the
+          # codeload URL the sync machinery itself uses.
+          PIN=$(grep -oP "DEFAULT_FMD2_PIN_SHA: string = '\K[0-9a-f]+" \
+                server/src/sync/modules/config.ts)
+          REPO=$(grep -oP "FMD2_REPO: string = '\K[^']+" server/src/sync/pin.ts)
+          echo "FMD2 pin: $REPO @ $PIN"
+          mkdir -p .fmd2-pin
+          curl -fsSL "https://codeload.github.com/${REPO}/tar.gz/${PIN}" \
+            | tar -xz --strip-components=1 -C .fmd2-pin
+          test -d .fmd2-pin/baseunits/lua
+          echo "FMD2_LUA_DIR=${PWD}/.fmd2-pin/baseunits/lua" >> "$GITHUB_ENV"
+
       - name: Install Playwright browsers (chromium)
         run: node_modules/.bin/playwright install --with-deps chromium
 
