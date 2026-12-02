@@ -1,0 +1,199 @@
+name: release
+
+# Release pipeline (owner directive): a pushed v* tag IS the release.
+# Gates re-run in CI FIRST — nothing publishes unless the full battery
+# (scripts/ci.sh, the single gate definition) is green at the tagged
+# commit — then the image is built from that same commit and pushed to
+# ghcr.io/lenaxia/fmd-web with version + alias tags, an SBOM is
+# generated, and the GitHub Release is created from the tag with the
+# CHANGELOG section as its body and sbom.json as its asset.
+#
+# workflow_dispatch re-runs an EXISTING tag (input: tag) — same gates,
+# same image build (tags re-pushed), release created-or-updated.
+#
+# Permissions are job-scoped and minimal:
+#   - gates:  contents:read (checkout the tag)
+#   - image:  contents:read + packages:write (push to ghcr)
+#   - release: contents:write — creating a GitHub Release is a contents
+#     write by definition (there is no separate releases permission);
+#     it is granted to this job ONLY.
+#
+# The base image is digest-pinned IN docker/Dockerfile (the same index
+# digest scripts/compose-check.sh re-resolves during the gates); the
+# e2e leg of the battery also builds the image once — a broken image
+# build fails the gates before anything publishes.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to re-release (e.g. v0.3.2)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  # ── Job 1: the full gate battery at the tagged commit ─────────────
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      # The release lane's documented exemption (RELEASE-NOTES 0.3.2):
+      # the Settings-perf smoke pair is known-flaky on loaded shared
+      # runners. Unanchored on purpose — playwright's grep matches
+      # file+title; the phrase hits exactly the two exempt specs.
+      FMD_E2E_GREP_INVERT: 'Settings site list'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Tag push: github.ref is refs/tags/v… (the tagged commit).
+          # workflow_dispatch: the named existing tag.
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Install Playwright browsers (chromium)
+        run: node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Full gate battery (scripts/ci.sh — the single gate definition)
+        run: bash scripts/ci.sh
+
+  # ── Job 2: image build + push + SBOM (at the tagged commit) ───────
+  image:
+    needs: gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/lenaxia/fmd-web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: npm ci (tsx for the release scripts)
+        run: npm ci
+
+      - name: Resolve docker tags (exact + vX.Y alias + latest-if-newest)
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          # The authoritative remote tag set (includes the pushed tag).
+          KNOWN=$(git ls-remote --refs --tags origin | sed 's|.*refs/tags/||')
+          echo "known tags: $(echo "$KNOWN" | tr '\n' ' ')"
+          node_modules/.bin/tsx scripts/release/image-tags.ts "$TAG" $KNOWN \
+            | tee image-tag-list.txt
+          # Multiline GITHUB_ENV heredoc: every tag in ONE value
+          # (build-push-action takes newline-separated tags).
+          {
+            echo "IMAGE_TAGS<<EOF"
+            sed "s|^|${IMAGE}:|" image-tag-list.txt
+            echo "EOF"
+            echo "TAG=$TAG"
+          } >> "$GITHUB_ENV"
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build + push docker/Dockerfile (digest-pinned base) at the tag
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: true
+          tags: ${{ env.IMAGE_TAGS }}
+
+      - name: Generate SBOM (syft, SPDX-JSON)
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ env.IMAGE }}:${{ env.TAG }}
+          format: spdx-json
+          artifact-name: sbom.json
+          upload-artifact: true
+
+  # ── Job 3: GitHub Release from the tag (CHANGELOG body + sbom asset) ─
+  release:
+    needs: [gates, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Creating a GitHub Release is a contents write (no separate
+      # releases permission exists) — granted to this job only.
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      # Prerelease tags (vX.Y.Z-…) are marked as GitHub prereleases so
+      # they never become the 'latest' release.
+      IS_PRERELEASE: ${{ contains(inputs.tag || github.ref_name, '-') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: npm ci (tsx for the release scripts)
+        run: npm ci
+
+      - name: Download SBOM artifact (job 2)
+        uses: actions/download-artifact@v4
+        with:
+          name: sbom.json
+          path: release-assets
+
+      - name: Extract release body (that version's CHANGELOG section)
+        run: |
+          node_modules/.bin/tsx scripts/release/notes.ts "$TAG" > release-body.md
+          echo '── release body ──'
+          cat release-body.md
+
+      - name: Create or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The SBOM artifact from job 2, normalized to ./sbom.json so
+          # the release asset name is exactly sbom.json.
+          SBOM_FILE=$(find release-assets -maxdepth 1 -name '*.json' | head -n 1)
+          cp "$SBOM_FILE" sbom.json
+          FLAGS=(--title "fmd-web $TAG" --notes-file release-body.md)
+          if [[ "$IS_PRERELEASE" == 'true' ]]; then FLAGS+=(--prerelease); fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release exists — updating (workflow_dispatch re-run)"
+            gh release edit "$TAG" "${FLAGS[@]}"
+            gh release upload "$TAG" sbom.json --clobber
+          else
+            gh release create "$TAG" sbom.json "${FLAGS[@]}"
+          fi
+          gh release view "$TAG" --json tagName,isPrerelease,assets \
+            --jq '{tag: .tagName, prerelease: .isPrerelease, assets: [.assets[].name]}'

@@ -1,7 +1,7 @@
 # Image pinning, SBOM, and reproducibility (DESIGN.md §3)
 
-The fmd-web images are built from exact-minor-pinned bases whose
-resolved digests CI swaps in and SBOM-diff across double builds. This
+The fmd-web images are built from bases pinned to an exact Node LTS
+minor BY INDEX DIGEST, directly in the image definition. This
 document is the procedure + the currently recorded pins.
 
 ## Base images
@@ -41,10 +41,15 @@ curl -sI -H "Authorization: Bearer $TOKEN" \
   | grep -i docker-content-digest
 ```
 
-- **App image** (`docker/Dockerfile`): keeps the human-readable
-  `FROM node:22.14.0-bookworm-slim` so local builds stay deterministic
-  and readable; CI replaces the tag with its resolved `@sha256:` digest
-  at build time and FAILS when the digest drifts from this file.
+- **App image** (`docker/Dockerfile`): `FROM
+  node:22.14.0-bookworm-slim@sha256:1c18d9ab…` — digest-pinned
+  directly (both stages), so local builds are byte-deterministic and
+  the release workflow builds exactly this file. Drift detection is
+  gate-time, not CI-time magic: `scripts/compose-check.sh` (the e2e
+  leg of `scripts/ci.sh`, and therefore the release workflow's gates
+  job) re-resolves the registry digest for `22.14.0-bookworm-slim` and
+  FAILS the battery when it no longer matches the recorded pin — which
+  covers the Dockerfile pin too (both pin the same tag+digest).
 - **Mock container** (`docker/compose.e2e.yml`): pinned by digest
   directly (`node:22.14.0-bookworm-slim@sha256:1c18d9ab…`) — the e2e
   fixture container must be byte-reproducible without a custom image.
@@ -61,16 +66,20 @@ Artifacts land in `e2e/.tmp/artifacts/` (`image-id.txt`,
 
 ## SBOM procedure
 
-CI (and any operator verifying supply-chain posture) runs:
+The release workflow generates the SBOM per release (anchore's
+sbom-action running `syft` against the pushed image, SPDX-JSON) and
+attaches it twice: as a workflow artifact and as the GitHub Release
+asset `sbom.json`. An operator verifying supply-chain posture locally
+runs the same tool:
 
 ```sh
 syft fmd-web:local -o spdx-json > fmd-web.sbom.spdx.json
-# double-build SBOM diff: two independent builds of the same source
-# tree must produce IDENTICAL dependency inventories; a diff = drift
-# (base image moved, or a dependency resolved non-reproducibly).
-syft fmd-web:local-2 -o spdx-json > fmd-web-2.sbom.spdx.json
-diff <(jq -S '.' fmd-web.sbom.spdx.json) <(jq -S '.' fmd-web-2.sbom.spdx.json)
 ```
+
+(Reproducibility comes from the digest-pinned base + the lockfile-only
+`npm ci` in the build; the historical "double-build SBOM diff" idea
+was never implemented and is retired — one SBOM per release, attached
+where the release lives.)
 
 - The runtime layer ships **no OS packages** (no apt layer): sodium-native
   and 7zip-bin carry their own prebuilt binaries, smoke-checked at image

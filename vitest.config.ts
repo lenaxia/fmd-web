@@ -66,6 +66,9 @@ export default defineConfig({
       'corpus/test/**/*.test.ts',
       'web/test/**/*.test.ts',
       'web/test/**/*.test.tsx',
+      // Release tooling (scripts/release/*.ts, run via tsx in the
+      // release workflow) — pure units, offline like everything else.
+      'scripts/test/**/*.test.ts',
     ],
     testTimeout: 60_000,
     coverage: {

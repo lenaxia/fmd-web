@@ -3,11 +3,16 @@
 # Multi-stage: build (full workspace + tsc -b) → runtime (prod deps +
 # dist trees, non-root `node` user, healthcheck stub).
 #
-# Base image is pinned to an exact Node LTS minor (DESIGN.md §3
-# reproducibility). CI replaces this tag with its resolved
-# @sha256:... digest and double-builds + SBOM-diffs to catch drift;
-# keep the exact-minor form here so local builds stay deterministic.
-FROM node:22.14.0-bookworm-slim AS build
+# Base image is pinned to an exact Node LTS minor BY INDEX DIGEST
+# (DESIGN.md §3 reproducibility, docs/docker-pinning.md): the same
+# sha256:1c18d9ab… multi-arch index digest docker/compose.e2e.yml pins
+# for the e2e mock container, so scripts/compose-check.sh (the e2e leg
+# of scripts/ci.sh) re-resolves it against the registry at gate time
+# and a drifted base fails the battery BEFORE any release publishes
+# (the release workflow builds this file verbatim). Exact-minor bump
+# procedure: resolve the new digest (docs/docker-pinning.md), update
+# BOTH FROM lines here, the e2e mock pin, and the recorded table.
+FROM node:22.14.0-bookworm-slim@sha256:1c18d9ab3af4585870b92e4dbc5cac5a0dc77dd13df1a5905cea89fc720eb05b AS build
 
 WORKDIR /app
 
@@ -30,7 +35,7 @@ RUN npm run build \
     && npm run build -w @fmd/web \
     && npm prune --omit=dev --no-audit --no-fund
 
-FROM node:22.14.0-bookworm-slim AS runtime
+FROM node:22.14.0-bookworm-slim@sha256:1c18d9ab3af4585870b92e4dbc5cac5a0dc77dd13df1a5905cea89fc720eb05b AS runtime
 
 # Release stamp (0.1.0): OCI image label + the composed fmd-web:<tag>
 # name (compose.yml FMD_WEB_IMAGE_TAG, default `local`). Keep in sync

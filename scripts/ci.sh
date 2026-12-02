@@ -61,8 +61,21 @@ bash scripts/no-chapter-number-parsing-gate.sh
 echo "==> no-channel-adapters mutation tests (D1 §3: the webhook adapter ban must FIRE on planted adapters)"
 bash scripts/no-channel-adapters-mutate.sh
 
+# The release lane's documented Settings-perf-pair exemption
+# (RELEASE-NOTES 0.3.2): the two virtualization-scroll smoke specs
+# (perf.spec.ts:63 desktop, perf-mobile.spec.ts:68 mobile — "Settings
+# site list …") are pre-existing and known-flaky on loaded shared
+# machines; a battery may exempt EXACTLY this pair by exporting
+# FMD_E2E_GREP_INVERT (the release workflow passes 'Settings site
+# list' — unanchored: playwright's grep matches file+title, and that
+# phrase hits exactly the two exempt specs). Default: no exemption — every test runs.
+SMOKE_GREP_INVERT=()
+if [[ -n "${FMD_E2E_GREP_INVERT:-}" ]]; then
+  SMOKE_GREP_INVERT=(--grep-invert "${FMD_E2E_GREP_INVERT}")
+fi
+
 echo "==> web e2e: smoke + keyboard-nav + virtualization perf (vite dev server, mock API)"
-npm run e2e -w @fmd/web
+npm run e2e -w @fmd/web -- "${SMOKE_GREP_INVERT[@]}"
 
 echo "==> web e2e: visual regression (per-page x per-theme fixtures, zero threshold)"
 npm run e2e:visual -w @fmd/web

@@ -23,6 +23,59 @@ repository layout, commands, and the Phase-0 toolchain contract.
 
 ## Quickstart
 
+### Install from the published image (no local build)
+
+Every `v*` tag push is a release (see *Release process* below): the
+full gate battery re-runs in CI, the image is built from the tagged
+commit, and lands on `ghcr.io/lenaxia/fmd-web` (public — no login
+needed to pull). Run it:
+
+```sh
+docker pull ghcr.io/lenaxia/fmd-web:latest   # or pin an exact release: v0.3.2
+docker run -d --name fmd-web --init -p 3000:3000 \
+  -v fmd-web-data:/app/data --restart unless-stopped \
+  ghcr.io/lenaxia/fmd-web:latest
+# first boot performs the D20 bootstrap (module+catalog sync);
+# /readyz flips to 200 when done — the UI shows the progress banner.
+```
+
+Or the compose form (mirrors `docker/compose.yml`'s `app` service —
+`init`, port, data volume, restart policy; the repo compose accepts
+the same image via env overrides):
+
+```yaml
+# docker-compose.yml (install form)
+name: fmd-web
+services:
+  app:
+    image: ghcr.io/lenaxia/fmd-web:latest   # pin releases: v0.3.2
+    init: true
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      NODE_ENV: production
+      FMD_WEB_DATA_DIR: /app/data
+      # FMD_WEB_API_TOKEN: pin the script key in the environment
+      # FMD_WEB_SECRET: set in production (account encryption, §8)
+    volumes:
+      - app-data:/app/data
+    restart: unless-stopped
+volumes:
+  app-data:
+```
+
+…or point the repo's own compose at the published image (env
+overrides — no file edits):
+
+```sh
+export FMD_WEB_IMAGE=ghcr.io/lenaxia/fmd-web FMD_WEB_IMAGE_TAG=v0.3.2
+docker compose -f docker/compose.yml pull app
+docker compose -f docker/compose.yml up -d --no-build
+```
+
+### Build from source
+
 ```sh
 # 1. run the stack (builds the image, serves the SPA on :3000)
 docker compose -f docker/compose.yml up --build
@@ -32,8 +85,8 @@ docker compose -f docker/compose.yml up --build
 # 2. open the app
 xdg-open http://localhost:3000     # Browse → search → manga → download
 
-# 3. tag the release image (0.1.0)
-FMD_WEB_IMAGE_TAG=0.1.0 docker compose -f docker/compose.yml build app
+# 3. tag a locally built image
+FMD_WEB_IMAGE_TAG=v0.3.2 docker compose -f docker/compose.yml build app
 ```
 
 No Docker? The process twin is the same app without the container:
@@ -173,15 +226,41 @@ docker compose -f docker/compose.yml up --build
   (see the env table below).
 - SIGTERM → bounded drain (≤25 s bound): stops accepting, logs the
   queued-job flush, closes catalog stores, disposes engines, exits 0.
-- Base image pinned to an exact Node LTS minor; CI swaps in the resolved
-  `@sha256:` digest and SBOM-diffs double builds (DESIGN.md §3 — see
-  `docs/docker-pinning.md` for the procedure + recorded digests).
+- Base image pinned by exact Node LTS minor AND index digest
+  (`FROM …@sha256:…`, DESIGN.md §3 — the recorded pin + freshness check
+  live in `docs/docker-pinning.md`; the e2e leg of the battery
+  re-resolves it against the registry at gate time).
 - The `browser` profile (FlareSolverr + Chromium, §5.11) ships as a
   **commented placeholder** in `docker/compose.yml`; opt in later with
   `docker compose --profile browser up`.
 - Note: the enforcement tests structurally verify Dockerfile/compose
   (multi-stage, non-root, healthcheck, single active service); an actual
   image build needs a Docker host and is exercised in CI.
+
+## Release process
+
+A release is a **tag push** — pushing `v*` (e.g. `v0.3.2`) to the repo
+triggers `.github/workflows/release.yml`:
+
+1. **gates** — the FULL battery re-runs in CI at the tagged commit via
+   `scripts/ci.sh` (the single gate definition: contract, lint, tsc,
+   engine-boundary + mutation, full vitest, design /
+   no-chapter-number / no-channel-adapters gates, smoke + visual e2e
+   with the documented Settings-perf-pair exemption, corpus, e2e
+   phases 2 + 3). Red gates = nothing publishes.
+2. **image** — `docker/Dockerfile` (digest-pinned base) is built from
+   the same commit and pushed to `ghcr.io/lenaxia/fmd-web` as
+   `<tag>` + the `vX.Y` alias, plus `latest` only when the tag is the
+   newest stable version (prerelease tags never roll `latest`); an
+   SBOM (SPDX-JSON, `syft`) is attached to the run.
+3. **release** — the GitHub Release is created from the tag with that
+   version's CHANGELOG.md section as the body and `sbom.json` as its
+   asset. Prerelease tags are marked as prereleases.
+
+`workflow_dispatch` re-runs the same pipeline for an existing tag
+(releases are updated, images re-pushed, idempotent). No new secrets:
+everything runs on the built-in `GITHUB_TOKEN`. The weekly
+`site-liveness` workflow is unrelated and untouched.
 
 ## Environment variables (runtime)
 
