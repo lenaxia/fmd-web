@@ -70,28 +70,44 @@ jobs:
       - name: npm ci
         run: npm ci
 
-      - name: Fetch FMD2 lua tree at the D9 pin (contract drift-check input)
+      - name: Reproduce the battery's sandbox layout + fetch the FMD2 pin
         run: |
-          # scripts/contract-drift-check.ts (the contract:check gate leg)
-          # compares contract.json against FMD2/baseunits/lua + the shim
-          # loader registry. The lua tree is a runtime-synced artifact
-          # (D9), not repo content — a fresh CI checkout has none, so
-          # fetch the tarball at the SAME pin the syncer would use
-          # (read from the config constant — no drift possible), the
-          # codeload URL the sync machinery itself uses.
+          # The full battery (scripts/ci.sh) was built — and is green —
+          # in the dev sandbox, whose filesystem layout is LOAD-BEARING
+          # and not env-driven: tests and tooling resolve the repo at
+          # /workspace/fmd-web (server/test/tools/live-suite.test.ts
+          # SEED_DIR, jobs download fixtures), the FMD2 clone at
+          # /workspace/FMD2 (FMD2_LUA_ROOT in
+          # server/src/engine/shims/install.ts, the duktape shim tests)
+          # AND as a sibling of the checkout
+          # (scripts/contract-drift-check.ts + contract/test/extractor
+          # default <repo>/../FMD2/baseunits/lua), and ~16 test sites
+          # mkdtemp under /tmp/opencode. CI reproduces that layout with
+          # symlinks instead of patching paths — a release-lane story
+          # changes no product/test code.
+          #
+          # The FMD2 tree itself is a runtime-synced artifact (D9), not
+          # repo content: fetch the tarball at the SAME pin the syncer
+          # would use — DEFAULT_FMD2_PIN_SHA + FMD2_REPO read from the
+          # source constants (no drift possible), via the same
+          # codeload.github.com URL the sync machinery uses (DESIGN
+          # §6). It lives in $RUNNER_TEMP so `eslint .` (the battery's
+          # lint leg) never scans the vendored FMD2 sources.
           PIN=$(grep -oP "DEFAULT_FMD2_PIN_SHA: string = '\K[0-9a-f]+" \
                 server/src/sync/modules/config.ts)
           REPO=$(grep -oP "FMD2_REPO: string = '\K[^']+" server/src/sync/pin.ts)
           echo "FMD2 pin: $REPO @ $PIN"
-          # Extract OUTSIDE the workspace ($RUNNER_TEMP): `eslint .`
-          # (the battery's lint leg) scans the whole repo tree and must
-          # never see the vendored lua/js of the FMD2 tarball.
-          mkdir -p "$RUNNER_TEMP/fmd2-pin"
+          mkdir -p "$RUNNER_TEMP/fmd2-pin" /tmp/opencode
           curl -fsSL "https://codeload.github.com/${REPO}/tar.gz/${PIN}" \
             | tar -xz --strip-components=1 -C "$RUNNER_TEMP/fmd2-pin"
           test -d "$RUNNER_TEMP/fmd2-pin/baseunits/lua"
+          test -d "$RUNNER_TEMP/fmd2-pin/lua"
+          sudo mkdir -p /workspace "$(dirname "$GITHUB_WORKSPACE")"
+          sudo ln -sfn "$RUNNER_TEMP/fmd2-pin" /workspace/FMD2
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace/fmd-web
+          sudo ln -sfn "$RUNNER_TEMP/fmd2-pin" "$(dirname "$GITHUB_WORKSPACE")/FMD2"
+          ls -l /workspace/ "$(dirname "$GITHUB_WORKSPACE")/"
           echo "FMD2_LUA_DIR=${RUNNER_TEMP}/fmd2-pin/baseunits/lua" >> "$GITHUB_ENV"
-
       - name: Install Playwright browsers (chromium)
         run: node_modules/.bin/playwright install --with-deps chromium
 
