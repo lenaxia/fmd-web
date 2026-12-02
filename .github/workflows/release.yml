@@ -107,7 +107,17 @@ jobs:
           sudo ln -sfn "$GITHUB_WORKSPACE" /workspace/fmd-web
           sudo ln -sfn "$RUNNER_TEMP/fmd2-pin" "$(dirname "$GITHUB_WORKSPACE")/FMD2"
           ls -l /workspace/ "$(dirname "$GITHUB_WORKSPACE")/"
-          echo "FMD2_LUA_DIR=${RUNNER_TEMP}/fmd2-pin/baseunits/lua" >> "$GITHUB_ENV"
+          # NOTE: FMD2_LUA_DIR is deliberately NOT set. The variable has
+          # TWO conflicting meanings in the tree — contract/tools/
+          # drift-check.ts reads it as <FMD2>/baseunits/lua (the Pascal
+          # units the contract facts come from), while
+          # server/test/engine/lua/init-pass.test.ts,
+          # server/test/sync/modules/fixture-zipball.ts and
+          # corpus/test/harvester.test.ts read it as <FMD2>/lua (the
+          # site-module tree). Setting it to either tree breaks the
+          # other consumers; UNSET, every consumer falls back to its
+          # own walk-up default <repo>/../FMD2/…, which the sibling
+          # symlink above satisfies for BOTH trees.
       - name: Install Playwright browsers (chromium)
         run: node_modules/.bin/playwright install --with-deps chromium
 
