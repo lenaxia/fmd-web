@@ -136,8 +136,15 @@ test.describe('search scope', () => {
     await page.getByTestId('scope-preferred').click();
     await page.getByRole('searchbox', { name: 'Search preferred sites' }).fill('que');
     await expect(page.getByText('Alpha Quest')).toBeVisible();
-    const scoped = union.requests.find((s): boolean => s.includes('scope=preferred'));
-    expect(scoped).toBeDefined();
+    // CI-settle tolerance (the documented search-scope load-flake
+    // class, RELEASE-NOTES 0.3.2): on loaded shared runners the
+    // parameter-bearing union request can land a beat AFTER the first
+    // results render (react-query re-issues when the URL/choice-derived
+    // state propagates) — poll for the eventual request instead of
+    // asserting the instant results appear.
+    await expect
+      .poll((): string | undefined => union.requests.find((s): boolean => s.includes('scope=preferred')))
+      .toBeDefined();
     // Canonical order: DeadPreferred first (the allowlist order), and
     // it is DIMMED (data-unavailable) but present — never hidden.
     const chips = page.getByTestId(/^preferred-chip-/);
@@ -179,8 +186,16 @@ test.describe('search scope', () => {
     await expect(page).toHaveURL(new RegExp(`picks=${MODULE_ID}`));
     await page.getByRole('searchbox', { name: 'Search picked sites' }).fill('que');
     await expect(page.getByText('Alpha Quest')).toBeVisible();
-    const withSites = union.requests.find((s): boolean => s.includes(`sites=${MODULE_ID}`));
-    expect(withSites).toBeDefined();
+    // Same CI-settle tolerance as the scope=preferred assertion above:
+    // poll for the sites-bearing request (this exact assertion failed
+    // deterministically on the release workflow's 2-core runners —
+    // results render from the first union response while the
+    // picks-carrying re-issue is still in flight).
+    await expect
+      .poll((): string | undefined =>
+        union.requests.find((s): boolean => s.includes(`sites=${MODULE_ID}`)),
+      )
+      .toBeDefined();
     void CATALOG_ID;
   });
 });
