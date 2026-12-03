@@ -50,7 +50,14 @@ echo "==> engine boundary mutation tests (each rule must fire on a planted viola
 bash scripts/engine-boundary-mutate.sh
 
 echo "==> test (unit + integration — the one offline suite, DESIGN.md §13)"
-npm test
+# --no-file-parallelism: the vitest worker pool ERR_IPC_CHANNEL_CLOSED-
+# crashes under environment resource pressure (2-core CI containers;
+# the same crash class the release lane documented at 22b4192 — zero
+# failing tests at death, pure pool crash, observed 1-in-6 runs of the
+# release workflow's gates container). Serial file execution is
+# deterministic; plain `npm test` stays available for fast local
+# iteration.
+npm test -- --no-file-parallelism
 
 echo "==> design-system gate (tokens-only styling; tsk-fuzzy-titanium-folds)"
 bash scripts/design-gate.sh
