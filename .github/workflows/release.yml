@@ -137,12 +137,24 @@ jobs:
         run: |
           # The visual-regression gate is ZERO-threshold (maxDiffPixels:
           # 0) against fixtures captured in the dev sandbox, whose font
-          # set is DejaVu-only — Chromium's sans/serif/mono fallback
-          # must rasterize the SAME glyphs (fonts-dejavu-core = the
-          # sandbox's set). Root in the job container; no sudo.
+          # INVENTORY is DejaVu-ONLY (fc-list: the six DejaVu faces,
+          # nothing else). Chromium resolves CSS generic families
+          # through fontconfig, so the job container must resolve the
+          # SAME faces: install fonts-dejavu-core, then PURGE the font
+          # packages playwright --with-deps pulls in — fontconfig's
+          # monospace alias prefers Liberation Mono when it is present,
+          # which re-rasterized every kbd/mono element (run 10: 20
+          # fixtures failed on ~96 px of header kbd hints + mono chips
+          # while the 12 fixtures without mono text passed byte-exact).
           apt-get update
           apt-get install -y --no-install-recommends fonts-dejavu-core
           node_modules/.bin/playwright install --with-deps chromium
+          apt-get purge -y fonts-liberation fonts-unifont fonts-noto-color-emoji
+          fc-cache -fs >/dev/null
+          echo "sans-serif   -> $(fc-match sans-serif)"
+          echo "monospace    -> $(fc-match monospace)"
+          echo "serif        -> $(fc-match serif)"
+          fc-list | sed 's/:.*//' | sort -u
 
       - name: Full gate battery (scripts/ci.sh — the single gate definition)
         run: bash scripts/ci.sh
