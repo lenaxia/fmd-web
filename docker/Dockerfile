@@ -12,7 +12,7 @@
 # (the release workflow builds this file verbatim). Exact-minor bump
 # procedure: resolve the new digest (docs/docker-pinning.md), update
 # BOTH FROM lines here, the e2e mock pin, and the recorded table.
-FROM node:22.14.0-bookworm-slim@sha256:1c18d9ab3af4585870b92e4dbc5cac5a0dc77dd13df1a5905cea89fc720eb05b AS build
+FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS build
 
 WORKDIR /app
 
@@ -35,7 +35,7 @@ RUN npm run build \
     && npm run build -w @fmd/web \
     && npm prune --omit=dev --no-audit --no-fund
 
-FROM node:22.14.0-bookworm-slim@sha256:1c18d9ab3af4585870b92e4dbc5cac5a0dc77dd13df1a5905cea89fc720eb05b AS runtime
+FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS runtime
 
 # Release stamp (0.1.0): OCI image label + the composed fmd-web:<tag>
 # name (compose.yml FMD_WEB_IMAGE_TAG, default `local`). Keep in sync

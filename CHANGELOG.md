@@ -6,6 +6,19 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+## [0.4.1] — 2026-12-03
+
+- **Fix: the published image crashed at boot on Node 22 — base bumped to
+  the CI-certified Node 24 LTS line** ([hotfix]): the v0.4.0 image ran
+  `node:22.14.0-bookworm-slim` while the bundled undici requires
+  `node:zstd` (Node 22.15+; the release gates certify on
+  `node:24-bookworm`) — the container crashed at module load
+  (`TypeError: Cannot read properties of undefined (reading 'bind')` in
+  undici's decompress interceptor) before ever binding its port. Both
+  Dockerfile FROM stages now pin `node:24-bookworm-slim` by fresh
+  registry digest (the e2e mock pin, compose-check's FRESH gate, and the
+  docker-pinning table move with it). No application changes.
+
 ## [0.4.0] — 2026-12-03
 
 - **First-run onboarding: choose your sites on day one**

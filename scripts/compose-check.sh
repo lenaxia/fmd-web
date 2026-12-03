@@ -108,8 +108,8 @@ if "/healthz" not in hc:
 
 # mock: digest-pinned base, test profile, fixture mounts exist on the host
 image = mock.get("image", "")
-if "@" not in image or not image.endswith("sha256:1c18d9ab3af4585870b92e4dbc5cac5a0dc77dd13df1a5905cea89fc720eb05b"):
-    fail(f"e2e-mock image must be the digest-pinned node:22.14.0-bookworm-slim, got {image!r}")
+if "@" not in image or not image.endswith("sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f"):
+    fail(f"e2e-mock image must be the digest-pinned node:24-bookworm-slim, got {image!r}")
 profiles = mock.get("profiles") or []
 if "test" not in profiles:
     fail(f"e2e-mock must live under the test profile, got {profiles}")
@@ -144,17 +144,17 @@ CMD_FILE=$(sed -n 's/^CMD \["node", "\([^"]*\)"\]$/\1/p' docker/Dockerfile | tai
 log "Dockerfile contract OK (non-root USER, HEALTHCHECK, CMD -> built runtime entry, COPY sources present)"
 
 # ── digest pin freshness (registry check; advisory when offline) ───────
-PIN="sha256:1c18d9ab3af4585870b92e4dbc5cac5a0dc77dd13df1a5905cea89fc720eb05b"
+PIN="sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f"
 if TOKEN=$(curl -fsS --max-time 10 "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/node:pull" 2>/dev/null | python3 -c "import sys,json;print(json.load(sys.stdin)['token'])" 2>/dev/null); then
   RESOLVED=$(curl -fsS --max-time 10 -H "Authorization: Bearer $TOKEN" \
     -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" \
-    -I "https://registry-1.docker.io/v2/library/node/manifests/22.14.0-bookworm-slim" 2>/dev/null \
+    -I "https://registry-1.docker.io/v2/library/node/manifests/24-bookworm-slim" 2>/dev/null \
     | grep -i docker-content-digest | awk '{print $2}' | tr -d '\r')
   if [[ "$RESOLVED" == "$PIN" ]]; then
-    log "digest pin FRESH: node:22.14.0-bookworm-slim = $PIN"
+    log "digest pin FRESH: node:24-bookworm-slim = $PIN"
     echo "$RESOLVED" > "$ART/mock-image-digest.txt"
   else
-    fail "compose pin $PIN differs from the registry digest for node:22.14.0-bookworm-slim ($RESOLVED) — re-pin (docs/docker-pinning.md)"
+    fail "compose pin $PIN differs from the registry digest for node:24-bookworm-slim ($RESOLVED) — re-pin (docs/docker-pinning.md)"
   fi
 else
   log "WARN: registry unreachable — digest freshness check skipped (pin asserted against docs/docker-pinning.md only)"

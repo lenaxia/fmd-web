@@ -41,7 +41,7 @@ services:
 
   e2e-mock:
     # Digest-pinned base (DESIGN §3); see docs/docker-pinning.md.
-    image: node:22.14.0-bookworm-slim@sha256:1c18d9ab3af4585870b92e4dbc5cac5a0dc77dd13df1a5905cea89fc720eb05b
+    image: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
     profiles: ["test"]
     restart: "no"
     init: true

@@ -8,7 +8,7 @@ document is the procedure + the currently recorded pins.
 
 | Image | Tag (Dockerfile) | Multi-arch index digest | linux/amd64 digest |
 |---|---|---|---|
-| `library/node` | `22.14.0-bookworm-slim` | `sha256:1c18d9ab3af4585870b92e4dbc5cac5a0dc77dd13df1a5905cea89fc720eb05b` | `sha256:745403dc46b5ab4c998502b07a12cbf020cf2c30645427a68ec0718f02d647de` |
+| `library/node` | `24-bookworm-slim` | `sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f` | `sha256:8e12e31d005d7c14673383bdc64449a483168ec397230792c493fce5c28013e8` |
 
 The release workflow's GATES job additionally runs the battery inside
 `node:24-bookworm@sha256:cc20f01f…` (the row above): Debian 12/bookworm
@@ -45,21 +45,21 @@ TOKEN=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=r
   | python3 -c "import sys,json;print(json.load(sys.stdin)['token'])")
 curl -sI -H "Authorization: Bearer $TOKEN" \
   -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" \
-  https://registry-1.docker.io/v2/library/node/manifests/22.14.0-bookworm-slim \
+  https://registry-1.docker.io/v2/library/node/manifests/24-bookworm-slim \
   | grep -i docker-content-digest
 ```
 
 - **App image** (`docker/Dockerfile`): `FROM
-  node:22.14.0-bookworm-slim@sha256:1c18d9ab…` — digest-pinned
+  node:24-bookworm-slim@sha256:1c18d9ab…` — digest-pinned
   directly (both stages), so local builds are byte-deterministic and
   the release workflow builds exactly this file. Drift detection is
   gate-time, not CI-time magic: `scripts/compose-check.sh` (the e2e
   leg of `scripts/ci.sh`, and therefore the release workflow's gates
-  job) re-resolves the registry digest for `22.14.0-bookworm-slim` and
+  job) re-resolves the registry digest for `24-bookworm-slim` and
   FAILS the battery when it no longer matches the recorded pin — which
   covers the Dockerfile pin too (both pin the same tag+digest).
 - **Mock container** (`docker/compose.e2e.yml`): pinned by digest
-  directly (`node:22.14.0-bookworm-slim@sha256:1c18d9ab…`) — the e2e
+  directly (`node:24-bookworm-slim@sha256:1c18d9ab…`) — the e2e
   fixture container must be byte-reproducible without a custom image.
 
 ## Digest recording (per build — scripts/e2e.sh does this)
