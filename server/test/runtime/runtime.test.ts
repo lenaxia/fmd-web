@@ -2,7 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { buildRuntime, loadRuntimeConfig, type RuntimeConfig } from '../../src/runtime/assembly.js';
+import {
+  buildRuntime,
+  IMAGE_DEFAULT_STATIC_DIR,
+  loadRuntimeConfig,
+  resolveStaticDir,
+  type RuntimeConfig,
+} from '../../src/runtime/assembly.js';
 import { DEFAULT_BOOTSTRAP_CATALOGS } from '../../src/runtime/catalog-defaults.js';
 import { DEFAULT_FMD2_PIN_SHA } from '../../src/index.js';
 import { registerStatic } from '../../src/runtime/static.js';
@@ -526,5 +532,109 @@ describe('SPA static serving (runtime/static.ts)', (): void => {
     expect(evil.body).toBe('<!doctype html><title>fmd</title>'); // fallback, not the file
 
     fs.rmSync(dist, { recursive: true, force: true });
+  });
+});
+
+// [v0.4.1 incident] The published image 404'd the SPA root unless the
+// operator set FMD_STATIC_DIR explicitly — the image ships the bundle
+// at /app/web/dist-web (docker/Dockerfile runtime layer) but the
+// config treated an unset env as API-only, and docker/compose.yml's
+// documented published-image flow never sets the env. Resolution
+// precedence now: explicit env > image default (when the path exists)
+// > API-only.
+describe('static dir default (v0.4.1 image incident)', (): void => {
+  /** A stand-in image layer: seeded dist tree (index + hashed asset). */
+  function seedImageDist(): string {
+    const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'fmd-image-dist-'));
+    fs.mkdirSync(path.join(dist, 'assets'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dist, 'index.html'),
+      '<!doctype html><title>fmd</title><div id="app"></div>',
+    );
+    fs.writeFileSync(path.join(dist, 'assets', 'index-abc123.js'), 'console.log("spa")');
+    return dist;
+  }
+
+  it('resolveStaticDir: explicit env always wins, even over a present image default', (): void => {
+    const imageDist = seedImageDist();
+    try {
+      expect(
+        resolveStaticDir({ FMD_STATIC_DIR: 'relative/dist' }, { imageDefaultDir: imageDist }),
+      ).toBe(path.resolve('relative/dist'));
+      expect(
+        resolveStaticDir({ FMD_STATIC_DIR: '/tmp/explicit-dist' }, { imageDefaultDir: imageDist }),
+      ).toBe('/tmp/explicit-dist');
+      // Empty string is unset (parity with every other env knob here).
+      expect(resolveStaticDir({ FMD_STATIC_DIR: '' }, { imageDefaultDir: imageDist })).toBe(
+        imageDist,
+      );
+      // The real default path is the Dockerfile runtime layer.
+      expect(IMAGE_DEFAULT_STATIC_DIR).toBe('/app/web/dist-web');
+    } finally {
+      fs.rmSync(imageDist, { recursive: true, force: true });
+    }
+  });
+
+  it('resolveStaticDir: unset + absent default stays API-only', (): void => {
+    expect(
+      resolveStaticDir({}, { imageDefaultDir: path.join(os.tmpdir(), 'fmd-no-such-dist-xyz') }),
+    ).toBeUndefined();
+  });
+
+  it('container-equivalent: env unset + bundle present serves the SPA root', async (): Promise<void> => {
+    // The container shape: FMD_STATIC_DIR unset (exactly what
+    // docker/compose.yml ships) while the image layer's bundle exists.
+    // The typed seam stands a seeded temp dist in for /app/web/dist-web
+    // (which does not exist on dev/CI machines).
+    const imageDist = seedImageDist();
+    try {
+      const config = loadRuntimeConfig(
+        { FMD_BOOTSTRAP_DISABLE: '1' },
+        { imageDefaultStaticDir: imageDist },
+      );
+      expect(config.staticDir).toBe(imageDist);
+
+      // The runtime-entry flow (runtime-entry.ts): staticDir defined →
+      // registerStatic mounts the SPA at /.
+      const services = createDefaultServices();
+      const app = buildApp(services, { version: '0.1.0-test' });
+      registerStatic(app, config.staticDir as string);
+
+      const root = await app.inject({ method: 'GET', url: '/' });
+      expect(root.statusCode).toBe(200);
+      expect(root.headers['content-type']).toContain('text/html');
+      expect(root.body).toContain('<div id="app">');
+
+      const asset = await app.inject({ method: 'GET', url: '/assets/index-abc123.js' });
+      expect(asset.statusCode).toBe(200);
+      expect(asset.body).toContain('console.log');
+
+      // Explicit env still overrides the present default (a compose
+      // build that serves a DIFFERENT dist keeps winning).
+      const overridden = loadRuntimeConfig(
+        { FMD_STATIC_DIR: '/tmp/other-dist' },
+        { imageDefaultStaticDir: imageDist },
+      );
+      expect(overridden.staticDir).toBe('/tmp/other-dist');
+    } finally {
+      fs.rmSync(imageDist, { recursive: true, force: true });
+    }
+  });
+
+  it('container-equivalent: default absent (dev checkout) stays API-only', async (): Promise<void> => {
+    const config = loadRuntimeConfig(
+      {},
+      { imageDefaultStaticDir: path.join(os.tmpdir(), 'fmd-no-such-dist-xyz') },
+    );
+    expect(config.staticDir).toBeUndefined();
+
+    // API-only parity: a bare app (no registerStatic) 404s the root
+    // with the typed envelope — the pre-fix image's behavior for every
+    // env-less deployment, now ONLY for genuinely dist-less ones.
+    const services = createDefaultServices();
+    const app = buildApp(services, { version: '0.1.0-test' });
+    const root = await app.inject({ method: 'GET', url: '/' });
+    expect(root.statusCode).toBe(404);
+    expect(root.json()).toMatchObject({ error: { code: 'not_found' } });
   });
 });

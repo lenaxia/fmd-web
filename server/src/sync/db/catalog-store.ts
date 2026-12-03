@@ -65,10 +65,30 @@ function ftsPath(dataDir: string, id: ModuleId): string {
   return path.join(dataDir, 'fts', `${id}.db`);
 }
 
-/** sha256 hex of a file's bytes (the `db_sha` key, §9). */
+/** sha256 hex of a file's bytes (the `db_sha` key, §9).
+ *
+ * [v0.4.1 OOM incident] STREAMED in bounded chunks: the whole-file
+ * readFileSync allocated a Buffer the size of every catalog (300 MB+
+ * per real FMD2-DB file) on the FIRST union search (openCatalog /
+ * getMeta self-heal) — a cgroup-RSS hazard under the 2 Gi limit. The
+ * hash is identical; the allocation is now O(chunk), not O(file). */
+const FILE_HASH_CHUNK_BYTES = 1024 * 1024;
+
 export function fileSha256(file: string): string {
   const hash: Hash = createHash('sha256');
-  hash.update(fs.readFileSync(file));
+  const fd: number = fs.openSync(file, 'r');
+  try {
+    const chunk: Buffer = Buffer.allocUnsafe(FILE_HASH_CHUNK_BYTES);
+    for (;;) {
+      const read: number = fs.readSync(fd, chunk, 0, FILE_HASH_CHUNK_BYTES, null);
+      if (read === 0) {
+        break;
+      }
+      hash.update(read === FILE_HASH_CHUNK_BYTES ? chunk : chunk.subarray(0, read));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
   return hash.digest('hex');
 }
 
@@ -462,10 +482,19 @@ function buildSidecar(
     fileMustExist: true,
   });
   try {
-    const rows: CatalogRow[] = src.prepare(`SELECT ${PAGE_SQL} FROM masterlist`).all() as CatalogRow[];
+    // [v0.4.1 OOM incident] STREAMED row-by-row (.iterate), never
+    // materialized: the old `.all()` built the ENTIRE masterlist as a
+    // JS array of row objects on the old-space heap — 4 real catalogs
+    // on the first union search after bootstrap (sidecars are built
+    // lazily by the FIRST search; install never builds them) pushed
+    // ~1 GB of live strings past V8's ceiling under the 2 Gi cgroup
+    // and FATAL-crashed the process mid-request. The iteration keeps
+    // exactly ONE row alive at a time: the build's peak heap is
+    // O(1) rows, independent of catalog count and size.
+    const select: Database.Statement = src.prepare(`SELECT ${PAGE_SQL} FROM masterlist`);
     db.transaction(() => {
       let rowid: number = 0;
-      for (const row of rows) {
+      for (const row of select.iterate() as Iterable<CatalogRow>) {
         rowid += 1;
         insert.run(
           rowid,

@@ -1,5 +1,5 @@
 import { join, resolve } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import type { FileNamePolicyMode, ReadinessStatus } from '@fmd/contract';
 import { buildApp, type ApiServices, type AppOptions, DEFAULT_INFO_CACHE_TTL_MS } from '../api/app.js';
 import {
@@ -119,7 +119,18 @@ import {
 export interface RuntimeConfig {
   readonly dataDir: string;
   readonly port: number;
-  /** SPA dist dir served at `/` (undefined = API-only). */
+  /**
+   * SPA dist dir served at `/` (undefined = API-only).
+   *
+   * [v0.4.1 incident] Resolution (see {@link resolveStaticDir}): an
+   * explicit FMD_STATIC_DIR always wins (dev servers, compose builds,
+   * tests); when unset, the published image's default
+   * {@link IMAGE_DEFAULT_STATIC_DIR} (`/app/web/dist-web` — the
+   * Dockerfile runtime layer COPYs the bundle there) applies WHEN the
+   * path exists. Pre-fix the unset case left the entry API-only, so
+   * the published image 404'd the SPA root unless the operator set an
+   * env the image never needed.
+   */
   readonly staticDir: string | undefined;
   readonly moduleSync: ModuleSyncConfig;
   /** Catalog blob base (`<dbUrl>/7z/<ID>.7z`); default = the pinned repo. */
@@ -179,14 +190,73 @@ function csvEnv(value: string | undefined): string[] {
     .filter((entry) => entry !== '');
 }
 
-export function loadRuntimeConfig(env: Record<string, string | undefined> = process.env): RuntimeConfig {
+/**
+ * The published image's SPA bundle directory: docker/Dockerfile's
+ * runtime layer COPYs the vite build here
+ * (`COPY --from=build /app/web/dist-web ./web/dist-web`), and
+ * docker/compose.yml never sets FMD_STATIC_DIR — the documented
+ * published-image flow (README "Install from the published image")
+ * relies on the server finding the bundle by itself.
+ */
+export const IMAGE_DEFAULT_STATIC_DIR = '/app/web/dist-web';
+
+/**
+ * [v0.4.1 incident] Static-dir resolution precedence:
+ *
+ * 1. an explicit, non-empty `FMD_STATIC_DIR` ALWAYS wins (dev
+ *    servers, compose builds, tests) — even when the image default
+ *    path also exists;
+ * 2. unset falls back to {@link IMAGE_DEFAULT_STATIC_DIR} WHEN that
+ *    path exists (the published image);
+ * 3. otherwise `undefined` (API-only — a dev checkout without the
+ *    env stays exactly as before).
+ *
+ * Pre-fix the unset case was ALWAYS API-only, so the published image
+ * 404'd the SPA root unless an operator set an env the image never
+ * needed (the deployment's papercut: the bundle shipped at
+ * /app/web/dist-web but was never mounted).
+ *
+ * `imageDefaultDir` is the typed test seam for the container-
+ * equivalent regression (a temp dist stands in for the image layer —
+ * /app/web/dist-web does not exist on dev/CI machines).
+ */
+export function resolveStaticDir(
+  env: Record<string, string | undefined>,
+  options: { readonly imageDefaultDir?: string } = {},
+): string | undefined {
+  const explicit: string | undefined = env['FMD_STATIC_DIR'];
+  if (explicit !== undefined && explicit !== '') {
+    return resolve(explicit);
+  }
+  const imageDefault: string = options.imageDefaultDir ?? IMAGE_DEFAULT_STATIC_DIR;
+  return existsSync(imageDefault) ? imageDefault : undefined;
+}
+
+/** Options for {@link loadRuntimeConfig} (typed seams for tests). */
+export interface LoadRuntimeConfigOptions {
+  /**
+   * Stand-in for {@link IMAGE_DEFAULT_STATIC_DIR} (the container-
+   * equivalent static-default regression points this at a seeded temp
+   * dist tree; production/tests omit it and get the real path).
+   */
+  readonly imageDefaultStaticDir?: string;
+}
+
+export function loadRuntimeConfig(
+  env: Record<string, string | undefined> = process.env,
+  options: LoadRuntimeConfigOptions = {},
+): RuntimeConfig {
   const dataDir = resolve(
     env['FMD_WEB_DATA_DIR'] ?? env['FMD_DATA_DIR'] ?? join(process.cwd(), 'data'),
   );
   const portRaw = env['PORT'] ?? '';
   const parsedPort = portRaw !== '' ? Number.parseInt(portRaw, 10) : 3000;
   const port = Number.isInteger(parsedPort) && parsedPort > 0 ? parsedPort : 3000;
-  const staticDir = env['FMD_STATIC_DIR'];
+  const staticDir = resolveStaticDir(env, {
+    ...(options.imageDefaultStaticDir !== undefined
+      ? { imageDefaultDir: options.imageDefaultStaticDir }
+      : {}),
+  });
   const delayRaw = env['FMD_BOOTSTRAP_DELAY_MS'] ?? '';
   const delayParsed = delayRaw !== '' ? Number.parseInt(delayRaw, 10) : 0;  const favThreadsRaw = env['FMD_FAVORITE_THREADS'] ?? '';
   const favThreadsParsed = favThreadsRaw !== '' ? Number.parseInt(favThreadsRaw, 10) : DEFAULT_MAX_CONCURRENT;
@@ -201,7 +271,7 @@ export function loadRuntimeConfig(env: Record<string, string | undefined> = proc
   return {
     dataDir,
     port,
-    staticDir: staticDir !== undefined && staticDir !== '' ? resolve(staticDir) : undefined,
+    staticDir,
     moduleSync: loadModuleSyncConfig({ ...env, FMD_DATA_DIR: dataDir }),
     dbUrl: env['FMD_DB_URL'],
     dbApiBase: env['FMD_DB_API_BASE'],

@@ -19,6 +19,9 @@ services:
       PORT: "3000"
       NODE_ENV: production
       FMD_WEB_DATA_DIR: /app/data
+      # The SPA needs NO env here (published image or local build
+      # alike): FMD_STATIC_DIR unset defaults to the image's
+      # /app/web/dist-web bundle layer (assembly.ts resolveStaticDir).
       # §5.11 browser sidecar: set together with `--profile browser`
       # (runbook "Browser sidecar profile"); empty default = the
       # known-broken capability flags stand.

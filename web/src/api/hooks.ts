@@ -22,7 +22,7 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 import type { components, operations } from './openapi';
-import { ApiError, throwEnvelope, throwNetwork } from './errors';
+import { ApiError, throwEnvelope, throwNetwork, unreachableResponseError } from './errors';
 import { useApiClient } from './context';
 
 // ── wire aliases (all GENERATED — never hand-written) ────────────────
@@ -61,7 +61,23 @@ type FetchResult<TData> = {
   response: Response;
 };
 
-/** Unwrap an openapi-fetch result: envelope errors become ApiError. */
+/**
+ * Unwrap an openapi-fetch result: envelope errors become ApiError.
+ *
+ * [v0.4.1 incident] openapi-fetch's error path hands the RAW body
+ * (parsed-or-not) to `error` — empty bodies arrive as `''`,
+ * proxy HTML as a string, proxy JSON as a non-envelope object, and a
+ * Content-Length: 0 failure arrives with BOTH `data` and `error`
+ * undefined. Every one of those shapes previously crashed with
+ * 'undefined is not an object' (Safari, owner-reported) when the
+ * server died mid-request. Hardening contract:
+ *
+ * - gateway statuses (502/504) and network rejections resolve to the
+ *   human 'server unreachable' class — a proxy body is never trusted;
+ * - empty/malformed bodies at any status resolve to a typed ApiError
+ *   with a human message, never a TypeError;
+ * - well-formed §10 envelopes keep their typed code + message.
+ */
 export async function unwrap<TData>(promise: Promise<FetchResult<TData>>): Promise<TData> {
   let result: FetchResult<TData>;
   try {
@@ -72,6 +88,12 @@ export async function unwrap<TData>(promise: Promise<FetchResult<TData>>): Promi
   const { data, error, response } = result;
   if (error !== undefined) throwEnvelope(error, response.status);
   if (data === undefined) {
+    if (!response.ok) {
+      // Empty body on an ERROR status (e.g. Content-Length: 0 from a
+      // dead upstream): nothing to parse — the human unreachable
+      // class, never 'empty response body'.
+      throw unreachableResponseError(response.status);
+    }
     throw new ApiError('empty response body', 'internal_error', response.status);
   }
   return data;

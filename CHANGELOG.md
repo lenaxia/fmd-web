@@ -6,6 +6,48 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Fix: all-sites union search OOM-crashed the server on the first
+  search after bootstrap** ([v0.4.1 incident], first real k8s
+  deployment): the main process hit `FATAL ERROR: Reached heap limit
+  Allocation failed - JavaScript heap out of memory` (Mark-Compact at
+  ~1 GiB — V8's ceiling under the 2 Gi cgroup) with just 4 installed
+  catalogs. Root cause: FTS sidecars are built LAZILY by the first
+  search (install never builds them), and the sidecar build
+  materialized each catalog's ENTIRE masterlist as a JS array
+  (`.all()` → ~1 GB of live row strings across 4 real FMD2-DB
+  catalogs), with whole-file `readFileSync` sha256 hashing on the
+  catalog-open path compounding the RSS pressure. The build now
+  streams row-by-row (`.iterate()` — one row alive at a time, peak
+  heap O(1) rows) and the hash streams in 1 MiB chunks; the union
+  search's peak heap is bounded, independent of catalog count/size. A
+  regression test runs the REAL union-search path (lazy sidecar builds
+  included) over a seeded 4-catalog fixture in a child node process
+  under `--max-old-space-size=256` and asserts a full result page —
+  the pre-fix code deterministically V8-fatal-crashes it. (The
+  cluster-side 2 Gi→4Gi limit raise already deployed is interim relief,
+  not the fix.)
+- **Fix: client crashed with `undefined is not an object (evaluating
+  e.error.message)` when the server died mid-request** (owner-reported,
+  Safari): the shared fetch error path assumed every failure carries
+  the typed §10 envelope — when the OOM'd server dropped the request,
+  openapi-fetch handed the error path a raw/empty/non-JSON body (or a
+  proxy's 502/504 HTML), and the handler threw a TypeError instead of
+  rendering feedback. Every malformed shape (network rejections, empty
+  bodies, non-JSON bodies, non-envelope JSON, gateway 502/504
+  regardless of body) now resolves to a typed ApiError with a human
+  "server unreachable"-class message rendered by the existing
+  toast/banner surfaces; each shape is unit-tested through the real
+  generated client.
+- **Fix: published image 404'd the SPA unless `FMD_STATIC_DIR` was set
+  explicitly**: the static handler never mounted when the env was unset
+  (assembly.ts read it with no default) even though the image ships the
+  bundle at `/app/web/dist-web`. Unset env now defaults to that path
+  WHEN it exists (explicit env still overrides; dev checkouts without
+  the env stay API-only), so the documented published-image flows
+  (docker run, compose) serve the SPA with zero env. A
+  container-equivalent regression test pins the resolution precedence
+  and the SPA-root serve.
+
 ## [0.4.1] — 2026-12-03
 
 - **Fix: the published image crashed at boot on Node 22 — base bumped to

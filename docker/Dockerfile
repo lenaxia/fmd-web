@@ -100,6 +100,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 # SIGTERM → bounded drain (server/src/runtime-entry.ts, DESIGN §4).
 # dist/src/ layout: the composite project emits src + test trees. The
-# runtime serves the SPA from web/dist-web (FMD_STATIC_DIR) and gates
-# /readyz on the D20 first-run bootstrap.
+# runtime serves the SPA from /app/web/dist-web by DEFAULT (unset
+# FMD_STATIC_DIR; the path exists in this image) — an explicit
+# FMD_STATIC_DIR still overrides — and gates /readyz on the D20
+# first-run bootstrap.
 CMD ["node", "server/dist/src/runtime-entry.js"]
