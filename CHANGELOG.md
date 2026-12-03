@@ -49,72 +49,35 @@ semver (0.x = pre-1.0 development line).
   is tested in-tree (scripts/test/release.test.ts — section
   extraction incl. em-dash headers and regex-escaping, fallback-body
   policy, semver latest/alias rules, CLI spawn checks; wired into the
-  root vitest include). site-liveness.yml is untouched. No product
-  code changes; no release tag was created by this change.
-
-- **First-run setup: the welcome flow on the empty inbox**
-  ([salted-pintail-shines], owner post-v0.3.2 polish): a deliberately
-  minimal onboarding after owner review — the API token is auto-generated
-  and discoverable in Settings (NOT a step), the check cadence has sane
-  defaults (NOT a step), and the flow is ONE core choice plus a peek and
-  an optional webhook. ENTRY: a first-run card on the inbox empty state
-  ("Choose your sites") — the natural you-just-installed-this surface,
-  mobile-home included; re-openable from Settings (a "Run setup" header
-  action) regardless of state; skippable without completing (a hint,
-  never a gate) and governed by ONE server-side completion flag
-  (single-user instance): PUT /api/settings/onboarding is a one-way
-  `{completed: true}` write — finishing AND dismissing both land there,
-  no second "dismissed" dimension, no state machine; the group rides GET
-  /api/settings (`onboarding.completed`), persisted in app_settings, and
-  the OpenAPI snapshot + generated web client are regenerated in the same
-  change. STEP 1 — Pick your sites: a curated starter set (the SAME
-  verified-live ids the D20 bootstrap installs, registry-joined so
-  retired sites drop out) plus a searchable catalog installer over the
-  whole enabled registry; installing selections provisions each missing
-  catalog through the EXISTING per-site POST /api/sync/catalog/:id
-  (honest `no-catalog` verdicts surfaced, never fatal) AND seeds the
-  preferred-sites allowlist (appended at the end of the canonical order
-  — prunable later); known-dead sites dim via the availability record
-  (never disabled); the FMD2 import escape hatch links the Settings
-  import card (the `?section=import` anchor is now deep-linkable without
-  a nav chip). STEP 2 — a display-only files peek: the deployment-level
-  library root (`FMD_WEB_DATA_DIR`/volume — honest about not being
-  app-configurable), the output format default (cbz), a rendered example
-  filename per the frozen convention (`0004 Ch.002.2.cbz`), and one line
-  pointing at Settings → Favorites for cadence. STEP 3 — Notify
-  (optional, skippable): the webhook settings surface embedded (url +
-  optional secret + test-send over the existing endpoints; the form
-  carries the CURRENT event toggles so a save from the flow never resets
-  an operator's mutes). FINISH: flag set, land on Browse with the
-  Add-by-URL box focused and follow-your-first-series guidance (a
-  focus-only channel beside the palette's arm channel). URL-as-truth
-  throughout (`?welcome=1&step=sites|files|notify` — shareable,
-  reloadable, back-navigable; steps are keyboard-reachable links with
-  aria-current and a heading that takes focus on step change). The 4
-  settings visual baselines regenerated for the header action
-  (settings-dark/light, settings-mobile-dark/light — the documented
-  reviewed-update flow).
-
-- **All-sites search: the excluded-sites chip wall collapses past ten
-  names** ([sought-keystone-seizes]): the live 454-module registry
-  ships ~350 catalog-less mirror modules (MangaPark ×15, XBatCat ×8 …),
-  so the per-site "no catalog installed" chips between the search box
-  and the results stopped being a hint and became a wall. At more than
-  ten unique site NAMES the row now renders ONE summary chip —
-  "N sites skipped — no local catalog — live-scrape specific sites via
-  Choose sites" with the FolderX icon and the full explanation kept as
-  its tooltip — plus a keyboard-reachable disclosure
-  (aria-expanded/aria-controls, the Filters-toggle idiom) listing the
-  whole set deduped by name, mirror module ids collapsed to one entry
-  with the mirror count annotated (×15). At or below the threshold the
-  per-site chips render unchanged, and the threshold counts NAMES, not
-  module ids — twelve modules over ten names still render as chips.
-  The failed-site warning chips collapse at the same threshold for
-  symmetry (one "N sites didn't answer" summary + the same
-  disclosure). Token discipline holds (Badge variants + semantic
-  utilities only, no color literals) and the layout stays
-  mobile-safe: the summary truncates rather than wrapping and the
-  disclosure list is height-capped and scrollable.
+  root vitest include). END-TO-END VERIFIED on the ephemeral test tag
+  v0.0.0-citest (run 47006060798, green after 14 fix-until-green
+  cycles): the FULL battery passed in CI for the first time —
+  2538 vitest tests, smoke 115, visual 32/32 byte-exact, corpus +
+  staleness, e2e phases 2+3 — then the image built from the tagged
+  commit, pushed to ghcr, and the release created with sbom.json and
+  prerelease marking; the package carried EXACTLY the test tag (no
+  vX.Y alias, latest 404 — the semver latest logic verified), and
+  after verification the test tag, test release, and ghcr package
+  were ALL deleted (ls-remote shows only v0.1.0…v0.3.2; the release
+  404s; the package 404s). Getting there surfaced and fixed
+  CI-environment facts, each documented in its commit: the battery
+  runs in a pinned Debian-12 (bookworm) job container with a
+  DejaVu-ONLY font inventory (freetype/fontconfig generations
+  rasterize text differently — the zero-threshold visual fixtures
+  are capture-environment-locked), the sandbox filesystem layout is
+  reproduced via symlinks (repo at /workspace/fmd-web, FMD2 at
+  /workspace/FMD2 and sibling-of-checkout, /tmp/opencode) with the
+  FMD2 pin fetched from codeload at the source-constant SHA, git's
+  container "dubious ownership" refusal needed safe.directory (the
+  corpus staleness diff had silently degraded to --no-index
+  file-vs-file), the image build restores the 7z extractor's exec
+  bit (7zip-bin@5.2.0's registry tarball ships 7za mode 644), and
+  two test-infra fixes landed: desktop smoke retries:1 (the
+  documented search-scope load-flake class) and the search-scope
+  union assertions poll for CI settle. Node 24 in CI (the certified
+  toolchain — the realm-guard suite behavior is Node-sensitive).
+  site-liveness.yml is untouched. No product code changes; no
+  release tag was created by this change.
 
 ## [0.3.2] — 2026-11-20
 
