@@ -159,7 +159,21 @@ jobs:
       - name: Full gate battery (scripts/ci.sh — the single gate definition)
         run: bash scripts/ci.sh
 
-      - name: Retain failure artifacts (Playwright traces, screenshots, visual diffs)
+      - name: Battery-failure diagnostics (compact, relay-safe)
+        if: failure()
+        run: |
+          echo "== git status (docs + repo top) =="
+          git status --porcelain=v1 | head -40
+          echo "== git diff --stat (the staleness class) =="
+          git diff --stat | head -20
+          echo "== docs/ listing =="
+          ls -la docs/COMPAT.md docs/corpus-report.json 2>&1
+          echo "== docs/COMPAT.md head =="
+          head -3 docs/COMPAT.md 2>&1
+          echo "== docs/corpus-report.json head =="
+          head -3 docs/corpus-report.json 2>&1
+
+      - name: Retain failure artifacts (Playwright traces, screenshots, visual diffs, corpus docs)
         if: failure()
         uses: actions/upload-artifact@v4
         with:
@@ -167,6 +181,8 @@ jobs:
           path: |
             web/test-results
             e2e/.tmp/artifacts
+            docs/COMPAT.md
+            docs/corpus-report.json
           if-no-files-found: ignore
           retention-days: 7
 
