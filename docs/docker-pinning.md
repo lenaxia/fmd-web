@@ -10,11 +10,19 @@ document is the procedure + the currently recorded pins.
 |---|---|---|---|
 | `library/node` | `22.14.0-bookworm-slim` | `sha256:1c18d9ab3af4585870b92e4dbc5cac5a0dc77dd13df1a5905cea89fc720eb05b` | `sha256:745403dc46b5ab4c998502b07a12cbf020cf2c30645427a68ec0718f02d647de` |
 
+The release workflow's GATES job additionally runs the battery inside
+`node:24-bookworm@sha256:cc20f01f…` (the row above): Debian 12/bookworm
+is the dev-sandbox OS the zero-threshold visual fixtures were captured
+under (freetype 2.12.1 / fontconfig 2.14.1) — the ubuntu-latest VM
+rasterizes text differently and fails every fixture, so the gate
+runner is pinned to the certified environment just like the app image.
+
 ## Third-party compose services
 
 | Image | Tag (compose) | Multi-arch index digest | Resolved |
 |---|---|---|---|
 | `ghcr.io/flaresolverr/flaresolverr` | `v3.3.21` (`--profile browser`, §5.11) | `sha256:f104ee51e5124d83cf3be9b37480649355d223f7d8f9e453d0d5ef06c6e3b31b` | 2026-11-15 |
+| `library/node` (release-gates container) | `24-bookworm` (`.github/workflows/release.yml` gates job) | `sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f` | 2026-12-02 |
 
 Verify the flaresolverr pin (ghcr token flow; scripts/compose-check.sh
 re-checks freshness when the docker CLI + network are available):

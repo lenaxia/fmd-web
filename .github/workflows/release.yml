@@ -46,9 +46,25 @@ jobs:
   # ── Job 1: the full gate battery at the tagged commit ─────────────
   gates:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     permissions:
       contents: read
+    # Debian 12 (bookworm) — the dev-sandbox OS the battery AND the
+    # zero-threshold visual fixtures are certified on: freetype
+    # 2.12.1 / fontconfig 2.14.1 / glibc 2.36, DejaVu-only font set.
+    # ubuntu-latest VMs (freetype 2.13 / fontconfig 2.15) rasterize
+    # text differently — runs 8/9 failed ALL 30 visual fixtures on
+    # ~1% of pixels in text regions only, and run 9 proved it is NOT a
+    # font-package gap (fonts-dejavu-core installed; diffs persisted):
+    # it is a freetype/fontconfig VERSION gap. The battery therefore
+    # runs in the pinned sandbox-family image; the e2e legs use their
+    # documented process-mode twin inside it (no docker daemon in a
+    # container — the same mode the release lane's own sandbox
+    # batteries ran), while the image job below exercises the real
+    # docker build on the VM. Digest-pinned (docs/docker-pinning.md,
+    # resolved 2026-12-02).
+    container:
+      image: node:24-bookworm@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f
     env:
       # The release lane's documented exemption (RELEASE-NOTES 0.3.2):
       # the Settings-perf smoke pair is known-flaky on loaded shared
@@ -62,17 +78,10 @@ jobs:
           # workflow_dispatch: the named existing tag.
           ref: ${{ inputs.tag || github.ref }}
 
-      - uses: actions/setup-node@v4
-        with:
-          # Node 24 = the version the battery is certified on (the dev
-          # sandbox toolchain). Node-version-sensitive suite behaviors
-          # exist: web/test/use-catalog-query.test.ts's realm guard
-          # relies on Node 24's undici Request rejecting cross-realm
-          # signals (Node 22's bundled undici accepts them — run 5
-          # failed exactly there, 2537/2538 otherwise green).
-          node-version: 24
-          cache: npm
-
+      # Node 24 (image default) = the battery's certified toolchain:
+      # web/test/use-catalog-query.test.ts's realm guard relies on
+      # Node 24's undici Request rejecting cross-realm signals (Node
+      # 22's bundled undici accepts them — run 5 failed exactly there).
       - name: npm ci
         run: npm ci
 
@@ -108,10 +117,10 @@ jobs:
             | tar -xz --strip-components=1 -C "$RUNNER_TEMP/fmd2-pin"
           test -d "$RUNNER_TEMP/fmd2-pin/baseunits/lua"
           test -d "$RUNNER_TEMP/fmd2-pin/lua"
-          sudo mkdir -p /workspace "$(dirname "$GITHUB_WORKSPACE")"
-          sudo ln -sfn "$RUNNER_TEMP/fmd2-pin" /workspace/FMD2
-          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace/fmd-web
-          sudo ln -sfn "$RUNNER_TEMP/fmd2-pin" "$(dirname "$GITHUB_WORKSPACE")/FMD2"
+          mkdir -p /workspace "$(dirname "$GITHUB_WORKSPACE")"
+          ln -sfn "$RUNNER_TEMP/fmd2-pin" /workspace/FMD2
+          ln -sfn "$GITHUB_WORKSPACE" /workspace/fmd-web
+          ln -sfn "$RUNNER_TEMP/fmd2-pin" "$(dirname "$GITHUB_WORKSPACE")/FMD2"
           ls -l /workspace/ "$(dirname "$GITHUB_WORKSPACE")/"
           # NOTE: FMD2_LUA_DIR is deliberately NOT set. The variable has
           # TWO conflicting meanings in the tree — contract/tools/
@@ -126,13 +135,14 @@ jobs:
           # symlink above satisfies for BOTH trees.
       - name: Install Playwright browsers (chromium) + the capture font set
         run: |
-          node_modules/.bin/playwright install --with-deps chromium
           # The visual-regression gate is ZERO-threshold (maxDiffPixels:
           # 0) against fixtures captured in the dev sandbox, whose font
           # set is DejaVu-only — Chromium's sans/serif/mono fallback
-          # must rasterize the SAME glyphs on the runner (run 8: ALL 30
-          # fixtures differed; fonts-dejavu-core is the sandbox's set).
-          sudo apt-get install -y fonts-dejavu-core
+          # must rasterize the SAME glyphs (fonts-dejavu-core = the
+          # sandbox's set). Root in the job container; no sudo.
+          apt-get update
+          apt-get install -y --no-install-recommends fonts-dejavu-core
+          node_modules/.bin/playwright install --with-deps chromium
 
       - name: Full gate battery (scripts/ci.sh — the single gate definition)
         run: bash scripts/ci.sh
