@@ -71,6 +71,14 @@ COPY --from=build --chown=root:root /app/web/package.json ./web/package.json
 # SPA bundle (vite build outDir: dist-web — web/dist is the tsc output).
 COPY --from=build --chown=root:root /app/web/dist-web ./web/dist-web
 
+# 7zip-bin@5.2.0's registry tarball ships linux/x64/7za WITHOUT the
+# exec bit (mode 644 — verified against the published tarball); the
+# extractor smoke check below and the runtime catalog extraction (§6.3)
+# both need it executable. The dev sandbox's tree carries a locally
+# chmod'd copy, which is why this only surfaced in the first real
+# image build (release workflow run 47004540573, EACCES X_OK).
+RUN chmod +x node_modules/7zip-bin/linux/x64/7za
+
 # Native backend smoke check (sodium-native for the crypto shim,
 # DESIGN.md §5.7): fails the image build when the prebuilt libsodium
 # binary does not load in the runtime layer.
