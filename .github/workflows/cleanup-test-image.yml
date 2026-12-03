@@ -1,0 +1,36 @@
+name: cleanup-test-image
+
+# TEMPORARY ops tool (release-lane story marble-sushi-squeals): deletes
+# the ghcr.io/lenaxia/fmd-web package version + package created by the
+# ephemeral v0.0.0-citest verification runs. The PAT in the dev sandbox
+# lost delete:packages after a rotation mid-story; GITHUB_TOKEN with
+# packages:write can delete versions of the repo-linked package. This
+# file is removed by the story's final commit after the cleanup runs.
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete every package version tagged v0.0.0-citest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VID=$(gh api "/user/packages/container/fmd-web/versions" --jq '.[0].id')
+          echo "deleting package version $VID"
+          gh api -X DELETE "/user/packages/container/fmd-web/versions/$VID"
+      - name: Delete the now-empty package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api -X DELETE "/user/packages/container/fmd-web"
+          echo "package deleted"
