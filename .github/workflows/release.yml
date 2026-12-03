@@ -117,6 +117,19 @@ jobs:
             | tar -xz --strip-components=1 -C "$RUNNER_TEMP/fmd2-pin"
           test -d "$RUNNER_TEMP/fmd2-pin/baseunits/lua"
           test -d "$RUNNER_TEMP/fmd2-pin/lua"
+          # git refuses the container checkout ("dubious ownership":
+          # the container's step user differs from the checkout's file
+          # owner) — without this exception EVERY git command in the
+          # battery degrades: the corpus staleness check
+          # `git diff --exit-code -- docs/COMPAT.md
+          # docs/corpus-report.json` was the first one hit, and git
+          # silently fell back to --no-index FILE-vs-FILE mode,
+          # "diffing" COMPAT.md against corpus-report.json — an
+          # always-fails non-staleness failure (runs 11/12 forensics:
+          # the container's regenerated files were byte-identical to
+          # HEAD; the artifact capture proved it).
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git status --porcelain=v1 | head -5
           mkdir -p /workspace "$(dirname "$GITHUB_WORKSPACE")"
           ln -sfn "$RUNNER_TEMP/fmd2-pin" /workspace/FMD2
           ln -sfn "$GITHUB_WORKSPACE" /workspace/fmd-web
