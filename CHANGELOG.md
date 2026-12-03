@@ -6,6 +6,27 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-03
+
+- **First-run onboarding: choose your sites on day one**
+  ([salted-pintail-shines]): the empty inbox now carries a first-run card
+  — pick site catalogs through the existing per-site machinery (curated
+  starter set, availability-dimmed, seeds the preferred-sites allowlist,
+  FMD2-import escape hatch), a display-only files peek (library root with
+  its deployment-level honesty, output format, an example
+  '0004 Ch.002.2.cbz' filename), and an optional embedded webhook step;
+  one server-side completion flag, skippable, re-openable from Settings;
+  no token step (auto-generated) and no cadence step (sane defaults).
+
+- **All-sites search: the excluded-sites wall collapsed**
+  ([sought-keystone-seizes]): the Browse union view rendered one 'no
+  catalog installed' badge per catalog-less module — ~350 of 454, mirror
+  ids duplicating names — an unusable wall between the search box and
+  the results. Past ten unique names it now renders ONE summary chip
+  (tooltip keeps the explanation, text names the live-scrape remedy)
+  with the full name-deduped list behind a keyboard-accessible
+  disclosure; small lists keep today's per-site chips.
+
 - **The release pipeline: a tag push now publishes, not just marks**
   ([marble-sushi-squeals]): today a tagged release produces only a git
   tag — .github/workflows/ held just site-liveness.yml, and the
