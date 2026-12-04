@@ -12,7 +12,7 @@ Verdicts are measured against the invariants (§C). **keep** = serves its workfl
 
 | Page / section | Route | Purpose (one line) | Workflow | Verdict |
 |---|---|---|---|---|
-| **App shell** — header + tab row + bottom nav | global | one persistent identity: brand, 7 destinations, theme toggle | all | **rework (I4)** — 7 destinations vs the ≤6 invariant; filed, not redesigned here |
+| **App shell** — header + tab row + bottom nav | global | one persistent identity: brand, 6 destinations, theme toggle | all | **resolved (I4)** — Library folded under Downloads as a segmented view (`tsk-surging-deckhand-recants`); nav = Inbox · Browse · Favorites · Downloads · Attention · Settings |
 | **App shell** — command palette | ⌘K / `/` | jump to any page, search, site, or action | all | keep |
 | **App shell** — first-run bootstrap banner | global | D20 module/catalog sync progress on a virgin data dir | W1 | keep |
 | **Inbox** — the new-chapters feed | `#/inbox` (default route) | what arrived since you last looked, one row per chapter, per-row Seen + Caught-up | W4 | keep |
@@ -26,10 +26,10 @@ Verdicts are measured against the invariants (§C). **keep** = serves its workfl
 | **Browse — per-site catalog** — empty states | `#/browse?site=…` | zero entries / no list available | W2 | **rework (R7)** — no next action; filed |
 | **Browse — all-sites union search** | `#/browse?allsites=1` | the union over every installed catalog, one grid | W2 | keep (R1 landed on its empty state) |
 | **Manga detail** | `#/manga?module=&url=` | info, chapters, Follow, enqueue; Files section | W2, W6 | keep |
-| **Attention (triage)** | `#/attention` | what needs me: failed downloads grouped by cause, paced retry | W5 | keep — **I4 tension** (candidate to fold; filed) |
-| **Downloads** | `#/downloads` | the job queue, bulk controls | W5 | keep |
+| **Attention (triage)** | `#/attention` | what needs me: failed downloads grouped by cause, paced retry | W5 | keep — I4 resolved: keeps its destination (the badge-driven hop is earned) |
+| **Downloads** | `#/downloads` | the job queue, bulk controls — ONE destination, two segments: Queue (`#/downloads`) + Library (`#/library`) | W5, W6 | keep |
 | **Favorites** | `#/favorites` | the followed-series grid, transfer, new-chapters sheet | W2, W6 | keep |
-| **Library** | `#/library` | finished archives, rescan, orphans, missing files | W6 | keep — **I4 tension** (candidate to fold; filed) |
+| **Library** | `#/library` | finished archives, rescan, orphans, missing files | W6 | keep — the Downloads destination's Library segment (I4 resolution); `#/library` deep links unchanged |
 | **Settings — Websites** (the sites registry) | `#/settings?section=websites` | **THE canonical site-management surface**: enable/configure/resync/check every module, catalog-state facet, row-level Install | W3, W7 | keep (promoted; R3/R4/R5 landed) — **rework (I1 label, I3 mirror affordance)**; both filed |
 | **Settings — Favorites** (check cadence) | `#/settings?section=favorites` | scheduled-check interval + check-at-startup | W7 | keep |
 | **Settings — API token** | `#/settings?section=api-token` | the \*arr-style script key: view, rotate | W7 | keep |
@@ -82,7 +82,7 @@ Numbered, terse, enforceable. A surface that violates one is a defect or a filed
 - **I1 — one concept, one word.** User-facing copy says *site* (never website/module/source), *catalog*, *follow*, *download*. Residual leaks on main: the Settings nav chip reads "Websites", the module-search placeholder/no-match line say "module" → `tsk-pallid-lumber-plumbs`.
 - **I2 — no dead ends.** Every exclusion carries its remedy as an action. **Enforced by test:** `web/test/exclusion-remedy-gate.test.ts` walks the `web/src` AST for user-visible exclusion text and fails on any file lacking the remedy vocabulary — the v0.4.1 defect made structurally impossible.
 - **I3 — one site-management surface.** Settings → Websites is THE registry (promoted, not duplicated). Every other site list is a scoped picker that LINKS to it (scope selector, site picker, onboarding-on-branch). Residual: the registry renders per-module rows with no mirror-group signal → `tsk-verdant-henna-pearls`.
-- **I4 — nav mirrors the workflows.** ≤6 primary destinations; the app ships 7 → `tsk-surging-deckhand-recants` (owner decision: fold Library under Downloads, fold Attention under Inbox, or amend the invariant).
+- **I4 — nav mirrors the workflows.** ≤6 primary destinations. **RESOLVED (owner decision, `tsk-surging-deckhand-recants`): consolidation (A) — Library folds under Downloads as a segmented view.** The pipe's two oversight surfaces are one destination: what is moving (Queue, `#/downloads`) and what landed (Library, `#/library`); W5 and W6 both stay one hop deep and `#/library` deep links are unchanged. Attention keeps its destination — the badge-driven hop is earned (folding what-failed under what-arrived would bury failure signals behind the inbox's arrival badge). The set: **Inbox · Browse · Favorites · Downloads · Attention · Settings**, pinned by `web/test/primary-nav.test.tsx` (count + set + palette/bottom-bar agreement) and the a11y/touch-audit cycle specs (exactly six rendered tabs on both form factors).
 - **I5 — no Settings in a workflow unless it is a preference change.** W3 is the audit: enabling a site rides the hand-off (a link into the registry, not a Settings detour the user must know).
 - **I6 — every page states its job in the first viewport.** Title + one line (the PageHeader contract); the hand-off banner states its job AND its exit ("You return to search when the installs finish").
 - **I7 — onboarding is a guided subset, never a separate UX.** The welcome flow (on the archive branch) walks W1's steps through the same surfaces and vocabulary; its landing story carries the alignment criteria.
@@ -109,7 +109,7 @@ Numbered, terse, enforceable. A surface that violates one is a defect or a filed
 |---|---|---|---|
 | F-1 | P1 | The archived first-run lane (onboarding welcome flow + webhook settings UI, `archive/sibling-2da16f4`) never merged — v0.4.0's notes describe code main doesn't carry; webhook config is API-only on main | `tsk-weathered-marsh-generates` |
 | F-2 | P1 | Install progress feedback diverges on the onboarding installer and the site-browse auto-provision path (R6) | `tsk-obscure-drifter-orders` |
-| F-3 | P1 | 7 primary destinations vs the I4 ≤6 invariant — an owner IA decision (fold Library under Downloads / Attention under Inbox / amend) | `tsk-surging-deckhand-recants` |
+| F-3 | P1 | 7 primary destinations vs the I4 ≤6 invariant — an owner IA decision (fold Library under Downloads / Attention under Inbox / amend) | `tsk-surging-deckhand-recants` — **resolved** (fold Library under Downloads; see §C I4) |
 | F-4 | P1 | The Settings sites registry renders ~454 per-module rows with no mirror-group signal — same-name mirrors read as unrelated rows (the pickers collapse them, ×N) | `tsk-verdant-henna-pearls` |
 | F-5 | P2 | I1 vocabulary leaks: "Websites" nav chip, "Search modules…", "No modules match the filters", Attention's "Websites registry" link copy | `tsk-pallid-lumber-plumbs` |
 | F-6 | P2 | Three actionless empty states: Browse zero-entries, Browse no-list-available, inbox caught-up (R7) | `tsk-remote-papaya-folds` |

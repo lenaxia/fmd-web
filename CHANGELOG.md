@@ -6,6 +6,25 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Changed: primary nav consolidated to six destinations — Library
+  folds under Downloads as a segmented view (I4,
+  `tsk-surging-deckhand-recants`)**: the shell shipped seven primary
+  destinations against the workflows contract's ≤6 invariant
+  (docs/UX-WORKFLOWS.md §C I4). Owner decision (consolidation A):
+  the pipe's two oversight surfaces are ONE destination — what is
+  moving (Queue, `#/downloads`) and what landed (Library, `#/library`)
+  — with a shared segmented control on both pages (the Inbox
+  ViewTabs pattern: plain links, URL-as-truth, touch-token targets);
+  `#/library` deep links are unchanged and W5/W6 stay one hop deep.
+  Attention keeps its destination (the badge-driven hop is earned).
+  The set — Inbox · Browse · Favorites · Downloads · Attention ·
+  Settings — now agrees across the bottom tab bar, the desktop tab
+  row and the command palette's Navigate group (the palette gains
+  Inbox + Attention, drops the standalone Library row), is pinned by
+  `web/test/primary-nav.test.tsx` (count + set + cross-surface
+  agreement) and by exact-count assertions in the a11y tab-cycle and
+  touch-audit mobile-shell specs; all 32 visual baselines regenerated
+  via the reviewed-update flow.
 - **Added: the UX workflow redesign — the 'how do I enable a site'
   dead end closed, one canonical site-management surface, and the
   search→install hand-off with return-to-origin** (owner-reported

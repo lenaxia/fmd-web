@@ -6,8 +6,9 @@
  *   pointer keeps the HoverCard; the touch surface (no hover) opens
  *   the SAME metadata via Radix Popover semantics on row tap, with the
  *   popover's own Open button carrying the row's navigation.
- * - BottomTabNav pattern: five destinations, aria-current on the
- *   active route, one shared route set with the top nav.
+ * - BottomTabNav pattern: the six I4 primary destinations,
+ *   aria-current on the active route, one shared route set with the
+ *   top nav.
  * - NewChaptersSheet drag-dismiss grabber: present, labelled, and the
  *   keyboard path (Escape) closes (the pointer drag itself is e2e —
  *   jsdom has no layout).
@@ -77,21 +78,22 @@ describe('EntryMetadataPopover activation (R3a)', (): void => {
 
 describe('BottomTabNav pattern (R3 shell)', (): void => {
   const destinations = [
+    { name: 'inbox', label: 'Inbox', icon: <span aria-hidden="true" /> },
     { name: 'browse', label: 'Browse', icon: <span aria-hidden="true" /> },
     { name: 'favorites', label: 'Favorites', icon: <span aria-hidden="true" /> },
     { name: 'downloads', label: 'Downloads', icon: <span aria-hidden="true" /> },
-    { name: 'library', label: 'Library', icon: <span aria-hidden="true" /> },
+    { name: 'attention', label: 'Attention', icon: <span aria-hidden="true" /> },
     { name: 'settings', label: 'Settings', icon: <span aria-hidden="true" /> },
   ];
 
-  it('renders the five destinations with aria-current on the active route only', (): void => {
+  it('renders the six destinations with aria-current on the active route only', (): void => {
     const { container } = renderWithProviders(
       <BottomTabNav destinations={destinations} current="favorites" />,
     );
     const nav = container.querySelector('[data-testid="bottom-nav"]');
     expect(nav).not.toBeNull();
     const links = nav?.querySelectorAll('a') ?? [];
-    expect(links).toHaveLength(5);
+    expect(links).toHaveLength(6);
     const current = nav?.querySelector('a[aria-current="page"]');
     expect(current?.getAttribute('data-testid')).toBe('bottom-nav-favorites');
     expect(current?.textContent).toContain('Favorites');
@@ -102,7 +104,7 @@ describe('BottomTabNav pattern (R3 shell)', (): void => {
       <BottomTabNav destinations={destinations} current="browse" />,
     );
     const hrefs = Array.from(container.querySelectorAll('a')).map((a): string => a.getAttribute('href') ?? '');
-    expect(hrefs).toEqual(['#/browse', '#/favorites', '#/downloads', '#/library', '#/settings']);
+    expect(hrefs).toEqual(['#/inbox', '#/browse', '#/favorites', '#/downloads', '#/attention', '#/settings']);
   });
 });
 

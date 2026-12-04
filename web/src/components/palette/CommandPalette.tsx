@@ -3,7 +3,12 @@
  * dialog (components/ui/command.tsx) composed over existing surfaces —
  * NO new API. Four action families:
  *
- *   Navigate      — the five top-level routes
+ *   Navigate      — the SIX primary destinations (I4,
+ *                   tsk-surging-deckhand-recants: the same set as the
+ *                   shell's NAV_TABS — bottom bar, desktop tabs and
+ *                   palette agree; library is the Downloads
+ *                   destination's segment, one hop from the Downloads
+ *                   item)
  *   Sites         — jump-to-site: searches the FULL module registry by
  *                   name or category (all 454, not just enabled — but
  *                   only enabled, non-broken rows are selectable, the
@@ -29,11 +34,12 @@ import {
   Bookmark,
   Download,
   Heart,
-  Library,
+  Inbox,
   Link2,
   RefreshCw,
   Search,
   Settings,
+  TriangleAlert,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { navigate, navigateToManga, type RouteName } from '../../router';
@@ -56,15 +62,21 @@ import {
 /** Registry search hits rendered per query (the 454-row list stays fast). */
 const SITE_RESULTS_CAP = 20;
 
-const NAV_ITEMS: readonly {
+/**
+ * The palette's Navigate group — MUST mirror the shell's NAV_TABS set
+ * (I4 agreement: bottom bar, desktop tabs and palette carry the same
+ * six destinations; pinned by web/test/primary-nav.test.tsx).
+ */
+export const NAV_ITEMS: readonly {
   readonly name: RouteName;
   readonly label: string;
   readonly icon: typeof BookOpenText;
 }[] = [
+  { name: 'inbox', label: 'Inbox', icon: Inbox },
   { name: 'browse', label: 'Browse', icon: BookOpenText },
   { name: 'favorites', label: 'Favorites', icon: Heart },
   { name: 'downloads', label: 'Downloads', icon: Download },
-  { name: 'library', label: 'Library', icon: Library },
+  { name: 'attention', label: 'Attention', icon: TriangleAlert },
   { name: 'settings', label: 'Settings', icon: Settings },
 ];
 

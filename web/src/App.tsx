@@ -10,7 +10,7 @@
  * this file knows names, not colors.
  */
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
-import { BookOpenText, Compass, Download as DownloadIcon, Heart, Inbox as InboxIcon, LibraryBig, Moon, Search, Settings as SettingsIcon, Sun, TriangleAlert } from 'lucide-react';
+import { BookOpenText, Compass, Download as DownloadIcon, Heart, Inbox as InboxIcon, Moon, Search, Settings as SettingsIcon, Sun, TriangleAlert } from 'lucide-react';
 import { useBootstrapStatus } from './api/hooks';
 import { navigate, parseHash, ROUTE_NAMES, type Route, type RouteName } from './router';
 import { useTheme } from './state/theme';
@@ -31,20 +31,33 @@ import { FavoritesPage } from './pages/FavoritesPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { SettingsPage } from './pages/SettingsPage';
 
-/** Primary nav = the router's top-level tabs (manga is a detail route,
- * reached from Browse entries). One product order, shared by every tab. */
-const NAV_TABS: readonly { readonly name: RouteName; readonly label: string }[] = [
+/**
+ * Primary nav (I4, tsk-surging-deckhand-recants): the SIX canonical
+ * destinations mirroring W1–W8 — Inbox, Browse, Favorites, Downloads,
+ * Attention, Settings. Library is NOT a tab: it is the Downloads
+ * destination's second segment (the pipe's "what landed" view —
+ * `#/library` deep links unchanged, one hop deep via the segment).
+ * One product order, shared by every tab surface.
+ */
+export const NAV_TABS: readonly { readonly name: RouteName; readonly label: string }[] = [
   { name: 'inbox', label: 'Inbox' },
   { name: 'browse', label: 'Browse' },
   { name: 'favorites', label: 'Favorites' },
   { name: 'downloads', label: 'Downloads' },
   { name: 'attention', label: 'Attention' },
-  { name: 'library', label: 'Library' },
   { name: 'settings', label: 'Settings' },
 ];
 
+/** Routes that are deliberately NOT primary destinations: manga is
+ * the detail page; library is the Downloads destination's Library
+ * segment (I4 consolidation A). Both stay deep-linkable forever. */
+const SECONDARY_ROUTES: readonly RouteName[] = ['manga', 'library'];
+
 const NAV_ROUTES: readonly RouteName[] = NAV_TABS.map((tab): RouteName => tab.name);
-if (ROUTE_NAMES.some((name): boolean => name !== 'manga' && !NAV_ROUTES.includes(name))) {
+if (NAV_TABS.length > 6) {
+  throw new Error('Primary nav exceeds six destinations (I4: the nav mirrors the workflows)');
+}
+if (ROUTE_NAMES.some((name): boolean => !NAV_ROUTES.includes(name) && !SECONDARY_ROUTES.includes(name))) {
   throw new Error('App shell nav is out of sync with the router (router.ts ROUTE_NAMES)');
 }
 
@@ -54,7 +67,7 @@ if (ROUTE_NAMES.some((name): boolean => name !== 'manga' && !NAV_ROUTES.includes
  * do not). Icon-only below md, icon+label, every target on the touch
  * token; the bar itself is safe-area aware (BottomTabNav pattern).
  */
-const BOTTOM_NAV_DESTINATIONS: readonly BottomTabDestination[] = NAV_TABS.map(
+export const BOTTOM_NAV_DESTINATIONS: readonly BottomTabDestination[] = NAV_TABS.map(
   (tab): BottomTabDestination => ({
     name: tab.name,
     label: tab.label,
@@ -64,7 +77,6 @@ const BOTTOM_NAV_DESTINATIONS: readonly BottomTabDestination[] = NAV_TABS.map(
       tab.name === 'favorites' ? <Heart aria-hidden="true" /> :
       tab.name === 'downloads' ? <DownloadIcon aria-hidden="true" /> :
       tab.name === 'attention' ? <TriangleAlert aria-hidden="true" /> :
-      tab.name === 'library' ? <LibraryBig aria-hidden="true" /> :
       <SettingsIcon aria-hidden="true" />,
   }),
 );

@@ -4,6 +4,11 @@
  * order (Radix focus management + native links), (2) a complete page
  * interaction (search → submit → open entry) runs on keyboard alone.
  * Fully offline: same fixture mock API as the smoke suite.
+ *
+ * The nav-cycle spec is also the I4 destination-count pin
+ * (tsk-surging-deckhand-recants): SIX primary destinations — no
+ * silent seventh/eighth tab; library is the Downloads destination's
+ * segment, never a nav tab.
  */
 import { test, expect, type Page } from '@playwright/test';
 import { CATALOG_ID, installMockApi } from './fixtures';
@@ -15,7 +20,7 @@ test.beforeEach(async ({ page }: { page: Page }): Promise<void> => {
   });
 });
 
-const NAV_HREFS = ['#/inbox', '#/browse', '#/favorites', '#/downloads', '#/attention', '#/library', '#/settings'];
+const NAV_HREFS = ['#/inbox', '#/browse', '#/favorites', '#/downloads', '#/attention', '#/settings'];
 
 /** Press Tab until the active element matches a named predicate (or bail). */
 async function tabUntil(page: Page, target: 'browse-search' | 'toggle-theme' | 'catalog-entry', maxTabs = 30): Promise<boolean> {
@@ -44,12 +49,16 @@ async function tabUntil(page: Page, target: 'browse-search' | 'toggle-theme' | '
   return false;
 }
 
-test('Tab cycles the shell nav (brand → seven tabs in order → theme toggle)', async ({ page }: { page: Page }): Promise<void> => {
+test('Tab cycles the shell nav (brand → six tabs in order → theme toggle)', async ({ page }: { page: Page }): Promise<void> => {
   await page.goto(`/#/browse?catalog=${CATALOG_ID}`);
   await expect(page.getByRole('button', { name: /^Alpha Quest/ })).toBeVisible();
 
+  // I4 pin: the desktop tab row carries EXACTLY the six primary
+  // destinations (nav mirrors the workflows — no silent eighth tab).
+  await expect(page.locator('header nav[aria-label="Primary"] a')).toHaveCount(6);
+
   const seen: (string | null)[] = [];
-  const steps = 12; // brand + 7 nav links + palette button + theme toggle + first content stops
+  const steps = 11; // brand + 6 nav links + palette button + theme toggle + first content stops
   for (let i = 0; i < steps; i += 1) {
     await page.keyboard.press('Tab');
     seen.push(
@@ -64,7 +73,7 @@ test('Tab cycles the shell nav (brand → seven tabs in order → theme toggle)'
     );
   }
 
-  // The seven primary tabs (the brand link shares the inbox href — it
+  // The six primary tabs (the brand link shares the inbox href — it
   // IS the home tab's destination) receive focus consecutively, in
   // DOM order.
   const navIndexes = NAV_HREFS.map((href): number => seen.indexOf(href));

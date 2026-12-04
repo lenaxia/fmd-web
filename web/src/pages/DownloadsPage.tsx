@@ -11,6 +11,10 @@
  * Ctrl-arrow reordering — queue priority is server-ordered; the
  * stable-ordered cursor pagination below never shifts rows under
  * inserts. One job = one chapter stays.
+ *
+ * I4 (tsk-surging-deckhand-recants): this page is the Queue segment
+ * of the ONE Downloads destination; the Library segment
+ * (DownloadsViewTabs) is the pipe's landed-files view.
  */
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -46,6 +50,7 @@ import {
 import { JobFilters } from '@/components/downloads/JobFilters';
 import { JobRow } from '@/components/downloads/JobRow';
 import { JobsToolbar } from '@/components/downloads/JobsToolbar';
+import { DownloadsViewTabs } from '@/components/downloads/DownloadsViewTabs';
 
 const DOWNLOADS_ROUTE: Route = { name: 'downloads', query: {} };
 
@@ -155,6 +160,10 @@ export function DownloadsPage(): ReactElement {
         title="Downloads"
         description="Job queue with live progress over the event stream."
       />
+
+      <div className="mb-4">
+        <DownloadsViewTabs view="queue" />
+      </div>
 
       <WsStatusLine status={feed.status} reconnectAttempt={feed.reconnectAttempt} resyncCount={feed.resyncCount} />
 

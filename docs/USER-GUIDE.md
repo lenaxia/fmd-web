@@ -63,8 +63,11 @@ installed catalog opens instantly afterwards.
 
 ### Find your way around
 
-- **Top tabs** (desktop) / **bottom tab bar** (mobile): Browse · Favorites ·
-  Downloads · Library · Settings.
+- **Top tabs** (desktop) / **bottom tab bar** (mobile): Inbox · Browse ·
+  Favorites · Downloads · Attention · Settings. The **Downloads** destination
+  carries two segments — **Queue** (the live job list) and **Library** (the
+  finished files) — switchable with the segmented control at the top of the
+  page; `#/library` links keep working.
 - **Browse** is the search-first home. Press `/` anywhere to jump into its
   search box; press `Cmd/Ctrl+K` (or the header Search button) for the
   command palette — pages, sites and recent manga in one list.
@@ -320,8 +323,9 @@ Retrieve them from the [Library](#library) page.
 
 ## Library
 
-The Library page (`#/library`) lists finalized chapter archives, newest
-first: manga, file name, size and date — every row also carries its
+The Library page (`#/library` — the **Library segment** of the Downloads
+destination, one tap from the Downloads tab) lists finalized chapter archives,
+newest first: manga, file name, size and date — every row also carries its
 **verified state** (`downloaded` = the file was stat-checked at its
 recorded path; `missing` = the ledger says downloaded but the file is
 gone) and a **Copy path** action for the recorded server path.

@@ -13,6 +13,11 @@
  *
  * R1 ruling: download links are the consumption boundary — no reader,
  * no zip-of-directory, no orphan-file bytes (deferred by design).
+ *
+ * I4 (tsk-surging-deckhand-recants): the library is no longer a
+ * primary nav destination — it is the Downloads destination's Library
+ * segment (DownloadsViewTabs on both pages). `#/library` stays a
+ * stable deep link (W6 one hop: Downloads → Library segment).
  */
 import { useState, type ReactElement } from 'react';
 import { Download, MoreHorizontal, RefreshCw, ScanSearch, Trash2 } from 'lucide-react';
@@ -38,6 +43,7 @@ import { EntryRow } from '@/components/patterns/EntryRow';
 import { ListPanel } from '@/components/patterns/ListPanel';
 import { PageHeader } from '@/components/patterns/PageHeader';
 import { StatPill } from '@/components/patterns/StatPill';
+import { DownloadsViewTabs } from '@/components/downloads/DownloadsViewTabs';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -317,6 +323,9 @@ export function LibraryPage(): ReactElement {
   return (
     <section aria-label="Library">
       <PageHeader title="Library" description="Packed chapter archives, newest first." />
+      <div className="mb-4">
+        <DownloadsViewTabs view="library" />
+      </div>
       {library.isError ? <ErrorBanner error={library.error} /> : null}
       {library.isPending ? <p role="status" className="text-sm text-muted-foreground">Loading library…</p> : null}
 

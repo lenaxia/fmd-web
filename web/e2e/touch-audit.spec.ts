@@ -382,12 +382,16 @@ test.describe('R3b touch-target audit — 44px floor on every interactive elemen
 });
 
 test.describe('R3 responsive shell — bottom nav <768, top tabs >=768, identical routes', (): void => {
-  test('mobile shell: bottom tab bar visible, 5 destinations, active state; top tabs hidden', async ({ page }: { page: Page }): Promise<void> => {
+  test('mobile shell: bottom tab bar visible, 6 destinations, active state; top tabs hidden', async ({ page }: { page: Page }): Promise<void> => {
     await page.goto('/#/browse');
     const bottomNav = page.getByTestId('bottom-nav');
     await expect(bottomNav).toBeVisible();
     await expect(bottomNav.getByTestId('bottom-nav-browse')).toHaveAttribute('aria-current', 'page');
-    for (const name of ['favorites', 'downloads', 'library', 'settings']) {
+    // I4 pin (tsk-surging-deckhand-recants): EXACTLY the six primary
+    // destinations — no silent seventh/eighth tab; library is the
+    // Downloads destination's segment, never a bottom-nav tab.
+    await expect(bottomNav.locator('a')).toHaveCount(6);
+    for (const name of ['inbox', 'favorites', 'downloads', 'attention', 'settings']) {
       await expect(bottomNav.getByTestId(`bottom-nav-${name}`)).toBeVisible();
       await expect(bottomNav.getByTestId(`bottom-nav-${name}`)).not.toHaveAttribute('aria-current', 'page');
     }
