@@ -215,6 +215,64 @@ export function useUpdateProxy(): UseMutationResult<SettingsT, ApiError, ProxySe
   });
 }
 
+// ── first-run onboarding flag ([salted-pintail-shines]) ─────────────
+
+/**
+ * PUT /api/settings/onboarding — the ONE one-way write: set the
+ * completion flag (finishing OR dismissing the welcome flow both land
+ * here — a skip is a decision; the card is a hint, never a gate).
+ * Invalidates the settings snapshot so the first-run card retires on
+ * every surface reading the flag.
+ */
+export function useCompleteOnboarding(): UseMutationResult<SettingsT, ApiError, void> {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation<SettingsT, ApiError, void>({
+    mutationFn: (): Promise<SettingsT> =>
+      unwrap(client.PUT('/api/settings/onboarding', { body: { completed: true } })),
+    onSuccess: (): void => {
+      void queryClient.invalidateQueries({ queryKey: ['settings'] });
+    },
+  });
+}
+
+// ── the ONE outbound webhook (D1 §3 — settings surface) ─────────────
+
+export type WebhookSettingsT = SettingsT['webhook'];
+export type WebhookTestReportT =
+  operations['testSendWebhook']['responses'][200]['content']['application/json'];
+
+/**
+ * PUT /api/settings/webhook — full-group replacement (url + secret +
+ * event toggles; '' url = off). Send the CURRENT toggles unless the
+ * user changed them: the request schema defaults `events`, so a
+ * partial body would reset toggles the operator already muted.
+ */
+export function useUpdateWebhookSettings(): UseMutationResult<SettingsT, ApiError, WebhookSettingsT> {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation<SettingsT, ApiError, WebhookSettingsT>({
+    mutationFn: (settings): Promise<SettingsT> =>
+      unwrap(client.PUT('/api/settings/webhook', { body: settings })),
+    onSuccess: (): void => {
+      void queryClient.invalidateQueries({ queryKey: ['settings'] });
+    },
+  });
+}
+
+/**
+ * POST /api/settings/webhook/test — the test-send action's honest
+ * report (delivered / attempts / last status or error). 409 when no
+ * url is configured.
+ */
+export function useTestWebhook(): UseMutationResult<WebhookTestReportT, ApiError, void> {
+  const client = useApiClient();
+  return useMutation<WebhookTestReportT, ApiError, void>({
+    mutationFn: (): Promise<WebhookTestReportT> =>
+      unwrap(client.POST('/api/settings/webhook/test')),
+  });
+}
+
 // ── R4 single app-wide API token (Settings → API) ────────────────────
 
 export type ApiTokenT = operations['getApiToken']['responses'][200]['content']['application/json'];

@@ -15,21 +15,30 @@
  * feed, not a ledger — the downloaded-truth ledger is the Library).
  * Webhook notifications (p2) complement this surface; they never gate
  * it — the inbox is the source of truth (D1 §1).
+ *
+ * First-run onboarding ([salted-pintail-shines]): the empty NEW view
+ * carries the welcome card (flag-gated on the ONE server-side
+ * completion flag — a hint, never a gate), and ?welcome=1 takes the
+ * page for the three-step flow (?step= URL truth). The API token and
+ * the check cadence are deliberately NOT part of it.
  */
 import { useMemo, type ReactElement } from 'react';
-import { Archive, Check, CheckCheck, Coffee } from 'lucide-react';
+import { Archive, Check, CheckCheck, Coffee, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { PageHeader } from '../components/patterns/PageHeader';
 import { EmptyState } from '../components/patterns/EmptyState';
 import { CoverImage } from '../components/manga/CoverImage';
 import { WebsiteBadge } from '../components/catalog/WebsiteBadge';
 import { formatCheckedAgo as formatAgo } from '../components/AvailabilityChip';
+import { FirstRunCard } from '../components/onboarding/FirstRunCard';
+import { OnboardingFlow } from '../components/onboarding/OnboardingFlow';
 import { coverSrc } from '../api/cover';
 import {
   useAckInboxChapters,
   useInbox,
   useInboxCaughtUp,
   useModules,
+  useSettings,
   type InboxEntryT,
   type InboxViewT,
 } from '../api/hooks';
@@ -171,6 +180,18 @@ function CaughtUpEmpty(): ReactElement {
         Nothing new has arrived since you last looked. The scheduler keeps checking whether or not
         this page is open — new chapters will land here the moment the pipe finds them.
       </p>
+      {/* R7 (tsk-remote-papaya-folds): W4's exit is an ACTION, never
+       * prose alone — Browse is the workflow's documented next step
+       * once the feed is clear ("exit: Browse when you want something
+       * new"), and the caught-up card names it as a link. */}
+      <a
+        href={routeToHash('browse', {})}
+        data-testid="inbox-empty-browse"
+        className="inline-flex min-h-touch-target items-center gap-1.5 rounded-md border border-border px-3 text-sm font-medium transition-colors hover:bg-surface-hover"
+      >
+        <Search aria-hidden="true" className="size-4" />
+        Browse for something new
+      </a>
     </div>
   );
 }
@@ -181,6 +202,18 @@ export function InboxPage(props: { readonly route: Route }): ReactElement {
   const modules = useModules();
   const ack = useAckInboxChapters();
   const caughtUp = useInboxCaughtUp();
+  const settings = useSettings();
+
+  // The welcome flow ([salted-pintail-shines]) is URL truth: ?welcome=1
+  // takes the page (steps ride ?step=); closing it returns the feed.
+  // Re-openable from Settings regardless of the completion flag, and
+  // never shown unless asked for — the FIRST-RUN CARD on the empty
+  // inbox is the only uninvited surface, and it retires with the flag.
+  const welcomeOpen = props.route.query['welcome'] === '1';
+  const showFirstRunCard =
+    !welcomeOpen &&
+    view === 'new' &&
+    settings.data?.onboarding?.completed === false;
 
   const moduleNames = useMemo((): Map<string, string> => {
     const map = new Map<string, string>();
@@ -224,6 +257,20 @@ export function InboxPage(props: { readonly route: Route }): ReactElement {
   const newCount = inbox.data?.newCount ?? 0;
   const entries = inbox.data?.entries ?? [];
 
+  // The welcome flow owns the page while open (the tabs/feed resume
+  // the moment it closes — the feed data stays cached underneath).
+  if (welcomeOpen) {
+    return (
+      <>
+        <PageHeader
+          title="Inbox"
+          description="What arrived — new chapters the pipe found, one row per chapter. Caught up here is caught up on every device."
+        />
+        <OnboardingFlow route={props.route} />
+      </>
+    );
+  }
+
   return (
     <>
       <PageHeader
@@ -262,7 +309,10 @@ export function InboxPage(props: { readonly route: Route }): ReactElement {
           </Button>
         </div>
       ) : entries.length === 0 && view === 'new' ? (
-        <CaughtUpEmpty />
+        <>
+          {showFirstRunCard ? <FirstRunCard /> : null}
+          <CaughtUpEmpty />
+        </>
       ) : entries.length === 0 ? (
         <EmptyState title="Nothing in the archive.">
           <p>

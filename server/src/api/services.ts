@@ -42,6 +42,7 @@ import type {
 import type {
   ModuleCapabilitiesT,
   ModuleSummaryT,
+  OnboardingStatusT,
   OptionValueT,
   OutputDefaultsT,
   PerformanceSettingsT,
@@ -364,6 +365,15 @@ export interface SettingsService {
   getWebhookSettings(): WebhookSettingsT;
   /** Replace the webhook group (PUT /api/settings/webhook). */
   setWebhookSettings(settings: WebhookSettingsT): SettingsResponseT;
+  /**
+   * First-run onboarding status ([salted-pintail-shines]): the ONE
+   * completion flag. `completeOnboarding` is deliberately one-way —
+   * the surface offers no un-complete (re-running setup from Settings
+   * never resets the card-retirement flag).
+   */
+  getOnboardingStatus(): OnboardingStatusT;
+  /** Set the flag (PUT /api/settings/onboarding). Idempotent. */
+  completeOnboarding(): SettingsResponseT;
 }
 
 export class InMemorySettingsService implements SettingsService {
@@ -394,6 +404,13 @@ export class InMemorySettingsService implements SettingsService {
    */
   private webhook: WebhookSettingsT = { url: '', secret: '', events: { ...DEFAULT_WEBHOOK_EVENT_TOGGLES } };
   private webhookSink: ((settings: WebhookSettingsT) => void) | undefined;
+  /**
+   * First-run onboarding completion ([salted-pintail-shines]): ONE
+   * boolean, seeded from the persisted app_settings row. No "dismissed
+   * vs completed" dimension — a skip sets it exactly like finishing.
+   */
+  private onboardingCompleted: boolean = false;
+  private onboardingSink: (() => void) | undefined;
   /** Live-apply sinks (assembly: app_settings persistence + runtime apply). */
   private performanceSink: ((p: PerformanceSettingsT) => void) | undefined;
   private retentionSink: ((r: RetentionSettingsT) => void) | undefined;
@@ -429,6 +446,7 @@ export class InMemorySettingsService implements SettingsService {
       filenamePolicy: { ...this.filenamePolicy },
       diagnostics: { ...this.diagnostics },
       webhook: { url: this.webhook.url, secret: this.webhook.secret, events: { ...this.webhook.events } },
+      onboarding: { completed: this.onboardingCompleted },
       browser: {
         enabled: this.browserUrl !== '',
         url: this.browserUrl,
@@ -604,6 +622,29 @@ export class InMemorySettingsService implements SettingsService {
   setWebhookSettingsLive(seed: WebhookSettingsT, sink?: (settings: WebhookSettingsT) => void): void {
     this.webhook = { url: seed.url, secret: seed.secret, events: { ...seed.events } };
     this.webhookSink = sink;
+  }
+
+  // ── first-run onboarding flag ([salted-pintail-shines]) ───────────
+
+  getOnboardingStatus(): OnboardingStatusT {
+    return { completed: this.onboardingCompleted };
+  }
+
+  completeOnboarding(): SettingsResponseT {
+    this.onboardingCompleted = true;
+    this.onboardingSink?.();
+    return this.get();
+  }
+
+  /**
+   * Assembly seam (the webhook posture): the persisted app_settings
+   * seed (`onboarding.completed`) lands after construction; the sink
+   * write-backs app.db on every completion. The seed does NOT fire the
+   * sink (the row already reflects persisted state).
+   */
+  setOnboardingLive(seed: boolean, sink?: () => void): void {
+    this.onboardingCompleted = seed;
+    this.onboardingSink = sink;
   }
 
   /** Output defaults read seam (download lane pack/filename resolution). */

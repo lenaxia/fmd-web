@@ -944,6 +944,17 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       );
     },
   });
+  // ── first-run onboarding flag ([salted-pintail-shines]) ───────────
+  // app_settings `onboarding.completed` (a JSON boolean) seeds the
+  // one-way completion flag; every PUT /api/settings/onboarding writes
+  // it back. The seed does NOT fire the sink (the row already
+  // reflects persisted state) — the webhook posture.
+  settings.setOnboardingLive(
+    readJsonSetting(libraryStore, 'onboarding.completed') === true,
+    (): void => {
+      libraryStore.setSetting('onboarding.completed', JSON.stringify(true));
+    },
+  );
   const failureCoalescer = new SiteFailureCoalescer({
     onDigest: (entry): void => {
       webhookNotifier.emit('failure.digest', entry);

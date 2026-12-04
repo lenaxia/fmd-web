@@ -191,5 +191,7 @@ export const FULL_SETTINGS = {
   retention: { days: 30 },
   filenamePolicy: { normalizePaths: false },
   diagnostics: { logEnabled: true, logLevel: 'info' },
+  webhook: { url: '', secret: '', events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true } },
+  onboarding: { completed: true },
   browser: { enabled: false, url: '' },
 } as const;

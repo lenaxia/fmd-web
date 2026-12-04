@@ -127,6 +127,13 @@ export async function installMockApi(page: Page): Promise<void> {
   await page.route(API('modules'), (route): void => {
     void route.fulfill(json({ modules: [module], count: 1 }));
   });
+  // [salted-pintail-shines] the HOME route's feed: an EMPTY new view
+  // by default (the caught-up state) so specs landing on the inbox
+  // see the real surface (specs layer stateful variants over this).
+  await page.route(API('inbox'), (route): void => {
+    const view = new URL(route.request().url()).searchParams.get('view') ?? 'new';
+    void route.fulfill(json({ view, newCount: 0, entries: [] }));
+  });
   // [fuzzy-javelin-pearls] preferred-sites allowlist: empty default
   // (the search home's scope selector reads it on every mount); PUT
   // echoes the submitted list so star-toggle flows round-trip.
@@ -162,9 +169,21 @@ export async function installMockApi(page: Page): Promise<void> {
         retention: { days: 30 },
         filenamePolicy: { normalizePaths: false },
         diagnostics: { logEnabled: true, logLevel: 'info' },
+        // [salted-pintail-shines] the onboarding group rides settings:
+        // COMPLETED by default so no unrelated spec ever sees the
+        // first-run card (the onboarding spec overrides this route
+        // with its own stateful false→true mock).
+        onboarding: { completed: true },
         browser: { enabled: false, url: '' },
       }),
     );
+  });
+  // [salted-pintail-shines] per-site catalog provision (the onboarding
+  // installer + any auto-provision flow): echo the module id back in
+  // the terminal 'updated' state.
+  await page.route(API('sync/catalog/[^/]+$'), (route): void => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1) ?? '';
+    void route.fulfill(json({ result: { state: 'updated', id, dbSha: '01', bytes: 1 } }));
   });
   // [file-state] neutral library file-state defaults: the manga page's
   // Files section + the Library page's rescan state stay quiet (empty)

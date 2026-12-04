@@ -18,8 +18,10 @@ import { ApiError } from '../../api/errors';
 import { coverSrc } from '../../api/cover';
 import {
   consumePasteUrlArm,
+  consumePasteUrlFocusRequest,
   normalizePastedUrl,
   subscribePasteUrl,
+  subscribePasteUrlFocus,
 } from '../../state/paste-url-arm';
 import { navigate, navigateToManga } from '../../router';
 import { CoverImage } from '@/components/manga/CoverImage';
@@ -98,6 +100,21 @@ export function PasteUrlAdd(): ReactElement {
       onArm(armed);
     }
     return subscribePasteUrl(onArm);
+  }, []);
+
+  // Focus channel ([salted-pintail-shines]): the onboarding FINISH
+  // lands here with the paste box focused — pending requests are
+  // consumed at mount (navigate-then-focus), live ones fire now. The
+  // input carries a stable DOM id, so focus targets it directly (the
+  // shared Input does not forward refs).
+  useEffect((): (() => void) => {
+    const focus = (): void => {
+      document.getElementById('paste-url-input')?.focus();
+    };
+    if (consumePasteUrlFocusRequest()) {
+      focus();
+    }
+    return subscribePasteUrlFocus(focus);
   }, []);
 
   const follow = async (autoDownload: boolean): Promise<void> => {

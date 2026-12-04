@@ -6,6 +6,50 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Added: the first-run welcome flow + the webhook settings UI land
+  on main — the archived onboarding lane merged (F-1,
+  `tsk-weathered-marsh-generates`)**: the v0.4.0 release-notes bullet
+  described a first-run onboarding flow the tag never carried (the
+  lane `1bcc24b` lived only on `archive/sibling-2da16f4`). The lane
+  is merged onto main as a CONTENT-CARRY (a literal merge commit is
+  impossible in this shared dirty worktree, and the branch's other
+  two commits already landed as cherry-picks — the carry resolves in
+  favor of the UX-workflows closeout's shared surfaces; the branch
+  ref remains the provenance record). What lands: the welcome card
+  on the empty inbox ("Choose your sites" — a hint, never a gate),
+  the three-step flow as URL truth (`?welcome=1`,
+  `?step=sites|files|notify` — shareable, reloadable,
+  back-navigable; invalid steps fall back to sites), the one-way
+  server-side completion flag (`PUT /api/settings/onboarding`, the
+  only new state; skip and finish both land there), the files peek
+  (display-only: the deployment-level library root, the cbz default,
+  the frozen example filename), and the FMD2 import escape hatch.
+  ALIGNMENT (I3/R4/R6/I7): the flow's site rows are the SHARED
+  SiteRow (same chips as every site list) with the row-level 'Install
+  catalog' action wherever the catalog is missing — the flow's
+  original bespoke checkbox-and-batch installer is GONE; the
+  preferred-sites star is the allowlist seam; installs ride the ONE
+  install-progress experience (the new shared
+  `web/src/components/catalog/install-progress.tsx`: same opener
+  copy, WS phase vocabulary, REST settle on every surface — the R6
+  seam). The webhook settings form (url + optional secret +
+  test-send, current event toggles carried so a save never resets
+  operator mutes) gains its PERMANENT Settings home:
+  `#/settings?section=webhook` (a visible section chip), with the
+  flow's step 3 embedding the SAME component. Pinned by
+  `web/test/onboarding-flow.test.tsx` (31 tests: flag gating, card
+  actions, URL truth, shared-row rendering + dimming, row-level
+  install, star seam, no-catalog honesty, files peek, webhook save,
+  finish/skip, Settings re-entry + the webhook home),
+  `server/test/api/settings-onboarding.test.ts` (5), the new
+  `web/test/install-progress.test.tsx` (17 — the seam's copy table,
+  WS phase advance, terminal taxonomy), and the e2e
+  `web/e2e/onboarding.spec.ts` (desktop + mobile: the full happy
+  path through the row-level install, the star, finish → flag →
+  card-gone → Settings re-entry → the webhook home; plus the
+  card-skip leg). Settings visual fixtures regenerated for the new
+  section. No release tag (tagging is the release story's act
+  alone).
 - **Changed: primary nav consolidated to six destinations — Library
   folds under Downloads as a segmented view (I4,
   `tsk-surging-deckhand-recants`)**: the shell shipped seven primary

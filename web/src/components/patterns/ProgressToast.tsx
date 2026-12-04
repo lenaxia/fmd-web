@@ -1,10 +1,11 @@
 /**
  * ProgressToast (design system pattern): long-running action feedback
  * on sonner — loading → success/error transitions with an optional
- * determinate Progress bar rendered INSIDE the toast. Used for the
- * Settings sync actions (and any future bulk enqueue); pinned inline
- * status regions (role="status") stay untouched wherever e2e asserts
- * them, so this is strictly additive.
+ * determinate Progress bar rendered INSIDE the toast. The base under
+ * BOTH the Settings sync actions and the R6 catalog-install experience
+ * (install-progress.tsx); pinned inline status regions (role="status")
+ * stay untouched wherever e2e asserts them, so this is strictly
+ * additive.
  */
 import type { ReactElement } from 'react';
 import { toast } from 'sonner';
@@ -39,5 +40,9 @@ export const progressToast = {
   /** Resolve the toast as failure. */
   fail(handle: ProgressToastHandle, message: string): void {
     toast.error(message, { id: handle.id });
+  },
+  /** Withdraw without a verdict (the R6 install-cancel path). */
+  dismiss(handle: ProgressToastHandle): void {
+    toast.dismiss(handle.id);
   },
 };

@@ -316,6 +316,21 @@ export const ApiTokenResponseSchema = z.object({
 });
 export type ApiTokenResponseT = z.infer<typeof ApiTokenResponseSchema>;
 
+/**
+ * First-run onboarding completion ([salted-pintail-shines], owner
+ * post-v0.3.2 polish): ONE server-side flag on the single-user
+ * instance — false until the user completes OR dismisses the welcome
+ * flow (a skip IS a decision; the card is a hint, never a gate).
+ * Re-opening the flow from Settings is always available regardless of
+ * the flag; there is no second "dismissed" dimension and no state
+ * machine — just this one boolean.
+ */
+export const OnboardingStatusSchema = z.object({
+  /** True once the flow completed or was skipped (the card retires). */
+  completed: z.boolean(),
+});
+export type OnboardingStatusT = z.infer<typeof OnboardingStatusSchema>;
+
 /** GET /api/settings — global proxy + output defaults + §5.11 browser profile state. */
 export const SettingsResponseSchema = z.object({
   proxy: ProxySettingsSchema,
@@ -331,6 +346,13 @@ export const SettingsResponseSchema = z.object({
   diagnostics: DiagnosticsSettingsSchema,
   /** The ONE outbound webhook (D1 §3): url + secret + event toggles. */
   webhook: WebhookSettingsSchema,
+  /**
+   * First-run onboarding completion ([salted-pintail-shines]): ONE
+   * server-side flag, single-user instance — false until the welcome
+   * flow is completed OR dismissed (a skip is a decision; the card is
+   * a hint, never a gate). No second "dismissed" dimension exists.
+   */
+  onboarding: OnboardingStatusSchema,
   browser: z.object({
     /** The compose `browser` profile is active (§5.11 sidecar wired). */
     enabled: z.boolean(),
@@ -339,6 +361,19 @@ export const SettingsResponseSchema = z.object({
   }),
 });
 export type SettingsResponseT = z.infer<typeof SettingsResponseSchema>;
+
+/**
+ * PUT /api/settings/onboarding — the ONE write: complete. The flag is
+ * deliberately one-way (`completed: true` is the only legal body —
+ * un-completing is not a thing the surface offers; re-running setup
+ * from Settings never resets it).
+ */
+export const OnboardingCompleteRequestSchema = z.object({
+  completed: z.literal(true),
+});
+export type OnboardingCompleteRequestT = z.infer<typeof OnboardingCompleteRequestSchema>;
+export const OnboardingCompleteResponseSchema = SettingsResponseSchema;
+export type OnboardingCompleteResponseT = z.infer<typeof OnboardingCompleteResponseSchema>;
 
 /** PUT /api/settings/webhook — replaces the webhook group (additive). */
 export const WebhookSettingsUpdateResponseSchema = SettingsResponseSchema;

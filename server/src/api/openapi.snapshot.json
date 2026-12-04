@@ -1309,6 +1309,67 @@
         }
       }
     },
+    "/api/settings/onboarding": {
+      "put": {
+        "operationId": "completeOnboarding",
+        "summary": "Set the first-run onboarding completion flag (the one-way write)",
+        "description": "First-run onboarding ([salted-pintail-shines]): ONE server-side completion flag on the single-user instance. `{\"completed\": true}` is the ONLY legal body — the flag is deliberately one-way (no un-complete; re-running setup from Settings never resets it). Both finishing the welcome flow AND dismissing it land here: a skip is a decision, and the first-run card is a hint, never a gate. The status rides GET /api/settings as the `onboarding` group (`{completed: boolean}`, false until this PUT fires). Persisted in app.db (app_settings `onboarding.completed`).",
+        "tags": [
+          "settings"
+        ],
+        "responses": {
+          "200": {
+            "description": "Settings snapshot after the update",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request failed schema validation (typed error envelope)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server failure (typed error envelope)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "completed": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "completed"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/sync/modules": {
       "post": {
         "operationId": "syncModules",
@@ -7173,6 +7234,17 @@
               }
             }
           },
+          "onboarding": {
+            "type": "object",
+            "properties": {
+              "completed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "completed"
+            ]
+          },
           "browser": {
             "type": "object",
             "properties": {
@@ -7198,6 +7270,7 @@
           "filenamePolicy",
           "diagnostics",
           "webhook",
+          "onboarding",
           "browser"
         ]
       },
@@ -8248,6 +8321,27 @@
             "type": "boolean"
           }
         }
+      },
+      "CompleteOnboarding200Response0": {
+        "type": "string",
+        "enum": [
+          "",
+          "HTTP",
+          "SOCKS4",
+          "SOCKS5"
+        ]
+      },
+      "CompleteOnboarding200Response1": {
+        "type": "string"
+      },
+      "CompleteOnboarding200Response2": {
+        "type": "string"
+      },
+      "CompleteOnboarding200Response3": {
+        "type": "string"
+      },
+      "CompleteOnboarding200Response4": {
+        "type": "string"
       },
       "CatalogSearchQuery0": {
         "type": "string",

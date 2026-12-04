@@ -34,6 +34,7 @@ import {
   FavoriteSchedulerSettingsUpdateRequestSchema,
   WebhookSettingsUpdateRequestSchema,
   WebhookTestSendResponseSchema,
+  OnboardingCompleteRequestSchema,
   FavoriteTransferPreviewRequestSchema,
   FavoriteTransferPreviewResponseSchema,
   FavoriteTransferRequestSchema,
@@ -518,6 +519,26 @@ const OPERATIONS: readonly RouteOperation[] = [
     responses: {
       200: { description: 'Delivery report', schema: WebhookTestSendResponseSchema },
       ...errors(errorResponse(409, 'No webhook url configured — set one via PUT /api/settings/webhook first'), internal()),
+    },
+  },
+  {
+    method: 'put',
+    path: '/api/settings/onboarding',
+    operationId: 'completeOnboarding',
+    summary: 'Set the first-run onboarding completion flag (the one-way write)',
+    description:
+      'First-run onboarding ([salted-pintail-shines]): ONE server-side completion flag on the ' +
+      'single-user instance. `{"completed": true}` is the ONLY legal body — the flag is ' +
+      'deliberately one-way (no un-complete; re-running setup from Settings never resets it). ' +
+      'Both finishing the welcome flow AND dismissing it land here: a skip is a decision, and the ' +
+      'first-run card is a hint, never a gate. The status rides GET /api/settings as the ' +
+      '`onboarding` group (`{completed: boolean}`, false until this PUT fires). Persisted in ' +
+      'app.db (app_settings `onboarding.completed`).',
+    tags: ['settings'],
+    body: OnboardingCompleteRequestSchema,
+    responses: {
+      200: { description: 'Settings snapshot after the update', schema: SettingsResponseSchema },
+      ...errors(validation(), internal()),
     },
   },
   {

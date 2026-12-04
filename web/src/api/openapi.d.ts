@@ -348,6 +348,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/onboarding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the first-run onboarding completion flag (the one-way write)
+         * @description First-run onboarding ([salted-pintail-shines]): ONE server-side completion flag on the single-user instance. `{"completed": true}` is the ONLY legal body — the flag is deliberately one-way (no un-complete; re-running setup from Settings never resets it). Both finishing the welcome flow AND dismissing it land here: a skip is a decision, and the first-run card is a hint, never a gate. The status rides GET /api/settings as the `onboarding` group (`{completed: boolean}`, false until this PUT fires). Persisted in app.db (app_settings `onboarding.completed`).
+         */
+        put: operations["completeOnboarding"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sync/modules": {
         parameters: {
             query?: never;
@@ -1413,6 +1433,9 @@ export interface components {
                     failureDigest: boolean;
                 };
             };
+            onboarding: {
+                completed: boolean;
+            };
             browser: {
                 enabled: boolean;
                 url: string;
@@ -1678,6 +1701,12 @@ export interface components {
             /** @default true */
             failureDigest: boolean;
         };
+        /** @enum {string} */
+        CompleteOnboarding200Response0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
+        CompleteOnboarding200Response1: string;
+        CompleteOnboarding200Response2: string;
+        CompleteOnboarding200Response3: string;
+        CompleteOnboarding200Response4: string;
         CatalogSearchQuery0: string;
         CatalogSearchQuery1: string;
         CatalogSearchQuery2: string;
@@ -2571,6 +2600,51 @@ export interface operations {
             };
             /** @description No webhook url configured — set one via PUT /api/settings/webhook first */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unhandled server failure (typed error envelope) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    completeOnboarding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @constant */
+                    completed: true;
+                };
+            };
+        };
+        responses: {
+            /** @description Settings snapshot after the update */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Request failed schema validation (typed error envelope) */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

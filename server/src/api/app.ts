@@ -110,6 +110,7 @@ import {
   FavoriteSchedulerSettingsUpdateRequestSchema,
   WebhookSettingsUpdateRequestSchema,
   WebhookTestSendResponseSchema,
+  OnboardingCompleteRequestSchema,
   FavoriteTransferPreviewRequestSchema,
   FavoriteTransferPreviewResponseSchema,
   FavoriteTransferRequestSchema,
@@ -722,6 +723,16 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   app.put('/api/settings/webhook', async (req): Promise<SettingsResponseT> => {
     const body = parseOr400(WebhookSettingsUpdateRequestSchema, req.body, 'webhook settings body');
     return SettingsResponseSchema.parse(settings.setWebhookSettings(body));
+  });
+
+  // ── first-run onboarding flag ([salted-pintail-shines]) ───────────
+  // The ONE write: complete. Deliberately one-way — `completed: true`
+  // is the only legal body (a skip and a finish both land here; there
+  // is no un-complete and no second "dismissed" dimension). The group
+  // rides GET /api/settings like every other settings group.
+  app.put('/api/settings/onboarding', async (req): Promise<SettingsResponseT> => {
+    parseOr400(OnboardingCompleteRequestSchema, req.body, 'onboarding complete body');
+    return SettingsResponseSchema.parse(settings.completeOnboarding());
   });
 
   // Test-send action: ONE awaited full delivery cycle (initial + up to

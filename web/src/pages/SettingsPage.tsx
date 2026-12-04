@@ -25,7 +25,7 @@
  * fixture-sized lists stay plain DOM.
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
-import { ArrowLeft, RadioTower, RefreshCw, RotateCw, X } from 'lucide-react';
+import { ArrowLeft, RadioTower, RefreshCw, RotateCw, Sparkles, X } from 'lucide-react';
 import {
   useCheckModule,
   useModules,
@@ -44,6 +44,7 @@ import { ModuleFacets } from '../components/settings/ModuleFacets';
 import { OutputDefaultsForm } from '../components/OutputDefaultsForm';
 import { FavoritesSettingsForm } from '../components/FavoritesSettingsForm';
 import { ImportFromFmd2Card } from '../components/settings/ImportFromFmd2Card';
+import { WebhookNotifyForm } from '../components/onboarding/WebhookNotifyForm';
 import { ProxySettingsSection } from '../components/ProxySettings';
 import {
   AboutSection,
@@ -96,12 +97,26 @@ const SETTINGS_SECTIONS: readonly { readonly id: string; readonly label: string 
   { id: 'filename-policy', label: 'Filename policy' },
   { id: 'output', label: 'Output' },
   { id: 'favorites', label: 'Favorites' },
+  { id: 'webhook', label: 'Webhook' },
   { id: 'accounts', label: 'Accounts' },
   { id: 'diagnostics', label: 'Diagnostics' },
   { id: 'about', label: 'About' },
 ];
 
-const SETTINGS_SECTION_IDS: readonly string[] = SETTINGS_SECTIONS.map((s): string => s.id);
+/**
+ * Deep-linkable section anchors WITHOUT a nav chip
+ * ([salted-pintail-shines]): the import card's escape-hatch link from
+ * the onboarding flow targets `?section=import`; adding a visible chip
+ * would change the settings nav (and its committed visual baselines)
+ * for an affordance the section list never owed. The scroll effect
+ * validates against ids + these extras, so the deep link works.
+ */
+const HIDDEN_SECTION_IDS: readonly string[] = ['import'];
+
+const SETTINGS_SECTION_IDS: readonly string[] = [
+  ...SETTINGS_SECTIONS.map((s): string => s.id),
+  ...HIDDEN_SECTION_IDS,
+];
 
 /** Anchor wrapper id for a section (`settings-section-<id>`). */
 export function settingsSectionAnchor(id: string): string {
@@ -732,6 +747,22 @@ export function SettingsPage(): ReactElement {
               <RefreshCw aria-hidden="true" />
               {syncCatalogs.isPending ? 'Syncing catalogs…' : 'Sync all catalogs'}
             </Button>
+            {/* Onboarding re-entry ([salted-pintail-shines]): the
+             * welcome flow lives on the inbox's first-run card, and
+             * this is its always-available door back (the completion
+             * flag only retires the card — never this). */}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={(): void => {
+                navigate('inbox', { welcome: '1', step: 'sites' });
+              }}
+              data-testid="settings-run-setup"
+            >
+              <Sparkles aria-hidden="true" />
+              Run setup
+            </Button>
           </>
         }
       />
@@ -955,6 +986,15 @@ export function SettingsPage(): ReactElement {
 
       <div id={settingsSectionAnchor('import')} className="scroll-mt-28">
         <ImportFromFmd2Card />
+      </div>
+
+      {/* [tsk-weathered-marsh-generates] the webhook settings form's
+       * PERMANENT home: the welcome flow's step 3 embeds the SAME
+       * component, but the surface must be reachable outside the flow
+       * (webhook config was API-only on main before this) — a visible
+       * section + deep-linkable ?section=webhook anchor. */}
+      <div id={settingsSectionAnchor('webhook')} className="scroll-mt-28">
+        <WebhookNotifyForm surface="settings" />
       </div>
 
       <div id={settingsSectionAnchor('accounts')} className="scroll-mt-28">

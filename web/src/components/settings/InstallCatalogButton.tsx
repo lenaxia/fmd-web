@@ -1,11 +1,12 @@
 /**
- * InstallCatalogButton (UX-WORKFLOWS R4): the ONE row-level 'Install
+ * InstallCatalogButton (UX-WORKFLOWS R4 + R6): the ONE row-level 'Install
  * catalog' action rendered on every surface that reports a site's
  * catalog state — the Settings registry, the Browse site picker, the
- * scope selector's specific list. Same machinery everywhere: the
- * existing per-site POST /api/sync/catalog/:id behind the SAME
- * progress toast the resync action uses (R6's full unification is a
- * filed follow-up; the baseline feedback is identical wiring).
+ * scope selector's specific list, the onboarding installer. Same
+ * machinery everywhere: the existing per-site POST /api/sync/catalog/:id
+ * behind the ONE install progress experience (install-progress.tsx —
+ * R6): the same "Installing the <site> site catalog…" opener, the same
+ * WS-driven phase progress, the same terminal states on every surface.
  *
  * R5 hook: `onSettled` reports the terminal outcome so a hand-off
  * surface (settings carrying `from`) can return the user to their
@@ -18,15 +19,23 @@
  * MutationObservers on virtualized mount/unmount) and per-button on
  * small surfaces (pickers). The core component is hooks-light
  * (useQueryClient is a context read; useRef is free) so the settings
- * registry can render it per row cheaply.
+ * registry can render it per row cheaply; the WS-phase watcher is a
+ * CHILD that mounts only while this row's install is in flight (zero
+ * subscription cost across a virtualized registry at rest).
  */
-import { useRef, type ReactElement } from 'react';
+import { useRef, useState, type ReactElement } from 'react';
 import { ArrowDownToLine, Loader2 } from 'lucide-react';
 import { useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 import type { ModuleSummaryT, CatalogSyncOneT } from '../../api/hooks';
 import { useProvisionCatalog, type ProvisionCatalogInput } from '../../api/hooks';
 import type { ApiError } from '../../api/errors';
-import { progressToast, type ProgressToastHandle } from '@/components/patterns/ProgressToast';
+import { type ProgressToastHandle } from '@/components/patterns/ProgressToast';
+import {
+  InstallProgressWatch,
+  settleInstallToast,
+  failInstallToast,
+  startInstallToast,
+} from '../catalog/install-progress';
 import { Button } from '@/components/ui/button';
 
 export type ProvisionMutation = UseMutationResult<CatalogSyncOneT, ApiError, ProvisionCatalogInput>;
@@ -47,70 +56,79 @@ export function InstallCatalogCore(props: {
 }): ReactElement {
   const queryClient = useQueryClient();
   const toast = useRef<ProgressToastHandle | null>(null);
+  // The WS-phase watcher mounts only while THIS row's install is in
+  // flight (carrying the toast handle it advances).
+  const [watching, setWatching] = useState<ProgressToastHandle | null>(null);
   const pending: boolean =
     props.provision.isPending && props.provision.variables?.moduleId === props.module.id;
 
   return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      className={props.className ?? 'h-7 max-md:min-h-touch-target'}
-      disabled={pending}
-      aria-label={`Install catalog for ${props.module.name}`}
-      data-testid={`install-catalog-${props.module.id}`}
-      onClick={(): void => {
-        props.onStarted?.();
-        toast.current = progressToast.start(`Installing the ${props.module.name} site catalog…`);
-        props.provision.mutate(
-          { moduleId: props.module.id },
-          {
-            onSuccess: (data): void => {
-              // The registry join flips (catalogInstalled) so every
-              // chip updates on refetch — and the ORIGIN's data goes
-              // stale with it (R5): the union search's participation
-              // set and the site's catalog pages are invalidated so
-              // the return visit (auto or manual) sees the site
-              // ANSWERING, not a 15s-fresh cache still reporting it
-              // excluded.
-              void queryClient.invalidateQueries({ queryKey: ['modules'] });
-              void queryClient.invalidateQueries({ queryKey: ['search-all'] });
-              void queryClient.invalidateQueries({ queryKey: ['catalog'] });
-              const state: string = data.result.state;
-              if (toast.current !== null) {
-                progressToast.done(
-                  toast.current,
-                  state === 'failed'
-                    ? `${props.module.name} catalog install FAILED`
-                    : `${props.module.name} catalog ${state === 'updated' ? 'installed' : 'ready'}`,
-                );
-              }
-              props.onSettled?.(state === 'failed' ? 'failed' : 'ok');
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className={props.className ?? 'h-7 max-md:min-h-touch-target'}
+        disabled={pending}
+        aria-label={`Install catalog for ${props.module.name}`}
+        data-testid={`install-catalog-${props.module.id}`}
+        onClick={(): void => {
+          props.onStarted?.();
+          toast.current = startInstallToast(props.module.name);
+          setWatching(toast.current);
+          props.provision.mutate(
+            { moduleId: props.module.id },
+            {
+              onSuccess: (data): void => {
+                // The registry join flips (catalogInstalled) so every
+                // chip updates on refetch — and the ORIGIN's data goes
+                // stale with it (R5): the union search's participation
+                // set and the site's catalog pages are invalidated so
+                // the return visit (auto or manual) sees the site
+                // ANSWERING, not a 15s-fresh cache still reporting it
+                // excluded.
+                void queryClient.invalidateQueries({ queryKey: ['modules'] });
+                void queryClient.invalidateQueries({ queryKey: ['search-all'] });
+                void queryClient.invalidateQueries({ queryKey: ['catalog'] });
+                const outcome = settleInstallToast(toast.current, props.module.name, data.result);
+                toast.current = null;
+                setWatching(null);
+                props.onSettled?.(outcome);
+              },
+              onError: (): void => {
+                failInstallToast(toast.current, props.module.name);
+                toast.current = null;
+                setWatching(null);
+                props.onSettled?.('failed');
+              },
             },
-            onError: (): void => {
-              if (toast.current !== null) {
-                progressToast.fail(toast.current, `${props.module.name} catalog install failed`);
-              }
-              props.onSettled?.('failed');
-            },
-          },
-        );
-      }}
-    >
-      {pending ? (
-        <Loader2 aria-hidden="true" className="animate-spin" />
-      ) : (
-        <ArrowDownToLine aria-hidden="true" />
-      )}
-      {pending ? 'Installing…' : 'Install catalog'}
-    </Button>
+          );
+        }}
+      >
+        {pending ? (
+          <Loader2 aria-hidden="true" className="animate-spin" />
+        ) : (
+          <ArrowDownToLine aria-hidden="true" />
+        )}
+        {pending ? 'Installing…' : 'Install catalog'}
+      </Button>
+      {watching !== null ? (
+        <InstallProgressWatch
+          moduleId={props.module.id}
+          siteName={props.module.name}
+          toast={watching}
+          active
+        />
+      ) : null}
+    </>
   );
 }
 
 /**
- * The owning wrapper for small surfaces (pickers, scope lists): one
- * mutation per BUTTON (few rows — no observer pressure), the modules
- * registry invalidated on success so every chip flips.
+ * The owning wrapper for small surfaces (pickers, scope lists, the
+ * onboarding installer): one mutation per BUTTON (few rows — no
+ * observer pressure), the modules registry invalidated on success so
+ * every chip flips.
  */
 export function InstallCatalogButton(props: {
   readonly module: ModuleSummaryT;

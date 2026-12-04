@@ -35,6 +35,38 @@ export function consumePasteUrlArm(): string | undefined {
   return wasPending;
 }
 
+// ── focus-only channel ([salted-pintail-shines]) ─────────────────────
+// The onboarding FINISH lands on Browse with the paste box FOCUSED and
+// nothing pre-filled — the arm channel above would auto-RESOLVE a url,
+// so this separate exactly-once bus carries focus alone (the
+// state/search-focus.ts pattern).
+
+const focusListeners = new Set<() => void>();
+
+let focusPending = false;
+
+export function subscribePasteUrlFocus(listener: () => void): () => void {
+  focusListeners.add(listener);
+  return (): void => {
+    focusListeners.delete(listener);
+  };
+}
+
+/** Request the paste box's focus (no url, no resolve). */
+export function requestPasteUrlFocus(): void {
+  focusPending = true;
+  for (const listener of focusListeners) {
+    listener();
+  }
+}
+
+/** Consume the pending focus request — true exactly once per request. */
+export function consumePasteUrlFocusRequest(): boolean {
+  const wasPending = focusPending;
+  focusPending = false;
+  return wasPending;
+}
+
 /**
  * Normalize raw pasted text into an absolute http(s) URL — undefined
  * when the text is not URL-shaped at all. Scheme-less site hosts
