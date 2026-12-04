@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/dialog';
 import { NativeSelect } from '@/components/patterns/NativeSelect';
 import { ErrorBanner } from '@/components/patterns/ErrorBanner';
+import { InstallCatalogsHandoff } from '@/components/catalog/InstallCatalogsHandoff';
 import {
   useTransferFavorite,
   useTransferPreview,
@@ -165,9 +166,20 @@ export function TransferDialog(props: {
                   </p>
                 </>
               ) : (
-                <p className="font-medium text-destructive" data-testid="transfer-preview-reason">
-                  Invalid mapping: {previewReasonText(preview.reason)}
-                </p>
+                <>
+                  <p className="font-medium text-destructive" data-testid="transfer-preview-reason">
+                    Invalid mapping: {previewReasonText(preview.reason)}
+                  </p>
+                  {/* [cozy-piano-verifies] I2 — no dead end: the
+                   * no-catalog reason carries its remedy as an action
+                   * (the install hand-off; R5 returns you here once the
+                   * target site's catalog is installed). */}
+                  {preview.reason === 'no-catalog' ? (
+                    <div className="mt-1.5 flex flex-wrap gap-2">
+                      <InstallCatalogsHandoff variant="ghost" className="h-6 rounded-full px-2 text-xs" />
+                    </div>
+                  ) : null}
+                </>
               )}
             </div>
           ) : null}

@@ -17,8 +17,10 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import {
   AVAILABILITY_FACET_LABELS,
+  CATALOG_FACET_LABELS,
   H_FACET_LABELS,
   SETUP_FACET_LABELS,
+  type CatalogFacetValue,
   type FacetGroups,
   type HFacetValue,
   type ModuleFilterState,
@@ -115,6 +117,14 @@ export function ModuleFacets(props: {
         : [...props.filter.setup, value],
     });
   };
+  const toggleCatalog = (value: CatalogFacetValue): void => {
+    props.onChange({
+      ...props.filter,
+      catalog: props.filter.catalog.includes(value)
+        ? props.filter.catalog.filter((v): boolean => v !== value)
+        : [...props.filter.catalog, value],
+    });
+  };
 
   return (
     <div className="module-facets mb-3 flex flex-col gap-2" data-testid="module-facets">
@@ -136,7 +146,7 @@ export function ModuleFacets(props: {
           />
         </div>
         <span className="text-xs text-muted-foreground" role="status">
-          {props.filter.q === '' && props.filter.lang.length === 0 && props.filter.h.length === 0 && props.filter.setup.length === 0
+          {props.filter.q === '' && props.filter.lang.length === 0 && props.filter.h.length === 0 && props.filter.setup.length === 0 && props.filter.catalog.length === 0
             ? `${props.totalCount} sites`
             : `${props.resultCount}/${props.totalCount} sites match`}
         </span>
@@ -215,6 +225,32 @@ export function ModuleFacets(props: {
               }
               onClick={(): void => {
                 toggleSetup(value);
+              }}
+            />
+          ),
+        )}
+      </FacetGroup>
+      <FacetGroup
+        label="Catalog"
+        active={props.filter.catalog.length > 0}
+        onClear={(): void => {
+          props.onChange({ ...props.filter, catalog: [] });
+        }}
+      >
+        {(['installed', 'missing'] as const satisfies readonly CatalogFacetValue[]).map(
+          (value): ReactElement => (
+            <FacetChip
+              key={value}
+              label={CATALOG_FACET_LABELS[value]}
+              count={props.counts.catalog.find((f): boolean => f.value === value)?.count ?? 0}
+              pressed={props.filter.catalog.includes(value)}
+              ariaLabel={`Catalog state: ${CATALOG_FACET_LABELS[value]}${value === 'missing' ? ' — the sites whose catalogs can be installed' : ''}`}
+              disabled={
+                (props.counts.catalog.find((f): boolean => f.value === value)?.count ?? 0) === 0 &&
+                !props.filter.catalog.includes(value)
+              }
+              onClick={(): void => {
+                toggleCatalog(value);
               }}
             />
           ),

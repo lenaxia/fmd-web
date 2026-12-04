@@ -25,7 +25,7 @@
  * fixture-sized lists stay plain DOM.
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
-import { RadioTower, RefreshCw, RotateCw, X } from 'lucide-react';
+import { ArrowLeft, RadioTower, RefreshCw, RotateCw, X } from 'lucide-react';
 import {
   useCheckModule,
   useModules,
@@ -38,8 +38,7 @@ import {
 } from '../api/hooks';
 import { AccountsSection } from '../components/AccountsSection';
 import { ApiTokenSection } from '../components/ApiTokenSection';
-import { AvailabilityChip } from '../components/AvailabilityChip';
-import { CapabilityBadges } from '../components/CapabilityBadges';
+import { SiteRow } from '../components/SiteRow';
 import { GlobalBulkControls, CategoryBulkControls } from '../components/ModuleListControls';
 import { ModuleFacets } from '../components/settings/ModuleFacets';
 import { OutputDefaultsForm } from '../components/OutputDefaultsForm';
@@ -64,6 +63,7 @@ import { NativeSelect } from '@/components/patterns/NativeSelect';
 import { OptionsEditor } from '../components/OptionsEditor';
 import { navigate, replaceRoute } from '../router';
 import { useRoute } from '../state/use-route';
+import { originLabel } from '../state/site-management';
 import {
   facetCounts,
   filterModules,
@@ -341,6 +341,15 @@ function ModuleRow(props: {
   readonly module: ModuleSummaryT;
   /** The page-level Check mutation (see CheckSiteButton — perf). */
   readonly siteCheck: ReturnType<typeof useCheckModule>;
+  /**
+   * The page-level install mutation + the R5 coordinator report: the
+   * row-level 'Install catalog' action (R4) settles through here so a
+   * hand-off visit (`from`) can return the user to their origin once
+   * every install settles (R5).
+   */
+  readonly installProvision: ReturnType<typeof useProvisionCatalog>;
+  readonly onInstallStart: (moduleId: string) => void;
+  readonly onInstallSettled: (moduleId: string, outcome: 'ok' | 'failed') => void;
   /** Accounts-section cookies link-out: open + scroll to the editor. */
   readonly forceOpen: boolean;
   readonly onForceOpenHandled: () => void;
@@ -362,44 +371,58 @@ function ModuleRow(props: {
 
   return (
     <div className="module-row w-full" id={`module-row-${props.module.id}`} ref={rowRef}>
-      <div className="module-head flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5">
-        <label htmlFor={`enabled-${props.module.id}`} className="flex items-center gap-2 text-sm font-medium max-md:min-h-touch-target">
-          <input
-            id={`enabled-${props.module.id}`}
-            type="checkbox"
-            className="size-4 accent-(--primary)"
-            checked={props.module.enabled}
-            onChange={(e): void => {
-              update.mutate({ id: props.module.id, enabled: e.target.checked });
-            }}
-          />{' '}
-          {props.module.name}
-        </label>
-        <span className="module-meta text-xs text-muted-foreground">
-          {props.module.category} · {props.module.rootURL}
-        </span>
-        {/* Last check (dead-site discovery): icon + tooltip (checked_at +
-         * reason) — visually distinct from the catalog chip concerns. */}
-        <AvailabilityChip
-          availability={props.module.availability}
-          testId={`availability-${props.module.id}`}
-        />
-        <CapabilityBadges module={props.module} />
-        <ResyncCatalogButton module={props.module} />
-        <CheckSiteButton module={props.module} check={props.siteCheck} />
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="ml-auto h-7"
-          aria-expanded={editorOpen}
-          onClick={(): void => {
-            setOpen((prev) => !prev);
-          }}
-        >
-          {editorOpen ? 'Hide options' : 'Configure'}
-        </Button>
-      </div>
+      {/* [cozy-piano-verifies] R3: the registry row IS the shared
+       * SiteRow (same chips as every picker — catalog state +
+       * availability + capabilities) composed with the registry-only
+       * controls: the enable checkbox (leading), resync/check/
+       * configure (trailing). R4: the row carries 'Install catalog'
+       * wherever the catalog is missing — the remedy on the row that
+       * reports the state. */}
+      <SiteRow
+        module={props.module}
+        installProvision={props.installProvision}
+        onInstallStart={(): void => {
+          props.onInstallStart(props.module.id);
+        }}
+        onInstallSettled={(outcome): void => {
+          props.onInstallSettled(props.module.id, outcome);
+        }}
+        leading={
+          <label
+            htmlFor={`enabled-${props.module.id}`}
+            className="flex items-center gap-2 max-md:min-h-touch-target"
+          >
+            <input
+              id={`enabled-${props.module.id}`}
+              type="checkbox"
+              className="size-4 accent-(--primary)"
+              checked={props.module.enabled}
+              onChange={(e): void => {
+                update.mutate({ id: props.module.id, enabled: e.target.checked });
+              }}
+            />
+            <span className="sr-only">{`${props.module.name}: enable this site`}</span>
+          </label>
+        }
+        trailing={
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5 pr-3">
+            <ResyncCatalogButton module={props.module} />
+            <CheckSiteButton module={props.module} check={props.siteCheck} />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="ml-auto h-7"
+              aria-expanded={editorOpen}
+              onClick={(): void => {
+                setOpen((prev) => !prev);
+              }}
+            >
+              {editorOpen ? 'Hide options' : 'Configure'}
+            </Button>
+          </span>
+        }
+      />
       {update.isError ? <ErrorBanner error={update.error} /> : null}
       {editorOpen ? <ModuleEditor module={props.module} onDone={(): void => setOpen(false)} /> : null}
     </div>
@@ -418,9 +441,64 @@ export function SettingsPage(): ReactElement {
   const [openEditorFor, setOpenEditorFor] = useState<string | null>(null);
 
   // The live hash is the facet/filter truth (App owns routing; this
-  // subscription keeps ?q/?lang/?h/?setup pure under typing + back/
-  // forward — the same URL-sync channel the site picker uses).
+  // subscription keeps ?q/?lang/?h/?setup/?catalog pure under typing +
+  // back/forward — the same URL-sync channel the site picker uses).
   const route = useRoute({ name: 'settings', query: {} });
+
+  // ── [cozy-piano-verifies] R5: return-to-origin (the install
+  // hand-off) ──────────────────────────────────────────────────────
+  // `from` carries the full origin hash (the search URL the excluded
+  // chips / 'manage sites' hand-off came from). The page tracks every
+  // install STARTED during the visit; once they have ALL settled —
+  // and none failed — the user is returned to their origin with the
+  // site's catalog now installed (and therefore searchable). A failed
+  // install STAYS on the surface (the toast surfaced the failure; the
+  // manual Return link is the exit).
+  const installProvision = useProvisionCatalog();
+  const routeFrom: string | undefined =
+    route.query['from'] !== undefined && route.query['from'] !== ''
+      ? route.query['from']
+      : undefined;
+  const [installs, setInstalls] = useState<Map<string, 'pending' | 'ok' | 'failed'>>(new Map());
+  const onInstallStart = (moduleId: string): void => {
+    setInstalls((prev): Map<string, 'pending' | 'ok' | 'failed'> => {
+      const next = new Map(prev);
+      next.set(moduleId, 'pending');
+      return next;
+    });
+  };
+  const onInstallSettle = (moduleId: string, outcome: 'ok' | 'failed'): void => {
+    setInstalls((prev): Map<string, 'pending' | 'ok' | 'failed'> => {
+      const next = new Map(prev);
+      next.set(moduleId, outcome);
+      return next;
+    });
+  };
+  const returnToOrigin = (): void => {
+    if (routeFrom !== undefined) {
+      globalThis.location.hash = routeFrom;
+    }
+  };
+  const firstAutoReturn = useRef(true);
+  useEffect((): void => {
+    if (!firstAutoReturn.current) {
+      // one auto-return per visit: after returning, the effect's
+      // guards (routeFrom gone) make this moot anyway; the flag keeps
+      // StrictMode's double-invoke from double-navigating.
+      return;
+    }
+    if (routeFrom === undefined || installs.size === 0) {
+      return;
+    }
+    const outcomes: readonly ('pending' | 'ok' | 'failed')[] = [...installs.values()];
+    if (outcomes.includes('pending')) {
+      return;
+    }
+    if (outcomes.every((outcome): boolean => outcome === 'ok')) {
+      firstAutoReturn.current = false;
+      returnToOrigin();
+    }
+  }, [routeFrom, installs]);
 
   // ── section wayfinding (T-1): ?section= is the anchor truth ──────
   // A nav chip click PUSHES the section into the URL (back/forward
@@ -538,7 +616,6 @@ export function SettingsPage(): ReactElement {
               ) : null}
             </>
           ) : null}
-          {syncModules.isError ? <ErrorBanner error={syncModules.error} /> : null}
         </EmptyState>
       </section>
     );
@@ -554,8 +631,16 @@ export function SettingsPage(): ReactElement {
     ...new Set(list.map((m): string => m.category.trim()).map(languageOf)),
   ];
   const filter = parseModuleFilter(route.query, validLangs);
+  // The R5 origin and the active section ride EVERY settings URL
+  // write (filter edits, wayfinding hops) so a hand-off visit never
+  // strands its return context on the first facet click.
+  const queryWith = (query: Record<string, string>): Record<string, string> => ({
+    ...query,
+    ...(activeSection !== '' ? { section: activeSection } : {}),
+    ...(routeFrom !== undefined ? { from: routeFrom } : {}),
+  });
   const writeFilter = (next: ModuleFilterState, mode: 'push' | 'replace' = 'push'): void => {
-    const query = serializeModuleFilter(next);
+    const query = queryWith(serializeModuleFilter(next));
     if (mode === 'push') {
       navigate('settings', query);
     } else {
@@ -650,6 +735,42 @@ export function SettingsPage(): ReactElement {
           </>
         }
       />
+
+      {/* [cozy-piano-verifies] I6/R5: the hand-off visit states its job
+       * in the first viewport — install (or manage) site catalogs,
+       * then RETURN to the origin that sent you here. The manual
+       * Return link is always present (the exit never depends on an
+       * install succeeding); the auto-return effect above fires only
+       * when every started install settled ok. */}
+      {routeFrom !== undefined ? (
+        <div
+          data-testid="install-handoff-banner"
+          role="note"
+          className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border bg-surface px-3 py-2 text-sm"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="font-medium">
+              {(route.query['catalog'] ?? '').includes('missing') ? 'Install site catalogs' : 'Manage sites'}
+            </span>{' '}
+            <span className="text-muted-foreground">
+              — install catalogs for the sites to search. You return to {originLabel(routeFrom)}{' '}
+              when the installs finish.
+            </span>
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="max-md:min-h-touch-target"
+            aria-label={`Return to ${originLabel(routeFrom)}`}
+            data-testid="install-handoff-return"
+            onClick={returnToOrigin}
+          >
+            <ArrowLeft aria-hidden="true" />
+            Return
+          </Button>
+        </div>
+      ) : null}
 
       {syncModules.isError ? <ErrorBanner error={syncModules.error} /> : null}
       {syncCatalogs.isError ? <ErrorBanner error={syncCatalogs.error} /> : null}
@@ -792,6 +913,9 @@ export function SettingsPage(): ReactElement {
                 <ModuleRow
                   module={row.module}
                   siteCheck={siteCheck}
+                  installProvision={installProvision}
+                  onInstallStart={onInstallStart}
+                  onInstallSettled={onInstallSettle}
                   forceOpen={openEditorFor === row.module.id}
                   onForceOpenHandled={(): void => setOpenEditorFor(null)}
                 />

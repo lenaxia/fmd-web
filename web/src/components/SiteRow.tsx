@@ -1,19 +1,35 @@
 /**
- * SiteRow (site-first browse): one ENABLED site in the picker — the
- * FMD2 cbSelectManga parity row: the site NAME is the primary identity
- * (hex module ids are carried in the URL, never rendered as text the
- * user must read or type). Capability badges (§5.10/§15) + the
- * catalog-state chip ride along; a known-broken module (D3 flags) is
- * disabled with its reason surfaced — FMD2 hides unchecked sites, the
- * web shows standing breakage instead of a mystery failure.
+ * SiteRow (UX-WORKFLOWS R3 — the ONE shared site row): every surface
+ * that lists sites renders its rows through this component — the
+ * Browse site picker, the scope selector's specific list and the
+ * Settings → Websites registry (the canonical site-management
+ * surface). The IDENTITY BLOCK is identical everywhere: site NAME
+ * (primary identity — hex module ids ride the URL, never the UI),
+ * category · host, the SAME chips (CatalogStateChip for catalog
+ * state, AvailabilityChip for last-check reachability, capability
+ * badges, known-broken), and — R4 — the row-level 'Install catalog'
+ * action wherever the catalog is not installed: any surface that
+ * reports a site's catalog state carries its remedy on the row.
+ *
+ * Surface composition is slots, never copies: `leading` (the Settings
+ * enable checkbox), `trailing` (the Settings resync/check/configure
+ * controls), `onPick` (picker/browse surfaces make the identity block
+ * the row button — one big touch target), the preferred star (surfaces
+ * offering the allowlist affordance). A known-broken module (D3 flags)
+ * is disabled with its reason surfaced; an unreachable last check
+ * dims the row as a HINT, never a gate.
  */
 import type { ReactElement, MouseEventHandler } from 'react';
-import { Star, WifiOff } from 'lucide-react';
+import type { UseMutationResult } from '@tanstack/react-query';
+import { Star } from 'lucide-react';
 import type { ModuleSummaryT } from '../api/hooks';
-import { availabilityTitle } from './AvailabilityChip';
+import type { CatalogSyncOneT } from '../api/hooks';
+import type { ProvisionCatalogInput } from '../api/hooks';
+import type { ApiError } from '../api/errors';
+import { availabilityTitle, AvailabilityChip } from './AvailabilityChip';
 import { CapabilityBadges } from './CapabilityBadges';
 import { CatalogStateChip } from './CatalogStateChip';
-import { Badge } from '@/components/ui/badge';
+import { InstallCatalogButton, InstallCatalogCore } from './settings/InstallCatalogButton';
 import { cn } from 'cn';
 
 export function siteRowDisabledReason(module: ModuleSummaryT): string | undefined {
@@ -40,15 +56,32 @@ function safeHost(url: string): string {
 
 export function SiteRow(props: {
   module: ModuleSummaryT;
-  onPick: (module: ModuleSummaryT) => void;
+  /**
+   * Picker/browse surfaces: the identity block becomes the row button
+   * (pick = open this site's list).
+   */
+  onPick?: (module: ModuleSummaryT) => void;
   /**
    * [fuzzy-javelin-pearls] Preferred-sites star: present when the
-   * embedding surface offers the allowlist affordance (the picker);
-   * absent everywhere else — the row renders identically to before.
+   * embedding surface offers the allowlist affordance.
    */
   isPreferred?: boolean;
   /** Pending mutation → the star disables (one decision in flight). */
   onTogglePreferred?: (module: ModuleSummaryT) => void;
+  /** R4: rendered wherever the catalog is not installed. Terminal
+   * outcome reports to the surface's R5 return-to-origin coordinator. */
+  onInstallSettled?: ((outcome: 'ok' | 'failed') => void) | undefined;
+  /** Click-time report (the R5 coordinator's pending mark). */
+  onInstallStart?: (() => void) | undefined;
+  /** Page-level install mutation (perf: the Settings registry — the
+   * CheckSiteButton precedent, keyed per-row by variables). */
+  installProvision?: UseMutationResult<CatalogSyncOneT, ApiError, ProvisionCatalogInput> | undefined;
+  /** Leading control slot (Settings: the enable checkbox). */
+  leading?: ReactElement | undefined;
+  /** Trailing actions slot (Settings: resync / check / configure). */
+  trailing?: ReactElement | undefined;
+  /** Mirror-count annotation for name-deduped lists (R3, ×N). */
+  mirrors?: number | undefined;
 }): ReactElement {
   const { module } = props;
   const brokenReason = siteRowDisabledReason(module);
@@ -56,67 +89,98 @@ export function SiteRow(props: {
   const unavailable = !disabled && siteRowUnavailable(module);
   const unavailableTitle = unavailable ? availabilityTitle(module.availability) : undefined;
   const host = safeHost(module.rootURL);
-  const onClick: MouseEventHandler<HTMLButtonElement> = (): void => {
-    props.onPick(module);
-  };
+  const installable: boolean = !module.catalogInstalled && !disabled;
+  const onClick: MouseEventHandler<HTMLButtonElement> | undefined =
+    props.onPick !== undefined
+      ? (): void => {
+          props.onPick?.(module);
+        }
+      : undefined;
+
+  const identity = (
+    <span className="flex w-full flex-col items-start gap-1">
+      <span className="flex w-full flex-wrap items-center gap-2">
+        {props.leading}
+        <span className="site-name min-w-0 flex-1 truncate text-sm font-medium">{module.name}</span>
+        {props.mirrors !== undefined && props.mirrors > 1 ? (
+          <span
+            className="shrink-0 text-xs text-muted-foreground"
+            title={`${String(props.mirrors)} mirror modules share this name`}
+          >
+            ×{String(props.mirrors)}
+          </span>
+        ) : null}
+        <CatalogStateChip module={module} />
+        <AvailabilityChip
+          availability={module.availability}
+          testId={`availability-${module.id}`}
+        />
+      </span>
+      <span className="site-meta text-xs text-muted-foreground">
+        {module.category}
+        {host !== '' ? ` · ${host}` : ''}
+      </span>
+      <CapabilityBadges module={module} />
+    </span>
+  );
+
   return (
     <div
       data-site-id={module.id}
       data-unavailable={unavailable ? 'true' : undefined}
       data-preferred={props.isPreferred === true ? 'true' : undefined}
+      data-catalog={module.catalogInstalled ? 'installed' : 'missing'}
       className={cn(
         'site-row flex w-full items-stretch gap-1',
         disabled ? 'opacity-60' : '',
         unavailable ? 'site-row-unavailable opacity-70' : '',
       )}
     >
-      <button
-        type="button"
-        onClick={onClick}
-        disabled={disabled}
-        title={brokenReason ?? unavailableTitle}
-        aria-label={`${module.name}: browse ${module.category}${
-          disabled
-            ? ' (unavailable: known broken upstream)'
-            : unavailable
-              ? ' (last check failed — the site may be back, picking it still works)'
-              : ''
-        }`}
-        className={cn(
-          'flex min-w-0 flex-1 flex-col items-start gap-1 rounded-md px-3 py-2 text-left',
-          'transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-          disabled ? 'cursor-not-allowed' : 'cursor-pointer',
-        )}
-      >
-        <span className="flex w-full flex-wrap items-center gap-2">
-          <span className="site-name min-w-0 flex-1 truncate text-sm font-medium">{module.name}</span>
-          <CatalogStateChip module={module} />
-          {unavailable ? (
-            <Badge
-              variant="secondary"
-              className="availability-chip-down"
-              title={unavailableTitle}
-              data-testid={`site-unavailable-${module.id}`}
-            >
-              <WifiOff aria-hidden="true" className="size-3" />
-              unreachable
-            </Badge>
-          ) : null}
-          {disabled ? (
-            <Badge variant="destructive" className="badge-broken" title={brokenReason}>
-              known broken: {module.capabilities.known_broken_flags[0]}
-              {module.capabilities.known_broken_flags.length > 1
-                ? ` +${String(module.capabilities.known_broken_flags.length - 1)}`
-                : ''}
-            </Badge>
-          ) : null}
+      {props.onPick !== undefined ? (
+        <button
+          type="button"
+          onClick={onClick}
+          disabled={disabled}
+          title={brokenReason ?? unavailableTitle}
+          aria-label={`${module.name}: browse ${module.category}${
+            disabled
+              ? ' (unavailable: known broken upstream)'
+              : unavailable
+                ? ' (last check failed — the site may be back, picking it still works)'
+                : ''
+          }`}
+          className={cn(
+            'flex min-w-0 flex-1 flex-col items-start gap-1 rounded-md px-3 py-2 text-left',
+            'transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+            disabled ? 'cursor-not-allowed' : 'cursor-pointer',
+          )}
+        >
+          {identity}
+        </button>
+      ) : (
+        <div className="flex min-w-0 flex-1 flex-col items-start gap-1 px-3 py-2 text-left">
+          {identity}
+        </div>
+      )}
+      {installable ? (
+        <span className="flex shrink-0 items-center py-2 pr-1">
+          {props.installProvision !== undefined ? (
+            <InstallCatalogCore
+              module={module}
+              provision={props.installProvision}
+              onStarted={props.onInstallStart}
+              onSettled={props.onInstallSettled}
+            />
+          ) : (
+            <InstallCatalogButton
+              module={module}
+              onStarted={props.onInstallStart}
+              onSettled={props.onInstallSettled}
+            />
+          )}
         </span>
-        <span className="site-meta text-xs text-muted-foreground">
-          {module.category}
-          {host !== '' ? ` · ${host}` : ''}
-        </span>
-        <CapabilityBadges module={module} />
-      </button>
+      ) : null}
+      {props.trailing}
       {props.onTogglePreferred !== undefined ? (
         <button
           type="button"

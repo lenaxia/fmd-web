@@ -66,7 +66,7 @@ describe('SiteRow availability dimming (picker)', (): void => {
     const row = screen.getByText('DeadMirror').closest('.site-row') as HTMLElement;
     expect(row.dataset['unavailable']).toBe('true');
     expect(row.className).toContain('site-row-unavailable');
-    expect(within(row).getByTestId(`site-unavailable-${module.id}`)).toBeVisible();
+    expect(within(row).getByTestId(`availability-${module.id}`)).toBeVisible();
     // The hint, not a gate: clicking still picks the site.
     await userEvent.click(screen.getByRole('button', { name: /DeadMirror/ }));
     expect(onPick).toHaveBeenCalledWith(module);
@@ -173,7 +173,7 @@ describe('Settings registry: status column + per-row Check', (): void => {
     await waitFor((): void => {
       expect(screen.queryByLabelText('AliveSource', { exact: true })).not.toBeInTheDocument();
     });
-    expect(screen.getByLabelText('DeadSource', { exact: true })).toBeVisible();
+    expect(screen.getByLabelText('DeadSource: enable this site')).toBeVisible();
   });
 
   it('the per-row Check probes once and the written record flips the row (unknown → reachable)', async (): Promise<void> => {

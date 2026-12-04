@@ -18,6 +18,7 @@
  * are plain list items in the same virtualized list.
  */
 import { useMemo, useState, type FormEvent, type ReactElement } from 'react';
+import { Settings2 } from 'lucide-react';
 import type { ModuleSummaryT } from '../api/hooks';
 import { useModules, usePreferredSites, useSetPreferredSites } from '../api/hooks';
 import { SiteRow } from '@/components/SiteRow';
@@ -32,11 +33,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { navigate, type Route } from '../router';
 import { useRoute } from '../state/use-route';
+import { dedupeModulesByName, siteManagementQuery, type SiteNameGroup } from '../state/site-management';
 
 /** One flattened list item: a category group header or a site row. */
 type PickerItem =
   | { readonly kind: 'header'; readonly category: string; readonly count: number }
-  | { readonly kind: 'site'; readonly module: ModuleSummaryT };
+  | { readonly kind: 'site'; readonly group: SiteNameGroup };
 
 function matchSite(module: ModuleSummaryT, needle: string): boolean {
   if (needle === '') return true;
@@ -72,11 +74,14 @@ export function serializeCats(cats: readonly string[]): Record<string, string> {
 }
 
 /**
- * ENABLED modules, search+category-filtered, grouped by category (A→Z,
- * sites A→Z) — with the PREFERRED sites floated into a pinned first
- * group in CANONICAL allowlist order ([fuzzy-javelin-pearls], D1 §3:
- * the list order is the presentation order; a dead preferred site
- * stays visible — dimmed by SiteRow's availability hint, never hidden).
+ * ENABLED modules, search+category-filtered, NAME-DEDUPED (R3 — mirror
+ * ids sharing a name collapse to one row with a ×N annotation; a
+ * preferred member wins the representative slot), grouped by category
+ * (A→Z, sites A→Z) — with the PREFERRED sites floated into a pinned
+ * first group in CANONICAL allowlist order ([fuzzy-javelin-pearls],
+ * D1 §3: the list order is the presentation order; a dead preferred
+ * site stays visible — dimmed by SiteRow's availability hint, never
+ * hidden).
  */
 export function buildPickerItems(
   modules: readonly ModuleSummaryT[],
@@ -91,31 +96,35 @@ export function buildPickerItems(
       (cats.length === 0 || cats.includes(m.category)),
   );
   const preferredSet = new Set(preferredOrder);
+  const deduped: readonly SiteNameGroup[] = dedupeModulesByName(enabled, (m): boolean =>
+    preferredSet.has(m.id),
+  );
   const items: PickerItem[] = [];
-  const preferred = preferredOrder
-    .map((id): ModuleSummaryT | undefined => enabled.find((m): boolean => m.id === id))
-    .filter((m): m is ModuleSummaryT => m !== undefined);
-  if (preferred.length > 0) {
-    items.push({ kind: 'header', category: PREFERRED_GROUP_LABEL, count: preferred.length });
-    for (const module of preferred) {
-      items.push({ kind: 'site', module });
+  const preferredGroups = preferredOrder
+    .map((id): SiteNameGroup | undefined => deduped.find((g): boolean => g.module.id === id))
+    .filter((g): g is SiteNameGroup => g !== undefined);
+  const preferredIds = new Set(preferredGroups.map((g): string => g.module.id));
+  if (preferredGroups.length > 0) {
+    items.push({ kind: 'header', category: PREFERRED_GROUP_LABEL, count: preferredGroups.length });
+    for (const group of preferredGroups) {
+      items.push({ kind: 'site', group });
     }
   }
-  const rest = enabled.filter((m): boolean => !preferredSet.has(m.id));
-  const byCategory = new Map<string, ModuleSummaryT[]>();
-  for (const module of rest) {
-    const bucket = byCategory.get(module.category) ?? [];
-    bucket.push(module);
-    byCategory.set(module.category, bucket);
+  const rest = deduped.filter((g): boolean => !preferredIds.has(g.module.id));
+  const byCategory = new Map<string, SiteNameGroup[]>();
+  for (const group of rest) {
+    const bucket = byCategory.get(group.module.category) ?? [];
+    bucket.push(group);
+    byCategory.set(group.module.category, bucket);
   }
   const categories = [...byCategory.keys()].sort((a, b): number => (a < b ? -1 : a > b ? 1 : 0));
   for (const category of categories) {
     const sites = (byCategory.get(category) ?? []).sort((a, b): number =>
-      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+      a.module.name < b.module.name ? -1 : a.module.name > b.module.name ? 1 : 0,
     );
     items.push({ kind: 'header', category, count: sites.length });
-    for (const module of sites) {
-      items.push({ kind: 'site', module });
+    for (const group of sites) {
+      items.push({ kind: 'site', group });
     }
   }
   return items;
@@ -227,15 +236,32 @@ export function SitePickerPage(props: {
             }}
           />
           {/* [UX-AUDIT SP-2] No submit button: filtering is live per
-           * keystroke (type="search" carries its own clear affordance)
-           * — a no-op primary button breaks “buttons do what they
-           * say”. The form stays for Enter-key focus stability. */}
+            * keystroke (type="search" carries its own clear affordance)
+            * — a no-op primary button breaks “buttons do what they
+            * say”. The form stays for Enter-key focus stability. */}
         </form>
         {/* [parity-sweep] M14 — FMD2 edURL paste-and-go parity */}
         <OpenByUrlInput />
+        {/* [cozy-piano-verifies] I3: this picker is a SCOPED site list —
+         * it LINKS to the one canonical site-management surface
+         * (Settings → Websites), never duplicates it. */}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="max-md:min-h-touch-target"
+          aria-label="Manage sites: open the site management surface"
+          data-testid="picker-manage-sites"
+          onClick={(): void => {
+            navigate('settings', siteManagementQuery({ from: globalThis.location.hash }));
+          }}
+        >
+          <Settings2 aria-hidden="true" />
+          Manage sites
+        </Button>
         {/* [dead-site discovery] client-local view toggle (never URL- or
-         * server-persisted): hide the DIMMED unreachable rows outright.
-         * Unknown renders as a normal row and is never hidden here. */}
+          * server-persisted): hide the DIMMED unreachable rows outright.
+          * Unknown renders as a normal row and is never hidden here. */}
         <label
           htmlFor="hide-unavailable"
           className="flex items-center gap-2 text-sm font-medium max-md:min-h-touch-target"
@@ -293,7 +319,7 @@ export function SitePickerPage(props: {
           ariaLabel="Sites by category"
           items={items}
           itemKey={(item): string =>
-            item.kind === 'header' ? `header-${item.category}` : `site-${item.module.id}`
+            item.kind === 'header' ? `header-${item.category}` : `site-${item.group.module.id}`
           }
           estimateSize={(): number => (items.length > 100 ? 52 : 48)}
           renderItem={(item): ReactElement =>
@@ -309,9 +335,10 @@ export function SitePickerPage(props: {
               </div>
             ) : (
               <SiteRow
-                module={item.module}
+                module={item.group.module}
+                mirrors={item.group.count}
                 onPick={props.onPick}
-                isPreferred={(preferred.data?.sites ?? []).includes(item.module.id)}
+                isPreferred={(preferred.data?.sites ?? []).includes(item.group.module.id)}
                 {...(setPreferred.isPending ? {} : { onTogglePreferred })}
               />
             )

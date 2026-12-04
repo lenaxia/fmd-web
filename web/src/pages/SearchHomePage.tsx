@@ -66,6 +66,7 @@ import { PasteUrlAdd } from '@/components/catalog/PasteUrlAdd';
 import { ScopeSelector, type PreferredRow } from '@/components/catalog/ScopeSelector';
 import { WebsiteBadge } from '@/components/catalog/WebsiteBadge';
 import { FacetChips, UnionExcludedChips, UnionWarningChips } from '@/components/catalog/UnionSearchChips';
+import { InstallCatalogsHandoff } from '@/components/catalog/InstallCatalogsHandoff';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -612,19 +613,27 @@ export function SearchHomePage(props: { route: Route }): ReactElement {
 
           {!pages.isPending && entries.length === 0 && !pages.isError ? (
             <EmptyState title="No entries">
-              <p>No installed site catalog matched this query.</p>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="mt-2"
-                onClick={(): void => {
-                  writeQ('');
-                }}
-              >
-                <X aria-hidden="true" />
-                Clear search
-              </Button>
+          <p>No installed site catalog matched this query.</p>
+          {/* I2/R7: the empty state names its next workflow action.
+           * When the excluded chips row is present it owns the remedy
+           * (its 'Install site catalogs' action rides above); with no
+           * exclusions reported the empty state carries it itself —
+           * exactly one remedy action on screen, never two, never
+           * none. */}
+          <div className="mt-2 flex flex-wrap justify-center gap-2">
+            {excluded.length === 0 ? <InstallCatalogsHandoff variant="ghost" /> : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={(): void => {
+                writeQ('');
+              }}
+            >
+              <X aria-hidden="true" />
+              Clear search
+            </Button>
+          </div>
             </EmptyState>
           ) : null}
         </>

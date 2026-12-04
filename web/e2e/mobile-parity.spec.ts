@@ -358,8 +358,8 @@ test('settings: facets + module search narrow; bulk toggles fire scoped writes; 
 
   // The user-requested "no setup" filter is a tap away.
   await facets.getByRole('group', { name: 'Needs setup' }).getByRole('button', { name: /No setup needed 1/ }).tap();
-  await expect(page.getByLabel('PlainSite', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('FixtureSite', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('PlainSite: enable this site')).toBeVisible();
+  await expect(page.getByLabel('FixtureSite: enable this site')).toHaveCount(0);
 
   // Module search still narrows (AND-composed with the facets).
   const search = page.getByLabel('Search modules by name or category');

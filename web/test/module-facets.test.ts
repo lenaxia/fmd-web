@@ -119,10 +119,11 @@ describe('URL codec (?q=&lang=&h=&setup=)', (): void => {
       lang: ['English', 'Raw'],
       h: ['safe'] as const,
       setup: ['no-setup'] as const,
+      catalog: ['missing'] as const,
       avail: 'all' as const,
     };
     const query = serializeModuleFilter(state);
-    expect(query).toEqual({ q: 'manga', lang: 'English,Raw', h: 'safe', setup: 'no-setup' });
+    expect(query).toEqual({ q: 'manga', lang: 'English,Raw', h: 'safe', setup: 'no-setup', catalog: 'missing' });
     const parsed = parseModuleFilter(query, ['English', 'Raw', 'H-Sites']);
     expect(parsed).toEqual(state);
   });

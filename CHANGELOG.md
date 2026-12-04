@@ -6,6 +6,30 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Added: the UX workflow redesign — the 'how do I enable a site'
+  dead end closed, one canonical site-management surface, and the
+  search→install hand-off with return-to-origin** (owner-reported
+  v0.4.1 pain: "It is not clear how to enable a site — when I
+  search, everything shows no catalog installed"): the search-excluded
+  chips/summary now carry their remedy as an action — an "Install
+  site catalogs" hand-off linking directly to the sites registry
+  filtered to installable sites (`?catalog=missing`, a new facet),
+  with the origin hash riding as `from` so a completed install
+  RETURNS the user to their search with the site now participating
+  (a manual Return link is always present; a failed install stays
+  and says so). The scope selector and the site picker expose a
+  "Manage sites" affordance to the same surface; every site list
+  (registry, picker, scope multi-select) renders the SAME shared
+  SiteRow with the same chips, name-deduped where a picker
+  (mirror ids collapse, ×N) and per-mirror where management; and
+  every row reporting a missing catalog carries the row-level
+  "Install catalog" action (the existing per-site catalog
+  provision behind one shared progress toast). No dead-end
+  exclusion messaging anywhere — enforced by an AST gate test.
+  docs/UX-WORKFLOWS.md lands with this: the page inventory and
+  verdicts, the eight canonical workflows, the seven invariants,
+  the R1–R7 requirements map, and the P1/P2 follow-up findings
+  (each filed as a story with its ID recorded in the doc).
 - **Fix: all-sites union search OOM-crashed the server on the first
   search after bootstrap** ([v0.4.1 incident], first real k8s
   deployment): the main process hit `FATAL ERROR: Reached heap limit

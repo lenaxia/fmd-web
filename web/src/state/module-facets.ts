@@ -23,6 +23,14 @@ export type HFacetValue = 'h' | 'safe';
 export type SetupFacetValue = 'creds' | 'no-setup';
 
 /**
+ * CATALOG STATE facet values ([cozy-piano-verifies] R1/R3): the
+ * registry's per-site catalog chip turned into a first-class facet —
+ * `missing` is the INSTALLABLE filter the search-excluded hand-off
+ * deep-links into (`?catalog=missing`, the site-install surface).
+ */
+export type CatalogFacetValue = 'installed' | 'missing';
+
+/**
  * LAST CHECK facet values (site availability): 'all' is the unfiltered
  * default; the three concrete values are single-select (an availability
  * status is mutually exclusive by nature). 'unknown' = never checked.
@@ -38,11 +46,13 @@ export interface ModuleFilterState {
   readonly h: readonly HFacetValue[];
   /** Selected NEEDS SETUP values. */
   readonly setup: readonly SetupFacetValue[];
+  /** Selected CATALOG STATE values (R1's installable filter = missing). */
+  readonly catalog: readonly CatalogFacetValue[];
   /** Selected LAST CHECK value ('all' = no availability constraint). */
   readonly avail: AvailabilityFacetValue | 'all';
 }
 
-export const EMPTY_MODULE_FILTER: ModuleFilterState = { q: '', lang: [], h: [], setup: [], avail: 'all' };
+export const EMPTY_MODULE_FILTER: ModuleFilterState = { q: '', lang: [], h: [], setup: [], catalog: [], avail: 'all' };
 
 /**
  * The LANGUAGE facet value derived from a module category: empty →
@@ -76,6 +86,11 @@ export function setupFacetOf(module: ModuleSummaryT): SetupFacetValue {
   return module.accountSupport ? 'creds' : 'no-setup';
 }
 
+/** CATALOG STATE: the CatalogStore receipt join (R3's chip, as a facet). */
+export function catalogFacetOf(module: ModuleSummaryT): CatalogFacetValue {
+  return module.catalogInstalled ? 'installed' : 'missing';
+}
+
 /** LAST CHECK: the module's availability status (unknown = never checked). */
 export function availabilityFacetOf(module: ModuleSummaryT): AvailabilityFacetValue {
   return module.availability.status;
@@ -101,7 +116,7 @@ export function moduleMatches(
   module: ModuleSummaryT,
   filter: ModuleFilterState,
   /** Skip one facet group when computing that group's live counts. */
-  skip?: 'lang' | 'h' | 'setup' | 'avail',
+  skip?: 'lang' | 'h' | 'setup' | 'catalog' | 'avail',
 ): boolean {
   const needle: string = filter.q.trim().toLowerCase();
   if (!matchesText(module, needle)) {
@@ -114,6 +129,9 @@ export function moduleMatches(
     return false;
   }
   if (skip !== 'setup' && filter.setup.length > 0 && !filter.setup.includes(setupFacetOf(module))) {
+    return false;
+  }
+  if (skip !== 'catalog' && filter.catalog.length > 0 && !filter.catalog.includes(catalogFacetOf(module))) {
     return false;
   }
   if (skip !== 'avail' && filter.avail !== 'all' && availabilityFacetOf(module) !== filter.avail) {
@@ -139,6 +157,8 @@ export interface FacetGroups {
   readonly lang: readonly FacetValueCount[];
   readonly h: readonly FacetValueCount[];
   readonly setup: readonly FacetValueCount[];
+  /** CATALOG STATE values with live counts (R1's installable view). */
+  readonly catalog: readonly FacetValueCount[];
   /** LAST CHECK values with live counts ('all' = every module). */
   readonly avail: readonly FacetValueCount[];
 }
@@ -152,6 +172,7 @@ export function facetCounts(modules: readonly ModuleSummaryT[], filter: ModuleFi
   const lang = new Map<string, number>();
   const h = new Map<string, number>();
   const setup = new Map<string, number>();
+  const catalog = new Map<string, number>();
   const avail = new Map<string, number>();
   for (const module of modules) {
     if (moduleMatches(module, filter, 'lang')) {
@@ -166,6 +187,10 @@ export function facetCounts(modules: readonly ModuleSummaryT[], filter: ModuleFi
       const key: SetupFacetValue = setupFacetOf(module);
       setup.set(key, (setup.get(key) ?? 0) + 1);
     }
+    if (moduleMatches(module, filter, 'catalog')) {
+      const key: CatalogFacetValue = catalogFacetOf(module);
+      catalog.set(key, (catalog.get(key) ?? 0) + 1);
+    }
     if (moduleMatches(module, filter, 'avail')) {
       const key: AvailabilityFacetValue = availabilityFacetOf(module);
       avail.set(key, (avail.get(key) ?? 0) + 1);
@@ -175,7 +200,7 @@ export function facetCounts(modules: readonly ModuleSummaryT[], filter: ModuleFi
     a.value < b.value ? -1 : a.value > b.value ? 1 : 0;
   const entries = (map: Map<string, number>): readonly FacetValueCount[] =>
     [...map.entries()].map(([value, count]): FacetValueCount => ({ value, count })).sort(byValue);
-  return { lang: entries(lang), h: entries(h), setup: entries(setup), avail: entries(avail) };
+  return { lang: entries(lang), h: entries(h), setup: entries(setup), catalog: entries(catalog), avail: entries(avail) };
 }
 
 export const H_FACET_LABELS: Readonly<Record<HFacetValue, string>> = {
@@ -188,6 +213,11 @@ export const SETUP_FACET_LABELS: Readonly<Record<SetupFacetValue, string>> = {
   creds: 'Needs credentials',
 };
 
+export const CATALOG_FACET_LABELS: Readonly<Record<CatalogFacetValue, string>> = {
+  installed: 'Catalog ready',
+  missing: 'No catalog yet',
+};
+
 export const AVAILABILITY_FACET_LABELS: Readonly<Record<AvailabilityFacetValue, string>> = {
   reachable: 'Reachable',
   unreachable: 'Unreachable',
@@ -198,6 +228,7 @@ export const AVAILABILITY_FACET_LABELS: Readonly<Record<AvailabilityFacetValue, 
 
 const H_VALUES: readonly HFacetValue[] = ['h', 'safe'];
 const SETUP_VALUES: readonly SetupFacetValue[] = ['creds', 'no-setup'];
+const CATALOG_VALUES: readonly CatalogFacetValue[] = ['installed', 'missing'];
 const AVAIL_VALUES: readonly AvailabilityFacetValue[] = ['reachable', 'unreachable', 'unknown'];
 
 function parseCsv(raw: string | undefined, allowed?: readonly string[]): readonly string[] {
@@ -228,6 +259,7 @@ export function parseModuleFilter(
     lang: parseCsv(query['lang'], validLang),
     h: parseCsv(query['h'], H_VALUES) as readonly HFacetValue[],
     setup: parseCsv(query['setup'], SETUP_VALUES) as readonly SetupFacetValue[],
+    catalog: parseCsv(query['catalog'], CATALOG_VALUES) as readonly CatalogFacetValue[],
     avail:
       rawFilter !== undefined && (AVAIL_VALUES as readonly string[]).includes(rawFilter)
         ? (rawFilter as AvailabilityFacetValue)
@@ -250,6 +282,9 @@ export function serializeModuleFilter(filter: ModuleFilterState): Record<string,
   if (filter.setup.length > 0) {
     out['setup'] = [...filter.setup].sort().join(',');
   }
+  if (filter.catalog.length > 0) {
+    out['catalog'] = [...filter.catalog].sort().join(',');
+  }
   if (filter.avail !== 'all') {
     out['filter'] = filter.avail;
   }
@@ -262,6 +297,7 @@ export function isFilterActive(filter: ModuleFilterState, total: number, shown: 
     filter.lang.length > 0 ||
     filter.h.length > 0 ||
     filter.setup.length > 0 ||
+    filter.catalog.length > 0 ||
     filter.avail !== 'all' ||
     shown !== total
   );

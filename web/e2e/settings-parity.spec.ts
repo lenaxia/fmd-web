@@ -293,25 +293,25 @@ test('Settings → Websites: facet chips filter the list and SURVIVE back-naviga
   // English-Scanlation and lands in the URL (push → back restores).
   await langGroup.getByRole('button', { name: /English 2/ }).click();
   await expect(page).toHaveURL(/#\/settings\?lang=English$/);
-  await expect(page.getByLabel('FixtureSite', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('ScanHaven', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('RawDex', { exact: true })).toHaveCount(0);
-  await expect(page.getByLabel('HDen', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('FixtureSite: enable this site')).toBeVisible();
+  await expect(page.getByLabel('ScanHaven: enable this site')).toBeVisible();
+  await expect(page.getByLabel('RawDex: enable this site')).toHaveCount(0);
+  await expect(page.getByLabel('HDen: enable this site')).toHaveCount(0);
   await expect(page.getByRole('status').filter({ hasText: '2/6 sites match' })).toBeVisible();
 
   // "No setup needed" composes (AND across groups): only ScanHaven
   // stays (FixtureSite carries AccountSupport).
   await facets.getByRole('group', { name: 'Needs setup' }).getByRole('button', { name: /No setup needed/ }).click();
   await expect(page).toHaveURL(/#\/settings\?lang=English&setup=no-setup$/);
-  await expect(page.getByLabel('ScanHaven', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('FixtureSite', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('ScanHaven: enable this site')).toBeVisible();
+  await expect(page.getByLabel('FixtureSite: enable this site')).toHaveCount(0);
 
   // Navigate away, then BACK: the facet selection (URL) is restored.
   await page.goto('/#/browse?sites=1');
   await page.goBack();
   await expect(page).toHaveURL(/#\/settings\?lang=English&setup=no-setup$/);
-  await expect(page.getByLabel('ScanHaven', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('RawDex', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('ScanHaven: enable this site')).toBeVisible();
+  await expect(page.getByLabel('RawDex: enable this site')).toHaveCount(0);
   const restored = page.getByTestId('module-facets').getByRole('group', { name: 'Language' });
   await expect(restored.getByRole('button', { name: /English/ })).toHaveAttribute('aria-pressed', 'true');
 });
@@ -374,7 +374,7 @@ test('Settings: bulk category Disable all rewrites module_state; the site picker
   await expect(header).toBeVisible();
 
   // The module row starts enabled.
-  const enabledBox = page.getByLabel('FixtureSite', { exact: true });
+  const enabledBox = page.getByLabel('FixtureSite: enable this site');
   await expect(enabledBox).toBeChecked();
 
   // Per-category bulk disable — ONE POST /api/modules/bulk write.
@@ -398,7 +398,7 @@ test('Settings: bulk category Disable all rewrites module_state; the site picker
   // no filter active).
   await page.goto('/#/settings');
   await page.getByTestId('module-bulk-global').getByRole('button', { name: 'Enable all' }).click();
-  const checkbox = page.getByLabel('FixtureSite', { exact: true });
+  const checkbox = page.getByLabel('FixtureSite: enable this site');
   await expect(checkbox).toBeChecked();
   await page.goto('/#/browse?sites=1');
   await expect(page.getByText('FixtureSite').first()).toBeVisible();
@@ -447,21 +447,21 @@ test('Settings: module search narrows by name and category', async ({ page }: { 
   const search = page.getByLabel('Search modules by name or category');
 
   // No search: the fixture site is listed.
-  await expect(page.getByLabel('FixtureSite', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('FixtureSite: enable this site')).toBeVisible();
 
   // Name hit.
   await search.fill('fixture');
-  await expect(page.getByLabel('FixtureSite', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('FixtureSite: enable this site')).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: '1/6 sites match' })).toBeVisible();
 
   // Category hit (the category text 'Raw' matches too).
   await search.fill('raw');
-  await expect(page.getByLabel('RawDex', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('FixtureSite', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('RawDex: enable this site')).toBeVisible();
+  await expect(page.getByLabel('FixtureSite: enable this site')).toHaveCount(0);
 
   // Miss: empty state, no rows.
   await search.fill('zzz-does-not-exist');
-  await expect(page.getByLabel('FixtureSite', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('FixtureSite: enable this site')).toHaveCount(0);
   await expect(page.getByText(/No modules match the filters/)).toBeVisible();
 });
 

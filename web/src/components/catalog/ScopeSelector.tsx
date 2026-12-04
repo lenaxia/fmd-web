@@ -6,6 +6,21 @@
  *   Preferred (n)  the persisted user-ordered allowlist
  *   Choose sites   the explicit multi-select (the tightest scope)
  *
+ * [cozy-piano-verifies] R2: the selector exposes a 'Manage sites'
+ * affordance linking to the canonical site-management surface
+ * (Settings → Websites — the ONE registry every picker links to, I3),
+ * carrying the current hash as `from` (R5: managing/installing sites
+ * returns you to this search).
+ *
+ * [cozy-piano-verifies] R3/R4: the specific multi-select renders the
+ * SAME shared SiteRow as every other site list — name-deduped (mirror
+ * ids collapse, a selected mirror promotes itself to the
+ * representative so a persisted pick never strands unchecked), with
+ * the same chips (catalog state + availability) and the row-level
+ * 'Install catalog' action wherever the catalog is missing — picking
+ * a catalog-less site searches it live, installing its catalog makes
+ * it part of the local union.
+ *
  * Composes with availability dimming everywhere a site renders: a
  * DEAD preferred row or pick dims (opacity + 'unreachable' note) but
  * stays visible and selectable — a hint, never a gate (D1 §3; dead
@@ -14,9 +29,13 @@
  * restore the selector); this component only reports the next state.
  */
 import { useMemo, useState, type ReactElement } from 'react';
-import { Star, WifiOff, X } from 'lucide-react';
+import { Settings2, Star, X } from 'lucide-react';
 import type { ModuleSummaryT } from '../../api/hooks';
 import type { SearchScope, SearchScopeState } from '../../state/search-scope-state';
+import { dedupeModulesByName } from '../../state/site-management';
+import { siteManagementQuery } from '../../state/site-management';
+import { navigate } from '../../router';
+import { SiteRow } from '../SiteRow';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -89,6 +108,24 @@ export function ScopeSelector(props: {
         {scopeButton('All sites', 'all', 'scope-all')}
         {scopeButton('Preferred', 'preferred', 'scope-preferred', props.preferred.length)}
         {scopeButton('Choose sites…', 'specific', 'scope-specific', props.picks.length > 0 ? props.picks.length : undefined)}
+        {/* R2: the 'manage sites' affordance — the ONE canonical
+         * site-management surface, one tap from the scope control (I3:
+         * this selector is a picker; it LINKS to the registry, never
+         * duplicates it). */}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-8 max-md:min-h-touch-target rounded-full px-3 text-sm text-muted-foreground"
+          aria-label="Manage sites: open the site management surface"
+          data-testid="scope-manage-sites"
+          onClick={(): void => {
+            navigate('settings', siteManagementQuery({ from: globalThis.location.hash }));
+          }}
+        >
+          <Settings2 aria-hidden="true" className="size-3.5" />
+          Manage sites
+        </Button>
       </div>
 
       {props.scope === 'preferred' ? (
@@ -112,7 +149,6 @@ export function ScopeSelector(props: {
                         : row.name
                     }
                   >
-                    {row.unreachable ? <WifiOff aria-hidden="true" className="size-3" /> : null}
                     {row.name}
                   </Badge>
                 </li>
@@ -161,8 +197,12 @@ export function ScopeSelector(props: {
 
 /**
  * The specific multi-select list: registry rows ordered preferred-
- * first (allowlist order) then A→Z by name, checkbox-per-row, capped
- * at {@link MAX_RENDERED_PICKS} rendered matches.
+ * first (allowlist order) then A→Z by name, NAME-DEDUPED (R3 — mirror
+ * ids collapse to one row; a currently-selected mirror promotes
+ * itself to the representative so persisted picks stay visible),
+ * rendered through the shared SiteRow (same chips as every site
+ * list + the row-level Install catalog action, R4), capped at
+ * {@link MAX_RENDERED_PICKS} rendered groups.
  */
 function SpecificPickList(props: {
   readonly registry: readonly ModuleSummaryT[];
@@ -204,15 +244,32 @@ function SpecificPickList(props: {
 
   const selectedSet = useMemo((): Set<string> => new Set(props.selected), [props.selected]);
 
-  const toggle = (id: string): void => {
-    const next =
-      selectedSet.has(id) === false
-        ? [...props.selected, id]
-        : props.selected.filter((sid): boolean => sid !== id);
-    props.onChange({ scope: 'specific', picks: next });
+  /**
+   * Group-level pick semantics: checking a name group selects the
+   * representative (clearing any other mirrors of that name);
+   * unchecking clears every mirror of the group. The deduped row is
+   * the unit of choice (R3) — mirror-level selection is the Settings
+   * registry's job, not a picker's.
+   */
+  const setGroup = (group: ReturnType<typeof dedupeModulesByName>[number], checked: boolean): void => {
+    const groupIds: ReadonlySet<string> = new Set(group.mirrors.map((m): string => m.id));
+    const others: readonly string[] = props.selected.filter((id): boolean => !groupIds.has(id));
+    props.onChange({
+      scope: 'specific',
+      picks: checked ? [...others, group.module.id] : others,
+    });
   };
 
-  const capped = rows.slice(0, MAX_RENDERED_PICKS);
+  // Name-dedup over the ordered matches: a selected mirror promotes
+  // itself (persisted picks stay checked), then preferred, then
+  // first-seen.
+  const groups = useMemo(
+    (): ReturnType<typeof dedupeModulesByName> =>
+      dedupeModulesByName(rows, (m): boolean => selectedSet.has(m.id)),
+    [rows, selectedSet],
+  );
+
+  const capped = groups.slice(0, MAX_RENDERED_PICKS);
 
   return (
     <div>
@@ -222,52 +279,46 @@ function SpecificPickList(props: {
         data-testid="specific-pick-list"
       >
         {capped.map(
-          (module): ReactElement => (
-            <li key={module.id} className="flex items-center gap-2 px-1 py-1">
-              <label
-                className={cn(
-                  'flex w-full items-center gap-2 text-sm max-md:min-h-touch-target',
-                  module.availability.status === 'unreachable' ? 'opacity-70' : '',
-                )}
-              >
-                <input
-                  type="checkbox"
-                  className="size-4 accent-(--primary)"
-                  data-testid={`specific-pick-${module.id}`}
-                  checked={selectedSet.has(module.id)}
-                  onChange={(): void => {
-                    toggle(module.id);
+          (group): ReactElement => {
+            const groupChecked: boolean = group.mirrors.some((m): boolean => selectedSet.has(m.id));
+            return (
+              <li key={group.module.id} className="flex items-stretch gap-1 px-1 py-1">
+                <label
+                  className="flex max-md:min-h-touch-target shrink-0 items-center"
+                  title={`Include ${group.module.name} in this search`}
+                >
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-(--primary)"
+                    data-testid={`specific-pick-${group.module.id}`}
+                    checked={groupChecked}
+                    onChange={(): void => {
+                      setGroup(group, !groupChecked);
+                    }}
+                  />
+                  <span className="sr-only">{group.module.name}</span>
+                </label>
+                <SiteRow
+                  module={group.module}
+                  mirrors={group.count}
+                  onPick={(): void => {
+                    // The row body mirrors the checkbox (the pre-R3
+                    // one-gesture behavior: tap anywhere on the row to
+                    // toggle the pick).
+                    setGroup(group, !groupChecked);
                   }}
                 />
-                <span className="min-w-0 flex-1 truncate">{module.name}</span>
-                {module.preferred ? (
-                  <Star aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
-                ) : null}
-                <span className="shrink-0 text-xs text-muted-foreground">{module.category}</span>
-                {module.availability.status === 'unreachable' ? (
-                  <span
-                    className="flex shrink-0 items-center"
-                    title="Last check failed — the site may be back (still searched when picked)"
-                  >
-                    <WifiOff aria-hidden="true" className="size-3 text-muted-foreground" />
-                  </span>
-                ) : null}
-                {!module.catalogInstalled ? (
-                  <Badge variant="outline" className="shrink-0 text-xs">
-                    live
-                  </Badge>
-                ) : null}
-              </label>
-            </li>
-          ),
+              </li>
+            );
+          },
         )}
       </ul>
-      {rows.length > capped.length ? (
+      {groups.length > capped.length ? (
         <p className="mt-1.5 text-xs text-muted-foreground" role="note">
-          Showing {String(capped.length)} of {String(rows.length)} matches — type to narrow.
+          Showing {String(capped.length)} of {String(groups.length)} matches — type to narrow.
         </p>
       ) : null}
-      {rows.length === 0 ? (
+      {groups.length === 0 ? (
         <p className="mt-1.5 text-xs text-muted-foreground">No enabled site matches.</p>
       ) : null}
       {props.selected.length > 0 ? (

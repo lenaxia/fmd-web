@@ -52,7 +52,7 @@ describe('Settings → Websites: facet chips + grouping', (): void => {
     const { fetch } = mockFetch(routes());
     renderWithProviders(<SettingsPage />, { fetch });
     // Wait for the list to arrive.
-    expect(await screen.findByLabelText('AlphaReader', { exact: true })).toBeVisible();
+    expect(await screen.findByLabelText('AlphaReader: enable this site')).toBeVisible();
     const headers = screen.getAllByTestId('module-category-header');
     const byCategory = new Map(headers.map((h) => [h.querySelector('span')?.textContent ?? '', h]));
     // Sorted A→Z, one per category, true counts — NOT per-adjacent-run shards.
@@ -91,8 +91,8 @@ describe('Settings → Websites: facet chips + grouping', (): void => {
     await waitFor((): void => {
       expect(screen.getByRole('status').textContent).toContain('3/6 sites match');
     });
-    expect(screen.queryByLabelText('BetaRaw', { exact: true })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('GammaScan', { exact: true })).toBeInTheDocument();
+    expect(screen.queryByLabelText('BetaRaw: enable this site')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('GammaScan: enable this site')).toBeInTheDocument();
   });
 
   it('NEEDS SETUP "No setup needed" hides every credential site (the user-requested filter)', async (): Promise<void> => {
@@ -103,9 +103,9 @@ describe('Settings → Websites: facet chips + grouping', (): void => {
     await waitFor((): void => {
       expect(globalThis.location.hash).toBe('#/settings?setup=no-setup');
     });
-    expect(screen.queryByLabelText('GammaScan', { exact: true })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('EpsilonNoCat', { exact: true })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('AlphaReader', { exact: true })).toBeInTheDocument();
+    expect(screen.queryByLabelText('GammaScan: enable this site')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('EpsilonNoCat: enable this site')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('AlphaReader: enable this site')).toBeInTheDocument();
   });
 
   it('a seeded hash (#/settings?lang=English) renders pre-filtered — state survives navigation', async (): Promise<void> => {
@@ -114,10 +114,10 @@ describe('Settings → Websites: facet chips + grouping', (): void => {
     await screen.findByTestId('module-facets');
     // lang=English AND h=safe → AlphaReader + GammaScan (DeltaH excluded twice over).
     await waitFor((): void => {
-      expect(screen.queryByLabelText('DeltaH', { exact: true })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('DeltaH: enable this site')).not.toBeInTheDocument();
     });
-    expect(screen.getByLabelText('AlphaReader', { exact: true })).toBeInTheDocument();
-    expect(screen.getByLabelText('GammaScan', { exact: true })).toBeInTheDocument();
+    expect(screen.getByLabelText('AlphaReader: enable this site')).toBeInTheDocument();
+    expect(screen.getByLabelText('GammaScan: enable this site')).toBeInTheDocument();
   });
 });
 

@@ -29,6 +29,7 @@ import { SearchBar } from '@/components/catalog/SearchBar';
 import { WebsiteBadge } from '@/components/catalog/WebsiteBadge';
 import { useHighlightNew } from '../state/highlight-new';
 import { FacetChips, UnionExcludedChips, UnionWarningChips } from '@/components/catalog/UnionSearchChips';
+import { InstallCatalogsHandoff } from '@/components/catalog/InstallCatalogsHandoff';
 import { Button } from '@/components/ui/button';
 
 const PAGE_LIMIT = 20;
@@ -170,6 +171,17 @@ export function AllSitesSearchPage(props: { route: Route }): ReactElement {
       {!pages.isPending && entries.length === 0 && !pages.isError && q !== '' ? (
         <EmptyState title="No entries">
           <p>No installed site catalog matched this query.</p>
+          {/* I2/R7: the empty state names its next workflow action.
+           * When the excluded chips row is present it owns the remedy
+           * (its 'Install site catalogs' action rides above); with no
+           * exclusions reported the empty state carries it itself —
+           * exactly one remedy action on screen, never two, never
+           * none. */}
+          {excluded.length === 0 ? (
+            <div className="mt-2 flex flex-wrap justify-center gap-2">
+              <InstallCatalogsHandoff variant="ghost" />
+            </div>
+          ) : null}
         </EmptyState>
       ) : null}
 

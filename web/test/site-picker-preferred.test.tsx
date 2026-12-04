@@ -36,7 +36,7 @@ describe('buildPickerItems — preferred group ordering', () => {
     const items = buildPickerItems(rows(), '', [], [SITE_A, SITE_B]);
     expect(
       items.map((item): string =>
-        item.kind === 'header' ? `header:${item.category}` : `site:${item.module.id}`,
+        item.kind === 'header' ? `header:${item.category}` : `site:${item.group.module.id}`,
       ),
     ).toEqual([
       `header:${PREFERRED_GROUP_LABEL}`,
@@ -48,7 +48,7 @@ describe('buildPickerItems — preferred group ordering', () => {
 
   it('no allowlist → the exact pre-scope shape (category groups only)', () => {
     const items = buildPickerItems(rows(), '', [], []);
-    expect(items.map((item): string => (item.kind === 'header' ? `header:${item.category}` : `site:${item.module.id}`))).toEqual([
+    expect(items.map((item): string => (item.kind === 'header' ? `header:${item.category}` : `site:${item.group.module.id}`))).toEqual([
       'header:English',
       `site:${SITE_B}`,
       'header:Raw',
@@ -58,7 +58,7 @@ describe('buildPickerItems — preferred group ordering', () => {
 
   it('a preferred site that falls out of the filter (category facet) leaves the group', () => {
     const items = buildPickerItems(rows(), '', ['English'], [SITE_A]);
-    expect(items.map((item): string => (item.kind === 'header' ? `header:${item.category}` : `site:${item.module.id}`))).toEqual([
+    expect(items.map((item): string => (item.kind === 'header' ? `header:${item.category}` : `site:${item.group.module.id}`))).toEqual([
       'header:English',
       `site:${SITE_B}`,
     ]);
