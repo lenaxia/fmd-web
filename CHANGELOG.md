@@ -6,6 +6,46 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Added: every empty state names its next workflow action — the
+  three remaining dead ends carry remedy actions (R7/F-6,
+  `tsk-remote-papaya-folds`)**: the UX-workflows redesign's R7
+  residual, filed from the lane's closeout: the Browse per-site 'No
+  entries' state (the catalog answered zero) ended in prose, the
+  'No list available for this site' panel (a site without ready-made
+  lists and without directory capability) had no exit, and the
+  inbox's caught-up celebration named no next workflow. Each now
+  carries exactly ONE named action, the same remedy-link idiom the
+  exclusion row uses (an action, never prose alone; no layout
+  changes beyond the empty-state bodies): zero-entries adapts to
+  what was narrowing — a typed query gets 'Search all sites'
+  (widen scope: the all-sites union search CARRYING the query, FMD2
+  cbSearchFromAllSites parity), filters-without-query get 'Clear
+  filters', a bare zero gets 'Choose another site' (the picker); the
+  no-list panel carries 'Choose another site' → `#/browse?sites=1`;
+  the caught-up card carries 'Browse for something new' → `#/browse`
+  (W4's documented exit). The family is now gated, not reviewed:
+  `web/test/empty-state-action-gate.test.ts` (the
+  exclusion-remedy-gate's AST method, structural per empty-state
+  unit) fails on any watched `<EmptyState>` or hand-rolled card
+  (zero-results / no-list / caught-up vocabulary — the
+  search-family states landed earlier are pinned too) whose own
+  body lacks an action (the `action` prop, a Button, an anchor, or
+  the shared install hand-off); a NEW actionless empty state in
+  these families fails a test. Pinned per state by unit
+  (`web/test/browse-empty-state.test.tsx` — all three adaptive
+  branches with their navigations;
+  `browse-provision.test.tsx`'s no-list panel click-through;
+  `inbox-page.test.tsx`'s caught-up link href) and by e2e
+  (`web/e2e/onboarding.spec.ts` asserts the caught-up card's
+  'Browse for something new' link on BOTH playwright projects).
+  Gates green via node_modules/.bin: tsc, eslint, the full web
+  vitest suite (58 files / 425 tests) and the affected e2e specs
+  (onboarding, arrival-experience, a11y, browse-list-polish, smoke —
+  29 passed across the desktop + mobile projects); the visual
+  fixtures are untouched (no shot page renders a changed empty
+  state — the browse fixture shoots the entries view; inbox is not
+  shot; browse dark/light shots re-run clean against the committed
+  fixtures). UX-WORKFLOWS.md §A/§D R7/§E F-6 updated to landed.
 - **Added: the first-run welcome flow + the webhook settings UI land
   on main — the archived onboarding lane merged (F-1,
   `tsk-weathered-marsh-generates`)**: the v0.4.0 release-notes bullet

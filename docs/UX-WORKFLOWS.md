@@ -17,13 +17,13 @@ Verdicts are measured against the invariants (§C). **keep** = serves its workfl
 | **App shell** — first-run bootstrap banner | global | D20 module/catalog sync progress on a virgin data dir | W1 | keep |
 | **Inbox** — the new-chapters feed | `#/inbox` (default route) | what arrived since you last looked, one row per chapter, per-row Seen + Caught-up | W4 | keep |
 | **Inbox** — archive view | `#/inbox?view=archive` | the 30-day seen history | W4 | keep |
-| **Inbox** — caught-up empty state | `#/inbox` (empty) | celebrate being caught up | W4 | **rework (R7)** — names no next action; filed |
+| **Inbox** — caught-up empty state | `#/inbox` (empty) | celebrate being caught up | W4 | keep — **R7 landed (`tsk-remote-papaya-folds`)**: the card names W4's exit as an action ('Browse for something new' → `#/browse`), pinned by unit + e2e + the empty-state-action gate |
 | **Browse — search home** | `#/browse` | the front door: search every installed catalog at once, recents + category chips idle | W2 | keep |
 | **Browse — search home** — scope selector | `#/browse` | All sites / Preferred / Choose sites… + **Manage sites** affordance | W2, W3 | keep (R2 landed) |
 | **Browse — search home** — excluded/warning chips | `#/browse?q=…` | the union's honest report: who answered, who failed, who was skipped — **every exclusion carries its remedy** | W2, W3 | keep (R1 landed) |
 | **Browse — site picker** | `#/browse?sites=1` | the site-first list: name-deduped rows grouped by category, preferred floated | W2, W3 | keep (R3 landed) — a scoped picker that LINKS to the registry, never a second management UI |
 | **Browse — per-site catalog** | `#/browse?site=<id>` / `?catalog=` | one site's local catalog grid, filters, auto-provision on first visit | W2 | keep |
-| **Browse — per-site catalog** — empty states | `#/browse?site=…` | zero entries / no list available | W2 | **rework (R7)** — no next action; filed |
+| **Browse — per-site catalog** — empty states | `#/browse?site=…` | zero entries / no list available | W2 | keep — **R7 landed (`tsk-remote-papaya-folds`)**: zero-entries names ONE adaptive action ('Search all sites' carrying the query → the union view, 'Clear filters', or 'Choose another site'); no-list carries 'Choose another site' → the picker |
 | **Browse — all-sites union search** | `#/browse?allsites=1` | the union over every installed catalog, one grid | W2 | keep (R1 landed on its empty state) |
 | **Manga detail** | `#/manga?module=&url=` | info, chapters, Follow, enqueue; Files section | W2, W6 | keep |
 | **Attention (triage)** | `#/attention` | what needs me: failed downloads grouped by cause, paced retry | W5 | keep — I4 resolved: keeps its destination (the badge-driven hop is earned) |
@@ -99,7 +99,7 @@ Numbered, terse, enforceable. A surface that violates one is a defect or a filed
 | **R4** | Any surface reporting a site's catalog state carries the row-level "Install catalog" action | `SiteRow` renders `InstallCatalogButton`/`InstallCatalogCore` wherever `!catalogInstalled` (registry, picker, scope list); page-level mutation on whole-registry surfaces (the CheckSiteButton perf precedent), per-button on pickers | **landed** — unit + e2e |
 | **R5** | Installing from any surface returns the user to their origin with the site active | `from` rides every settings URL write (never stranded by facet hops); the settings page tracks started installs, auto-returns when all settle ok, manual **Return** always present; origin queries invalidated on install so the return sees the site answering | **landed** — pinned by e2e (desktop + mobile): round trip + manual exit |
 | **R6** | Install progress feedback identical everywhere | `install-progress.tsx` (ONE copy table, WS phase vocabulary, REST settle) is the shared experience: the row-level action (`InstallCatalogCore`) and the onboarding installer ride it (`tsk-weathered-marsh-generates`); the site-browse auto-provision path still diverges, and the grep-gate + cross-surface e2e parity spec are not yet landed | **partial** → `tsk-obscure-drifter-orders` (failed, awaiting rearm — the seam itself landed with the merge story) |
-| **R7** | Every empty state names the next workflow action | Search-family empty states, downloads, favorites, library name their actions; Browse zero-entries, Browse no-list-available, inbox caught-up don't | **partial** → `tsk-remote-papaya-folds` |
+| **R7** | Every empty state names the next workflow action | Search-family empty states, downloads, favorites, library name their actions; the three filed states each name ONE adaptive action — per-site zero-entries ('Search all sites' carrying the query / 'Clear filters' / 'Choose another site'), no-list ('Choose another site' → the picker), inbox caught-up ('Browse for something new' → `#/browse`) | **landed** — `tsk-remote-papaya-folds`; hard-gated by `web/test/empty-state-action-gate.test.ts` (a NEW actionless empty state in the watched families fails a test, not a review) |
 
 ---
 
@@ -112,7 +112,7 @@ Numbered, terse, enforceable. A surface that violates one is a defect or a filed
 | F-3 | P1 | 7 primary destinations vs the I4 ≤6 invariant — an owner IA decision (fold Library under Downloads / Attention under Inbox / amend) | `tsk-surging-deckhand-recants` — **resolved** (fold Library under Downloads; see §C I4) |
 | F-4 | P1 | The Settings sites registry renders ~454 per-module rows with no mirror-group signal — same-name mirrors read as unrelated rows (the pickers collapse them, ×N) | `tsk-verdant-henna-pearls` |
 | F-5 | P2 | I1 vocabulary leaks: "Websites" nav chip, "Search modules…", "No modules match the filters", Attention's "Websites registry" link copy | `tsk-pallid-lumber-plumbs` |
-| F-6 | P2 | Three actionless empty states: Browse zero-entries, Browse no-list-available, inbox caught-up (R7) | `tsk-remote-papaya-folds` |
+| F-6 | P2 | Three actionless empty states: Browse zero-entries, Browse no-list-available, inbox caught-up (R7) | `tsk-remote-papaya-folds` — **resolved** (one named next action per state, `empty-state-action-gate.test.ts` hard gate; see §D R7) |
 
 Audit-era findings (the `docs/UX-AUDIT.md` §10 lists) are NOT re-filed here: the favorites P0s/P1s landed with the favorites UX rebuild (f4b0ed8) and the P1/P2 remediation lanes (junior-pulley-verifies, punctual-raspberry-scores and successors — the `[UX-AUDIT …]` tags in the tree are their landings).
 
@@ -121,5 +121,6 @@ Audit-era findings (the `docs/UX-AUDIT.md` §10 lists) are NOT re-filed here: th
 ## How this is enforced
 
 - **I2** is a hard gate: `web/test/exclusion-remedy-gate.test.ts` (AST walk, comments invisible by construction).
+- **R7** is a hard gate: `web/test/empty-state-action-gate.test.ts` (the exclusion gate's AST method, structural per empty-state unit): every `<EmptyState>` element or hand-rolled card in the watched families (zero results / no-list / caught-up) must carry an action — the `action` prop, a Button, an anchor, or the shared install hand-off — within its own body. A NEW actionless empty state in these families fails the test, not a review.
 - **W3** is pinned end-to-end: `web/e2e/site-install-handoff.spec.ts` runs under BOTH playwright projects — the round trip (exclusion → hand-off → filtered view → install → return, site answering) and the manual exit (Return without installing, the exclusion still honestly reported).
 - **R3/R5 units**: `web/test/site-management.test.ts` (URL vocabulary, origin labels, the dedupe representative rules) and `web/test/site-install-handoff.test.tsx` (R1 chip/hand-off/empty-state, the banner + filtered view + install-and-return + failed-install-stays semantics, plain-visit no-banner, R2's Manage-sites navigation, the specific-list's shared chips + row-level install). The `from`-rides-every-URL-write behavior (facet hops never strand the return) is implemented in `SettingsPage.queryWith` and exercised end-to-end by the e2e round trip.

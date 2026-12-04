@@ -32,7 +32,7 @@
  * change PUSHES (back/forward correct, shareable).
  */
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { ChevronDown, Undo2 } from 'lucide-react';
+import { ChevronDown, RotateCcw, Search, Undo2 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { CatalogEntryT, ModuleSummaryT } from '../api/hooks';
 import { useModules, useProvisionCatalog } from '../api/hooks';
@@ -341,7 +341,25 @@ function ProvisionPanel(props: {
     // fall-through opened their list) — this is the no-list dead end
     // for modules without directory capability.
     return (
-      <EmptyState title="No list available for this site">
+      <EmptyState
+        title="No list available for this site"
+        action={
+          // R7: the dead end names its exit — back to the picker, the
+          // site-first workflow's continuation (the same remedy-link
+          // idiom the exclusion row uses; an action, never prose alone).
+          <Button
+            type="button"
+            variant="outline"
+            data-testid="no-list-choose-site"
+            onClick={(): void => {
+              navigate('browse', { sites: '1' });
+            }}
+          >
+            <Undo2 aria-hidden="true" />
+            Choose another site
+          </Button>
+        }
+      >
         <p>
           There is no ready-made list for {props.siteName}, and its titles cannot be fetched from
           the site directly.
@@ -594,7 +612,51 @@ function CatalogEntries(props: {
       ) : null}
 
       {!pages.isPending && entries.length === 0 && !pages.isError ? (
-        <EmptyState title="No entries">
+        <EmptyState
+          title="No entries"
+          action={
+            // R7: the zero-result state names its next workflow action
+            // (exactly one, adapted to what was narrowing): widen scope
+            // to the all-sites union search carrying the query (FMD2
+            // cbSearchFromAllSites parity), clear the filters, or fall
+            // back to the picker when nothing was narrowing.
+            mode === 'search' && q !== '' ? (
+              <Button
+                type="button"
+                variant="ghost"
+                data-testid="no-entries-search-all-sites"
+                onClick={(): void => {
+                  navigate('browse', { allsites: '1', q });
+                }}
+              >
+                <Search aria-hidden="true" />
+                Search all sites
+              </Button>
+            ) : filtering ? (
+              <Button
+                type="button"
+                variant="ghost"
+                data-testid="no-entries-clear-filters"
+                onClick={onReset}
+              >
+                <RotateCcw aria-hidden="true" />
+                Clear filters
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="ghost"
+                data-testid="no-entries-choose-site"
+                onClick={(): void => {
+                  navigate('browse', { sites: '1' });
+                }}
+              >
+                <Undo2 aria-hidden="true" />
+                Choose another site
+              </Button>
+            )
+          }
+        >
           <p>
             The catalog answered with zero entries
             {mode === 'search' && q !== '' ? ' for this query' : ''}

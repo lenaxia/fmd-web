@@ -116,6 +116,10 @@ describe('InboxPage — the new feed', () => {
     expect(await screen.findByTestId('inbox-empty')).toBeInTheDocument();
     expect(screen.getByText("You're all caught up.")).toBeInTheDocument();
     expect(screen.queryByTestId('inbox-feed')).toBeNull();
+    // R7 (tsk-remote-papaya-folds): the celebration names W4's exit as
+    // an ACTION — Browse when you want something new.
+    const browse = screen.getByRole('link', { name: /browse for something new/i });
+    expect(browse).toHaveAttribute('href', '#/browse');
   });
 
   it('the per-row Seen button acknowledges EXACTLY that chapter', async () => {

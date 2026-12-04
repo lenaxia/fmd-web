@@ -274,6 +274,13 @@ describe('BrowsePage site-first flow', (): void => {
     const text = document.body.textContent ?? '';
     expect(text).not.toMatch(/live[ -]browse/i);
     expect(text).not.toMatch(/scrape/i);
+
+    // R7 (tsk-remote-papaya-folds): the no-list dead end names its
+    // exit as an ACTION — back to the site picker.
+    const exit = screen.getByRole('button', { name: 'Choose another site' });
+    expect(exit).toBeVisible();
+    await userEvent.click(exit);
+    expect(globalThis.location.hash).toBe('#/browse?sites=1');
   });
 
   it('transient failure → retry affordance re-fires the sync POST', async (): Promise<void> => {
