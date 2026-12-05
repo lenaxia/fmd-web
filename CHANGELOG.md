@@ -6,6 +6,8 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+## [0.4.3] — 2026-12-05
+
 - **Added: the all-sites union search is now RANKED, DEDUPED and
   visually disambiguated (`tsk-arctic-oregano-sweeps`)** — the
   owner-reported live pain cluster (searching 'tower dungeon' served
