@@ -3,13 +3,17 @@
  * parity, frmMain.pas:3411) integration tests over the offline
  * fastify.inject harness:
  *
- * - multi-site merge order (documented comparator) + Website tagging
- *   of every row + per-site count facets
- * - installed-only semantics: catalog-less enabled sites are excluded
- *   (surfaced with reason), disabled sites never participate
+ * - ranked merge order (the deterministic relevance ladder: tier →
+ *   de-prioritized → chapter count → site name) + the per-row
+ *   relevance contract + Website tagging + per-site count facets
+ * - union-boundary DEDUP: one row per (siteId, canonical title)
  * - cursor pagination across per-site window boundaries (K = 2×limit)
+ *   — the walk is complete over (site, link), family-deduped, and
+ *   NEVER re-serves an emitted row (the v1 overlap defect)
+ * - v1 cursors (the pre-ranking walk) are a typed 400
  * - empty-q behavior (400 bare, filter-only OK)
  * - union cursor binding (filter mismatch → 400)
+ * - the filter vocabulary passes through to every site
  * - PROPERTY: identical output + cursor bytes under site permutation
  */
 import { describe, expect, it } from 'vitest';
@@ -31,10 +35,7 @@ import {
   TEST_VERSION,
   makeRegistration,
 } from './helpers.js';
-import {
-  UnionSearchService,
-  compareSearchEntries,
-} from '../../src/api/search-service.js';
+import { UnionSearchService } from '../../src/api/search-service.js';
 
 const SITE_A = '1'.repeat(32);
 const SITE_B = '2'.repeat(32);
@@ -87,14 +88,6 @@ function siteBEntries(): CatalogEntry[] {
   ];
 }
 
-/** The full comparator-ordered union of both fixtures (test oracle). */
-function fullUnion(): Array<{ title: string; site: string; link: string }> {
-  return [
-    ...siteAEntries().map((e) => ({ title: e.title, site: SITE_A, link: e.link })),
-    ...siteBEntries().map((e) => ({ title: e.title, site: SITE_B, link: e.link })),
-  ].sort(compareSearchEntries);
-}
-
 interface UnionHarness {
   readonly app: FastifyInstance;
   readonly modules: InMemoryModuleService;
@@ -141,6 +134,7 @@ interface Row {
   readonly site: string;
   readonly siteName: string;
   readonly link: string;
+  readonly relevance?: { tier: string; deprioritized: boolean };
 }
 
 type Page = Record<string, unknown> & {
@@ -157,17 +151,21 @@ async function search(app: FastifyInstance, query: string): Promise<{ status: nu
 }
 
 describe('GET /api/search — all-sites union (integration)', () => {
-  it('merges installed catalogs in documented order; every row carries its Website; facets count per site', async () => {
+  it('ranks the union by the relevance ladder; every row carries its Website and relevance contract; facets count per site', async () => {
     const h = buildUnionHarness();
     const res = await search(h.app, '?q=alpha&limit=10');
     expect(res.status).toBe(200);
-    // Normalized-title order; same-title rows tiebreak by site id.
+    // Both 'Alpha Legend' rows are PREFIX matches (canonical title
+    // starts with the canonical query) with equal chapter counts — the
+    // site-NAME tiebreak orders them; the alphabetical accident of the
+    // pre-ranking comparator is gone as the ordering contract.
     expect((res.body.entries ?? []).map((e) => [e.title, e.site])).toEqual([
       ['Alpha Legend', SITE_A],
       ['Alpha Legend', SITE_B],
     ]);
     for (const row of res.body.entries ?? []) {
       expect(row.siteName).toBe(row.site === SITE_A ? SITE_A_NAME : SITE_B_NAME);
+      expect(row.relevance).toEqual({ tier: 'prefix', deprioritized: false });
     }
     // Facets: per-site totals, sorted by siteId; the disabled site is
     // absent, the catalog-less site is excluded (not a facet).
@@ -182,25 +180,36 @@ describe('GET /api/search — all-sites union (integration)', () => {
     ]);
   });
 
-  it('same normalized title across sites interleaves by site id (site tiebreak, not fan-out order)', async () => {
+  it('dedups the union boundary on (siteId, canonical title): one row per same-site family', async () => {
     const h = buildUnionHarness();
     const res = await search(h.app, '?q=common&limit=10');
     expect(res.status).toBe(200);
+    // Site B carries TWO rows of the SAME canonical family ('Common
+    // Title' and 'common   title') — the union emits ONE: the
+    // ladder-best of the family (link is the final deterministic
+    // tiebreak). Site A's family is distinct (different siteId).
     expect((res.body.entries ?? []).map((e) => [e.title, e.site, e.link])).toEqual([
       ['Common Title', SITE_A, '/a/common'],
       ['Common Title', SITE_B, '/b/common'],
-      ['common   title', SITE_B, '/b/common2'],
     ]);
   });
 
-  it('cursor pagination walks every per-site window boundary; the union is complete, duplicate-free, stably ordered', async () => {
+  it('cursor pagination walks every per-site window boundary; the walk is complete, family-deduped, never re-serves a row', async () => {
     const h = buildUnionHarness();
-    const expected = fullUnion();
-    expect(expected.length).toBe(9);
+    // The family-deduped union oracle: A's 4 rows + B's 5 rows minus
+    // B's 'common   title' (the same canonical family as /b/common).
+    const expected: Array<{ title: string; site: string; link: string }> = [
+      ...siteAEntries().map((e) => ({ title: e.title, site: SITE_A, link: e.link })),
+      ...siteBEntries().filter((e) => e.link !== '/b/common2').map((e) => ({ title: e.title, site: SITE_B, link: e.link })),
+    ];
+    expect(expected.length).toBe(8);
 
-    // limit=2 → window K=4 per site; per-site offsets cross the K=4
-    // boundary mid-walk (site A consumes 4, site B 5).
+    // limit=2 → window K=4 per site; per-site scans cross the K=4
+    // boundary mid-walk (site A scans 4, site B 5 — and page-2's
+    // window OVERLAPS page-1's scattered emission, the exact zone the
+    // v1 accounting re-served rows from).
     const seen: Array<{ title: string; site: string; link: string }> = [];
+    const families: string[] = [];
     let cursor: string | undefined;
     let pages = 0;
     do {
@@ -214,24 +223,26 @@ describe('GET /api/search — all-sites union (integration)', () => {
         site: e.site,
         link: e.link,
       }));
-      // Every page is itself in comparator order (page-local merge).
-      expect([...entries].sort(compareSearchEntries)).toEqual(entries);
       seen.push(...entries);
+      for (const row of entries) {
+        families.push(`${row.site}:${row.title.trim().toLowerCase().replaceAll(/\s+/g, ' ')}`);
+      }
       cursor = res.body.nextCursor;
       pages += 1;
     } while (cursor !== undefined && pages < 20);
 
-    expect(pages).toBe(5); // 9 rows / 2 per page
-    // COMPLETENESS (windowed-union contract): every row of the union
-    // appears EXACTLY once — no row lost or duplicated across window
-    // boundaries. (Cross-page global order is best-effort by design:
-    // per-site store orderings are rank/jdn-specific and need not
-    // agree with the union comparator — FMD2's own union is
-    // site-appended, i.e. even less ordered.)
+    expect(pages).toBe(4); // 8 ranked rows / 2 per page
+    // COMPLETENESS over the family-deduped union: every row of the
+    // walk's output appears EXACTLY once — no row lost, and (the v1
+    // defect) NO ROW RE-SERVED by the pagination overlap.
+    expect(new Set(seen.map((r) => `${r.site}:${r.link}`)).size).toBe(seen.length);
     expect(seen.length).toBe(expected.length);
     expect(new Set(seen.map((r) => `${r.site}:${r.link}`))).toEqual(
       new Set(expected.map((r) => `${r.site}:${r.link}`)),
     );
+    // The (siteId, canonical title) dedup holds across the WHOLE walk,
+    // not just one page.
+    expect(new Set(families).size).toBe(families.length);
     // The disabled site's rows never appear.
     expect(seen.some((r) => r.site === SITE_D)).toBe(false);
   });
@@ -259,6 +270,17 @@ describe('GET /api/search — all-sites union (integration)', () => {
     expect((reused.body['error'] as { code: string }).code).toBe('bad_request');
     expect((reused.body['error'] as { message: string }).message).toContain(
       'cursor does not match',
+    );
+  });
+
+  it('v1 cursors (the pre-ranking walk) are a typed 400: the ordering contract changed', async () => {
+    const h = buildUnionHarness();
+    const v1 = Buffer.from(JSON.stringify({ v: 1, k: 'x', s: [] }), 'utf-8').toString('base64url');
+    const res = await search(h.app, `?status=Ongoing&limit=2&cursor=${encodeURIComponent(v1)}`);
+    expect(res.status).toBe(400);
+    expect((res.body['error'] as { code: string }).code).toBe('bad_request');
+    expect((res.body['error'] as { message: string }).message).toContain(
+      'cursor predates the ranked union search',
     );
   });
 

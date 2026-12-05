@@ -6,6 +6,50 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Added: the all-sites union search is now RANKED, DEDUPED and
+  visually disambiguated (`tsk-arctic-oregano-sweeps`)** — the
+  owner-reported live pain cluster (searching 'tower dungeon' served
+  results that "don't show anything meaningful"): three defects, one
+  lane. **(1) Relevance ranking (server-side, catalog-only, zero
+  network)**: page order is the deterministic ladder — exact title
+  match (case/punctuation-normalized) > prefix > word-boundary >
+  substring > filter-only (summary/genres/alttitles FTS matches) —
+  with chapter-count DESC then site-name tiebreaks, so the
+  alphabetical accident ('Admission is a Waste of Time', matched only
+  through its summary) no longer sits above the series the user
+  actually meant; zero-chapter and 'Updating' rows are de-prioritized
+  (sunk below every healthy row of their tier, never hidden). Every
+  result row carries the server-computed `relevance` contract
+  (tier + de-prioritized flag — wire change, OpenAPI snapshot
+  regenerated) and the exact tier renders an 'exact match' badge.
+  **(2) Deduplication at the union boundary, keyed (siteId, canonical
+  title)** — the duplication root cause is named and fixed: the v1
+  walk advanced each site lane's consumed-row COUNT in comparator
+  order while slicing store pages in STREAM order, so a page could
+  RE-SERVE rows an earlier page already emitted (whole blocks
+  re-listed, the same (site,title) twice), and FMD2-DB masterlists
+  independently carry duplicate rows under different links
+  ('Boukensha Party…' twice on one site). The v2 walk scans each
+  lane's stream monotonically (scan starts that only move forward)
+  with an emitted-family digest ledger in the cursor, and collapses
+  catalog-internal families in-pool — a row is never re-emitted, and
+  the accumulated render additionally collapses any far-apart family
+  sibling client-side, so the visible list shows one row per series
+  per site. v1 cursors are rejected with a typed 400 (the ordering
+  contract changed — a stale walk position is a lie). **(3) Visual
+  disambiguation**: union rows render cover thumbnails through the
+  existing same-origin `/api/cover` proxy (the wire carries an
+  optional `cover` url; FMD2-parity catalogs carry no cover column in
+  the masterlist schema — those rows degrade to the shared No-cover
+  placeholder, never an empty box) and de-prioritized rows render
+  muted with `data-deprioritized`. Pinned by unit tests (the ladder's
+  every tier and tiebreak; the (site,title) dedup over seeded
+  multi-catalog fixtures with planted duplicates; the complete,
+  duplicate-free two-page walk with a store order that deliberately
+  disagrees with the ladder) and e2e ('searching tower dungeon':
+  exact-match series on top, covers decoded through the proxy,
+  de-prioritized rows muted, zero duplicate pairs across Load more).
+
 ## [0.4.2] — 2026-12-05
 
 - **Added: every empty state names its next workflow action — the

@@ -653,16 +653,27 @@ const OPERATIONS: readonly RouteOperation[] = [
     description:
       'FMD2 parity (frmMain.pas:3411-3416): the union runs simultaneously over every ' +
       'INSTALLED catalog of every enabled site — a LOCAL catalog union, never live scraping. ' +
-      'Per-site FTS windows (width 2×limit) are merged by a documented deterministic total ' +
-      'order — (normalized title, site id, link) — so result order and cursor bytes are ' +
-      'identical under any permutation of the site set. `cursor` continues each site window ' +
-      '(base64 of per-site consumed-row counts, bound to the issued filter state INCLUDING ' +
-      'the scope; page-size independent). Every row carries `site` + `siteName` (FMD2 shows ' +
-      'the source Website on union rows, frmMain.pas:5170). Partial failure is TYPED, never ' +
-      'silent: a broken catalog yields the rest of the union plus a `warnings[]` entry naming ' +
-      'it; enabled sites without an installed catalog are excluded and surfaced in `excluded[]` ' +
-      "(reason `no-catalog`) so the UI chip can explain why. `facets[]` carries per-site " +
-      'totals for the count chips. ' +
+      'RANKED (server-side, catalog-only): per-site FTS windows (width 2×limit) are merged ' +
+      'by the deterministic relevance ladder — exact title match (case/punctuation-' +
+      'normalized) > prefix > word-boundary > substring > filter-only (summary/genres/' +
+      'alttitles) matches; within a tier chapter count DESC (the "the real series" proxy) ' +
+      'then site name; zero-chapter and "Updating" rows are DE-PRIORITIZED (sunk within ' +
+      'their tier, never hidden). Every row carries `relevance` (tier + de-prioritized) ' +
+      'and its source `site` + `siteName` (FMD2 shows the Website on union rows, ' +
+      'frmMain.pas:5170); `cover` carries a thumbnail url when the serving source has ' +
+      'one (FMD2-parity catalogs do not — the masterlist schema has no cover column) — ' +
+      'covers render through the same-origin cover proxy. DEDUP at the union boundary, ' +
+      'keyed (siteId, canonical title): one row per family (the ladder-best occurrence) — ' +
+      'duplicate catalog rows under different links collapse; the union walk NEVER ' +
+      're-serves an emitted row (the v2 cursor carries monotone per-site scan starts + ' +
+      'the emitted-family digest ledger, bounded by the window width; page-size ' +
+      'independent; bound to the issued filter state INCLUDING the scope). Cross-page ' +
+      'global order is documented best-effort (per-site store order need not agree with ' +
+      'the ladder; each page is fully ladder-ordered). Partial failure is TYPED, never ' +
+      'silent: a broken catalog yields the rest of the union plus a `warnings[]` entry ' +
+      'naming it; enabled sites without an installed catalog are excluded and surfaced ' +
+      'in `excluded[]` (reason `no-catalog`) so the UI chip can explain why. `facets[]` ' +
+      'carries per-site totals for the count chips. ' +
       '[fuzzy-javelin-pearls] SCOPE (D1 §2 ENTER): `scope=all` (the default — every enabled ' +
       'site with an installed catalog, answered from the local index with ZERO network) or ' +
       '`scope=preferred` (the persisted user-ordered allowlist filters the participation ' +
@@ -675,7 +686,7 @@ const OPERATIONS: readonly RouteOperation[] = [
     tags: ['catalog'],
     query: AllSitesSearchQuerySchema,
     responses: {
-      200: { description: 'Merged page of site-tagged entries + facets/warnings/excluded + scope echo', schema: AllSitesSearchResponseSchema },
+      200: { description: 'Ranked, deduped page of site-tagged entries (relevance contract on every row) + facets/warnings/excluded + scope echo', schema: AllSitesSearchResponseSchema },
       ...errors(validation(), malformedCursor(), internal()),
     },
   },

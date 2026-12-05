@@ -748,6 +748,28 @@ export const SearchEntrySchema = CatalogEntrySchema.extend({
   site: z.string(),
   /** Human site name (the /api/modules join — never a hex id in the UI). */
   siteName: z.string(),
+  /**
+   * Server-computed relevance contract (the deterministic ranking
+   * ladder): the row's title-match tier under the issued free-text
+   * query and its de-prioritized flag (zero-chapter / "Updating" rows
+   * sink within their tier, never hidden). The PAGE order is
+   * tier-then-chapter-count-then-site — the field surfaces that order
+   * to the UI (badges, muted rendering) and to tests.
+   */
+  relevance: z.object({
+    tier: z.enum(['exact', 'prefix', 'word-boundary', 'substring', 'filter']),
+    deprioritized: z.boolean(),
+  }),
+  /**
+   * Cover url for the row's thumbnail, when the serving source carries
+   * one (rendered through the same-origin cover proxy — never loaded
+   * cross-origin). FMD2-parity catalogs carry NO cover column (the
+   * masterlist schema is link/title/alttitles/authors/artists/genres/
+   * status/summary/numchapter/jdn), so catalog-served rows omit it and
+   * the UI keeps its placeholder; the field is the wire contract every
+   * cover-bearing source routes through.
+   */
+  cover: z.string().optional(),
 });
 export type SearchEntryT = z.infer<typeof SearchEntrySchema>;
 
@@ -813,7 +835,13 @@ export const AllSitesSearchQuerySchema = z
      * participation (union parity — the picker lists enabled sites).
      */
     sites: z.array(SiteIdSchema).max(64).optional(),
-    cursor: z.string().max(4096).optional(),
+    /**
+     * Opaque union walk cursor. v2 (ranked walk): carries per-site
+     * scan starts plus the emitted-family digest ledger, so its bytes
+     * scale with the window width (2 × limit per site) — capped at
+     * 16 KiB, still a bounded request surface.
+     */
+    cursor: z.string().max(16384).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(20),
   })
   .refine(

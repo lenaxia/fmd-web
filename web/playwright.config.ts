@@ -66,7 +66,7 @@ export default defineConfig({
       retries: 2,
       use: { ...devices['Desktop Chrome'] },
       testMatch:
-        /(smoke|a11y|perf|search|search-home|search-scope|manga-parity|browse-list-polish|settings-parity|favorites-parity|downloads-parity|parity-sweep|arrival-experience|fmd2-import|cover-proxy|library-file-state|site-availability|paste-url-add|site-install-handoff|onboarding|install-progress-parity)\.spec\.ts/,
+        /(smoke|a11y|perf|search|search-home|search-ranked|search-scope|manga-parity|browse-list-polish|settings-parity|favorites-parity|downloads-parity|parity-sweep|arrival-experience|fmd2-import|cover-proxy|library-file-state|site-availability|paste-url-add|site-install-handoff|onboarding|install-progress-parity)\.spec\.ts/,
     },
     {
       name: 'mobile',

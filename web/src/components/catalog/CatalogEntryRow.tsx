@@ -19,6 +19,8 @@ import { useState, type ReactElement, type ReactNode } from 'react';
 import { navigateToManga } from '../../router';
 import { isNewEntry } from '../../state/highlight-new';
 import { useMediaQuery } from '../../state/use-media-query';
+import { coverSrc } from '../../api/cover';
+import { CoverImage } from '@/components/manga/CoverImage';
 import { EntryRow } from '@/components/patterns/EntryRow';
 import { EntryMetadataPopover } from '@/components/catalog/EntryMetadataPopover';
 import { EntryRowMenu } from '@/components/catalog/EntryRowMenu';
@@ -38,6 +40,12 @@ export interface CatalogEntryRowEntry {
   readonly jdn: number;
 }
 
+/** The union search's relevance contract (server-computed, per row). */
+export interface RowRelevance {
+  readonly tier: 'exact' | 'prefix' | 'word-boundary' | 'substring' | 'filter';
+  readonly deprioritized: boolean;
+}
+
 export interface CatalogEntryRowProps {
   readonly entry: CatalogEntryRowEntry;
   /** The site module id (navigation context + favorites + batch key). */
@@ -50,6 +58,23 @@ export interface CatalogEntryRowProps {
   readonly badges?: ReactNode;
   /** All-sites union mode: the popover's website line (pas:5166-5170). */
   readonly website?: string;
+  /**
+   * Union search extras (visual disambiguation): a cover url (rendered
+   * through the same-origin coverSrc proxy with the shared placeholder
+   * fallback) and the relevance contract (an 'exact match' badge on
+   * exact-tier rows; de-prioritized rows render MUTED, never hidden).
+   * Site-scoped browse rows omit both — unchanged rendering.
+   */
+  readonly cover?: string | undefined;
+  readonly relevance?: RowRelevance | undefined;
+}
+
+/** Union rows carry the cover slot (thumb or shared placeholder). */
+function hasCoverSlot(
+  cover: string | undefined,
+  relevance: RowRelevance | undefined,
+): boolean {
+  return cover !== undefined || relevance !== undefined;
 }
 
 /**
@@ -111,11 +136,41 @@ export function CatalogEntryRow(props: CatalogEntryRowProps): ReactElement {
           'catalog-entry',
           accent === 'new' && 'bg-primary/5',
           accent === 'completed' && 'bg-success/5',
+          // De-prioritized rows (zero chapters / "Updating") render
+          // MUTED — sunk by the ranking, never hidden, still clickable.
+          props.relevance?.deprioritized === true && 'opacity-60',
         )}
-        data={{ 'data-entry-link': entry.link, ...(accent !== undefined ? { 'data-accent': accent } : {}) }}
+        data={{
+          'data-entry-link': entry.link,
+          ...(accent !== undefined ? { 'data-accent': accent } : {}),
+          ...(props.relevance !== undefined
+            ? { 'data-match-tier': props.relevance.tier }
+            : {}),
+          ...(props.relevance?.deprioritized === true
+            ? { 'data-deprioritized': 'true' }
+            : {}),
+        }}
+        leading={
+          hasCoverSlot(props.cover, props.relevance) ? (
+            <CoverImage
+              src={coverSrc(props.siteId, props.cover) ?? ''}
+              alt={`${entry.title} cover`}
+              className="size-12 shrink-0 rounded-md"
+              testId={`search-cover-${entry.link.replaceAll(/[^a-z0-9]/gi, '-')}`}
+            />
+          ) : undefined
+        }
         title={
           <span className="flex flex-wrap items-center gap-2">
             <span className="entry-title">{entry.title}</span>
+            {props.relevance?.tier === 'exact' ? (
+              <span
+                data-match-badge="exact"
+                className="rounded bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success"
+              >
+                exact match
+              </span>
+            ) : null}
             {showNewBadge ? (
               <span
                 data-new-badge="true"

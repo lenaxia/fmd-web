@@ -34,6 +34,24 @@ import { Button } from '@/components/ui/button';
 
 const PAGE_LIMIT = 20;
 
+/**
+ * Client-side (site, canonical-title) key — the SAME family key the
+ * server dedups the union on. The server walk collapses in-window and
+ * ledger-zone families; the accumulated RENDER also collapses any
+ * family the walk re-served from beyond the ledger's bounded memory
+ * (a far-apart catalog-internal duplicate), so the visible list never
+ * shows two rows for one series per site, whatever the walk serves.
+ */
+function familyKey(entry: SearchEntryT): string {
+  const canonical: string = entry.title
+    .trim()
+    .toLowerCase()
+    .replace(/[\p{P}\p{S}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return `${entry.site}\x1f${canonical}`;
+}
+
 function UnionRow(props: { entry: SearchEntryT; highlightNew: boolean }): ReactElement {
   const { entry } = props;
   return (
@@ -43,6 +61,8 @@ function UnionRow(props: { entry: SearchEntryT; highlightNew: boolean }): ReactE
       highlightNew={props.highlightNew}
       badges={<WebsiteBadge siteName={entry.siteName} siteId={entry.site} />}
       website={entry.siteName}
+      {...(entry.cover !== undefined ? { cover: entry.cover } : {})}
+      relevance={entry.relevance}
     />
   );
 }
@@ -57,8 +77,21 @@ export function AllSitesSearchPage(props: { route: Route }): ReactElement {
   // (FMD2's setting is global across the manga list).
   const [highlightNew] = useHighlightNew();
 
-  const entries: SearchEntryT[] =
-    pages.data?.pages.flatMap((page): SearchEntryT[] => [...page.entries]) ?? [];
+  const entries: SearchEntryT[] = useMemo((): SearchEntryT[] => {
+    const seen = new Set<string>();
+    const rows: SearchEntryT[] = [];
+    for (const page of pages.data?.pages ?? []) {
+      for (const entry of page.entries) {
+        const key: string = familyKey(entry);
+        if (seen.has(key)) {
+          continue; // a re-served far-apart family sibling — collapsed
+        }
+        seen.add(key);
+        rows.push(entry);
+      }
+    }
+    return rows;
+  }, [pages.data]);
   const lastPage = pages.data?.pages.at(-1);
   const facets = lastPage?.facets ?? [];
   const warnings = lastPage?.warnings ?? [];
