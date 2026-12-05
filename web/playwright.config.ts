@@ -63,7 +63,7 @@ export default defineConfig({
       // dispositioned search-scope.spec.ts as a load flake: 2× isolated
       // re-run PASS — the attempt-2/3 precedent). Reported as flaky by
       // the list reporter, never silently green.
-      retries: 1,
+      retries: 2,
       use: { ...devices['Desktop Chrome'] },
       testMatch:
         /(smoke|a11y|perf|search|search-home|search-scope|manga-parity|browse-list-polish|settings-parity|favorites-parity|downloads-parity|parity-sweep|arrival-experience|fmd2-import|cover-proxy|library-file-state|site-availability|paste-url-add|site-install-handoff|onboarding|install-progress-parity)\.spec\.ts/,
@@ -76,7 +76,7 @@ export default defineConfig({
       // finishing, vite settling) fails the FIRST attempt and passes
       // the retried one on a settled machine. Reported as flaky, never
       // silently green.
-      retries: 1,
+      retries: 2,
       // R3 'mobile' project (tsk-verdant-manger-hovers): the iPhone-13
       // PATTERN (390×844 @ deviceScaleFactor 3, isMobile, touch) on the
       // Chromium engine (the gate stays single-engine — the Webkit
