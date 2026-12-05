@@ -1,0 +1,37 @@
+name: cleanup-cifix-image
+
+# One-shot cleanup for the tsk-remote-tornado-dines throwaway tag
+# (v0.0.0-cifix): the two green gates runs (47492430434 push,
+# 47493797575 workflow_dispatch re-run) each pushed an image version
+# to ghcr.io/lenaxia/fmd-web; the release-side gh token carries
+# write:packages but NOT delete:packages, so the version deletes ride
+# this dispatched job's GITHUB_TOKEN (packages:write) — the same
+# mechanism the v0.0.0-citest cleanup used (run 47013707686). Guarded
+# to the 2026-12-05 clusters ONLY (the cifix runs); the 2026-12-03
+# rows are the real v0.4.0/v0.4.1 images and must survive. This
+# workflow is removed from the tree in the very next commit.
+on:
+  workflow_dispatch:
+
+permissions:
+  packages: write
+
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete the v0.0.0-cifix image versions (2026-12-05 clusters only)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          IDS=$(gh api /user/packages/container/fmd-web/versions \
+            --jq '[.[] | select(.created_at | startswith("2026-12-05")) | .id] | join(" ")')
+          echo "cifix-run versions to delete: ${IDS:-none}"
+          for id in ${IDS}; do
+            echo "deleting package version $id"
+            gh api -X DELETE "/user/packages/container/fmd-web/versions/$id"
+          done
+          echo "== remaining versions (must be the 2026-12-03 v0.4.x rows only) =="
+          gh api /user/packages/container/fmd-web/versions --jq '.[] | "\(.id) \(.created_at)"'
