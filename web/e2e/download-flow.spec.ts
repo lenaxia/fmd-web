@@ -287,7 +287,15 @@ test.describe('phase3 — download → pack → library → cancel/resume → re
     // 'D' markers skipped the already-downloaded images.
     expect(fetchedAfterResume - fetchedBeforeResume).toBeLessThan(total);
 
-    // the resume landed as a library entry too
+    // the resume landed as a library entry too. I4 (80c4544): Library
+    // is no longer a primary-nav destination — it is the Downloads
+    // destination's Library SEGMENT (DownloadsViewTabs), so the link
+    // only exists once the Downloads view is open. enqueueChapter left
+    // us on the manga detail page, whose nav carries the six
+    // destinations and no Library link — hop through the destination
+    // exactly like scenarios 1 and 3 do (the same user path W6
+    // documents: Downloads tab → Library segment).
+    await page.getByRole('link', { name: 'Downloads' }).click();
     await page.getByRole('link', { name: 'Library' }).click();
     await expect(
       page.locator('.library-row', { hasText: '0002 Chapter 2 The Middle.cbz' }),
