@@ -482,8 +482,9 @@ test('Settings: per-site Re-sync catalog (update-list parity) runs the sync endp
   // The row action (only sites with an INSTALLED catalog carry it).
   await page.getByRole('button', { name: 'Re-sync catalog for FixtureSite' }).click();
 
-  // The mock answers state:'updated' — the toast resolves to success.
-  await expect(page.getByText('FixtureSite catalog sync updated')).toBeVisible();
+  // The mock answers state:'updated' — the toast resolves through the
+  // R6 terminal copy (the resync rides the ONE install experience).
+  await expect(page.getByText('FixtureSite catalog installed')).toBeVisible();
   expect(syncs).toHaveLength(1);
   expect(syncs[0]).toContain(`/api/sync/catalog/${MODULE_ID}`);
 });
