@@ -142,9 +142,11 @@ describe('AttentionPage — grouped failures', (): void => {
     const { fetch } = mockFetch([snapshotRoute(LOADED)]);
     renderWithProviders(<AttentionPage />, { fetch });
 
-    // the cross-link into the registry availability column
+    // the cross-link into the registry availability column — copy says
+    // Sites (I1: one concept one word), URL id stays 'websites' (API)
     const link = await screen.findByTestId(`attention-registry-link-${'dead'.padEnd(32, '0')}`);
     expect(link).toHaveAttribute('href', '#/settings?section=websites');
+    expect(link).toHaveTextContent('Availability in the Sites registry');
 
     // hints dim and explain — they never gate the manual action
     const retry = screen.getByTestId('attention-retry-site_dead') as HTMLButtonElement;

@@ -10,7 +10,7 @@ export const ROUTES: readonly { path: string; title: string }[] = [
   { path: '/browse', title: 'Browse (catalog latest/title/search, cursor pagination)' },
   { path: '/manga', title: 'Manga detail (info + chapters + enqueue dry-run)' },
   { path: '/downloads', title: 'Downloads (job queue with live progress)' },
-  { path: '/settings', title: 'Settings (modules, capability badges, options, cookies, sync)' },
+  { path: '/settings', title: 'Settings (site registry, capability badges, options, cookies, sync)' },
 ];
 
 export function webRoutes(): readonly string[] {

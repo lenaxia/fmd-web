@@ -67,7 +67,7 @@ export function FavoriteColumnCells(props: FavoriteColumnData): ReactElement {
       >
         {favorite.currentChapter === null ? '' : favorite.currentChapter}
       </span>
-      <span className="favorite-col-website hidden truncate md:block" title={`Website: ${website}`}>
+      <span className="favorite-col-website hidden truncate md:block" title={`Site: ${website}`}>
         {website}
       </span>
       <span
@@ -136,7 +136,7 @@ export function FavoriteColumnHeader(): ReactElement {
     >
       <span>Title</span>
       <span className="hidden text-right md:block">Ch.</span>
-      <span className="hidden md:block">Website</span>
+      <span className="hidden md:block">Site</span>
       <span className="hidden xl:block">Save to</span>
       <span className="hidden xl:block">Checked</span>
       <span className="hidden xl:block">Updated</span>

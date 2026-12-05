@@ -161,7 +161,7 @@ describe('SitePickerPage (browse default state)', (): void => {
 
   it('an empty registry explains the D20 bootstrap instead of a hex form', async (): Promise<void> => {
     picker([]);
-    expect(await screen.findByText(/first-run module sync/)).toBeVisible();
+    expect(await screen.findByText(/first-run site sync/)).toBeVisible();
     // The deleted CatalogIdForm contract: no catalog-id form anywhere.
     expect(screen.queryByLabelText('Catalog id')).toBeNull();
     expect(within(document.body).queryByLabelText('Open catalog by id')).toBeNull();

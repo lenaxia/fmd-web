@@ -164,7 +164,7 @@ test('unknown host surfaces the typed no_site_match guidance, never a 500', asyn
   await expect(alert).toBeVisible();
   await expect(alert).toHaveAttribute('data-error-code', 'no_site_match');
   await expect(alert).toContainText('No site matches this URL');
-  await expect(alert).toContainText("site fmd-web has a module for");
+  await expect(alert).toContainText("supported site");
   await expect(alert.getByRole('button', { name: 'Browse supported sites' })).toBeVisible();
   // No preview, no favorite, and the page stayed alive (the box is
   // still operable for a corrected paste).

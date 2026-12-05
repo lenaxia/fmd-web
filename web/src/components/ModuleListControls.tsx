@@ -127,7 +127,7 @@ export function CategoryBulkControls(props: {
           size="sm"
           className="h-7"
           disabled={busy}
-          aria-label={`Enable all modules in ${display}`}
+          aria-label={`Enable all sites in ${display}`}
           onClick={(): void => run(true)}
         >
           Enable all
@@ -138,7 +138,7 @@ export function CategoryBulkControls(props: {
           size="sm"
           className="h-7"
           disabled={busy}
-          aria-label={`Disable all modules in ${display}`}
+          aria-label={`Disable all sites in ${display}`}
           onClick={(): void => run(false)}
         >
           <X aria-hidden="true" />

@@ -102,7 +102,7 @@ test('Settings: module list with capability/known-broken badges + options editor
   // Scoped to the module list: the Settings page also renders the
   // Accounts section (settings-parity) whose card texts contain the
   // same module name.
-  const moduleList = page.getByRole('list', { name: 'Site modules' });
+  const moduleList = page.getByRole('list', { name: 'Sites' });
   await expect(moduleList.getByText('FixtureSite', { exact: true })).toBeVisible();
   await expect(moduleList.getByText('known broken: cloudflare-loop')).toBeVisible();
   await expect(moduleList.getByText('needs browser')).toBeVisible();

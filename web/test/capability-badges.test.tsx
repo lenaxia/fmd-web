@@ -41,7 +41,7 @@ describe('CapabilityBadges component', (): void => {
     expect(screen.getByTitle(/browser\/antibot sidecar profile/)).toHaveTextContent('needs browser');
     expect(screen.getByTitle(/shells out to a subprocess/)).toHaveTextContent('subprocess');
     expect(screen.getByTitle(/python-gated bypass/)).toHaveTextContent('bypass-gated');
-    expect(screen.getByTitle(/list its titles straight from the site/)).toHaveTextContent('directory');
+    expect(screen.getByTitle(/list its titles directly from its own pages/)).toHaveTextContent('directory');
     expect(screen.getByTitle(/account login/)).toHaveTextContent('account');
   });
 
@@ -94,7 +94,7 @@ describe('Settings page module list (badges over the API)', (): void => {
 
     // The editor honors the module's option descriptors (combobox index seeds).
     // (scoped to the module list — keeps the Configure query unambiguous)
-    const moduleList = screen.getByLabelText('Site modules');
+    const moduleList = screen.getByLabelText('Sites');
     await userEvent.click(within(moduleList).getByRole('button', { name: 'Configure' }));
     expect(screen.getByLabelText(`Options for BrowserSite`)).toBeInTheDocument();
   });

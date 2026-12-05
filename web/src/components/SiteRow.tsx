@@ -105,7 +105,7 @@ export function SiteRow(props: {
         {props.mirrors !== undefined && props.mirrors > 1 ? (
           <span
             className="shrink-0 text-xs text-muted-foreground"
-            title={`${String(props.mirrors)} mirror modules share this name`}
+            title={`${String(props.mirrors)} mirror sites share this name`}
           >
             ×{String(props.mirrors)}
           </span>

@@ -98,7 +98,7 @@ export function MangaPage(props: { route: Route }): ReactElement {
       <section aria-label="Manga detail">
         <PageHeader title="Manga" description="Live info, chapters and the enqueue dry-run." />
         <EmptyState title="No manga selected">
-          <p>Pick a title on the Browse page; this view needs a site module id and a manga URL.</p>
+          <p>Pick a title on the Browse page; this view needs a site id and a manga URL.</p>
         </EmptyState>
       </section>
     );

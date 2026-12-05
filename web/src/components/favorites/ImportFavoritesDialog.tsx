@@ -84,7 +84,7 @@ export function parseImportList(
       rows.push({
         entry: { moduleId, url, title, label },
         status: 'failed',
-        error: url === '' ? 'missing link' : 'website not installed',
+        error: url === '' ? 'missing link' : 'site not installed',
       });
       continue;
     }

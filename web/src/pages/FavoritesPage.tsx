@@ -275,7 +275,7 @@ function FavoriteListRow(props: {
             data-testid={`favorite-menu-transfer-${favorite.id}`}
             onSelect={(): void => props.onOpenDialogs({ transfer: favorite })}
           >
-            Transfer website
+            Transfer site
           </DropdownMenuItem>
           <DropdownMenuItem
             data-testid={`favorite-menu-saveto-${favorite.id}`}

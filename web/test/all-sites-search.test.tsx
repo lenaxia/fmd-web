@@ -97,8 +97,8 @@ describe('All-sites union search UI', () => {
       expect(screen.getByRole('button', { name: /^Union Alpha/ })).toBeVisible();
       expect(screen.getByRole('button', { name: /^Union Beta/ })).toBeVisible();
     });
-    expect(screen.getByTitle('Website: SiteA Manga')).toBeVisible();
-    expect(screen.getByTitle('Website: SiteB Manga')).toBeVisible();
+    expect(screen.getByTitle('Site: SiteA Manga')).toBeVisible();
+    expect(screen.getByTitle('Site: SiteB Manga')).toBeVisible();
     expect(requests.some((s) => s.includes('q=union'))).toBe(true);
   });
 

@@ -95,7 +95,7 @@ function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
  * restores the jump); section ids are stable API for e2e/docs.
  */
 const SETTINGS_SECTIONS: readonly { readonly id: string; readonly label: string }[] = [
-  { id: 'websites', label: 'Websites' },
+  { id: 'websites', label: 'Sites' },
   { id: 'proxy', label: 'Proxy' },
   { id: 'api-token', label: 'API token' },
   { id: 'performance', label: 'Performance' },
@@ -160,7 +160,7 @@ function ModuleProxyEditor(props: { module: ModuleSummaryT }): ReactElement {
             setOverride(e.target.checked);
           }}
         />{' '}
-        Module proxy override {override ? '' : '(inherits the global proxy)'}
+        Site proxy override {override ? '' : '(inherits the global proxy)'}
       </label>
       {override ? (
         <>
@@ -198,7 +198,7 @@ function ModuleProxyEditor(props: { module: ModuleSummaryT }): ReactElement {
       ) : null}
       <div className="col-start-2 mt-2">
         <Button type="submit" size="sm" disabled={update.isPending}>
-          Save module proxy
+          Save site proxy
         </Button>
       </div>
     </form>
@@ -245,8 +245,8 @@ function ModuleEditor(props: { module: ModuleSummaryT; onDone: () => void }): Re
       {update.isError ? <ErrorBanner error={update.error} /> : null}
       {update.isSuccess ? (
         <p role="status" aria-live="polite" className="mt-3 text-sm text-muted-foreground">
-          {/* [UX-AUDIT T-5] the module NAME, never the raw hex id. */}
-          Saved. Module <span className="font-medium">{props.module.name}</span> updated
+          {/* [UX-AUDIT T-5] the site NAME, never the raw hex id. */}
+          Saved. Site <span className="font-medium">{props.module.name}</span> updated
           {update.data.enabled ? '' : ' (disabled)'}.
         </p>
       ) : null}
@@ -567,16 +567,16 @@ export function SettingsPage(): ReactElement {
   const bootstrapRunning = syncModules.isPending || syncCatalogs.isPending;
 
   const runSyncModules = (): void => {
-    moduleToast.current = progressToast.start('Module sync running…');
+    moduleToast.current = progressToast.start('Site sync running…');
     syncModules.mutate(undefined, {
       onSuccess: (data): void => {
         if (moduleToast.current !== null) {
-          progressToast.done(moduleToast.current, `Module sync complete: ${data.summary.totalModules} modules`);
+          progressToast.done(moduleToast.current, `Site sync complete: ${data.summary.totalModules} sites`);
         }
       },
       onError: (): void => {
         if (moduleToast.current !== null) {
-          progressToast.fail(moduleToast.current, 'Module sync failed');
+          progressToast.fail(moduleToast.current, 'Site sync failed');
         }
       },
     });
@@ -601,15 +601,15 @@ export function SettingsPage(): ReactElement {
   if (modules.isPending) {
     return (
       <section aria-label="Settings">
-        <PageHeader title="Settings" description="Module registry, accounts, output defaults and sync." />
-        <p role="status" className="text-sm text-muted-foreground">Loading modules…</p>
+        <PageHeader title="Settings" description="Site registry, accounts, output defaults and sync." />
+        <p role="status" className="text-sm text-muted-foreground">Loading sites…</p>
       </section>
     );
   }
   if (modules.isError) {
     return (
       <section aria-label="Settings">
-        <PageHeader title="Settings" description="Module registry, accounts, output defaults and sync." />
+        <PageHeader title="Settings" description="Site registry, accounts, output defaults and sync." />
         <ErrorBanner error={modules.error} />
       </section>
     );
@@ -618,9 +618,9 @@ export function SettingsPage(): ReactElement {
   if (list.length === 0) {
     return (
       <section aria-label="Settings">
-        <PageHeader title="Settings" description="Module registry, accounts, output defaults and sync." />
+        <PageHeader title="Settings" description="Site registry, accounts, output defaults and sync." />
         <EmptyState
-          title="No modules registered yet"
+          title="No sites registered yet"
           action={
             <Button
               type="button"
@@ -630,22 +630,22 @@ export function SettingsPage(): ReactElement {
               disabled={syncModules.isPending}
             >
               <RefreshCw aria-hidden="true" />
-              {syncModules.isPending ? 'Syncing modules…' : 'Run module sync now'}
+              {syncModules.isPending ? 'Syncing sites…' : 'Run site sync now'}
             </Button>
           }
         >
           <p>
-            First-run bootstrap: with an empty data dir the server auto-triggers module and
+            First-run bootstrap: with an empty data dir the server auto-triggers site and
             catalog sync, and progress shows here. If the registry is still empty, trigger it
             manually:
           </p>
-          {syncModules.isPending ? <p role="status">Module sync running…</p> : null}
+          {syncModules.isPending ? <p role="status">Site sync running…</p> : null}
           {syncModules.isSuccess ? (
             <>
               <p role="status" aria-live="polite">
-                Module sync finished: {syncModules.data.summary.registeredFiles}/
+                Site sync finished: {syncModules.data.summary.registeredFiles}/
                 {syncModules.data.summary.totalFiles} files registered,{' '}
-                {syncModules.data.summary.totalModules} modules.
+                {syncModules.data.summary.totalModules} sites.
               </p>
               {syncModules.data.summary.failures.length > 0 ? (
                 <p role="status">
@@ -744,7 +744,7 @@ export function SettingsPage(): ReactElement {
     <section aria-label="Settings">
       <PageHeader
         title="Settings"
-        description="Module registry, accounts, output defaults and sync."
+        description="Site registry, accounts, output defaults and sync."
         actions={
           <>
             <Button
@@ -757,7 +757,7 @@ export function SettingsPage(): ReactElement {
               disabled={bootstrapRunning}
             >
               <RefreshCw aria-hidden="true" />
-              {syncModules.isPending ? 'Syncing modules…' : 'Sync modules'}
+              {syncModules.isPending ? 'Syncing sites…' : 'Sync sites'}
             </Button>
             <Button
               type="button"
@@ -835,7 +835,7 @@ export function SettingsPage(): ReactElement {
            * status + a <details> for the technical detail (tree SHA,
            * file counts); FAILURES stay expanded and visible. */}
           <p role="status" aria-live="polite" className="mb-1 text-sm text-muted-foreground">
-            Module sync complete: {syncModules.data.summary.totalModules} modules.
+            Site sync complete: {syncModules.data.summary.totalModules} sites.
           </p>
           <details className="sync-summary mb-2 text-sm text-muted-foreground" data-testid="module-sync-details">
             <summary className="cursor-pointer">Sync details</summary>
@@ -851,7 +851,7 @@ export function SettingsPage(): ReactElement {
                 {String(syncModules.data.summary.failures.length)} upstream-broken file(s) tolerated (excluded
                 from the registry):
               </p>
-              <ul aria-label="Tolerated broken module files">
+              <ul aria-label="Tolerated broken site files">
                 {syncModules.data.summary.failures.map((failure): ReactElement => (
                   <li key={failure.file}>
                     <code>{failure.file}</code>: {failure.error}
@@ -924,7 +924,7 @@ export function SettingsPage(): ReactElement {
        * every site with facets + bulk controls — above the global
        * forms, so the default view is the content users come for. */}
       <div id={settingsSectionAnchor('websites')} className="scroll-mt-28">
-        <h2 className="mb-2 mt-6 text-lg font-semibold">Websites ({list.length})</h2>
+        <h2 className="mb-2 mt-6 text-lg font-semibold">Sites ({list.length})</h2>
         <ModuleFacets
           filter={filter}
           counts={counts}
@@ -946,13 +946,13 @@ export function SettingsPage(): ReactElement {
           />
         </div>
         {filtered.length === 0 ? (
-          <EmptyState title="No modules match the filters">
-            <p>No module name, id or category matches the current search and facet selection.</p>
+          <EmptyState title="No sites match the filters">
+            <p>No site name, id or category matches the current search and facet selection.</p>
           </EmptyState>
         ) : (
           <ListPanel
             className="module-list"
-            ariaLabel="Site modules"
+            ariaLabel="Sites"
             items={rows}
             itemKey={(row): string => (row.kind === 'header' ? `category:${row.label}` : row.module.id)}
             rowClassName="module-row"

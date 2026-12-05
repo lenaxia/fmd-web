@@ -148,7 +148,7 @@ function CauseGroup(props: { readonly group: TriageSnapshotT['groups'][number] }
               className="ml-auto text-xs font-medium text-(--primary) underline-offset-2 hover:underline"
               data-testid={`attention-registry-link-${site.moduleId}`}
             >
-              Availability in the registry
+              Availability in the Sites registry
             </a>
           </div>
           <ul className="mt-1.5 list-none p-0">

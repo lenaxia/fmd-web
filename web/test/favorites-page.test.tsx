@@ -121,7 +121,7 @@ describe('FavoritesPage', (): void => {
     // The wide-grid header row carries the FMD2 column names (the
     // Added date deliberately rides the always-on meta line instead of
     // a grid column — asserted above via `added 2026-02-03 04:05`).
-    expect(screen.getByText('Website')).toBeInTheDocument();
+    expect(screen.getByText('Site')).toBeInTheDocument();
     expect(screen.getByText('Save to')).toBeInTheDocument();
     expect(screen.getByText('Checked')).toBeInTheDocument();
     expect(screen.getByText('Updated')).toBeInTheDocument();

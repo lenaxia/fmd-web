@@ -116,8 +116,8 @@ test('all-sites toggle: union over two installed catalogs — merged rows, Websi
   await expect(page.getByRole('button', { name: /^Beta Extra/ })).toBeVisible();
   // Two rows come from BetaSite — both carry its badge (count, not
   // strict single-element visibility).
-  await expect(page.getByTitle('Website: FixtureSite')).toBeVisible();
-  expect(await page.getByTitle('Website: BetaSite').count()).toBeGreaterThanOrEqual(2);
+  await expect(page.getByTitle('Site: FixtureSite')).toBeVisible();
+  expect(await page.getByTitle('Site: BetaSite').count()).toBeGreaterThanOrEqual(2);
 
   // The union request fired against /api/search with the typed q.
   await expect

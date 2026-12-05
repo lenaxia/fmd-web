@@ -48,11 +48,11 @@ describe('SettingsPage D20 bootstrap empty state', (): void => {
     const { fetch, requests } = mockFetch(routes);
     renderWithProviders(<SettingsPage />, { fetch });
 
-    expect(await screen.findByText('No modules registered yet')).toBeInTheDocument();
-    expect(screen.getByText(/auto-triggers module and catalog sync/)).toBeInTheDocument();
+    expect(await screen.findByText('No sites registered yet')).toBeInTheDocument();
+    expect(screen.getByText(/auto-triggers site and catalog sync/)).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Run module sync now' }));
-    expect(await screen.findByText(/Module sync finished: 4\/4 files registered/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Run site sync now' }));
+    expect(await screen.findByText(/Site sync finished: 4\/4 files registered/)).toBeInTheDocument();
     expect(requests.filter((r): boolean => r.path === '/api/sync/modules')).toHaveLength(1);
     expect(fetch).toBeDefined();
     void MODULE_ID;
@@ -93,9 +93,9 @@ describe('SettingsPage D20 bootstrap empty state', (): void => {
     const { fetch } = mockFetch(routes);
     renderWithProviders(<SettingsPage />, { fetch });
 
-    await screen.findByText('No modules registered yet');
-    await userEvent.click(screen.getByRole('button', { name: 'Run module sync now' }));
-    expect(await screen.findByText('Module sync running…')).toBeInTheDocument();
+    await screen.findByText('No sites registered yet');
+    await userEvent.click(screen.getByRole('button', { name: 'Run site sync now' }));
+    expect(await screen.findByText('Site sync running…')).toBeInTheDocument();
     releaseSync?.();
   });
 
@@ -146,14 +146,14 @@ describe('SettingsPage D20 bootstrap empty state', (): void => {
     const { fetch } = mockFetch(routes);
     renderWithProviders(<SettingsPage />, { fetch });
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Sync modules' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Sync sites' }));
     // [UX-AUDIT T-6] one-line status + collapsed technical detail (the
     // tree-SHA/file-count wall lives inside <details> now).
-    expect(await screen.findByText('Module sync complete: 454 modules.')).toBeInTheDocument();
+    expect(await screen.findByText('Site sync complete: 454 sites.')).toBeInTheDocument();
     expect(screen.getByText(/412\/417 files registered, 5 failed/)).toBeInTheDocument();
     // the tolerated failures list, in full, in the Settings surface
     expect(await screen.findByText(/2 upstream-broken file\(s\) tolerated/)).toBeInTheDocument();
-    const list = screen.getByLabelText('Tolerated broken module files');
+    const list = screen.getByLabelText('Tolerated broken site files');
     expect(list.querySelectorAll('li')).toHaveLength(2);
     expect(list.textContent).toContain('modules/JapScan.lua');
     expect(list.textContent).toContain('luaL_loadbufferx(modules/dm5.lua) failed: 3');

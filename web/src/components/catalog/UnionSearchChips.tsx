@@ -322,7 +322,7 @@ export function UnionExcludedChips(props: {
               {group.count > 1 ? (
                 <span
                   className="shrink-0 text-muted-foreground"
-                  title={`${String(group.count)} mirror modules share this name`}
+                  title={`${String(group.count)} mirror sites share this name`}
                 >
                   ×{String(group.count)}
                 </span>

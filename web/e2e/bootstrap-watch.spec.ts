@@ -32,7 +32,7 @@ test('site picker → bootstrap progress → ready', async ({ page, request }): 
   await expect(page.getByRole('heading', { name: 'FMD Web' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Browse sites' })).toBeVisible();
   await expect(page.getByLabel('Search sites')).toBeVisible();
-  await expect(page.getByText(/first-run module sync/)).toBeVisible();
+  await expect(page.getByText(/first-run site sync/)).toBeVisible();
 
   // Bootstrap progress: the banner surfaces the server's stage. It may
   // already be on screen when the browser attaches; allow a window.

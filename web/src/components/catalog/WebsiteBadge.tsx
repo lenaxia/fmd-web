@@ -14,7 +14,7 @@ export function WebsiteBadge(props: { siteName: string; siteId?: string }): Reac
       variant="outline"
       className="website-badge"
       data-site={props.siteId}
-      title={`Website: ${props.siteName}`}
+      title={`Site: ${props.siteName}`}
     >
       <Globe aria-hidden="true" className="size-3" />
       {props.siteName}

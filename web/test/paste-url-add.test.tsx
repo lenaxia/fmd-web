@@ -237,7 +237,7 @@ describe('PasteUrlAdd — paste-URL front door', (): void => {
     const alert = screen.getByTestId('paste-url-error');
     expect(alert.getAttribute('data-error-code')).toBe('no_site_match');
     expect(alert).toHaveTextContent('No site matches this URL');
-    expect(alert).toHaveTextContent("module for");
+    expect(alert).toHaveTextContent("supported site");
     expect(
       screen.getByRole('button', { name: 'Browse supported sites' }),
     ).toBeInTheDocument();

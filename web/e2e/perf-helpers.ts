@@ -59,11 +59,19 @@ export async function startFrameRecorder(page: Page): Promise<() => Promise<numb
 }
 
 /** Bring the list fully into the viewport and hover it (BELOW the
- * recorded window — the page-jump itself must not count as jank). */
+ * recorded window — the page-jump itself must not count as jank).
+ * Centers the container in the WINDOW (not the page bottom): the
+ * settings page's content below the registry has grown with every
+ * lane (sections, accounts cards, install rows) — a window.scrollTo
+ * (bottom) now overshoots the registry by thousands of px, leaving
+ * the hover point off-screen and every wheel a no-op. Centering is
+ * layout-independent and keeps the container clear of the sticky
+ * header/section-nav bands. */
 export async function revealContainer(page: Page, selector: string): Promise<void> {
-  await page.evaluate((): void => {
-    window.scrollTo(0, Number.MAX_SAFE_INTEGER);
+  await page.locator(selector).evaluate((el: Element): void => {
+    el.scrollIntoView({ block: 'center' });
   });
+  await page.waitForTimeout(50);
   const box = await page.locator(selector).boundingBox();
   expect(box).not.toBeNull();
   const y = (box?.y ?? 0) + Math.min(60, (box?.height ?? 120) / 2);

@@ -243,7 +243,7 @@ export function AccountsSection(props: {
       </h2>
       {supported.length === 0 ? (
         <EmptyState title="No enabled account-supporting sites">
-          <p>No enabled module declares AccountSupport; enable a site to manage its account here.</p>
+          <p>No enabled site declares AccountSupport; enable a site to manage its account here.</p>
         </EmptyState>
       ) : accounts.isError ? (
         <ErrorBanner error={accounts.error} />

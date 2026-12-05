@@ -384,7 +384,7 @@ test('Settings: bulk category Disable all rewrites module_state; the site picker
       bulkWrites.push(req.postDataJSON() as Record<string, unknown>);
     }
   });
-  await header.getByRole('button', { name: 'Disable all modules in English' }).click();
+  await header.getByRole('button', { name: 'Disable all sites in English' }).click();
 
   // The list (stateful mock) reflects the rewrite immediately.
   await expect(enabledBox).not.toBeChecked();
@@ -444,7 +444,7 @@ test('Settings → Websites: the proxy editor lives in a collapsed inline-expand
 
 test('Settings: module search narrows by name and category', async ({ page }: { page: Page }): Promise<void> => {
   await page.goto('/#/settings');
-  const search = page.getByLabel('Search modules by name or category');
+  const search = page.getByLabel('Search sites by name or category');
 
   // No search: the fixture site is listed.
   await expect(page.getByLabel('FixtureSite: enable this site')).toBeVisible();
@@ -462,7 +462,7 @@ test('Settings: module search narrows by name and category', async ({ page }: { 
   // Miss: empty state, no rows.
   await search.fill('zzz-does-not-exist');
   await expect(page.getByLabel('FixtureSite: enable this site')).toHaveCount(0);
-  await expect(page.getByText(/No modules match the filters/)).toBeVisible();
+  await expect(page.getByText(/No sites match the filters/)).toBeVisible();
 });
 
 test('Settings: per-site Re-sync catalog (update-list parity) runs the sync endpoint behind a progress toast', async ({
@@ -537,5 +537,5 @@ test('Settings Websites registry renders first (T-2): the default view is the si
     .locator('xpath=following::*[self::div[starts-with(@id,"settings-section-")]][1]')
     .getAttribute('id');
   expect(firstSection).toBe('settings-section-websites');
-  await expect(page.getByRole('heading', { name: /^Websites \(/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Sites \(/ })).toBeVisible();
 });

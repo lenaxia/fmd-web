@@ -21,17 +21,17 @@ export function CapabilityBadges(props: { module: ModuleSummaryT }): ReactElemen
       ))}
       {caps.requires_browser ? (
         <li>
-          <Badge variant="secondary" className="badge-capability" title="Module requires the browser/antibot sidecar profile">needs browser</Badge>
+          <Badge variant="secondary" className="badge-capability" title="Site requires the browser/antibot sidecar profile">needs browser</Badge>
         </li>
       ) : null}
       {caps.requires_subprocess ? (
         <li>
-          <Badge variant="secondary" className="badge-capability" title="Module shells out to a subprocess (7z/python-gated helpers)">subprocess</Badge>
+          <Badge variant="secondary" className="badge-capability" title="Site shells out to a subprocess (7z/python-gated helpers)">subprocess</Badge>
         </li>
       ) : null}
       {caps.bypass_python_gated ? (
         <li>
-          <Badge variant="secondary" className="badge-capability" title="Module carries python-gated bypass code">bypass-gated</Badge>
+          <Badge variant="secondary" className="badge-capability" title="Site carries python-gated bypass code">bypass-gated</Badge>
         </li>
       ) : null}
       {caps.live_scrape_fallback ? (
@@ -39,7 +39,7 @@ export function CapabilityBadges(props: { module: ModuleSummaryT }): ReactElemen
           <Badge
             variant="secondary"
             className="badge-capability"
-            title="Directory capability: this module can list its titles straight from the site when no prebuilt list exists"
+            title="Directory capability: this site can list its titles directly from its own pages when no prebuilt list exists"
           >
             directory
           </Badge>
@@ -47,7 +47,7 @@ export function CapabilityBadges(props: { module: ModuleSummaryT }): ReactElemen
       ) : null}
       {props.module.accountSupport ? (
         <li>
-          <Badge variant="default" className="badge-account" title="Module supports account login">account</Badge>
+          <Badge variant="default" className="badge-account" title="Site supports account login">account</Badge>
         </li>
       ) : null}
     </ul>

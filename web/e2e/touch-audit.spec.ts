@@ -213,7 +213,7 @@ const TRIGGER_CASES: readonly TriggerCase[] = [
   },
   {
     route: '/#/favorites',
-    surface: 'favorite row overflow menu → Transfer website dialog',
+    surface: 'favorite row overflow menu → Transfer site dialog',
     activation: 'tap',
     setup: async (page): Promise<void> => {
       await installFavorites(page, [favoriteRow()]);
@@ -222,7 +222,7 @@ const TRIGGER_CASES: readonly TriggerCase[] = [
       await page.getByTestId(`favorite-menu-${FAVORITE_ID}`).tap();
       await page.getByTestId(`favorite-menu-transfer-${FAVORITE_ID}`).tap();
     },
-    content: (page): Locator => page.getByRole('dialog').filter({ hasText: 'Transfer website' }),
+    content: (page): Locator => page.getByRole('dialog').filter({ hasText: 'Transfer site' }),
   },
   {
     route: '/#/favorites',

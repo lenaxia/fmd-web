@@ -72,7 +72,7 @@ function MetadataFields(props: { readonly entry: EntryMetadata; readonly website
     <dl className="min-w-0">
       {props.website !== undefined ? (
         <div data-metadata-field="Website">
-          <dt className="text-xs font-medium text-muted-foreground">Website</dt>
+          <dt className="text-xs font-medium text-muted-foreground">Site</dt>
           <dd className="text-xs">{props.website}</dd>
         </div>
       ) : null}

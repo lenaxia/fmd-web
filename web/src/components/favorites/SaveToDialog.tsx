@@ -51,7 +51,7 @@ export function SaveToDialog(props: {
             aria-label="Save-to directory"
             data-testid="saveto-input"
             value={draft}
-            placeholder="library/<website>/<manga>"
+            placeholder="library/<site>/<manga>"
             onChange={(event): void => setDraft(event.target.value)}
           />
           {update.isError ? (

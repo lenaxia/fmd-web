@@ -246,7 +246,7 @@ describe('EntryMetadataPopover (vtMangaListGetHint parity)', (): void => {
     const popover = await screen.findByTestId('entry-metadata');
     // The Website section leads the popover (pas:5166-5170) — the
     // siteName renders inside it, scoped away from the row's badge.
-    expect(within(popover).getByText('Website')).toBeInTheDocument();
+    expect(within(popover).getByText('Site')).toBeInTheDocument();
     expect(within(popover).getByText('FixtureSite')).toBeInTheDocument();
 
     await settleHoverTimers();

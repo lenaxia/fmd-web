@@ -362,14 +362,14 @@ test('settings: facets + module search narrow; bulk toggles fire scoped writes; 
   await expect(page.getByLabel('FixtureSite: enable this site')).toHaveCount(0);
 
   // Module search still narrows (AND-composed with the facets).
-  const search = page.getByLabel('Search modules by name or category');
+  const search = page.getByLabel('Search sites by name or category');
   await search.fill('Plain');
   await expect(page.getByRole('status').filter({ hasText: '1/2 sites match' })).toBeVisible();
 
   // Per-category bulk disable through the category header (tap).
   const header = page.getByTestId('module-category-header').first();
   await expect(header).toBeVisible();
-  await header.getByRole('button', { name: 'Disable all modules in Fixtures' }).tap();
+  await header.getByRole('button', { name: 'Disable all sites in Fixtures' }).tap();
   await expect
     .poll((): number => bulkWrites.length)
     .toBeGreaterThanOrEqual(1);

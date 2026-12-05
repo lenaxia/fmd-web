@@ -136,8 +136,8 @@ export function ModuleFacets(props: {
           />
           <Input
             type="search"
-            aria-label="Search modules by name or category"
-            placeholder="Search modules…"
+            aria-label="Search sites by name or category"
+            placeholder="Search sites…"
             className="w-64 max-w-full pl-8"
             value={props.filter.q}
             onChange={(e): void => {

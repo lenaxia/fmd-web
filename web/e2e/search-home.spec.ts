@@ -163,7 +163,7 @@ test('typing yields union results with Website badges; a facet chip narrows into
   // Union rows across installed catalogs, each badged with its Website
   // (anchored name: the row's overflow menu is 'Actions for …').
   await expect(page.getByRole('button', { name: /^Alpha Quest/ })).toBeVisible();
-  await expect(page.getByTitle('Website: FixtureSite').first()).toBeVisible();
+  await expect(page.getByTitle('Site: FixtureSite').first()).toBeVisible();
 
   // The URL carries q (shareable, replace-not-push while typing).
   await expect(page).toHaveURL(/#\/browse\?q=que$/);

@@ -77,7 +77,7 @@ export function ProxySettingsSection(): ReactElement {
               <Badge
                 variant="destructive"
                 className="badge-broken"
-                title="The browser profile is not active; browser-dependent modules stay known-broken"
+                title="The browser profile is not active; browser-dependent sites stay known-broken"
               >
                 browser sidecar: off
               </Badge>
@@ -91,7 +91,7 @@ export function ProxySettingsSection(): ReactElement {
         {open ? (
           <div id="global-proxy-editor" data-testid="proxy-editor" className="border-t px-4 pb-4">
             <p className="mb-3 mt-3 text-sm text-muted-foreground">
-              Applies to every module without its own override (per-module overrides live in each
+              Applies to every site without its own override (per-site overrides live in each
               site's Configure editor).
             </p>
             <form
@@ -159,7 +159,7 @@ export function ProxySettingsSection(): ReactElement {
             {update.isSuccess ? (
               <p role="status" aria-live="polite" className="pt-3 text-sm text-muted-foreground">
                 Saved. Global proxy: {update.data.proxy.type === '' ? 'none' : `${update.data.proxy.type} ${update.data.proxy.host}:${update.data.proxy.port}`}
-                . Modules use the global config unless they carry their own override.
+                . Sites use the global config unless they carry their own override.
               </p>
             ) : null}
           </div>

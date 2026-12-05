@@ -220,7 +220,7 @@ export function PasteUrlAdd(): ReactElement {
             <>
               <p className="font-medium">No site matches this URL.</p>
               <p className="mt-1 text-muted-foreground">
-                It must be a series page on a site fmd-web has a module for — check what's
+                It must be a series page on a supported site — check what's
                 supported, then paste the page URL from there.
               </p>
               <Button

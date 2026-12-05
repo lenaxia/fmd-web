@@ -293,7 +293,7 @@ export function SitePickerPage(props: {
 
       {modules.data !== undefined && modules.data.count === 0 ? (
         <EmptyState
-          title="No site modules registered yet"
+          title="No sites registered yet"
           action={
             <Button
               type="button"
@@ -307,7 +307,7 @@ export function SitePickerPage(props: {
           }
         >
           <p>
-            The first-run module sync populates this list; Settings shows its progress and has a
+            The first-run site sync populates this list; Settings shows its progress and has a
             manual trigger.
           </p>
         </EmptyState>

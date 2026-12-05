@@ -160,16 +160,16 @@ describe('Settings page: proxy section + module capability badges + override', (
     // module list — the collapsed global proxy box header carries no
     // "Configure" trigger, but scoping keeps the query unambiguous)
     const user = userEvent.setup();
-    const moduleList = await screen.findByLabelText('Site modules');
+    const moduleList = await screen.findByLabelText('Sites');
     await user.click(within(moduleList).getByRole('button', { name: 'Configure' }));
     const overrideForm = await screen.findByRole('form', { name: /Proxy override for BrowserSite/ });
-    const overrideCheckbox = within(overrideForm).getByLabelText(/Module proxy override/) as HTMLInputElement;
+    const overrideCheckbox = within(overrideForm).getByLabelText(/Site proxy override/) as HTMLInputElement;
     expect(overrideCheckbox.checked).toBe(false);
     await user.click(overrideCheckbox);
     await user.selectOptions(within(overrideForm).getByLabelText('Type'), 'HTTP');
     await user.type(within(overrideForm).getByLabelText('Host'), 'p');
     await user.type(within(overrideForm).getByLabelText('Port'), '8080');
-    await user.click(within(overrideForm).getByRole('button', { name: 'Save module proxy' }));
+    await user.click(within(overrideForm).getByRole('button', { name: 'Save site proxy' }));
     await waitFor((): void => {
       expect(moduleBodies).toHaveLength(1);
     });
@@ -215,13 +215,13 @@ describe('Settings page: proxy section + module capability badges + override', (
     renderWithProviders(<SettingsPage />, { fetch });
 
     const user = userEvent.setup();
-    const moduleList = await screen.findByLabelText('Site modules');
+    const moduleList = await screen.findByLabelText('Sites');
     await user.click(within(moduleList).getByRole('button', { name: 'Configure' }));
     const overrideForm = await screen.findByRole('form', { name: /Proxy override for OverriddenSite/ });
-    const overrideCheckbox = within(overrideForm).getByLabelText(/Module proxy override/) as HTMLInputElement;
+    const overrideCheckbox = within(overrideForm).getByLabelText(/Site proxy override/) as HTMLInputElement;
     expect(overrideCheckbox.checked).toBe(true); // the module carries an override
     await user.click(overrideCheckbox); // unchecked → inherit global
-    await user.click(within(overrideForm).getByRole('button', { name: 'Save module proxy' }));
+    await user.click(within(overrideForm).getByRole('button', { name: 'Save site proxy' }));
     await waitFor((): void => {
       expect(moduleBodies).toHaveLength(1);
     });

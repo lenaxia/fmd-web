@@ -101,7 +101,7 @@ export function TransferDialog(props: {
       <DialogContent className="transfer-dialog max-w-lg" data-testid="transfer-dialog">
         <DialogHeader>
           <DialogTitle>
-            Transfer website: {favorite?.title ?? favorite?.url ?? ""}
+            Transfer site: {favorite?.title ?? favorite?.url ?? ""}
           </DialogTitle>
           <DialogDescription>
             Pick the target site; the title is matched against its
@@ -115,11 +115,11 @@ export function TransferDialog(props: {
             <NativeSelect
               value={targetModuleId}
               onChange={(event): void => runPreview(event.target.value)}
-              aria-label="Target website"
+              aria-label="Target site"
               data-testid="transfer-target-select"
               className="max-w-xs flex-1"
             >
-              <option value="">select a website…</option>
+              <option value="">select a site…</option>
               {modules
                 .filter((module): boolean => favorite === null || module.id !== favorite.moduleId)
                 .map((module): ReactElement => (
