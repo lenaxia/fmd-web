@@ -230,7 +230,7 @@ describe('BrowsePage site-first flow', (): void => {
 
     // ONE progress experience: the preparing status, then the list.
     expect(await screen.findByTestId('provision-status')).toBeVisible();
-    expect(screen.getByText(/Preparing LiveSite…/)).toBeVisible();
+    expect(screen.getByText(/Installing the LiveSite site catalog…/)).toBeVisible();
     h.settleSync({
       id: SITE_ID,
       state: 'failed',

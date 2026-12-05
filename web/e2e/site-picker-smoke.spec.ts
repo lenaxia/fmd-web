@@ -113,11 +113,16 @@ async function installPickerMockApi(
       return;
     }
     state.freshInstalled = true;
-    void route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ ok: true, result: { id, state: 'updated', dbSha: 'ff'.repeat(32), bytes: 2048 } }),
-    });
+    // A small delay (the 404 branch's posture) keeps the WS-driven
+    // phase toast deterministically observable before the REST settle
+    // flips it to the terminal copy.
+    setTimeout((): void => {
+      void route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, result: { id, state: 'updated', dbSha: 'ff'.repeat(32), bytes: 2048 } }),
+      });
+    }, 300);
   });
 
   // Catalog entries for the provisionable/404 sites (the live channel
@@ -339,10 +344,12 @@ test('catalog-less directory-capable site → automatic live fallback: ONE progr
   await page.getByRole('button', { name: /NoCatalogSite: browse/ }).click();
   await expect(page).toHaveURL(new RegExp(`#/browse\\?site=${NOCATALOG_ID}`));
 
-  // ONE progress experience: 'Preparing <site>…' — the same one shown
-  // for any other site; no source/mode decision point ever appears.
+  // ONE progress experience: the R6 opener — the SAME 'Installing the
+  // <site> site catalog…' copy the row-level install and the onboarding
+  // installer show (install-progress.tsx); no source/mode decision
+  // point ever appears.
   await expect(page.getByTestId('provision-status')).toBeVisible();
-  await expect(page.getByText(/Preparing NoCatalogSite…/)).toBeVisible();
+  await expect(page.getByTestId('provision-status').getByText(/Installing the NoCatalogSite site catalog…/)).toBeVisible();
 
   // FMD2-DB 404 → the entries open AUTOMATICALLY via the live channel
   // (no button press, no mode offer) and the preparation withdraws.

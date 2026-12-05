@@ -6,6 +6,41 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Changed: ONE install action = ONE progress experience — the
+  site-browse auto-provision rides the shared install-progress
+  surface; the bespoke provision toast is gone (R6/F-2,
+  `tsk-obscure-drifter-orders`)**: the last R6 divergence after the
+  onboarding merge: opening a catalog-less site in Browse fired the
+  automatic `POST /api/sync/catalog/:id` behind its OWN progress
+  shape — the bespoke `ProvisionToast` component with the
+  'Preparing <site>…' opener, its own machine→toast projection and
+  its own settle copy, a second install-progress experience running
+  beside the row-level action's. The component is DELETED: the
+  auto-provision now opens the SAME toast ('Installing the <site>
+  site catalog…'), advances through the SAME WS phase vocabulary
+  ('<site>: Downloading the site's list…' with the determinate bar —
+  the page's own machine subscription mirrored through the shared
+  `<InstallProgressWatch>`, no second socket), and settles from the
+  SAME REST resolution ('<site> catalog installed' | 'ready' |
+  'FAILED' | the no-catalog taxonomy) — everything from the ONE
+  shared module `web/src/components/catalog/install-progress.tsx`
+  that the row-level action (`InstallCatalogCore`), the Settings
+  registry's re-sync sibling and the onboarding installer already
+  ride; cancel/unmount withdraws the toast without a verdict (the
+  request stays idempotent — the one behavioral difference, kept).
+  Pinned twice: the GREP GATE (`web/test/install-progress-gate.test.ts`
+  — an AST walk of web/src's user-visible strings; any file outside
+  the shared module carrying install-progress copy fails, and the
+  wiring leg pins that every install surface imports the module) and
+  the CROSS-SURFACE e2e parity spec
+  (`web/e2e/install-progress-parity.spec.ts` — the settings hand-off
+  and the onboarding installer assert the IDENTICAL
+  opener/phase/terminal strings through one shared helper, under
+  both the desktop and mobile projects). Full gates green via
+  node_modules/.bin: tsc, eslint, vitest (277 files, 2640 tests
+  passed), the desktop e2e sweep (88 passed; one documented
+  load-flake passing on retry), the affected mobile specs, and all
+  32 visual baselines stable.
 - **Added: every empty state names its next workflow action — the
   three remaining dead ends carry remedy actions (R7/F-6,
   `tsk-remote-papaya-folds`)**: the UX-workflows redesign's R7

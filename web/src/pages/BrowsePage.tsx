@@ -8,8 +8,12 @@
  *
  *   catalog present     → serve it (opens instantly)
  *   catalog absent      → auto-prepare (POST /api/sync/catalog/:id +
- *                         WS-driven 'Preparing <site>…' toast, the web
- *                         default for FMD2's DBUpdaterThread dialog)
+ *                         the R6 install progress experience — the
+ *                         SAME 'Installing the <site> site catalog…'
+ *                         toast, WS phases and terminal states as the
+ *                         row-level install; FMD2 DBUpdaterThread
+ *                         parity, web default is AUTO with visible
+ *                         progress + cancel)
  *   no catalog exists   → fall through AUTOMATICALLY to the live
  *     (FMD2-DB 404)       channel when the module has directory
  *                         capability — the same progress experience,
@@ -47,7 +51,15 @@ import { ListPanel } from '@/components/patterns/ListPanel';
 import { PageHeader } from '@/components/patterns/PageHeader';
 import { StatPill } from '@/components/patterns/StatPill';
 import { siteRowDisabledReason } from '@/components/SiteRow';
-import { ProvisionToast } from '@/components/ProvisionToast';
+import { type ProgressToastHandle } from '@/components/patterns/ProgressToast';
+import {
+  dismissInstallToast,
+  failInstallToast,
+  InstallProgressWatch,
+  installStartMessage,
+  settleInstallToast,
+  startInstallToast,
+} from '@/components/catalog/install-progress';
 import { AppliedFilterChips } from '@/components/catalog/AppliedFilterChips';
 import { CatalogFilterPanel } from '@/components/catalog/CatalogFilterPanel';
 import { SearchBar, type SearchModeLabel } from '@/components/catalog/SearchBar';
@@ -181,12 +193,25 @@ function SiteBrowse(props: { siteId: string; route: Route }): ReactElement {
   });
   const machineView = machineToView(progress.machine, cancelled);
 
+  // Fallback name for a legacy ?catalog= id that is not a registered
+  // module: neutral, NEVER the hex id.
+  const siteName = module?.name ?? 'Catalog';
+
   // AUTO-PREPARE (web default; FMD2 asks via dialog): fire the sync
   // POST once per (site, attempt) — the fired-key ref keeps React
   // StrictMode's dev double-invoke from double-firing. The
   // AbortController is the cancel LATCH — canceling withdraws the
   // progress view (the sync itself is one idempotent request; a late
   // completion only flips the chip).
+  //
+  // [R6] The toast is the ONE install progress experience
+  // (install-progress.tsx): the same "Installing the <site> site
+  // catalog…" opener, the WS phase progress (mirrored from this page's
+  // own machine subscription through <InstallProgressWatch>), and the
+  // same terminal settle as the row-level install action — the REST
+  // resolution is the authoritative settle everywhere.
+  const installToast = useRef<ProgressToastHandle | null>(null);
+  const [installToastView, setInstallToastView] = useState<ProgressToastHandle | null>(null);
   useEffect((): (() => void) | undefined => {
     if (!needsProvision) return undefined;
     const firedKey = `${props.siteId}#${String(attempt)}`;
@@ -194,16 +219,26 @@ function SiteBrowse(props: { siteId: string; route: Route }): ReactElement {
     firedRef.current = firedKey;
     const controller = new AbortController();
     abortRef.current = controller;
+    installToast.current = startInstallToast(siteName);
+    setInstallToastView(installToast.current);
     provision.mutate(
       { moduleId: props.siteId },
       {
         onSuccess: (outcome): void => {
+          settleInstallToast(installToast.current, siteName, outcome.result);
+          installToast.current = null;
+          setInstallToastView(null);
           setRestView(restOutcomeToView(outcome.result));
         },
         onError: (): void => {
           if (!controller.signal.aborted) {
+            failInstallToast(installToast.current, siteName);
             setRestView({ view: 'failed', detail: 'provisioning request failed' });
           }
+          // Aborted: the cancel path (or the unmount cleanup below)
+          // already withdrew the toast — never a second verdict.
+          installToast.current = null;
+          setInstallToastView(null);
         },
       },
     );
@@ -212,7 +247,18 @@ function SiteBrowse(props: { siteId: string; route: Route }): ReactElement {
       abortRef.current = null;
     };
     // provision.mutate is stable; `attempt` is the retry lever.
-  }, [props.siteId, attempt, needsProvision]);
+  }, [props.siteId, attempt, needsProvision, siteName]);
+
+  // Leaving the view mid-provision withdraws the unsettled toast (the
+  // R6 cancel posture — no verdict, the request stays idempotent).
+  useEffect((): (() => void) => {
+    return (): void => {
+      if (installToast.current !== null) {
+        dismissInstallToast(installToast.current);
+        installToast.current = null;
+      }
+    };
+  }, []);
 
   // Terminal truth: the WS machine settles first when the hub streams;
   // otherwise the REST outcome decides.
@@ -240,12 +286,13 @@ function SiteBrowse(props: { siteId: string; route: Route }): ReactElement {
   const fellThroughToSite =
     needsProvision && provisionView?.view === 'no-catalog' && directoryCapable;
 
-  // Fallback name for a legacy ?catalog= id that is not a registered
-  // module: neutral, NEVER the hex id.
-  const siteName = module?.name ?? 'Catalog';
-
   const cancel = (): void => {
     abortRef.current?.abort();
+    // [R6] withdraw the toast without a verdict — the shared
+    // install-cancel posture.
+    dismissInstallToast(installToast.current);
+    installToast.current = null;
+    setInstallToastView(null);
     setCancelled(true);
   };
 
@@ -268,7 +315,17 @@ function SiteBrowse(props: { siteId: string; route: Route }): ReactElement {
   return (
     <section aria-label="Browse catalog" data-site-selected={showEntries ? 'entries' : 'provisioning'}>
       {needsProvision && !fellThroughToSite ? (
-        <ProvisionToast machine={progress.machine} siteName={siteName} onCancel={cancel} />
+        // [R6] the ONE install progress experience: the WS phase
+        // progress mirrors THIS page's machine subscription (no second
+        // socket) through the shared watcher — same copy, same
+        // terminals as every row-level install.
+        <InstallProgressWatch
+          moduleId={props.siteId}
+          siteName={siteName}
+          toast={installToastView}
+          active={false}
+          machine={progress.machine}
+        />
       ) : null}
 
       <PageHeader
@@ -402,9 +459,12 @@ function ProvisionPanel(props: {
   }
   // idle / installing — the inline mirror of the toast (role=status is
   // the pinned region e2e asserts; the toast is transient by design).
+  // [R6] the pinned region carries the SAME opener copy as the toast
+  // (install-progress.tsx) — one progress experience, inline and
+  // transient halves of the same words.
   return (
     <div role="status" aria-live="polite" data-testid="provision-status" className="provision-status">
-      <p className="text-sm font-medium">Preparing {props.siteName}…</p>
+      <p className="text-sm font-medium">{installStartMessage(props.siteName)}</p>
       <p className="text-xs text-muted-foreground">
         {v.view === 'installing'
           ? 'Getting the site ready; this only happens the first time you open it.'

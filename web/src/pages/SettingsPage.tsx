@@ -58,6 +58,12 @@ import { ErrorBanner } from '@/components/patterns/ErrorBanner';
 import { ListPanel } from '@/components/patterns/ListPanel';
 import { PageHeader } from '@/components/patterns/PageHeader';
 import { progressToast, type ProgressToastHandle } from '@/components/patterns/ProgressToast';
+import {
+  failInstallToast,
+  InstallProgressWatch,
+  settleInstallToast,
+  startInstallToast,
+} from '../components/catalog/install-progress';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/patterns/NativeSelect';
@@ -254,48 +260,66 @@ function ModuleEditor(props: { module: ModuleSummaryT; onDone: () => void }): Re
 
 /**
  * Per-site 'Re-sync catalog' (FMD2 update-list parity): the existing
- * POST /api/sync/catalog/:id behind a progress toast; only offered for
- * sites with an INSTALLED catalog (installing a missing one is the
- * Browse picker's auto-provision flow).
+ * POST /api/sync/catalog/:id behind the R6 ONE install progress
+ * experience (install-progress.tsx — the SAME toast copy, WS phase
+ * progress, and terminal states as the row-level install action; the
+ * two are siblings on one row and read as one action family);
+ * only offered for sites with an INSTALLED catalog (installing a
+ * missing one is the shared row action's job).
  */
 function ResyncCatalogButton(props: { module: ModuleSummaryT }): ReactElement | null {
   const provision = useProvisionCatalog();
   const toast = useRef<ProgressToastHandle | null>(null);
+  // The WS-phase watcher mounts only while THIS row's resync is in
+  // flight (R6: the resync is an install — long, WS-progressed).
+  const [watching, setWatching] = useState<ProgressToastHandle | null>(null);
   if (!props.module.catalogInstalled) {
     return null;
   }
+  const pending: boolean =
+    provision.isPending && provision.variables?.moduleId === props.module.id;
   return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      className="h-7"
-      disabled={provision.isPending}
-      aria-label={`Re-sync catalog for ${props.module.name}`}
-      data-testid={`resync-catalog-${props.module.id}`}
-      onClick={(): void => {
-        toast.current = progressToast.start(`Re-syncing ${props.module.name} catalog…`);
-        provision.mutate({ moduleId: props.module.id }, {
-          onSuccess: (data): void => {
-            if (toast.current !== null) {
-              const state: string = data.result.state;
-              progressToast.done(
-                toast.current,
-                `${props.module.name} catalog ${state === 'failed' ? 'sync FAILED' : `sync ${state}`}`,
-              );
-            }
-          },
-          onError: (): void => {
-            if (toast.current !== null) {
-              progressToast.fail(toast.current, `${props.module.name} catalog sync failed`);
-            }
-          },
-        });
-      }}
-    >
-      <RotateCw aria-hidden="true" />
-      {provision.isPending ? 'Syncing…' : 'Re-sync catalog'}
-    </Button>
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="h-7"
+        disabled={pending}
+        aria-label={`Re-sync catalog for ${props.module.name}`}
+        data-testid={`resync-catalog-${props.module.id}`}
+        onClick={(): void => {
+          toast.current = startInstallToast(props.module.name);
+          setWatching(toast.current);
+          provision.mutate(
+            { moduleId: props.module.id },
+            {
+              onSuccess: (data): void => {
+                settleInstallToast(toast.current, props.module.name, data.result);
+                toast.current = null;
+                setWatching(null);
+              },
+              onError: (): void => {
+                failInstallToast(toast.current, props.module.name);
+                toast.current = null;
+                setWatching(null);
+              },
+            },
+          );
+        }}
+      >
+        <RotateCw aria-hidden="true" />
+        {pending ? 'Syncing…' : 'Re-sync catalog'}
+      </Button>
+      {watching !== null ? (
+        <InstallProgressWatch
+          moduleId={props.module.id}
+          siteName={props.module.name}
+          toast={watching}
+          active
+        />
+      ) : null}
+    </>
   );
 }
 
