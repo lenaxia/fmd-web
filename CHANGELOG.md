@@ -6,6 +6,35 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Fixed: the download queue renders by a deterministic state-priority
+  ladder (`tsk-obscure-manger-paints`)** — the v0.4.3 owner-reported
+  live pain: the queue "doesn't surface the active downloads to the top
+  — it doesn't seem to be ordered". The list assembled in raw
+  creation/id order, so a long-running download (the oldest row) buried
+  under newer queued/failed/done rows as the queue grew. The ladder is
+  defined ONCE in `@fmd/contract` (`compareJobsByDisplayLadder`) and
+  consumed by every place a job list assembles: running > failed >
+  paused (held queued rows) > queued/retry > terminal (done/cancelled)
+  — newest transition (`updatedAt`) first within a tier, job id as the
+  final tiebreak (a total order, deterministic under any input
+  permutation). The server's two `list()` implementations (the
+  in-memory dev/test double + the SQLite download lane) page by it, so
+  a running download always lands on page 1 however deep its creation
+  id sits; the keyset cursor becomes a composite boundary over the
+  ladder key (stable under concurrent inserts — the pagination-
+  stability test passes untouched). The Downloads page re-sorts the
+  assembled rows by the SAME function and dedupes by id, so WS state
+  flips re-sort the rendered list LIVE between refetches: a job
+  finishing drops down and a queued job starting lifts to the top the
+  moment the cache patch lands, with no refetch (pinned by a
+  state-flip unit test). No row redesign, no wire-schema change (only
+  the cursor's opaque contents and the OpenAPI route description
+  changed — snapshot regenerated); the WS event→wire projection now
+  carries `paused` so a held row keeps its tier across live patches.
+  Mobile-first rows untouched (order only). Optional filter-chip row:
+  already shipped by the downloads-parity lane (state chips,
+  URL-as-truth) — not duplicated.
+
 ## [0.4.3] — 2026-12-05
 
 - **Added: the all-sites union search is now RANKED, DEDUPED and

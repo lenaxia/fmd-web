@@ -315,3 +315,45 @@ test('toolbar bulk ops round-trip: pause all, resume all, delete completed (conf
   await expect(page.locator('[data-job-id="6"]')).toHaveCount(0);
   expect(state.bulk).toContainEqual({ action: 'delete', scope: 'completed' });
 });
+
+test('queue ordering (v0.4.3): the RUNNING download renders first however deep its creation id sits', async ({ page }: { page: Page }): Promise<void> => {
+  // The owner pain: the queue rendered in raw creation order, so the
+  // running download (the OLDEST row here — id 1) buried under newer
+  // queued/failed/done rows. The mock answers in the OLD raw order
+  // (newest-first = running LAST); the display ladder must lift it to
+  // the top: running > failed > paused (held) > queued/retry > done,
+  // newest-transition-first within a tier (retry id 6 flipped at 15:00
+  // outranks the plain queued id 5 at 14:00).
+  const state: JobsState = {
+    jobs: [
+      job('1', {
+        state: 'running',
+        progress: { stage: 'download', done: 3, total: 10 },
+        updatedAt: '2026-12-01T10:00:00.000Z',
+      }),
+      job('2', { state: 'failed', error: 'net_problem', updatedAt: '2026-12-01T11:00:00.000Z' }),
+      job('3', {
+        state: 'done',
+        progress: { stage: 'finalize', done: 5, total: 5 },
+        updatedAt: '2026-12-01T12:00:00.000Z',
+      }),
+      job('4', { state: 'queued', paused: true, updatedAt: '2026-12-01T13:00:00.000Z' }),
+      job('5', { state: 'queued', updatedAt: '2026-12-01T14:00:00.000Z' }),
+      job('6', { state: 'retry', updatedAt: '2026-12-01T15:00:00.000Z' }),
+    ],
+    actions: [],
+    bulk: [],
+    deleted: [],
+    seenQueries: [],
+  };
+  await installMockApi(page);
+  await installStatefulDownloads(page, state);
+
+  await page.goto('/#downloads');
+  // The running row renders FIRST (its badge proves it is the live one).
+  await expect(page.locator('[data-job-id="1"] .badge')).toHaveAttribute('data-status', 'downloading');
+  const order = await page
+    .locator('.job-list [data-job-id]')
+    .evaluateAll((rows): string[] => rows.map((row): string => (row as HTMLElement).dataset.jobId ?? ''));
+  expect(order).toEqual(['1', '2', '4', '6', '5', '3']);
+});

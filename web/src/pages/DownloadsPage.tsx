@@ -8,9 +8,11 @@
  * reconnect/backfill (D19); the WS feed patches the React Query caches.
  *
  * Intentionally-different from FMD2 (docs/UX-PARITY.md): no drag/Del/
- * Ctrl-arrow reordering — queue priority is server-ordered; the
- * stable-ordered cursor pagination below never shifts rows under
- * inserts. One job = one chapter stays.
+ * Ctrl-arrow reordering — queue priority is server-ordered by the
+ * v0.4.3 display ladder (running > failed > paused > queued > done,
+ * newest-first within tiers; the keyset pagination still never shifts
+ * rows under inserts), and the rows below re-sort by the same ladder so
+ * WS state flips move rows live. One job = one chapter stays.
  *
  * I4 (tsk-surging-deckhand-recants): this page is the Queue segment
  * of the ONE Downloads destination; the Library segment
@@ -26,6 +28,7 @@ import {
   type JobT,
 } from '../api/hooks';
 import { useJobsActivity } from '../state/jobs-activity';
+import { dedupeJobsById, sortJobsForDisplay } from '../state/jobs-order';
 import {
   dateWindowToRange,
   downloadsFiltersToQuery,
@@ -136,7 +139,13 @@ export function DownloadsPage(): ReactElement {
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
-  const rows = jobs.data?.pages.flatMap((page): JobT[] => [...page.jobs]) ?? [];
+  // v0.4.3 ordering fix: the assembled rows render by the shared display
+  // ladder (the server pages by the same order), deduped by id — a WS
+  // `queued` event prepends the row to every loaded page, and a state
+  // flip can re-tier a row across a page boundary mid-pagination.
+  const rows = sortJobsForDisplay(
+    dedupeJobsById(jobs.data?.pages.flatMap((page): JobT[] => [...page.jobs]) ?? []),
+  );
   const hasCompleted = rows.some((job): boolean => job.state === 'done');
   // [UX-AUDIT D-3] the bulk-delete confirm names the exact row count.
   const completedCount = rows.filter((job): boolean => job.state === 'done').length;

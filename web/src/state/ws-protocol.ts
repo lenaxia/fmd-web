@@ -77,6 +77,8 @@ export function eventJobToWire(event: JobEventMessage): JobWire {
     ...(job.progress !== undefined ? { progress: job.progress } : {}),
     ...(job.error !== undefined ? { error: job.error } : {}),
     ...(job.idempotencyKey !== undefined ? { idempotencyKey: job.idempotencyKey } : {}),
+    ...(job.paused !== undefined ? { paused: job.paused } : {}),
+    ...(job.failureKind !== undefined ? { failureKind: job.failureKind } : {}),
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
   };

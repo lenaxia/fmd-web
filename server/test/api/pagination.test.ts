@@ -1,10 +1,11 @@
 /**
  * Cursor pagination stability (§10 acceptance): a cursor must keep its
  * page stable across CONCURRENT INSERTS. The job list uses a keyset
- * cursor (boundary = last id of the previous page), so newly created
- * jobs — which always sort to the front of a fresh listing — can never
- * shift an in-flight pagination walk. An offset cursor would drift and
- * duplicate/skip rows; this test fails on either.
+ * cursor over the v0.4.3 display-ladder key (boundary = the last row's
+ * (tier, updatedAt, id) composite), so newly created jobs — which sort
+ * to the front of a fresh listing — can never shift an in-flight
+ * pagination walk. An offset cursor would drift and duplicate/skip
+ * rows; this test fails on either.
  */
 import { describe, expect, it } from 'vitest';
 import { buildHarness, MODULE_A_ID } from './helpers.js';

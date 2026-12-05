@@ -829,8 +829,11 @@ const OPERATIONS: readonly RouteOperation[] = [
     operationId: 'listJobs',
     summary: 'Job list with filters + keyset cursor (Downloads parity)',
     description:
-      'Newest-first page (`limit` ≤ 100). `cursor` is the keyset boundary (the last job id of the ' +
-      'previous page) — stable under concurrent inserts: newly created jobs never shift pages. ' +
+      'Ordered by the v0.4.3 display ladder (the running download always surfaces first): ' +
+      'running > failed > paused (held queued) > queued/retry > terminal (done/cancelled), ' +
+      'newest transition (`updatedAt`) first within a tier, job id as the final tiebreak. ' +
+      '`limit` ≤ 100. `cursor` is the keyset boundary (the previous page\'s last ladder key) ' +
+      '— stable under concurrent inserts: newly created jobs never shift an in-flight walk. ' +
       'Downloads parity filters (FMD2 tsDownload filter tree + search box, web-adapted): `states` ' +
       '(csv multi-select of the §7.1 states), `q` (case-insensitive substring over the job\'s ' +
       'mangaTitle/chapterName) and `addedFrom`/`addedTo` (inclusive created-at calendar days, UTC ' +

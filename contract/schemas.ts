@@ -65,6 +65,114 @@ export const JobSchema = z.object({
 });
 export type JobT = z.infer<typeof JobSchema>;
 
+// ── downloads queue display ladder (v0.4.3 ordering fix) ─────────────
+//
+// Owner pain: the download queue rendered in raw creation/id order, so a
+// running download buried under newer queued/failed/done rows as the
+// queue grew. THE fix is this ONE deterministic ladder, shared by every
+// place a job list is assembled — the server's two `list()`
+// implementations (page order) and the SPA's render (WS patches re-sort
+// live between refetches) import it from here; nothing re-implements it
+// locally (the §5 single-source rule).
+
+/**
+ * Structural input of the queue ladder: every job projection in the tree
+ * satisfies it (the wire `Job`, the API-layer `JobRecord`, the SQLite
+ * lane's internal rows with epoch-ms timestamps). `updatedAt` is the
+ * row's LAST transition — the running row's start, the done row's
+ * finish — so "newest first" reads as "most recently moved first".
+ */
+export interface JobDisplayRankInput {
+  readonly state: JobStateT;
+  readonly paused?: boolean | undefined;
+  readonly id: string;
+  readonly createdAt: string | number;
+  readonly updatedAt: string | number;
+}
+
+/**
+ * The ladder tiers (ascending = display order):
+ *
+ *   0 running          — what's moving NOW, always first
+ *   1 failed           — needs attention (the triage instinct)
+ *   2 queued + held    — paused, awaiting the user (`paused: true`)
+ *   3 queued / retry   — will proceed on their own
+ *   4 done, cancelled  — terminal history
+ */
+export function jobDisplayTier(job: Pick<JobDisplayRankInput, 'state' | 'paused'>): number {
+  switch (job.state) {
+    case 'running':
+      return 0;
+    case 'failed':
+      return 1;
+    case 'queued':
+      return job.paused === true ? 2 : 3;
+    case 'retry':
+      return 3;
+    default:
+      return 4;
+  }
+}
+
+function timestampMs(value: string | number): number | undefined {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? undefined : ms;
+}
+
+/**
+ * The within-tier newest-first key: `updatedAt` (falling back to
+ * `createdAt` when unparseable, then 0). Used as the composite cursor's
+ * timestamp component by the server's keyset pagination.
+ */
+export function jobDisplayTimestampMs(job: JobDisplayRankInput): number {
+  return timestampMs(job.updatedAt) ?? timestampMs(job.createdAt) ?? 0;
+}
+
+/** Final tiebreak: descending id — numeric when both parse, else string. */
+function compareIdDesc(a: string, b: string): number {
+  const na = Number(a);
+  const nb = Number(b);
+  if (Number.isInteger(na) && Number.isInteger(nb) && na !== nb) {
+    return nb - na;
+  }
+  return a === b ? 0 : a < b ? 1 : -1;
+}
+
+/** One row's full position in the ladder: (tier, newest-first ts, id). */
+export interface JobDisplayKey {
+  readonly tier: number;
+  readonly ts: number;
+  readonly id: string;
+}
+
+export function jobDisplayKey(job: JobDisplayRankInput): JobDisplayKey {
+  return { tier: jobDisplayTier(job), ts: jobDisplayTimestampMs(job), id: job.id };
+}
+
+/** Compare two ladder keys: tier asc, ts desc, id desc. Total order. */
+export function compareJobDisplayKeys(a: JobDisplayKey, b: JobDisplayKey): number {
+  if (a.tier !== b.tier) {
+    return a.tier - b.tier;
+  }
+  if (a.ts !== b.ts) {
+    return b.ts - a.ts;
+  }
+  return compareIdDesc(a.id, b.id);
+}
+
+/**
+ * Sort comparator over job rows — running > failed > paused (held) >
+ * queued/retry > terminal history, newest transition first within a
+ * tier, id as the final tiebreak. Deterministic: no ties are left to
+ * map insertion order.
+ */
+export function compareJobsByDisplayLadder(a: JobDisplayRankInput, b: JobDisplayRankInput): number {
+  return compareJobDisplayKeys(jobDisplayKey(a), jobDisplayKey(b));
+}
+
 // ── downloads-tab task actions (FMD2 pmDownload parity, web-adapted) ──
 
 /**

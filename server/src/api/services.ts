@@ -25,7 +25,13 @@ import type {
   JobStateT,
   NormalizedInfo,
 } from '@fmd/contract';
-import { catalogSyncJobId } from '@fmd/contract';
+import {
+  catalogSyncJobId,
+  compareJobDisplayKeys,
+  compareJobsByDisplayLadder,
+  jobDisplayKey,
+  type JobDisplayKey,
+} from '@fmd/contract';
 import { OutputDefaultsSchema, DEFAULT_WEBHOOK_EVENT_TOGGLES } from './schemas.js';
 import type {
   FavoriteCheckBatchItemT,
@@ -878,10 +884,44 @@ export function payloadFingerprint(input: JobCreateInput): string {
   return createHash('sha256').update(canonicalJson(input)).digest('hex');
 }
 
+// ── jobs-list display-ladder cursor (shared by both `list()` twins) ──
+
+/**
+ * Encode one ladder key as the opaque jobs-cursor record. The wire stays
+ * a base64url JSON blob (§10 opaque cursors); the CONTENTS move from the
+ * old `{id}` form to the composite `{t, u, id}` keyset over the display
+ * ladder — same shape class, new ordering semantics.
+ */
+export function jobsDisplayCursorRecord(key: JobDisplayKey): Record<string, unknown> {
+  return { t: key.tier, u: key.ts, id: key.id };
+}
+
+/** Decode/validate a cursor record back into a ladder key; garbage → 400. */
+export function parseJobsDisplayCursorRecord(record: Record<string, unknown>): JobDisplayKey {
+  const tier = record['t'];
+  const ts = record['u'];
+  const id = record['id'];
+  if (
+    typeof tier !== 'number' ||
+    !Number.isInteger(tier) ||
+    tier < 0 ||
+    tier > 4 ||
+    typeof ts !== 'number' ||
+    !Number.isFinite(ts) ||
+    ts < 0 ||
+    typeof id !== 'string' ||
+    id === ''
+  ) {
+    throw new ApiError(400, 'bad_request', 'invalid jobs cursor');
+  }
+  return { tier, ts, id };
+}
+
 /**
  * In-memory job queue store (dev/test stand-in for app.db `job`,
  * §9): numeric monotonic ids (SQLite rowid analog), keyset cursors on
- * the id, and the §10 idempotency table (key → fingerprint + job).
+ * the display-ladder key, and the §10 idempotency table (key →
+ * fingerprint + job).
  */
 export class InMemoryJobService implements JobService {
   private readonly jobs = new Map<string, JobRecord>();
@@ -1027,18 +1067,15 @@ export class InMemoryJobService implements JobService {
   }
 
   list(opts: JobsListOptions): JobsPage {
-    // Keyset cursor on the monotonic id (newest first): the boundary is
-    // "ids strictly below the last row of the previous page", so pages
-    // never shift under concurrent inserts — new jobs have higher ids
-    // and can only appear on page 1 of a fresh listing.
-    let boundaryId = Number.MAX_SAFE_INTEGER;
+    // Keyset cursor over the v0.4.3 display ladder (tier asc, updatedAt
+    // desc, id desc): the boundary is "strictly after the last row of
+    // the previous page" in the ladder order, so pages never shift
+    // under concurrent inserts — new rows sort above or below the key,
+    // never into an already-served position. A running download now
+    // surfaces on page 1 regardless of how deep its creation id sits.
+    let boundary: JobDisplayKey | undefined;
     if (opts.cursor !== undefined) {
-      const decoded = decodeCursor(opts.cursor);
-      const raw = decoded['id'];
-      if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0) {
-        throw new ApiError(400, 'bad_request', 'invalid jobs cursor');
-      }
-      boundaryId = raw;
+      boundary = parseJobsDisplayCursorRecord(decodeCursor(opts.cursor));
     }
     // Downloads-parity filters — same semantics as the runtime service
     // (states multi-select, title/chapter substring, created-at window).
@@ -1051,7 +1088,7 @@ export class InMemoryJobService implements JobService {
     // "finished since" set — updatedAt IS the done timestamp).
     const sinceMs = opts.since !== undefined ? Date.parse(opts.since) : undefined;
     const all = [...this.jobs.values()]
-      .filter((j) => Number(j.id) < boundaryId)
+      .filter((j): boolean => boundary === undefined || compareJobDisplayKeys(jobDisplayKey(j), boundary) > 0)
       .filter((j) => opts.state === undefined || j.state === opts.state)
       .filter((j) => opts.states === undefined || opts.states.includes(j.state))
       .filter((j): boolean => {
@@ -1082,11 +1119,11 @@ export class InMemoryJobService implements JobService {
         }
         return updated >= sinceMs;
       })
-      .sort((a, b): number => Number(b.id) - Number(a.id));
+      .sort(compareJobsByDisplayLadder);
     const page = all.slice(0, opts.limit);
     const last = page.at(-1);
     if (page.length < all.length && last !== undefined) {
-      return { jobs: page, nextCursor: encodeCursor({ id: Number(last.id) }) };
+      return { jobs: page, nextCursor: encodeCursor(jobsDisplayCursorRecord(jobDisplayKey(last))) };
     }
     return { jobs: page };
   }

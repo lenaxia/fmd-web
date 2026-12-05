@@ -367,3 +367,98 @@ describe('GET /api/jobs — R5 arrival `since` (last-transition floor)', (): voi
     expect((plain.json() as { jobs: unknown[] }).jobs).toHaveLength(1);
   });
 });
+
+describe('GET /api/jobs — v0.4.3 display-ladder ordering (running first)', (): void => {
+  /**
+   * Seeded mixed-state queue: 8 jobs created in id order, then states
+   * and transition stamps assigned so every tier and tiebreak is
+   * exercised. In raw creation order (the pre-fix render) the running
+   * rows sit at positions 6 and 7 of 8 — the buried-download pain.
+   */
+  async function seedLadderQueue(): Promise<ReturnType<typeof buildHarness>> {
+    const h = buildHarness();
+    for (let i = 1; i <= 8; i += 1) {
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/jobs/download',
+        payload: downloadBody({ chapterLink: `https://ex.org/ladder/${String(i)}` }),
+      });
+    }
+    // (id → {state, paused?, updatedAt}) — tier 0..4 all represented.
+    const seed: Record<string, Record<string, unknown>> = {
+      // tier 4 done (history): oldest first within the tier
+      '1': { state: 'done', updatedAt: '2026-12-01T10:00:00.000Z' },
+      // tier 0 running: the OLDEST creation, still moving — must surface
+      '2': { state: 'running', updatedAt: '2026-12-01T09:00:00.000Z' },
+      // tier 1 failed (triage instinct)
+      '3': { state: 'failed', updatedAt: '2026-12-01T11:00:00.000Z' },
+      // tier 2 paused: queued + the add-as-stopped hold
+      '4': { state: 'queued', paused: true, updatedAt: '2026-12-01T08:00:00.000Z' },
+      // tier 3 queued (will proceed on its own)
+      '5': { state: 'queued', updatedAt: '2026-12-01T12:00:00.000Z' },
+      // tier 0 running, newer transition — newest-first within the tier
+      '6': { state: 'running', updatedAt: '2026-12-01T13:00:00.000Z' },
+      // tier 4 done, newest — first within the terminal tier
+      '7': { state: 'done', updatedAt: '2026-12-01T14:00:00.000Z' },
+      // tier 1 failed, SAME stamp as '3' — the id tiebreak (desc)
+      '8': { state: 'failed', updatedAt: '2026-12-01T11:00:00.000Z' },
+    };
+    for (const [id, patch] of Object.entries(seed)) {
+      Object.assign(h.jobs.get(id) as object, patch);
+    }
+    return h;
+  }
+
+  it('orders by the ladder: running > failed > paused > queued > done, newest-first within tiers, id as tiebreak', async (): Promise<void> => {
+    const h = await seedLadderQueue();
+    const res = await h.app.inject({ method: 'GET', url: '/api/jobs' });
+    expect(res.statusCode).toBe(200);
+    const ids = (res.json() as { jobs: Array<{ id: string }> }).jobs.map((j) => j.id);
+    // tier 0: 6 (13:00) before 2 (09:00) | tier 1: 8==3 stamp → id desc |
+    // tier 2: 4 | tier 3: 5 | tier 4: 7 (14:00) before 1 (10:00).
+    expect(ids).toEqual(['6', '2', '8', '3', '4', '5', '7', '1']);
+  });
+
+  it('keyset pagination walks the SAME ladder order (no row repeats, none skipped)', async (): Promise<void> => {
+    const h = await seedLadderQueue();
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < 10; i += 1) {
+      const url = cursor === undefined ? '/api/jobs?limit=3' : `/api/jobs?limit=3&cursor=${encodeURIComponent(cursor)}`;
+      const res = await h.app.inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(200);
+      const page = res.json() as { jobs: Array<{ id: string }>; nextCursor?: string };
+      seen.push(...page.jobs.map((j) => j.id));
+      cursor = page.nextCursor;
+      if (cursor === undefined) {
+        break;
+      }
+    }
+    expect(seen).toEqual(['6', '2', '8', '3', '4', '5', '7', '1']);
+  });
+
+  it('a state flip re-orders the next listing (done → failed jumps above the queued rows)', async (): Promise<void> => {
+    const h = await seedLadderQueue();
+    // Job 1 was the OLDEST done row (last on the page). It fails a
+    // redownload at 15:00 — the ladder must lift it into the failed
+    // tier, above every queued/terminal row.
+    Object.assign(h.jobs.get('1') as object, {
+      state: 'failed',
+      updatedAt: '2026-12-01T15:00:00.000Z',
+    });
+    const res = await h.app.inject({ method: 'GET', url: '/api/jobs' });
+    const ids = (res.json() as { jobs: Array<{ id: string }> }).jobs.map((j) => j.id);
+    expect(ids).toEqual(['6', '2', '1', '8', '3', '4', '5', '7']);
+  });
+
+  it('a cursor record in the OLD id-only shape is a typed 400 (never silently mis-paged)', async (): Promise<void> => {
+    const h = await seedLadderQueue();
+    const legacy = Buffer.from(JSON.stringify({ id: 3 }), 'utf8').toString('base64url');
+    const res = await h.app.inject({
+      method: 'GET',
+      url: `/api/jobs?cursor=${encodeURIComponent(legacy)}`,
+    });
+    expect(res.statusCode).toBe(400);
+    expectEnvelope(res.body, 'bad_request');
+  });
+});

@@ -7,7 +7,17 @@ import type {
   JobT,
   LaneId,
 } from '@fmd/contract';
+import {
+  compareJobDisplayKeys,
+  compareJobsByDisplayLadder,
+  jobDisplayKey,
+} from '@fmd/contract';
 import { ApiError } from '../api/errors.js';
+import { decodeCursor, encodeCursor } from '../api/cursor.js';
+import {
+  jobsDisplayCursorRecord,
+  parseJobsDisplayCursorRecord,
+} from '../api/services.js';
 import type {
   JobCreateInput,
   JobRecord,
@@ -316,13 +326,14 @@ export class RuntimeJobService implements JobService {
   }
 
   list(opts: JobsListOptions): JobsPage {
-    let boundaryId = Number.MAX_SAFE_INTEGER;
+    // Keyset cursor over the v0.4.3 display ladder (tier asc, updatedAt
+    // desc, id desc) — the SAME composite scheme as the in-memory
+    // twin (api/services.ts): the boundary is "strictly after the last
+    // row of the previous page" in ladder order, so a running download
+    // always surfaces on page 1 however deep its creation id sits.
+    let boundary: ReturnType<typeof jobDisplayKey> | undefined;
     if (opts.cursor !== undefined) {
-      const raw = Number.parseInt(Buffer.from(opts.cursor, 'base64url').toString('utf8'), 10);
-      if (!Number.isInteger(raw) || raw < 0) {
-        throw new ApiError(400, 'bad_request', 'invalid jobs cursor');
-      }
-      boundaryId = raw;
+      boundary = parseJobsDisplayCursorRecord(decodeCursor(opts.cursor));
     }
     // Downloads-parity filters (web multi-select / search / date-added
     // window): applied in-memory over the lane rows — the job table is
@@ -337,7 +348,7 @@ export class RuntimeJobService implements JobService {
     const sinceMs = opts.since !== undefined ? Date.parse(opts.since) : undefined;
     const all = this.queue
       .list({ ...(opts.state !== undefined ? { state: opts.state } : {}), lane: 'download' })
-      .filter((job): boolean => Number(job.id) < boundaryId)
+      .filter((job): boolean => boundary === undefined || compareJobDisplayKeys(jobDisplayKey(job), boundary) > 0)
       .filter((job): boolean => opts.states === undefined || opts.states.includes(job.state))
       .filter((job): boolean => {
         if (needle === undefined) {
@@ -358,13 +369,13 @@ export class RuntimeJobService implements JobService {
         return (fromMs === undefined || job.createdAt >= fromMs) && (toMs === undefined || job.createdAt <= toMs);
       })
       .filter((job): boolean => sinceMs === undefined || job.updatedAt >= sinceMs)
-      .sort((a, b): number => Number(b.id) - Number(a.id));
+      .sort(compareJobsByDisplayLadder);
     const page = all.slice(0, opts.limit);
     const last = page.at(-1);
     if (page.length < all.length && last !== undefined) {
       return {
         jobs: page.map((job): JobRecord => toJobRecord(job)),
-        nextCursor: Buffer.from(String(last.id), 'utf8').toString('base64url'),
+        nextCursor: encodeCursor(jobsDisplayCursorRecord(jobDisplayKey(last))),
       };
     }
     return { jobs: page.map((job): JobRecord => toJobRecord(job)) };

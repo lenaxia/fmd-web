@@ -17,7 +17,7 @@ Date: 2026-11-17. Status: implementation complete + re-verified by the fresh cla
 - `DownloadsPage` rewrite: `JobsToolbar` (search + Resume all / Pause all / Delete completed with confirm dialog), `JobFilters` (state chips + date windows Today/7d/30d/Older/custom From/To — URL-synced via `downloads-filter-state`), `JobRow` (real progress bar done/total, FMD2-palette status badge via `job-status.ts` tokens, transfer rate, overflow menu with full action set + delete choice + View info → manga page). No raw JSON.
 - Hooks: `useJobAction`, `useDeleteJob`, `useJobBulkAction`, filtered `useJobsList`.
 - OpenAPI snapshot + `openapi.d.ts` client regenerated (`npm run api:snapshot`, `npm run gen:api`).
-- UX-PARITY.md Part 3: drag-reorder row now INTENTIONALLY-DIFFERENT (server-ordered queue; stable cursor pagination).
+- UX-PARITY.md Part 3: drag-reorder row now INTENTIONALLY-DIFFERENT (server-ordered queue — the v0.4.3 display ladder; stable cursor pagination).
 
 ## Verification (originally run 2026-11-17 by the first claim; re-verified 2026-11-17 by the fresh claim — commands and outcomes below)
 
@@ -28,7 +28,7 @@ Date: 2026-11-17. Status: implementation complete + re-verified by the fresh cla
 - tsc: **0 errors in story files**. `tsc -p web/tsconfig.json --noEmit` fully clean; root `tsc -b` errors are 100% confined to the parallel-session engine/lua/sync mid-refactor files disclaimed below (verified by file-by-file filtering of the full 64-error list).
 
 ## Intentionally different (documented)
-- Drag/Del/Ctrl-arrow reordering → UX-PARITY.md Part 3: queue is server-ordered (`priority DESC, id ASC`); stable keyset pagination prevents row jumping.
+- Drag/Del/Ctrl-arrow reordering → UX-PARITY.md Part 3: queue is server-ordered (the v0.4.3 display ladder: running > failed > paused > queued/retry > terminal, newest-transition-first within tiers); stable keyset pagination prevents row jumping.
 - Filter tree → chips + dropdowns (multi-select supersedes the tree's single-choice nodes).
 - FMD2 STOP/DISABLED distinct states → single `paused` hold; pause-on-running = cancel-with-markers (resumable via chained re-enqueue).
 

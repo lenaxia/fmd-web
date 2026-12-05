@@ -25,11 +25,14 @@ function makeService(): {
   queue: PublishingJobQueue;
   active: ActiveDownloadRegistry;
   published: JobT[];
+  /** The harness FakeClock — advance() it to stagger row timestamps. */
+  clock: ReturnType<typeof openHarness>['clock'];
   dir: string;
   close(): void;
 } {
   const dir: string = mkTmpDir('dl-lane-test');
-  const sqlite: SqliteJobQueue = openHarness(dir).queue;
+  const harness = openHarness(dir);
+  const sqlite: SqliteJobQueue = harness.queue;
   const published: JobT[] = [];
   const queue = new PublishingJobQueue(sqlite, (job): void => {
     published.push(toJobWire(job));
@@ -41,6 +44,7 @@ function makeService(): {
     queue,
     active,
     published,
+    clock: harness.clock,
     dir,
     close(): void {
       sqlite.close();
@@ -202,6 +206,86 @@ describe('RuntimeJobService (§10 idempotency over the SQLite lane)', (): void =
       const page2 = service.list({ limit: 2, ...(page1.nextCursor !== undefined ? { cursor: page1.nextCursor } : {}) });
       expect(page2.jobs.map((job) => job.payload['chapterLink'])).toEqual(['http://site/manga/ch/0']);
       expect(page2.nextCursor).toBeUndefined();
+    } finally {
+      close();
+    }
+  });
+
+  // v0.4.3 owner pain: the queue rendered in raw creation order, so a
+  // running download buried under newer rows as the queue grew. This is
+  // the runtime-lane pin of the display ladder (the in-memory twin lives
+  // in server/test/api/jobs.test.ts; the SPA mirrors it client-side —
+  // web/test/downloads-order.test.tsx).
+  it('v0.4.3 display ladder: running first however deep its creation id sits; cursor walks the ladder; ties break by id', async (): Promise<void> => {
+    const { service, queue, clock, close } = makeService();
+    try {
+      const base = {
+        moduleId: DOWNLOAD_PAYLOAD.moduleId,
+        mangaUrl: DOWNLOAD_PAYLOAD.mangaUrl,
+      };
+      // Creation order: the RUNNING row is created FIRST (id '1' —
+      // buried dead last under the old id-desc order).
+      const running = service.createDownload({ ...base, chapterLink: 'http://site/manga/ch/r' }).job;
+      await clock.advance(1_000);
+      const doomed = service.createDownload({ ...base, chapterLink: 'http://site/manga/ch/f' }).job;
+      await clock.advance(1_000);
+      const finished = service.createDownload({ ...base, chapterLink: 'http://site/manga/ch/d' }).job;
+      await clock.advance(1_000);
+      const held = service.createDownload({ ...base, chapterLink: 'http://site/manga/ch/h', paused: true }).job;
+      await clock.advance(1_000);
+      const waiting = service.createDownload({ ...base, chapterLink: 'http://site/manga/ch/w' }).job;
+      await clock.advance(1_000);
+      // Real §7.1 transitions (the ladder reads each row's LAST
+      // transition): running at t6, failed at t8, done at t10.
+      queue.transition(running.id, 'running');
+      await clock.advance(1_000);
+      queue.transition(doomed.id, 'running');
+      await clock.advance(1_000);
+      queue.transition(doomed.id, 'failed', { failureKind: 'net' });
+      await clock.advance(1_000);
+      queue.transition(finished.id, 'running');
+      await clock.advance(1_000);
+      queue.transition(finished.id, 'done');
+      await clock.advance(1_000);
+
+      // running > failed > paused(held) > queued > terminal, newest
+      // transition first within a tier: the OLDEST-created row (the
+      // running one) is FIRST, not last.
+      const ids = (job: { id: string }): string => job.id;
+      expect(service.list({ limit: 10 }).jobs.map(ids)).toEqual([
+        running.id,
+        doomed.id,
+        held.id,
+        waiting.id,
+        finished.id,
+      ]);
+
+      // Keyset pagination walks the SAME ladder (no row repeats, none
+      // skips): limit 2 → [running, failed] | [held, queued] | [done].
+      const page1 = service.list({ limit: 2 });
+      expect(page1.jobs.map(ids)).toEqual([running.id, doomed.id]);
+      const page2 = service.list({ limit: 2, ...(page1.nextCursor !== undefined ? { cursor: page1.nextCursor } : {}) });
+      expect(page2.jobs.map(ids)).toEqual([held.id, waiting.id]);
+      const page3 = service.list({ limit: 2, ...(page2.nextCursor !== undefined ? { cursor: page2.nextCursor } : {}) });
+      expect(page3.jobs.map(ids)).toEqual([finished.id]);
+      expect(page3.nextCursor).toBeUndefined();
+
+      // Within-tier tiebreak: same tier + same transition timestamp →
+      // id desc (deterministic, never map order). Two same-tick queued
+      // rows (the frozen clock did NOT advance between the creates).
+      const tieA = service.createDownload({ ...base, chapterLink: 'http://site/manga/ch/ta' }).job;
+      const tieB = service.createDownload({ ...base, chapterLink: 'http://site/manga/ch/tb' }).job;
+      const tail = service.list({ limit: 10 }).jobs.map(ids);
+      expect(tail.indexOf(tieB.id)).toBeLessThan(tail.indexOf(tieA.id));
+      expect(tail).toEqual([
+        running.id,
+        doomed.id,
+        held.id,
+        tieB.id,
+        tieA.id,
+        waiting.id,
+        finished.id,
+      ]);
     } finally {
       close();
     }
