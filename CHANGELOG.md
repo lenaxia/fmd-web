@@ -6,6 +6,8 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+## [0.4.4] — 2026-12-05
+
 - **Fixed: the download queue renders by a deterministic state-priority
   ladder (`tsk-obscure-manger-paints`)** — the v0.4.3 owner-reported
   live pain: the queue "doesn't surface the active downloads to the top
