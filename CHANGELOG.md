@@ -6,41 +6,8 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
-- **Changed: ONE install action = ONE progress experience — the
-  site-browse auto-provision rides the shared install-progress
-  surface; the bespoke provision toast is gone (R6/F-2,
-  `tsk-obscure-drifter-orders`)**: the last R6 divergence after the
-  onboarding merge: opening a catalog-less site in Browse fired the
-  automatic `POST /api/sync/catalog/:id` behind its OWN progress
-  shape — the bespoke `ProvisionToast` component with the
-  'Preparing <site>…' opener, its own machine→toast projection and
-  its own settle copy, a second install-progress experience running
-  beside the row-level action's. The component is DELETED: the
-  auto-provision now opens the SAME toast ('Installing the <site>
-  site catalog…'), advances through the SAME WS phase vocabulary
-  ('<site>: Downloading the site's list…' with the determinate bar —
-  the page's own machine subscription mirrored through the shared
-  `<InstallProgressWatch>`, no second socket), and settles from the
-  SAME REST resolution ('<site> catalog installed' | 'ready' |
-  'FAILED' | the no-catalog taxonomy) — everything from the ONE
-  shared module `web/src/components/catalog/install-progress.tsx`
-  that the row-level action (`InstallCatalogCore`), the Settings
-  registry's re-sync sibling and the onboarding installer already
-  ride; cancel/unmount withdraws the toast without a verdict (the
-  request stays idempotent — the one behavioral difference, kept).
-  Pinned twice: the GREP GATE (`web/test/install-progress-gate.test.ts`
-  — an AST walk of web/src's user-visible strings; any file outside
-  the shared module carrying install-progress copy fails, and the
-  wiring leg pins that every install surface imports the module) and
-  the CROSS-SURFACE e2e parity spec
-  (`web/e2e/install-progress-parity.spec.ts` — the settings hand-off
-  and the onboarding installer assert the IDENTICAL
-  opener/phase/terminal strings through one shared helper, under
-  both the desktop and mobile projects). Full gates green via
-  node_modules/.bin: tsc, eslint, vitest (277 files, 2640 tests
-  passed), the desktop e2e sweep (88 passed; one documented
-  load-flake passing on retry), the affected mobile specs, and all
-  32 visual baselines stable.
+## [0.4.2] — 2026-12-05
+
 - **Added: every empty state names its next workflow action — the
   three remaining dead ends carry remedy actions (R7/F-6,
   `tsk-remote-papaya-folds`)**: the UX-workflows redesign's R7
@@ -81,6 +48,41 @@ semver (0.x = pre-1.0 development line).
   state — the browse fixture shoots the entries view; inbox is not
   shot; browse dark/light shots re-run clean against the committed
   fixtures). UX-WORKFLOWS.md §A/§D R7/§E F-6 updated to landed.
+- **Changed: ONE install action = ONE progress experience — the
+  site-browse auto-provision rides the shared install-progress
+  surface; the bespoke provision toast is gone (R6/F-2,
+  `tsk-obscure-drifter-orders`)**: the last R6 divergence after the
+  onboarding merge: opening a catalog-less site in Browse fired the
+  automatic `POST /api/sync/catalog/:id` behind its OWN progress
+  shape — the bespoke `ProvisionToast` component with the
+  'Preparing <site>…' opener, its own machine→toast projection and
+  its own settle copy, a second install-progress experience running
+  beside the row-level action's. The component is DELETED: the
+  auto-provision now opens the SAME toast ('Installing the <site>
+  site catalog…'), advances through the SAME WS phase vocabulary
+  ('<site>: Downloading the site's list…' with the determinate bar —
+  the page's own machine subscription mirrored through the shared
+  `<InstallProgressWatch>`, no second socket), and settles from the
+  SAME REST resolution ('<site> catalog installed' | 'ready' |
+  'FAILED' | the no-catalog taxonomy) — everything from the ONE
+  shared module `web/src/components/catalog/install-progress.tsx`
+  that the row-level action (`InstallCatalogCore`), the Settings
+  registry's re-sync sibling and the onboarding installer already
+  ride; cancel/unmount withdraws the toast without a verdict (the
+  request stays idempotent — the one behavioral difference, kept).
+  Pinned twice: the GREP GATE (`web/test/install-progress-gate.test.ts`
+  — an AST walk of web/src's user-visible strings; any file outside
+  the shared module carrying install-progress copy fails, and the
+  wiring leg pins that every install surface imports the module) and
+  the CROSS-SURFACE e2e parity spec
+  (`web/e2e/install-progress-parity.spec.ts` — the settings hand-off
+  and the onboarding installer assert the IDENTICAL
+  opener/phase/terminal strings through one shared helper, under
+  both the desktop and mobile projects). Full gates green via
+  node_modules/.bin: tsc, eslint, vitest (277 files, 2640 tests
+  passed), the desktop e2e sweep (88 passed; one documented
+  load-flake passing on retry), the affected mobile specs, and all
+  32 visual baselines stable.
 - **Added: the first-run welcome flow + the webhook settings UI land
   on main — the archived onboarding lane merged (F-1,
   `tsk-weathered-marsh-generates`)**: the v0.4.0 release-notes bullet
@@ -125,6 +127,49 @@ semver (0.x = pre-1.0 development line).
   card-skip leg). Settings visual fixtures regenerated for the new
   section. No release tag (tagging is the release story's act
   alone).
+- **Changed: one concept one word — user-facing copy says 'site'
+  (I1/F-5, `tsk-pallid-lumber-plumbs`)**: the UX workflows contract
+  (docs/UX-WORKFLOWS.md §C I1) fixes the ONE user-facing word for a
+  manga source: *site* — never 'website'/'module'/'source' (those
+  stay the internal wire/engine vocabulary: module ids, the FMD2
+  Lua-module ecosystem, `?section=websites`). The sweep: the Settings
+  section nav chip and registry heading read 'Sites' (the URL id
+  `?section=websites` and `SITE_MANAGEMENT_SECTION` are byte-stable —
+  URL ids are API, not copy), the module-search placeholder and
+  no-match line say 'sites', AttentionPage's dead-site registry link
+  reads 'Availability in the Sites registry', and the residual leaks
+  are swept — favorites 'Website' column + tooltips, the transfer
+  dialog, capability-badge tooltips, proxy copy, mirror counts,
+  paste-URL guidance, sync toasts, loading/empty states and
+  assorted aria-labels all say *site*. **Enforced by test:** the new
+  `web/test/site-vocabulary-gate.test.ts` walks the `web/src` AST for
+  user-visible text only (comments, code identifiers, testids, URL
+  ids and API paths are invisible to it by construction) and fails on
+  any 'website'/'module'/'source' word, with a reviewed allowlist for
+  the genuinely technical strings (the section URL id, the %WEBSITE%
+  filename token, the FMD2 export field names, `modules.json`,
+  'source of truth'). Affected spec text assertions updated; the
+  settings + favorites visual fixtures regenerated via the
+  reviewed-update flow.
+- **Added: the sites registry's mirror-group signal — same-name
+  mirror rows carry the pickers' ×N annotation (I3/F-4,
+  `tsk-verdant-henna-pearls`)**: the Settings sites registry (the
+  canonical site-management surface) renders one row per module id —
+  correct, since enable/configure/resync/install are per-mirror
+  actions — but ~350 of the live registry's 454 rows are catalog-less
+  mirror modules sharing a name, and fifteen MangaPark rows read as
+  fifteen unrelated rows. Every same-name row now carries the SAME ×N
+  annotation the Browse site picker and the scope selector use
+  (SiteRow's `mirrors` prop, fed by the new
+  `mirrorCountsByName`), counted over the FULL registry so a facet
+  (catalog=missing, language, setup, availability) narrows the rows
+  without ever rewriting a site's mirror count. Presentational only:
+  no rows are collapsed, every per-module control still addresses
+  its own module id, and the URL vocabulary is untouched (pinned by
+  `web/test/settings-registry-mirror-groups.test.tsx` and the
+  settings e2e contrast pin — the picker still name-dedupes to one
+  row; the registry keeps all three with the group signal).
+  Settings visual fixtures regenerated via the reviewed-update flow.
 - **Changed: primary nav consolidated to six destinations — Library
   folds under Downloads as a segmented view (I4,
   `tsk-surging-deckhand-recants`)**: the shell shipped seven primary
