@@ -131,7 +131,14 @@ export function SiteRow(props: {
       data-preferred={props.isPreferred === true ? 'true' : undefined}
       data-catalog={module.catalogInstalled ? 'installed' : 'missing'}
       className={cn(
-        'site-row flex w-full items-stretch gap-1',
+        // [R6 en-passant, perf-mobile @390] flex-wrap + the identity's
+        // min-width floor: the trailing action cluster (resync/check/
+        // configure — or install + star) can no longer squeeze the
+        // identity to width 0 (the w:0 site-name defect the mobile
+        // perf gate caught). At fit widths NOTHING wraps — desktop
+        // layout is byte-identical; only overflowing rows wrap the
+        // cluster below the identity.
+        'site-row flex w-full flex-wrap items-stretch gap-1',
         disabled ? 'opacity-60' : '',
         unavailable ? 'site-row-unavailable opacity-70' : '',
       )}
@@ -150,7 +157,7 @@ export function SiteRow(props: {
                 : ''
           }`}
           className={cn(
-            'flex min-w-0 flex-1 flex-col items-start gap-1 rounded-md px-3 py-2 text-left',
+            'flex min-w-[10rem] flex-1 flex-col items-start gap-1 rounded-md px-3 py-2 text-left',
             'transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
             disabled ? 'cursor-not-allowed' : 'cursor-pointer',
           )}
@@ -158,7 +165,7 @@ export function SiteRow(props: {
           {identity}
         </button>
       ) : (
-        <div className="flex min-w-0 flex-1 flex-col items-start gap-1 px-3 py-2 text-left">
+        <div className="flex min-w-[10rem] flex-1 flex-col items-start gap-1 px-3 py-2 text-left">
           {identity}
         </div>
       )}
