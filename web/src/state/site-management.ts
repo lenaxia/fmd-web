@@ -17,6 +17,11 @@
  *   picker list presents ONE row per name with the mirror count, the
  *   representative being the preferred member when one exists, else
  *   the first registry row.
+ * - `mirrorCountsByName` — the registry's own mirror-group signal
+ *   (R3 residual, tsk-verdant-henna-pearls): the Settings registry
+ *   keeps every per-module row (per-mirror management granularity is
+ *   correct there), so same-name rows carry the SAME ×N annotation
+ *   the pickers use instead of collapsing.
  *
  * Pure functions only (no React, no router dependency at module scope
  * beyond the hash type): callers pass the origin hash they captured
@@ -132,4 +137,29 @@ export function dedupeModulesByName(
     });
   }
   return [...groups.values()];
+}
+
+/**
+ * Mirror-group counts by NAME over the FULL registry (R3's registry
+ * affordance — tsk-verdant-henna-pearls): the Settings registry keeps
+ * every per-module row and each row of a shared name carries the ×N
+ * annotation (SiteRow's `mirrors` prop — the pickers' mirror-count
+ * vocabulary), so fifteen MangaPark rows read as ONE site's mirrors
+ * at a glance instead of fifteen unrelated rows.
+ *
+ * Counts are over the WHOLE registry — never the filtered view — so
+ * the signal states a stable fact ("N mirror modules share this
+ * name") under every facet: a catalog=missing or language filter that
+ * narrows the visible rows never rewrites the site's mirror count.
+ * No rows are dropped, no URL vocabulary changes (the registry's
+ * per-row signal is presentational only).
+ */
+export function mirrorCountsByName(
+  modules: readonly ModuleSummaryT[],
+): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const module of modules) {
+    counts.set(module.name, (counts.get(module.name) ?? 0) + 1);
+  }
+  return counts;
 }

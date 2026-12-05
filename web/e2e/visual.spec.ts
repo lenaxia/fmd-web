@@ -10,7 +10,7 @@
  *   # review the fixture diff in the PR, commit alongside the change
  */
 import { test, expect, type Page } from '@playwright/test';
-import { CATALOG_ID, MODULE_ID, installMockApi } from './fixtures';
+import { CATALOG_ID, MODULE_ID, installMockApi, module as fixtureModule, type ModuleSummaryT } from './fixtures';
 
 type PageName = 'browse' | 'manga' | 'downloads' | 'favorites' | 'library' | 'settings';
 type ThemeName = 'dark' | 'light';
@@ -25,6 +25,47 @@ const ROUTES: Record<PageName, string> = {
   library: '/#/library',
   settings: '/#/settings',
 };
+
+/**
+ * [tsk-verdant-henna-pearls] The settings fixtures carry a SAME-NAME
+ * MIRROR group so the registry's mirror-group affordance (×N on every
+ * same-name row, registry-wide count) is locked by the committed
+ * screenshots: three MangaPark mirror ids (one catalog ready, two
+ * missing — the production skew) next to unique sites. Registered
+ * AFTER installMockApi so it takes precedence (LIFO); settings is the
+ * only page rendering the registry, so no other fixture moves.
+ */
+async function installSettingsMirrorRegistry(page: Page): Promise<void> {
+  // Clean-capability base: the mirror rows must render their row-level
+  // Install buttons (R4) and full controls; FixtureSite below keeps the
+  // baseline shape (known-broken dim row) the fixture always carried.
+  const clean = { ...fixtureModule, capabilities: { ...fixtureModule.capabilities, known_broken_flags: [] } };
+  const modules: ModuleSummaryT[] = [
+    { ...clean, id: 'a'.repeat(32), name: 'MangaPark', category: 'English', catalogInstalled: true },
+    {
+      ...clean,
+      id: 'b'.repeat(32),
+      name: 'MangaPark',
+      category: 'English',
+      rootURL: 'https://mangapark-mirror.example',
+      catalogInstalled: false,
+    },
+    {
+      ...clean,
+      id: 'c'.repeat(32),
+      name: 'MangaPark',
+      category: 'English',
+      rootURL: 'https://mangapark-alt.example',
+      catalogInstalled: false,
+    },
+    { ...clean, id: 'd'.repeat(32), name: 'UniqueReader', category: 'English' },
+    { ...clean, id: '1'.repeat(32), name: 'RawDex', category: 'Raw' },
+    { ...fixtureModule },
+  ];
+  await page.route(/^https?:\/\/[^/]+\/api\/modules$/, (route): void => {
+    void route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ modules, count: modules.length }) });
+  });
+}
 
 test.beforeEach(async ({ page }: { page: Page }): Promise<void> => {
   await installMockApi(page);
@@ -49,6 +90,12 @@ for (const theme of ['dark', 'light'] as const satisfies readonly ThemeName[]) {
         await page.addInitScript((t): void => {
           window.localStorage.setItem('fmd-web-theme', t);
         }, theme);
+
+        // [tsk-verdant-henna-pearls] the settings fixture ships the
+        // mirror group so the registry's ×N affordance is locked.
+        if (name === 'settings') {
+          await installSettingsMirrorRegistry(page);
+        }
 
         await page.goto(ROUTES[name], { waitUntil: 'networkidle' });
         await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /^.*\bdark\b.*$/ : /^.*\blight\b.*$/);
@@ -79,6 +126,12 @@ for (const theme of ['dark', 'light'] as const satisfies readonly ThemeName[]) {
         await page.addInitScript((t): void => {
           window.localStorage.setItem('fmd-web-theme', t);
         }, theme);
+
+        // [tsk-verdant-henna-pearls] mirror group on the mobile settings
+        // fixture too (both viewports are designed together, R3).
+        if (name === 'settings') {
+          await installSettingsMirrorRegistry(page);
+        }
 
         await page.goto(ROUTES[name], { waitUntil: 'networkidle' });
         await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /^.*\bdark\b.*$/ : /^.*\blight\b.*$/);

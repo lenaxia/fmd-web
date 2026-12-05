@@ -23,6 +23,14 @@
  * texts) + the virtualized module list. The registry is 454 sites in
  * production — ListPanel virtualizes it above the threshold while
  * fixture-sized lists stay plain DOM.
+ *
+ * [tsk-verdant-henna-pearls] R3 mirror-group signal (the UX-WORKFLOWS
+ * I3 residual): the registry keeps one row PER MODULE id (enable/
+ * configure/resync are per-mirror actions and stay per-row) but each
+ * same-name row now carries the pickers' ×N annotation (registry-WIDE
+ * name count, `mirrorCountsByName`), so catalog-less mirror modules
+ * read as one site's mirrors — presentational only, no row dropped,
+ * no URL vocabulary touched.
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
 import { ArrowLeft, RadioTower, RefreshCw, RotateCw, Sparkles, X } from 'lucide-react';
@@ -70,7 +78,7 @@ import { NativeSelect } from '@/components/patterns/NativeSelect';
 import { OptionsEditor } from '../components/OptionsEditor';
 import { navigate, replaceRoute } from '../router';
 import { useRoute } from '../state/use-route';
-import { originLabel } from '../state/site-management';
+import { mirrorCountsByName, originLabel } from '../state/site-management';
 import {
   facetCounts,
   filterModules,
@@ -392,6 +400,14 @@ function ModuleRow(props: {
   /** Accounts-section cookies link-out: open + scroll to the editor. */
   readonly forceOpen: boolean;
   readonly onForceOpenHandled: () => void;
+  /**
+   * [tsk-verdant-henna-pearls] The registry's mirror-group signal:
+   * how many modules in the WHOLE registry share this row's name (1 =
+   * unique). Passed to SiteRow's `mirrors` — the pickers' ×N
+   * annotation — so same-name mirror rows read as one site's mirrors
+   * while every per-module row and control stays per-row.
+   */
+  readonly mirrorCount: number;
 }): ReactElement {
   const update = useUpdateModule();
   const [open, setOpen] = useState(false);
@@ -416,9 +432,13 @@ function ModuleRow(props: {
        * controls: the enable checkbox (leading), resync/check/
        * configure (trailing). R4: the row carries 'Install catalog'
        * wherever the catalog is missing — the remedy on the row that
-       * reports the state. */}
+       * reports the state. [tsk-verdant-henna-pearls] The row also
+       * carries the mirror-group ×N (registry-WIDE name count —
+       * SiteRow's `mirrors` annotation, the pickers' vocabulary):
+       * per-mirror rows that read as one site's mirrors. */}
       <SiteRow
         module={props.module}
+        mirrors={props.mirrorCount}
         installProvision={props.installProvision}
         onInstallStart={(): void => {
           props.onInstallStart(props.module.id);
@@ -718,14 +738,20 @@ export function SettingsPage(): ReactElement {
   // English into dozens of "English (1)" headers — the "only 1
   // english site" misread). Raw registry rows with an EMPTY category
   // group as 'Unknown' (27 production sites ship categoryless).
+  //
+  // [tsk-verdant-henna-pearls] MIRROR-GROUP SIGNAL: counts are over
+  // the FULL registry (never the filtered view) so every same-name
+  // row carries the site's TRUE mirror count (×N) under any facet —
+  // registry truth, not view truth; unique names carry no signal.
   const categoryLabel = (category: string): string => (category.trim() === '' ? 'Unknown' : category);
+  const mirrorCounts = mirrorCountsByName(list);
   const sorted = [...filtered].sort((a, b): number => {
     const byCategory: number = categoryLabel(a.category).localeCompare(categoryLabel(b.category));
     return byCategory !== 0 ? byCategory : a.name.localeCompare(b.name);
   });
   type ModuleListRow =
     | { readonly kind: 'header'; readonly category: string; readonly label: string; count: number }
-    | { readonly kind: 'module'; readonly module: ModuleSummaryT };
+    | { readonly kind: 'module'; readonly module: ModuleSummaryT; readonly mirrorCount: number };
   const rows: ModuleListRow[] = [];
   let currentHeader:
     | { readonly kind: 'header'; readonly category: string; readonly label: string; count: number }
@@ -737,7 +763,7 @@ export function SettingsPage(): ReactElement {
       rows.push(currentHeader);
     }
     currentHeader.count += 1;
-    rows.push({ kind: 'module', module });
+    rows.push({ kind: 'module', module, mirrorCount: mirrorCounts.get(module.name) ?? 1 });
   }
 
   return (
@@ -967,6 +993,7 @@ export function SettingsPage(): ReactElement {
               ) : (
                 <ModuleRow
                   module={row.module}
+                  mirrorCount={row.mirrorCount}
                   siteCheck={siteCheck}
                   installProvision={installProvision}
                   onInstallStart={onInstallStart}

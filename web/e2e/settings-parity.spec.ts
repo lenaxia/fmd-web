@@ -539,3 +539,94 @@ test('Settings Websites registry renders first (T-2): the default view is the si
   expect(firstSection).toBe('settings-section-websites');
   await expect(page.getByRole('heading', { name: /^Sites \(/ })).toBeVisible();
 });
+
+/**
+ * [tsk-verdant-henna-pearls] The registry's mirror-group signal (the
+ * UX-WORKFLOWS I3/R3 residual): the registry keeps one row PER MODULE
+ * id (per-mirror management granularity — enable/resync/install stay
+ * per-row), and every same-name row carries the pickers' ×N annotation
+ * computed over the FULL registry. The contrast pin at the end: the
+ * site PICKER still name-dedupes the same registry to ONE row.
+ */
+test('Settings registry: same-name mirrors keep per-module rows, each wearing the ×N group signal', async ({
+  page,
+}: {
+  page: Page;
+}): Promise<void> => {
+  // Production shape in miniature: three MangaPark mirror ids (one
+  // catalog installed, two missing — the live skew), one unique
+  // English site, one Raw site. Registered AFTER the beforeEach mock
+  // so this route takes precedence (Playwright matches LIFO).
+  const MIRROR_A = 'a'.repeat(32);
+  const MIRROR_B = 'b'.repeat(32);
+  const MIRROR_C = 'c'.repeat(32);
+  const mirrors: Record<string, unknown>[] = [
+    { id: MIRROR_A, name: 'MangaPark', category: 'English', catalogInstalled: true },
+    { id: MIRROR_B, name: 'MangaPark', category: 'English', catalogInstalled: false },
+    { id: MIRROR_C, name: 'MangaPark', category: 'English', catalogInstalled: false },
+    { id: MODULE_ID, name: 'FixtureSite', category: 'English', catalogInstalled: true },
+    { id: '1'.repeat(32), name: 'RawDex', category: 'Raw', catalogInstalled: true },
+  ].map((row): Record<string, unknown> => ({
+    ...fixtureModule,
+    ...row,
+    capabilities: { ...fixtureModule.capabilities, known_broken_flags: [] },
+  }));
+  await page.route(API('modules'), (route): void => {
+    void route.fulfill(json({ modules: mirrors, count: mirrors.length }));
+  });
+
+  await page.goto('/#/settings');
+
+  // THREE MangaPark rows (per-module granularity intact), each wearing
+  // the group signal: ×3, the registry-WIDE mirror count.
+  for (const id of [MIRROR_A, MIRROR_B, MIRROR_C]) {
+    const row = page.locator(`#module-row-${id}`);
+    await expect(row).toBeVisible();
+    await expect(row.getByText('×3')).toBeVisible();
+  }
+  // The unique site carries no signal.
+  await expect(page.locator(`#module-row-${MODULE_ID}`).getByText(/^×\d+$/)).toHaveCount(0);
+
+  // Per-row controls still address individual module ids: three
+  // distinct enable checkboxes, resync ONLY on the installed mirror,
+  // install ONLY on the two missing ones.
+  for (const id of [MIRROR_A, MIRROR_B, MIRROR_C]) {
+    await expect(page.locator(`#enabled-${id}`)).toBeVisible();
+  }
+  await expect(page.getByTestId(`resync-catalog-${MIRROR_A}`)).toBeVisible();
+  await expect(page.getByTestId(`resync-catalog-${MIRROR_B}`)).toHaveCount(0);
+  await expect(page.getByTestId(`install-catalog-${MIRROR_B}`)).toBeVisible();
+  await expect(page.getByTestId(`install-catalog-${MIRROR_C}`)).toBeVisible();
+
+  // One resync round-trip POSTs exactly that mirror's module id.
+  const syncs: string[] = [];
+  page.on('request', (req): void => {
+    if (req.method() === 'POST' && /\/api\/sync\/catalog\//.test(req.url())) {
+      syncs.push(req.url());
+    }
+  });
+  await page.getByTestId(`resync-catalog-${MIRROR_A}`).click();
+  await expect
+    .poll((): number => syncs.length)
+    .toBe(1);
+  expect(syncs[0]).toContain(`/api/sync/catalog/${MIRROR_A}`);
+
+  // Facet composition: the English chip keeps the same URL vocabulary
+  // and the ×N stays the FULL-registry count (registry truth).
+  const facets = page.getByTestId('module-facets');
+  await facets.getByRole('group', { name: 'Language' }).getByRole('button', { name: /English 4/ }).click();
+  await expect(page).toHaveURL(/#\/settings\?lang=English$/);
+  await expect(page.getByText('×3')).toHaveCount(3);
+  await expect(page.locator(`#module-row-${'1'.repeat(32)}`)).toHaveCount(0);
+
+  // The I3 contract in one shot: the site PICKER name-dedupes the SAME
+  // registry to ONE MangaPark row (×3), the registry keeps all three
+  // (management granularity + the group signal).
+  await page.goto('/#/browse?sites=1');
+  await expect(page.locator('.site-row', { hasText: 'MangaPark' })).toHaveCount(1);
+  await expect(page.locator('.site-row', { hasText: 'MangaPark' }).getByText('×3')).toBeVisible();
+  await page.goBack();
+  // div.module-row = the ModuleRow wrapper (the ListPanel <li> carries
+  // the same hook class — scope to the div or each row counts twice).
+  await expect(page.locator('div.module-row', { hasText: 'MangaPark' })).toHaveCount(3);
+});
