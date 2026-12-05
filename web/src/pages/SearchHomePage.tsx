@@ -25,8 +25,7 @@
  */
 import { useEffect, useMemo, type FormEvent, type KeyboardEvent, type ReactElement } from 'react';
 import { LayoutGrid, Loader2, Radio, Search, X } from 'lucide-react';
-import type { Route } from '../router';
-import { navigate, navigateToManga, replaceRoute } from '../router';
+import { parseHash, navigate, navigateToManga, replaceRoute, type Route } from '../router';
 import { useRoute } from '../state/use-route';
 import {
   useAllSitesSearch,
@@ -397,10 +396,21 @@ export function SearchHomePage(props: { route: Route }): ReactElement {
     [modules.data],
   );
 
+  // URL-as-truth write paths: scope/q are re-read from the LIVE hash at
+  // call time, never from this render's captured state. A scope write
+  // (pick click) mutates location.hash synchronously, while the
+  // useSyncExternalStore re-render that would refresh these closures
+  // commits only after the (asynchronous) hashchange event — a
+  // keystroke or scope click landing inside that window would
+  // otherwise serialize the STALE render state back over the URL and
+  // silently wipe the pick the user just made (the e2e race that
+  // failed search-scope.spec.ts:178 deterministically on CI's
+  // 2-core runners while fast dev machines won it by speed).
   const writeQ = (text: string): void => {
     // Typing REPLACES the URL entry (shareable, no history spam) and
     // PRESERVES the scope params — typing narrows within the scope.
-    const scopeParams = serializeSearchScope(scopeState);
+    const liveRoute: Route = parseHash(globalThis.location.hash);
+    const scopeParams = serializeSearchScope(parseSearchScope(liveRoute.query));
     if (text === '') {
       replaceRoute('browse', { ...scopeParams });
     } else {
@@ -409,10 +419,14 @@ export function SearchHomePage(props: { route: Route }): ReactElement {
   };
 
   // A scope change is a DISCRETE mode change → PUSH (back/forward
-  // restore the selector); q rides along unchanged.
+  // restore the selector); q rides along unchanged — read live for the
+  // same reason (a keystroke that has not re-rendered yet must not be
+  // dropped by the scope click that follows it).
   const onScopeChange = (next: SearchScopeState): void => {
+    const liveRoute: Route = parseHash(globalThis.location.hash);
+    const liveQ: string = liveRoute.query['q'] ?? '';
     navigate('browse', {
-      ...(q !== '' ? { q } : {}),
+      ...(liveQ !== '' ? { q: liveQ } : {}),
       ...serializeSearchScope(next),
     });
   };

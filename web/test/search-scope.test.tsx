@@ -21,7 +21,7 @@
  * @vitest-environment jsdom
  */
 import { describe, expect, it } from 'vitest';
-import { act, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BrowsePage } from '../src/pages/BrowsePage';
 import {
@@ -298,6 +298,49 @@ describe('SearchHomePage scope wiring', () => {
       expect(withSites.indexOf(`sites=${SITE_B}`)).toBeLessThan(withSites.indexOf(`sites=${SITE_A}`));
     });
     expect(await screen.findByText('Beta Picked')).toBeVisible();
+  });
+
+  it('typing in the window between a pick click and React\u2019s re-render PRESERVES the picks (URL-as-truth, never the stale render closure)', async () => {
+    const searchRequests: string[] = [];
+    const { fetch } = mockFetch([
+      modulesRoute(),
+      preferredRoute([]),
+      unionRoute(searchRequests, [
+        { ...entryFixture('/a/union', 'Union Picked'), site: SITE_A, siteName: 'SiteA Manga' },
+      ]),
+    ]);
+    renderWithProviders(<BrowsePage route={{ name: 'browse', query: { scope: 'specific' } }} />, {
+      fetch,
+      hash: '#/browse?scope=specific',
+    });
+    await screen.findByTestId('scope-selector');
+    const input = screen.getByRole('searchbox', { name: 'Search picked sites' });
+
+    // The release-workflow race (search-scope.spec.ts:178, runs
+    // 47479509162 + 47482305556, both first attempts): the pick click
+    // wrote the hash SYNCHRONOUSLY, but React's hashchange re-render
+    // had not committed when the first keystroke landed — the input
+    // handler ran the PREVIOUS render's writeQ closure and serialized
+    // its (pickless) scope state back over the URL, wiping the pick
+    // the user had just made. CI's 2-core container loses that commit
+    // race deterministically; a fast dev machine wins it by speed.
+    // Reproduce the window exactly: hash ahead of the render, input
+    // event inside the same act (before any hashchange can commit).
+    await act(async (): Promise<void> => {
+      globalThis.location.hash = `#/browse?scope=specific&picks=${SITE_A}`;
+      fireEvent.change(input, { target: { value: 'union' } });
+    });
+
+    // The pick SURVIVES typing — the URL is the truth, not the closure.
+    await waitFor((): void => {
+      expect(globalThis.location.hash).toContain(`picks=${SITE_A}`);
+    });
+    // And the union request the app eventually issues carries the
+    // pick (the wire form of the same URL-as-truth contract).
+    await waitFor((): void => {
+      expect(searchRequests.some((s): boolean => s.includes(`sites=${SITE_A}`))).toBe(true);
+    });
+    expect(await screen.findByText('Union Picked')).toBeVisible();
   });
 });
 
