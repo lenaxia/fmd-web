@@ -34,10 +34,11 @@ export class ApiError extends Error {
 
 /**
  * Statuses that mean "the request never reached a healthy fmd-web
- * server": fetch rejection (status 0) and the proxy gateway class
- * (502 Bad Gateway, 504 Gateway Timeout). The app server itself never
- * emits these — when they appear, something BETWEEN the client and
- * the app answered (or nothing did).
+ * server" WHEN they arrive without the app's error envelope: fetch
+ * rejection (status 0) and the proxy gateway class (502 Bad Gateway,
+ * 504 Gateway Timeout). The app itself DOES emit 502 `upstream_error`
+ * (a site fetch failed: TLS, anti-bot page, module error) — always as
+ * a §10 envelope, which {@link throwEnvelope} reads first.
  */
 export function isServerUnreachableStatus(status: number): boolean {
   return status === 0 || status === 502 || status === 504;
@@ -73,21 +74,70 @@ export function unreachableResponseError(status: number): ApiError {
 }
 
 /**
- * Flatten a wire error envelope into an ApiError (thrown). Malformed
- * bodies (empty strings, proxy HTML, non-envelope JSON — the shapes
- * that previously crashed with 'undefined is not an object') fall
- * back to the typed unreachable class instead of throwing a
- * TypeError. Gateway statuses (502/504) are never trusted to carry a
- * readable envelope, whatever their body claims to be.
+ * The error codes the fmd-web server emits (the §10 `ApiErrorEnvelope`
+ * enum, compile-time pinned to the generated type both ways). At a
+ * gateway status (502/504) an envelope is trusted ONLY with one of
+ * these codes: a proxy's own envelope-shaped JSON (`{error:{code:
+ * 'bad_gateway', …}}`) stays the unreachable class.
+ */
+type AppErrorCode = ApiErrorEnvelopeT['error']['code'];
+const APP_ERROR_CODE_SET = {
+  validation_error: true,
+  not_found: true,
+  conflict: true,
+  bad_request: true,
+  upstream_error: true,
+  internal_error: true,
+  no_site_match: true,
+  ambiguous_site: true,
+} as const satisfies Record<AppErrorCode, true>;
+export const APP_ERROR_CODES: readonly AppErrorCode[] = Object.keys(APP_ERROR_CODE_SET) as AppErrorCode[];
+
+/** Is `code` one the fmd-web server itself emits? */
+export function isAppErrorCode(code: string): code is AppErrorCode {
+  return Object.hasOwn(APP_ERROR_CODE_SET, code);
+}
+
+/**
+ * Flatten a wire error envelope into an ApiError (thrown). An
+ * app-shaped envelope wins at EVERY status — a 502 `upstream_error`
+ * means the fmd-web server answered and the SITE failed, so its
+ * message (the real cause) renders, never the proxy-outage copy.
+ * Malformed bodies (empty strings, proxy HTML, non-envelope JSON — the
+ * shapes that previously crashed with 'undefined is not an object')
+ * fall back to the typed unreachable class instead of throwing a
+ * TypeError; only those (and, at 502/504, an envelope whose code the
+ * app never emits — see {@link APP_ERROR_CODES}) make a 502/504 read
+ * as 'server unreachable'.
  */
 export function throwEnvelope(error: unknown, status: number): never {
-  if (isServerUnreachableStatus(status)) {
-    throw unreachableResponseError(status);
-  }
-  if (isApiErrorEnvelope(error)) {
+  if (isApiErrorEnvelope(error) && (!isServerUnreachableStatus(status) || isAppErrorCode(error.error.code))) {
     throw new ApiError(error.error.message, error.error.code, status);
   }
   throw unreachableResponseError(status);
+}
+
+/** Retries a query gets for a transport-class failure (React Query `retry`). */
+export const TRANSPORT_RETRY_LIMIT = 2;
+
+/**
+ * React Query retry policy: only the transport classes (fetch
+ * rejection, proxy/unreadable answers — the server may be restarting)
+ * are retried. A typed envelope is the server's deliberate answer: a
+ * 4xx will not change, and re-sending an `upstream_error` request
+ * just hits the failing site again — those surface at once. Accepted
+ * trade-off: a transient 500 `internal_error` (e.g. SQLITE_BUSY) or
+ * the 503 `upstream_error` a gracefully stopping lane answers is not
+ * auto-retried either; the user's own retry / the next refetch is.
+ */
+export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
+  if (failureCount >= TRANSPORT_RETRY_LIMIT) {
+    return false;
+  }
+  if (error instanceof ApiError) {
+    return error.code === 'network_error' || error.code === 'server_unreachable';
+  }
+  return true;
 }
 
 /**

@@ -7,7 +7,7 @@
  * writes availability, transitions jobs outside the existing action
  * seams, or schedules anything.
  *
- * Grouping causes (fixed presentation order, all four always present):
+ * Grouping causes (fixed presentation order, all six always present):
  *
  * - `site_dead`    — the module's availability record says
  *   `unreachable`. The record IS the transport-failure accumulator
@@ -25,8 +25,24 @@
  *   that lost its result to an anti-bot page records `unreachable`
  *   with an anti-bot reason) routes here too, never to `site_dead`.
  * - `throttled` — HTTP 429 vocabulary in the failure text.
- * - `other`        — everything else (pack/engine faults, worker
- *   stalls, unclassified net failures).
+ * - `module_broken` — the site MODULE failed, not the site (NORTHSTAR
+ *   §2 TRIAGE "module breakage"): a missing event handler / unloadable
+ *   module (always), Lua runtime errors and a page list the module
+ *   parsed as empty (unless the site is recorded unreachable — a dead
+ *   site's empty body produces those too).
+ * - `engine_fault` — fmd-web's OWN side (NORTHSTAR §2 TRIAGE "engine
+ *   faults"): the typed pack / engine_oom / worker_stalled kinds and
+ *   engine-thread / local-filesystem failure text.
+ * - `other`        — everything else (unclassified net failures).
+ *
+ * [error-mapping] NORTHSTAR names three families (network/anti-bot,
+ * module breakage, engine faults); the shipped surface had folded the
+ * latter two into `other` — and, because the availability record was
+ * consulted FIRST, a module bug on a site whose record read
+ * `unreachable` was filed as "Site down". The network family keeps its
+ * three operator-actionable splits (dead / anti-bot / throttled); the
+ * two fault families are now their own groups and are decided BEFORE
+ * the availability join (see {@link classifyFailedJob}).
  *
  * Retry-all (`retryGroup`) walks the SAME classification and pushes
  * every row through the SAME per-job retry path the downloads tab
@@ -71,6 +87,49 @@ const ANTIBOT_PATTERN = /\b403\b|antibot|anti-bot|bypass|challenge|cloudflare|dd
 /** Failure kinds that are OUR fault, never the origin's — text is noise. */
 const NON_SITE_FAILURE_KINDS: readonly JobFailureKind[] = ['pack', 'engine_oom', 'worker_stalled'];
 
+/**
+ * Unambiguous module-breakage signatures — the module CANNOT run,
+ * whatever the site's health: a Lua syntax/load error, a module that
+ * does not bind the event (EventNotBoundError), a module the registry
+ * cannot resolve. Decided before the availability record.
+ */
+const MODULE_FAULT_PATTERN =
+  /syntax error near|does not bind a handler|event not bound|unknown module:|module (?:\S+ )?(?:is )?(?:not found|not installed|not loaded|not registered|failed to load)/i;
+
+/**
+ * Lua RUNTIME errors ('attempt to index a nil value', a traceback
+ * frame). Usually module breakage — but a dead site produces them too:
+ * FMD2 modules decode the body without checking the GET (e.g.
+ * PhiliaScans.lua:229 `json.decode(HTTP.Document.ToString()).chapter`
+ * after a 503 / empty body → "attempt to index a nil value"). The
+ * last-response signal triage has is the availability record (written
+ * by the shared classifier from the module's last HTTP outcome; job
+ * rows do not persist the response), so an `unreachable` record wins
+ * over this family — see {@link classifyFailedJob}.
+ */
+const LUA_RUNTIME_PATTERN = /attempt to (?:index|call|perform arithmetic|compare|concatenate)|stack traceback|\.lua:\d+:/i;
+
+/**
+ * Engine / host-side fault vocabulary (download-lane catch-all rows
+ * arrive as kind `net` with the exception text): engine-thread death,
+ * wasm/heap exhaustion, LOCAL filesystem errors. Classified by origin,
+ * not by errno alone: Node reports `connect EACCES` / `connect EMFILE`
+ * when an egress firewall or the socket table refuses a connection —
+ * a network fault — so EACCES/EMFILE count only in their filesystem
+ * syscall form (`EACCES: permission denied, open '…'`). ENOSPC / EROFS
+ * are filesystem-only errnos.
+ */
+const ENGINE_FAULT_PATTERN =
+  /engine thread|worker (?:thread )?(?:exited|crashed|terminated)|out of memory|heap (?:limit|exhausted)|memory access out of bounds|\bENOSPC\b|\bEROFS\b|no space left|\b(?:EACCES|EPERM|EMFILE): [^,]*, (?:open|mkdir|rename|write|unlink|copyfile|scandir|access|rmdir|symlink|chmod|utime)\b/i;
+
+/**
+ * Weak module signals: the module RAN and produced nothing usable
+ * (download-runner.ts 'GetPageNumber produced no pages', 'TaskStart
+ * returned false'). A dead site can cause these too, so they rank
+ * BELOW the availability record and the network vocabulary.
+ */
+const MODULE_SUSPECT_PATTERN = /produced no pages|TaskStart returned false|afterImageSaved returned false/i;
+
 /** What the classifier needs for one failed row. */
 export interface TriageClassificationInput {
   /** The typed §4/§7.3 kind recorded on the `→ failed` transition. */
@@ -89,25 +148,46 @@ export interface TriageClassificationInput {
  * retry-all can never disagree about membership.
  *
  * Order of authority:
- * 1. the availability record (site_dead — the charter's join);
- * 2. the typed failure kind (pack/engine/worker faults are `other`
- *   before any text is read — a zip error mentioning "403" in a file
- *   name must not land in anti-bot);
- * 3. narrow text vocabulary for the two causes availability
- *   deliberately cannot express (4xx writes no verdict).
+ * 1. the typed failure kind (pack/engine/worker faults are
+ *   `engine_fault` before anything else is read — a zip error
+ *   mentioning "403" in a file name must not land in anti-bot, and an
+ *   OOM on a site whose record reads unreachable is still ours);
+ * 2. unambiguous fault text (a module that cannot load/bind →
+ *   `module_broken`, engine-thread / local-disk faults →
+ *   `engine_fault`) — also before the availability join: a module
+ *   that cannot run is never "Site down";
+ * 3. the availability record (site_dead — the charter's join; it also
+ *   beats Lua RUNTIME errors, which a dead site's empty body causes);
+ * 4. Lua runtime errors on a site not recorded dead → `module_broken`;
+ * 5. narrow text vocabulary for the two causes availability
+ *   deliberately cannot express (4xx writes no verdict);
+ * 6. weak module signals (an empty page list) → `module_broken`.
  */
 export function classifyFailedJob(input: TriageClassificationInput): TriageCauseT {
+  const error = input.error ?? '';
+  if (input.failureKind !== undefined && NON_SITE_FAILURE_KINDS.includes(input.failureKind)) {
+    return 'engine_fault';
+  }
+  if (MODULE_FAULT_PATTERN.test(error)) {
+    return 'module_broken';
+  }
+  if (ENGINE_FAULT_PATTERN.test(error)) {
+    return 'engine_fault';
+  }
   if (input.availability === 'unreachable') {
     return isAntiBotAvailabilityReason(input.availabilityReason) ? 'antibot' : 'site_dead';
   }
-  if (input.failureKind !== undefined && NON_SITE_FAILURE_KINDS.includes(input.failureKind)) {
-    return 'other';
+  if (LUA_RUNTIME_PATTERN.test(error)) {
+    return 'module_broken';
   }
-  if (RATE_LIMITED_PATTERN.test(input.error ?? '')) {
+  if (RATE_LIMITED_PATTERN.test(error)) {
     return 'throttled';
   }
-  if (ANTIBOT_PATTERN.test(input.error ?? '')) {
+  if (ANTIBOT_PATTERN.test(error)) {
     return 'antibot';
+  }
+  if (MODULE_SUSPECT_PATTERN.test(error)) {
+    return 'module_broken';
   }
   return 'other';
 }
@@ -185,7 +265,7 @@ export class TriageService {
     this.now = deps.now ?? ((): Date => new Date());
   }
 
-  /** GET /api/triage — all four groups (empty ones included), stable order. */
+  /** GET /api/triage — every cause group (empty ones included), stable order. */
   public snapshot(): TriageSnapshotResponseT {
     const classified = this.walkFailures();
     const groups: TriageGroupT[] = TRIAGE_CAUSES.map((cause): TriageGroupT => {

@@ -44,6 +44,8 @@ const HEALTHY: object = {
     { cause: 'site_dead', count: 0, sites: [] },
     { cause: 'antibot', count: 0, sites: [] },
     { cause: 'throttled', count: 0, sites: [] },
+    { cause: 'module_broken', count: 0, sites: [] },
+    { cause: 'engine_fault', count: 0, sites: [] },
     { cause: 'other', count: 0, sites: [] },
   ],
 };
@@ -89,6 +91,8 @@ const LOADED: object = {
         },
       ],
     },
+    { cause: 'module_broken', count: 0, sites: [] },
+    { cause: 'engine_fault', count: 0, sites: [] },
     { cause: 'other', count: 0, sites: [] },
   ],
 };
@@ -161,5 +165,72 @@ describe('Attention route reachability', (): void => {
     expect(ROUTE_NAMES.includes('attention')).toBe(true);
     expect(parseHash('#/attention').name).toBe('attention');
     expect(parseHash('#/attention?cause=site_dead').query['cause']).toBe('site_dead');
+  });
+});
+
+// [error-mapping] ux-mobile-a11y F08/NEW-2: Attention headings showed the
+// raw 32-hex module id, and module/engine faults had no group of their
+// own (NORTHSTAR §2 TRIAGE: network/anti-bot, module breakage, engine).
+const HEX_ID = '29826228ef9e4d1bad17f4c22e8d9951';
+const ORPHAN_ID = 'f'.repeat(32);
+
+const FAULTS: object = {
+  failedTotal: 3,
+  generatedAt: NOW,
+  groups: [
+    { cause: 'site_dead', count: 0, sites: [] },
+    { cause: 'antibot', count: 0, sites: [] },
+    { cause: 'throttled', count: 0, sites: [] },
+    {
+      cause: 'module_broken',
+      count: 1,
+      sites: [
+        {
+          moduleId: HEX_ID,
+          siteName: 'MangaKatana',
+          availability: { status: 'unreachable', checkedAt: NOW, reason: 'TLS handshake failed' },
+          jobs: [{ id: '31', mangaTitle: 'Komi', chapterName: 'Chapter 1', error: 'GetPageNumber produced no pages', failureKind: 'net', updatedAt: NOW }],
+        },
+      ],
+    },
+    {
+      cause: 'engine_fault',
+      count: 2,
+      sites: [
+        {
+          moduleId: HEX_ID,
+          siteName: 'MangaKatana',
+          availability: { status: 'unreachable', checkedAt: NOW, reason: 'TLS handshake failed' },
+          jobs: [{ id: '32', mangaTitle: 'Komi', chapterName: 'Chapter 2', error: 'zip write failed', failureKind: 'pack', updatedAt: NOW }],
+        },
+        {
+          moduleId: ORPHAN_ID,
+          siteName: null,
+          availability: { status: 'unknown', checkedAt: null, reason: null },
+          jobs: [{ id: '33', mangaTitle: null, chapterName: 'Chapter 9', error: 'heap exhausted', failureKind: 'engine_oom', updatedAt: NOW }],
+        },
+      ],
+    },
+    { cause: 'other', count: 0, sites: [] },
+  ],
+};
+
+describe('AttentionPage — site names and fault groups', (): void => {
+  it('module and engine faults render as their own groups (not "Site down"), headed by site names, never a raw module id', async (): Promise<void> => {
+    const { fetch } = mockFetch([snapshotRoute(FAULTS)]);
+    const { container } = renderWithProviders(<AttentionPage />, { fetch });
+
+    const moduleGroup = await screen.findByTestId('attention-group-module_broken');
+    const engineGroup = screen.getByTestId('attention-group-engine_fault');
+    expect(screen.queryByTestId('attention-group-site_dead')).toBeNull();
+    expect(screen.queryByText('Site down')).toBeNull();
+    expect(moduleGroup).toHaveTextContent('Site support broken');
+    expect(engineGroup).toHaveTextContent('fmd-web faults');
+    expect(screen.getAllByText('MangaKatana')).toHaveLength(2);
+    // an uninstalled module (siteName null) reads as such — no hex id
+    expect(engineGroup).toHaveTextContent('Uninstalled site');
+    expect(container.textContent).not.toContain(HEX_ID);
+    expect(container.textContent).not.toContain(ORPHAN_ID);
+    expect(container.textContent ?? '').not.toMatch(/\b[0-9a-f]{32}\b/);
   });
 });

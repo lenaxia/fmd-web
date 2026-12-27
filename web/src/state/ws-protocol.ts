@@ -71,6 +71,7 @@ export function eventJobToWire(event: JobEventMessage): JobWire {
     id: job.id,
     type: job.type,
     moduleId: job.moduleId,
+    ...(job.siteName !== undefined ? { siteName: job.siteName } : {}),
     payload: job.payload,
     state: job.state,
     priority: job.priority,

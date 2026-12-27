@@ -27,6 +27,7 @@ import {
   type JobStatus,
 } from '../../state/job-status';
 import { cn } from 'cn';
+import { UNKNOWN_SITE_LABEL } from '../../state/site-management';
 
 /** Token classes per status token (semantic state colors, both themes). */
 const TOKEN_CLASSES: Record<JobStatus['token'], string> = {
@@ -138,7 +139,7 @@ export function JobRow(props: {
         className="job-title min-w-0 flex-1 truncate font-medium max-md:order-1"
         title={job.payload['mangaTitle'] !== undefined ? `${String(job.payload['mangaTitle'])} (job ${job.id})` : `job ${job.id}`}
       >
-        {job.payload['mangaTitle'] !== undefined ? String(job.payload['mangaTitle']) : job.moduleId}
+        {job.payload['mangaTitle'] !== undefined ? String(job.payload['mangaTitle']) : (job.siteName ?? UNKNOWN_SITE_LABEL)}
         {job.payload['chapterName'] !== undefined ? ` · ${String(job.payload['chapterName'])}` : ''}
       </span>
 

@@ -70,6 +70,14 @@ import { UNKNOWN_AVAILABILITY, type SiteAvailabilityRecord } from '../runtime/si
 export interface ModuleService {
   list(): ModuleSummaryT[];
   get(id: string): ModuleSummaryT | undefined;
+  /**
+   * The registry display name of `id` (undefined = not installed). An
+   * O(1) id → name map built when the registry (re)loads — NO summary
+   * build, no catalog/availability joins, no I/O: the hot-path lookup
+   * every job row, WS frame and triage bucket uses. `get()` builds a
+   * full summary (catalog receipt stat/read) and must not be used there.
+   */
+  siteName(id: string): string | undefined;
   /** Validate + apply an enable/options/cookies/proxy patch (§9 module_state). */
   update(
     id: string,
@@ -239,9 +247,14 @@ export class InMemoryModuleService implements ModuleService {
     this.preferred = preferred;
     for (const row of rows) {
       this.enabled.set(row.id, true);
+      if (row.name !== '') {
+        this.names.set(row.id, row.name);
+      }
     }
   }
 
+  /** id → display name, fixed for this registry generation (rows are immutable). */
+  private readonly names = new Map<string, string>();
   private readonly availability: (id: string) => SiteAvailabilityRecord;
   private readonly preferred: (id: string) => boolean;
 
@@ -257,6 +270,10 @@ export class InMemoryModuleService implements ModuleService {
         this.preferred,
       ),
     );
+  }
+
+  siteName(id: string): string | undefined {
+    return this.names.get(id);
   }
 
   get(id: string): ModuleSummaryT | undefined {

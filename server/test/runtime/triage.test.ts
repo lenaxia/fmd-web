@@ -11,7 +11,7 @@
  * - classifyFailedJob precedence: availability record (site_dead) →
  *   typed non-site kinds (other) → narrow 429 / anti-bot vocabulary →
  *   other;
- * - the snapshot: all four groups ALWAYS present in the fixed order,
+ * - the snapshot: all six groups ALWAYS present in the fixed order,
  *   counts, per-site buckets with the availability + registry-name
  *   joins, cursor-paginated walks, and the live-successor exclusion
  *   (a failed row whose `<key>#<n>` chain is back in the pipe drops
@@ -57,11 +57,70 @@ describe('classifyFailedJob', (): void => {
     ).toBe('site_dead');
   });
 
-  it('typed non-site kinds are other BEFORE any text is read (a pack error mentioning 403 is not anti-bot)', (): void => {
-    expect(classifyFailedJob({ failureKind: 'pack', error: 'zip: chapter 403.zip corrupt', availability: 'unknown' })).toBe('other');
-    expect(classifyFailedJob({ failureKind: 'engine_oom', error: 'heap exhausted', availability: 'unknown' })).toBe('other');
-    expect(classifyFailedJob({ failureKind: 'worker_stalled', error: 'no heartbeat', availability: 'unknown' })).toBe('other');
-    expect(classifyFailedJob({ failureKind: 'pack', error: 'HTTP 429', availability: 'reachable' })).toBe('other');
+  it('typed non-site kinds are engine_fault BEFORE any text is read (a pack error mentioning 403 is not anti-bot)', (): void => {
+    expect(classifyFailedJob({ failureKind: 'pack', error: 'zip: chapter 403.zip corrupt', availability: 'unknown' })).toBe('engine_fault');
+    expect(classifyFailedJob({ failureKind: 'engine_oom', error: 'heap exhausted', availability: 'unknown' })).toBe('engine_fault');
+    expect(classifyFailedJob({ failureKind: 'worker_stalled', error: 'no heartbeat', availability: 'unknown' })).toBe('engine_fault');
+    expect(classifyFailedJob({ failureKind: 'pack', error: 'HTTP 429', availability: 'reachable' })).toBe('engine_fault');
+  });
+
+  // [error-mapping] NORTHSTAR §2 TRIAGE: module breakage and engine
+  // faults are their own groups — and NEVER "Site down", even when the
+  // site's availability record reads unreachable (the pre-fix
+  // classifier consulted the record first and filed them site_dead).
+  it('an engine fault on an unreachable site is engine_fault, not site_dead', (): void => {
+    for (const failureKind of ['pack', 'engine_oom', 'worker_stalled'] as const) {
+      expect(classifyFailedJob({ failureKind, error: 'connect ECONNREFUSED', availability: 'unreachable' })).toBe('engine_fault');
+    }
+    expect(
+      classifyFailedJob({ failureKind: 'net', error: 'engine thread died: exit code 134', availability: 'unreachable' }),
+    ).toBe('engine_fault');
+    expect(
+      classifyFailedJob({ failureKind: 'net', error: "ENOSPC: no space left on device, write '/data/library/x/0001.jpg'", availability: 'unknown' }),
+    ).toBe('engine_fault');
+  });
+
+  it('a module that cannot run (unbound handler / unknown module / syntax error) is module_broken, even on an unreachable site', (): void => {
+    const cannotRun = [
+      'event not bound: GetPageNumber (module 2982 does not bind a handler)',
+      'unknown module: 29826228ef9e4d1bad17f4c22e8d9951',
+      "[string \"modules/X.lua\"]:3: syntax error near 'end'",
+    ];
+    for (const error of cannotRun) {
+      expect(classifyFailedJob({ failureKind: 'net', error, availability: 'unreachable' })).toBe('module_broken');
+      expect(classifyFailedJob({ failureKind: 'net', error, availability: 'reachable' })).toBe('module_broken');
+    }
+  });
+
+  it('a Lua runtime error is module_broken on a live site, but site_dead when the record says unreachable (review S2)', (): void => {
+    // PhiliaScans.lua:229 decodes the body without checking the GET: a
+    // 503 / empty body raises "attempt to index a nil value" — the
+    // site's fault, which the availability record (the last-response
+    // signal) shows.
+    const luaError = "[string \"modules/PhiliaScans.lua\"]:229: attempt to index a nil value (field 'chapter')";
+    expect(classifyFailedJob({ failureKind: 'net', error: luaError, availability: 'reachable' })).toBe('module_broken');
+    expect(classifyFailedJob({ failureKind: 'net', error: luaError, availability: 'unknown' })).toBe('module_broken');
+    expect(classifyFailedJob({ failureKind: 'net', error: luaError, availability: 'unreachable' })).toBe('site_dead');
+  });
+
+  it('EACCES/EMFILE count as engine faults only in their filesystem form; `connect EACCES` is a network fault (review S3)', (): void => {
+    expect(
+      classifyFailedJob({ failureKind: 'net', error: "EACCES: permission denied, open '/data/library/x/0001.jpg'", availability: 'unknown' }),
+    ).toBe('engine_fault');
+    expect(
+      classifyFailedJob({ failureKind: 'net', error: "EMFILE: too many open files, open '/data/work/1/0002.jpg'", availability: 'unknown' }),
+    ).toBe('engine_fault');
+    expect(classifyFailedJob({ failureKind: 'net', error: 'connect EACCES 203.0.113.7:443', availability: 'unknown' })).toBe('other');
+    expect(classifyFailedJob({ failureKind: 'net', error: 'connect EACCES 203.0.113.7:443', availability: 'unreachable' })).toBe('site_dead');
+  });
+
+  it('weak module signals (empty page list) are module_broken on a live site, but yield to the record', (): void => {
+    // ux-mobile-a11y F08: 'GetPageNumber produced no pages' on a reachable
+    // site landed in "Other failures"; it is a module-parse failure.
+    expect(classifyFailedJob({ failureKind: 'net', error: 'GetPageNumber produced no pages', availability: 'reachable' })).toBe('module_broken');
+    expect(classifyFailedJob({ failureKind: 'net', error: 'TaskStart returned false', availability: 'unknown' })).toBe('module_broken');
+    // an empty page list while the origin is recorded dead IS the dead site
+    expect(classifyFailedJob({ failureKind: 'net', error: 'GetPageNumber produced no pages', availability: 'unreachable' })).toBe('site_dead');
   });
 
   it('429 vocabulary → throttled (net kind or kindless in-memory rows)', (): void => {
@@ -75,7 +134,7 @@ describe('classifyFailedJob', (): void => {
     expect(classifyFailedJob({ failureKind: 'net', error: 'antibot fallthrough; bypass unavailable', availability: 'unknown' })).toBe('antibot');
   });
 
-  it('everything else → other (transport noise, engine faults, empty text)', (): void => {
+  it('everything else → other (transport noise, empty text)', (): void => {
     expect(classifyFailedJob({ failureKind: 'net', error: 'connection reset', availability: 'unknown' })).toBe('other');
     expect(classifyFailedJob({ failureKind: undefined, error: undefined, availability: 'unknown' })).toBe('other');
     expect(classifyFailedJob({ failureKind: 'net', error: 'HTTP 500 internal', availability: 'reachable' })).toBe('other');
@@ -208,10 +267,10 @@ function makeService(
 }
 
 describe('TriageService.snapshot', (): void => {
-  it('ALL FOUR groups always present, fixed order, with counts + failedTotal', (): void => {
+  it('ALL SIX groups always present, fixed order, with counts + failedTotal', (): void => {
     const jobs = new FakeJobSeam();
     const snap = makeService(jobs, availabilityOf({})).snapshot();
-    expect(snap.groups.map((group): string => group.cause)).toEqual(['site_dead', 'antibot', 'throttled', 'other']);
+    expect(snap.groups.map((group): string => group.cause)).toEqual(['site_dead', 'antibot', 'throttled', 'module_broken', 'engine_fault', 'other']);
     expect(snap.groups.every((group): boolean => group.count === 0 && group.sites.length === 0)).toBe(true);
     expect(snap.failedTotal).toBe(0);
     expect(snap.generatedAt).toBe('2026-01-04T00:00:00.000Z');
@@ -240,7 +299,8 @@ describe('TriageService.snapshot', (): void => {
     expect(byCause.get('throttled')?.count).toBe(2);
     expect(byCause.get('throttled')?.sites).toHaveLength(1);
     expect(byCause.get('throttled')?.sites[0]?.jobs.map((job): string => job.id)).toEqual(['4', '3']);
-    expect(byCause.get('other')?.count).toBe(1);
+    expect(byCause.get('engine_fault')?.count).toBe(1);
+    expect(byCause.get('other')?.count).toBe(0);
     expect(snap.failedTotal).toBe(5);
     // the attention row projection carries payload provenance + failure text
     expect(byCause.get('antibot')?.sites[0]?.jobs[0]?.mangaTitle).toBe('Fixture Manga');

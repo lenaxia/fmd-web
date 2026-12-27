@@ -52,6 +52,43 @@ semver (0.x = pre-1.0 development line).
   placeholder as a title: the manga page sends the title it was opened
   with, and the server drops the placeholder.
 
+- **Fixed: a site failure no longer reads "server unreachable", and
+  Attention names sites and separates module/engine faults
+  (`tsk-linear-bloom-sings`)** — (a) The client mapped every 502/504 to
+  the proxy-outage copy ("the fmd-web server could not be reached… retry
+  in a moment") before reading the body, and React Query retried it
+  twice. The server sends 502 `upstream_error` with the real cause (TLS
+  failure, anti-bot page, module error), so a site problem looked like a
+  dead server. An app error envelope now wins at every status: its
+  message renders as-is. Only a 502/504 without the envelope (a real
+  proxy answer) is "server unreachable". Queries now retry only
+  transport failures; a typed server answer surfaces at once instead of
+  hitting the failing site again. (b) Attention headings and title-less
+  Downloads rows showed the raw 32-hex module id: the triage name join
+  was a Map built when the app started, before the module registry
+  loaded, so `siteName` was always null. Names are now looked up live,
+  and job rows (REST and WebSocket) carry an additive `siteName` field.
+  A module that is no longer installed reads "Uninstalled site".
+  (c) Attention gains the two NORTHSTAR §2 groups it was missing:
+  **Site support broken** (Lua runtime errors, a missing handler, an
+  unknown module, an empty page list on a live site) and **fmd-web
+  faults** (pack / out-of-memory / stalled-worker kinds, engine-thread
+  and disk-write errors). These are decided before the availability
+  record, so a module bug or local fault is never filed as "Site down".
+  The `TriageCause` enum gains `module_broken` and `engine_fault`.
+  **Behavior change for API scripts:** cause `other` no longer contains
+  pack, out-of-memory or stalled-worker failures (they are now
+  `engine_fault`), so a `POST /api/triage/retry {"cause":"other"}`
+  retries fewer rows than before; clients should tolerate cause values
+  they do not know. A Lua runtime error on a site recorded unreachable
+  stays "Site down" (a dead site's empty body causes it), and
+  `connect EACCES` (an egress firewall) is a network failure, not an
+  fmd-web fault. At 502/504 only error codes the server actually emits
+  are trusted as its envelope; anything else is "server unreachable".
+  Queries no longer auto-retry typed server errors, including a
+  transient 500 `internal_error` or the 503 a stopping download lane
+  answers; transport failures still retry twice.
+
 ## [0.4.4] — 2026-12-05
 
 - **Fixed: the download queue renders by a deterministic state-priority

@@ -334,11 +334,17 @@ export interface AppOptions {
 export const DEFAULT_INFO_CACHE_TTL_MS = 60_000;
 
 /** Map a JobRecord onto the wire shape, omitting absent optionals. */
-function toJobWire(job: JobRecord): JobT {
+function toJobWire(job: JobRecord, modules: Pick<ModuleService, 'siteName'>): JobT {
+  const siteName = modules.siteName(job.moduleId);
   return {
     id: job.id,
     type: job.type,
     moduleId: job.moduleId,
+    // [error-mapping] the registry display name, joined at READ time so
+    // a row never renders the raw module id (absent = not installed).
+    // `siteName()` is the O(1) id → name map rebuilt on registry reload —
+    // live (never a startup snapshot, ux-mobile-a11y NEW-2) and I/O-free.
+    ...(siteName !== undefined ? { siteName } : {}),
     payload: job.payload,
     state: job.state,
     priority: job.priority,
@@ -351,6 +357,11 @@ function toJobWire(job: JobRecord): JobT {
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
   };
+}
+
+/** A page of rows onto the wire (the O(1) registry name map per row). */
+function toJobsWire(jobs: readonly JobRecord[], modules: Pick<ModuleService, 'siteName'>): JobT[] {
+  return jobs.map((job): JobT => toJobWire(job, modules));
 }
 
 /** The info wire body minus the addressing `moduleId` (added by the route). */
@@ -1222,7 +1233,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
       },
       body.idempotencyKey,
     );
-    const wire = toJobWire(job);
+    const wire = toJobWire(job, services.modules);
     void reply.code(replayed ? 200 : 201);
     return JobCreatedResponseSchema.parse({ job: wire });
   });
@@ -1296,7 +1307,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
     });
     void reply.code(results.length > 0 && results.every((r): boolean => r.replayed) ? 200 : 201);
     return JobBatchCreatedResponseSchema.parse({
-      jobs: results.map((r): JobT => toJobWire(r.job)),
+      jobs: toJobsWire(results.map((r): JobRecord => r.job), services.modules),
       replayed: results.length > 0 && results.every((r): boolean => r.replayed),
     });
   });
@@ -1329,7 +1340,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
       limit: query.limit,
     });
     return JobsListResponseSchema.parse({
-      jobs: page.jobs.map(toJobWire),
+      jobs: toJobsWire(page.jobs, services.modules),
       ...(page.nextCursor !== undefined ? { nextCursor: page.nextCursor } : {}),
     });
   });
@@ -1340,7 +1351,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
     if (job === undefined) {
       throw notFound('Job', id);
     }
-    return JobCreatedResponseSchema.parse({ job: toJobWire(job) });
+    return JobCreatedResponseSchema.parse({ job: toJobWire(job, services.modules) });
   });
 
   // §7.1 user cancellation: queued/running/retry → cancelled; the lane
@@ -1349,7 +1360,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   app.post('/api/jobs/:id/cancel', async (req): Promise<JobCreatedResponseT> => {
     const id = parseOr400(JobIdSchema, (req.params as Record<string, unknown>)['id'], 'job id');
     const job = services.jobs.cancel(id);
-    return JobCreatedResponseSchema.parse({ job: toJobWire(job) });
+    return JobCreatedResponseSchema.parse({ job: toJobWire(job, services.modules) });
   });
 
   // cbAddAsStopped parity: lift the add-as-stopped hold on a live job —
@@ -1358,7 +1369,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   app.post('/api/jobs/:id/resume', async (req): Promise<JobCreatedResponseT> => {
     const id = parseOr400(JobIdSchema, (req.params as Record<string, unknown>)['id'], 'job id');
     const job = services.jobs.resume(id);
-    return JobCreatedResponseSchema.parse({ job: toJobWire(job) });
+    return JobCreatedResponseSchema.parse({ job: toJobWire(job, services.modules) });
   });
 
   // ── downloads parity (FMD2 pmDownload, web-adapted) ────────────────
@@ -1371,7 +1382,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
     const id = parseOr400(JobIdSchema, (req.params as Record<string, unknown>)['id'], 'job id');
     const body = parseOr400(JobActionRequestSchema, req.body, 'job action body');
     const job = services.jobs.action(id, body.type);
-    return JobActionResponseSchema.parse({ job: toJobWire(job) });
+    return JobActionResponseSchema.parse({ job: toJobWire(job, services.modules) });
   });
 
   // Delete task (FMD2 miDownloadDeleteTask | miDownloadDeleteTaskData):
@@ -1381,7 +1392,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
     const id = parseOr400(JobIdSchema, (req.params as Record<string, unknown>)['id'], 'job id');
     const query = parseOr400(JobDeleteQuerySchema, req.query, 'job delete query');
     const { job, dataDeleted } = services.jobs.remove(id, { ...(query.data === true ? { data: true } : {}) });
-    return JobDeletedResponseSchema.parse({ job: toJobWire(job), dataDeleted });
+    return JobDeletedResponseSchema.parse({ job: toJobWire(job, services.modules), dataDeleted });
   });
 
   // Toolbar bulk ops (FMD2 tsDownload toolbar): Resume all / Pause all
@@ -1441,13 +1452,14 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   // join — absent reads `unknown`, never blocks mounting), and the
   // module registry (site names). Read-side aggregation only: no new
   // state machine, no writes outside the existing action seams.
-  const moduleNames = new Map<string, string>(
-    services.modules.list().map((m): [string, string] => [m.id, m.name]),
-  );
+  // Site names are read LIVE per lookup from the registry's own id → name
+  // map (swapped on every reload): a Map snapshotted here, at app build,
+  // was taken before the registry populated and left every Attention
+  // heading a raw module id (ux-mobile-a11y NEW-2).
   const triage = new TriageService({
     jobs: services.jobs,
     ...(services.availability !== undefined ? { availability: services.availability } : {}),
-    moduleName: (id: string): string | undefined => moduleNames.get(id),
+    moduleName: (id: string): string | undefined => services.modules.siteName(id),
   });
   app.get('/api/triage', async (): Promise<TriageSnapshotResponseT> =>
     TriageSnapshotResponseSchema.parse(triage.snapshot()),
@@ -1464,7 +1476,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
     return TriageRetryResponseSchema.parse({
       cause: result.cause,
       affected: result.affected,
-      jobs: result.jobs.map(toJobWire),
+      jobs: toJobsWire(result.jobs, services.modules),
     });
   });
 

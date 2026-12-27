@@ -16,7 +16,7 @@
  * hands-off; the UI exists for exceptions and oversight only).
  */
 import type { ReactElement } from 'react';
-import { CircleAlert, Coffee, Gauge, LibraryBig, RotateCw, ShieldAlert, WifiOff } from 'lucide-react';
+import { CircleAlert, Coffee, Cpu, Gauge, LibraryBig, Puzzle, RotateCw, ShieldAlert, WifiOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { AvailabilityChip, formatCheckedAgo as formatAgo } from '../components/AvailabilityChip';
 import { PageHeader } from '../components/patterns/PageHeader';
@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from 'cn';
 import { useTriage, useTriageRetry, type TriageCauseT, type TriageSnapshotT } from '../api/hooks';
 import { routeToHash } from '../router';
+import { UNKNOWN_SITE_LABEL } from '../state/site-management';
 
 /** The Settings Websites section anchor — the availability column home. */
 const REGISTRY_LINK: string = routeToHash('settings', { section: 'websites' });
@@ -55,10 +56,22 @@ const CAUSE_SHAPES: Readonly<Record<TriageCauseT, {
     blurb: 'The site is throttling requests (HTTP 429).',
     hint: 'Retries re-enter the pipe paced per host — one request per site per interval, never a burst.',
   },
+  module_broken: {
+    label: 'Site support broken',
+    icon: <Puzzle aria-hidden="true" />,
+    blurb: 'The site answered, but fmd-web could not read its pages — the site changed its layout or its support code has a bug.',
+    hint: 'Retrying rarely helps until the support for this site is updated.',
+  },
+  engine_fault: {
+    label: 'fmd-web faults',
+    icon: <Cpu aria-hidden="true" />,
+    blurb: 'A problem on this server, not the site — packing, disk writes, memory or a stalled worker.',
+    hint: 'Check disk space and the server log; the site itself is not at fault.',
+  },
   other: {
     label: 'Other failures',
     icon: <CircleAlert aria-hidden="true" />,
-    blurb: 'Everything else — engine, packing and unclassified network faults.',
+    blurb: 'Everything else — unclassified network faults.',
     hint: 'Worth a look when the named groups are quiet.',
   },
 };
@@ -139,7 +152,7 @@ function CauseGroup(props: { readonly group: TriageSnapshotT['groups'][number] }
           data-testid={`attention-site-${site.moduleId}`}
         >
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-            <span className="min-w-0 truncate text-sm font-medium">{site.siteName ?? site.moduleId}</span>
+            <span className="min-w-0 truncate text-sm font-medium">{site.siteName ?? UNKNOWN_SITE_LABEL}</span>
             <AvailabilityChip availability={site.availability} />
             {/* The dead-site cross-link: the registry availability
              * column is one tap away (Settings → Websites, deep-linked). */}

@@ -971,7 +971,7 @@ const OPERATIONS: readonly RouteOperation[] = [
       '[triage] The one attention surface\'s data — a READ-SIDE aggregation over state that ' +
       'already exists (no new state machine): the §7.1 `failed` job rows, their typed failure ' +
       'kinds + error text, joined with the [site-availability] record. Groups (fixed order, all ' +
-      'four ALWAYS present so the shape is stable): `site_dead` — the module\'s availability ' +
+      'six ALWAYS present so the shape is stable): `site_dead` — the module\'s availability ' +
       'record says unreachable for an origin-trouble reason (transport-class failures and 5xx ' +
       'answers, written by the ONE shared classifier, so this group is exactly "the pipe already ' +
       'observed origin trouble"; rows dim and cross-link to the registry availability column ' +
@@ -981,13 +981,21 @@ const OPERATIONS: readonly RouteOperation[] = [
       'text/html + cloudflare/ddos-guard — records the site unreachable that way; such a site is ' +
       'blocked, not dead), or anti-bot / bypass-unavailable vocabulary in the failure text ' +
       '(any other HTTP 4xx writes no availability verdict); `throttled` ' +
-      '— HTTP 429 vocabulary; `other` — everything else (pack/engine faults, worker stalls, ' +
-      'unclassified net failures). Failed rows superseded by a LIVE retry-chain successor ' +
+      '— HTTP 429 vocabulary; `module_broken` — the site module itself failed (Lua runtime ' +
+      'error, missing handler, a page list parsed as empty — NORTHSTAR TRIAGE "module ' +
+      'breakage"); `engine_fault` — fmd-web\'s own side (typed pack / engine_oom / ' +
+      'worker_stalled kinds, engine-thread or disk-write faults); `other` — everything else ' +
+      '(unclassified net failures). Typed engine kinds, local-disk faults and modules that ' +
+      'cannot load or bind are classified BEFORE the availability join, so they never read ' +
+      'as `site_dead`; a Lua runtime error or an empty page list on a site recorded ' +
+      'unreachable stays `site_dead` (a dead site\'s empty body causes those). Clients ' +
+      'must tolerate cause values they do not know. Every row\'s site carries the ' +
+      'registry display name (`siteName`, null only when the module is no longer installed). Failed rows superseded by a LIVE retry-chain successor ' +
       '(`<key>#<n>`) drop out — they are back in the pipe, not awaiting attention. ' +
       '`failedTotal: 0` is the healthy state the UI celebrates.',
     tags: ['jobs'],
     responses: {
-      200: { description: 'All four cause groups with counts, per-site buckets and availability joins', schema: TriageSnapshotResponseSchema },
+      200: { description: 'All six cause groups with counts, per-site buckets and availability joins', schema: TriageSnapshotResponseSchema },
       ...errors(internal()),
     },
   },

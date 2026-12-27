@@ -29,6 +29,13 @@
  */
 import type { ModuleSummaryT } from '../api/hooks';
 
+/**
+ * Display fallback for a row whose site is no longer installed (the
+ * server joins the registry display name onto job and triage rows;
+ * absent = not in the registry). Never the raw 32-hex module id.
+ */
+export const UNKNOWN_SITE_LABEL = 'Uninstalled site';
+
 /** The Settings section id hosting the canonical registry surface. */
 export const SITE_MANAGEMENT_SECTION = 'websites';
 

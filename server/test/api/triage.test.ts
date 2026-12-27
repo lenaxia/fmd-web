@@ -8,10 +8,10 @@
  * action, typed 400 on an unknown cause, and the NEVER-gated posture
  * of a site_dead group).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/api/app.js';
 import { createDefaultServices, type ApiServices } from '../../src/main.js';
-import { InMemoryModuleService, InMemoryJobService } from '../../src/api/services.js';
+import { InMemoryModuleService, InMemoryJobService, type ModuleService } from '../../src/api/services.js';
 import type { SiteAvailabilityRecord, SiteAvailabilityService } from '../../src/runtime/site-availability.js';
 import { makeRegistration, MODULE_A_ID, MODULE_B_ID } from './helpers.js';
 
@@ -98,10 +98,10 @@ async function snapshot(app: ReturnType<typeof buildApp>): Promise<TriageWire> {
 }
 
 describe('GET /api/triage — the attention snapshot', (): void => {
-  it('healthy state: all four groups present with count 0 + failedTotal 0', async (): Promise<void> => {
+  it('healthy state: all six groups present with count 0 + failedTotal 0', async (): Promise<void> => {
     const app = appWith(new InMemoryJobService(), new FakeAvailability());
     const snap = await snapshot(app);
-    expect(snap.groups.map((group): string => group.cause)).toEqual(['site_dead', 'antibot', 'throttled', 'other']);
+    expect(snap.groups.map((group): string => group.cause)).toEqual(['site_dead', 'antibot', 'throttled', 'module_broken', 'engine_fault', 'other']);
     expect(snap.groups.every((group): boolean => group.count === 0 && group.sites.length === 0)).toBe(true);
     expect(snap.failedTotal).toBe(0);
   });
@@ -202,5 +202,113 @@ describe('POST /api/triage/retry — the paced retry-all route', (): void => {
     const res = await app.inject({ method: 'POST', url: '/api/triage/retry', payload: { cause: 'antibot' } });
     expect(res.statusCode).toBe(200);
     expect((res.json() as { affected: number }).affected).toBe(0);
+  });
+});
+
+/**
+ * A registry that is EMPTY when the app is built and populated later —
+ * the production order (the runtime refreshes the module service after
+ * boot). ux-mobile-a11y NEW-2: the triage name join was snapshotted at
+ * build time, so every Attention heading rendered the raw module id.
+ */
+class LateRegistry implements ModuleService {
+  private current = new InMemoryModuleService([], false, (): boolean => false);
+
+  populate(rows: Parameters<typeof makeRegistration>[0][]): void {
+    this.current = new InMemoryModuleService(rows.map((row) => makeRegistration(row)), false, (): boolean => false);
+  }
+
+  list(): ReturnType<ModuleService['list']> {
+    return this.current.list();
+  }
+
+  get(id: string): ReturnType<ModuleService['get']> {
+    return this.current.get(id);
+  }
+
+  siteName(id: string): string | undefined {
+    return this.current.siteName(id);
+  }
+
+  update(id: string, patch: Parameters<ModuleService['update']>[1]): ReturnType<ModuleService['update']> {
+    return this.current.update(id, patch);
+  }
+}
+
+describe('[error-mapping] site display names + fault groups on the wire', (): void => {
+  function lateApp(jobs: InMemoryJobService, availability?: FakeAvailability): { app: ReturnType<typeof buildApp>; registry: LateRegistry } {
+    const registry = new LateRegistry();
+    const services: ApiServices = {
+      ...createDefaultServices({ modules: registry, jobs }),
+      ...(availability !== undefined ? { availability } : {}),
+    };
+    return { app: buildApp(services, { version: '0.1.0-test' }), registry };
+  }
+
+  it('triage siteName is the registry name even when the registry populated AFTER app build', async (): Promise<void> => {
+    const jobs = new InMemoryJobService();
+    const { app, registry } = lateApp(jobs, new FakeAvailability());
+    registry.populate([{ id: MODULE_A_ID, name: 'MangaKatana' }]);
+    await createFailed(app, jobs, MODULE_A_ID, { failureKind: 'net', error: 'GetPageNumber produced no pages' });
+
+    const snap = await snapshot(app);
+    const sites = snap.groups.flatMap((group) => group.sites);
+    expect(sites).toHaveLength(1);
+    expect(sites[0]?.siteName).toBe('MangaKatana');
+    expect(sites[0]?.siteName).not.toBe(MODULE_A_ID);
+  });
+
+  it('/api/jobs rows (and create/action responses) carry siteName; an uninstalled module omits it', async (): Promise<void> => {
+    const jobs = new InMemoryJobService();
+    const { app, registry } = lateApp(jobs);
+    registry.populate([{ id: MODULE_A_ID, name: 'MangaKatana' }, { id: MODULE_B_ID, name: 'BetaSource' }]);
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/jobs/download',
+      payload: { moduleId: MODULE_A_ID, mangaUrl: 'https://ex.org/m/1', chapterLink: 'https://ex.org/m/1/c1', idempotencyKey: 'names-1' },
+    });
+    expect(created.statusCode).toBe(201);
+    expect((created.json() as { job: { siteName?: string } }).job.siteName).toBe('MangaKatana');
+    await createFailed(app, jobs, MODULE_B_ID, { failureKind: 'net', error: 'connection reset' });
+    // the module is uninstalled afterwards: the row stays, the name goes
+    registry.populate([{ id: MODULE_A_ID, name: 'MangaKatana' }]);
+
+    const res = await app.inject({ method: 'GET', url: '/api/jobs' });
+    expect(res.statusCode).toBe(200);
+    const rows = (res.json() as { jobs: ReadonlyArray<{ moduleId: string; siteName?: string }> }).jobs;
+    expect(rows.find((row) => row.moduleId === MODULE_A_ID)?.siteName).toBe('MangaKatana');
+    expect(rows.find((row) => row.moduleId === MODULE_B_ID)).not.toHaveProperty('siteName');
+  });
+
+  it('REST job rows and triage buckets resolve names via the O(1) map, never ModuleService.get() (review R1)', async (): Promise<void> => {
+    const jobs = new InMemoryJobService();
+    const { app, registry } = lateApp(jobs, new FakeAvailability());
+    registry.populate([{ id: MODULE_A_ID, name: 'MangaKatana' }, { id: MODULE_B_ID, name: 'BetaSource' }]);
+    for (let i = 0; i < 5; i += 1) {
+      await createFailed(app, jobs, i % 2 === 0 ? MODULE_A_ID : MODULE_B_ID, { failureKind: 'net', error: 'connection reset' });
+    }
+    const get = vi.spyOn(registry, 'get');
+    const names = vi.spyOn(registry, 'siteName');
+    expect((await app.inject({ method: 'GET', url: '/api/jobs' })).statusCode).toBe(200);
+    await snapshot(app);
+    expect(get).not.toHaveBeenCalled();
+    expect(names).toHaveBeenCalled();
+  });
+
+  it('a module/engine fault on an UNREACHABLE site lands in module_broken / engine_fault, never site_dead', async (): Promise<void> => {
+    const jobs = new InMemoryJobService();
+    const availability = new FakeAvailability();
+    availability.records.set(MODULE_A_ID, { status: 'unreachable', checkedAt: '2026-01-02T00:00:00.000Z', reason: 'TLS handshake failed' });
+    const { app, registry } = lateApp(jobs, availability);
+    registry.populate([{ id: MODULE_A_ID, name: 'MangaKatana' }]);
+    await createFailed(app, jobs, MODULE_A_ID, { failureKind: 'net', error: 'event not bound: GetPageNumber (module x does not bind a handler)' });
+    await createFailed(app, jobs, MODULE_A_ID, { failureKind: 'pack', error: 'zip write failed' });
+    await createFailed(app, jobs, MODULE_A_ID, { failureKind: 'net', error: 'connect ECONNREFUSED' });
+
+    const snap = await snapshot(app);
+    const count = (cause: string): number | undefined => snap.groups.find((group) => group.cause === cause)?.count;
+    expect(count('module_broken')).toBe(1);
+    expect(count('engine_fault')).toBe(1);
+    expect(count('site_dead')).toBe(1); // only the genuine transport failure
   });
 });

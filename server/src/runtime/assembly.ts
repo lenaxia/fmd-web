@@ -84,9 +84,9 @@ import {
   PublishingJobQueue,
   RuntimeJobService,
   startDownloadLane,
-  toJobWire,
 } from './download-lane.js';
 import { PREBOOT_REQUEUE_SETTING, requeuePrebootBurnedJobs } from './preboot-requeue.js';
+import { jobFramePublisher } from './job-frames.js';
 import type { LaneRunner } from '../jobs/queue/queue.js';
 import { SqliteLibraryService } from './library-service.js';
 import { SqliteLibraryFileStateService } from './library-file-state.js';
@@ -371,7 +371,7 @@ export interface BuildRuntimeOptions {
 }
 
 /** Module registry that can be refreshed after a (re-)sync (swap-in). */
-class RefreshableModuleService implements ModuleService {
+export class RefreshableModuleService implements ModuleService {
   private current: InMemoryModuleService;
 
   constructor(
@@ -401,6 +401,11 @@ class RefreshableModuleService implements ModuleService {
 
   get(id: string): ModuleSummaryT | undefined {
     return this.current.get(id);
+  }
+
+  /** O(1) name lookup; the map swaps with `current` on every refresh(). */
+  siteName(id: string): string | undefined {
+    return this.current.siteName(id);
   }
 
   update(
@@ -692,9 +697,9 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     // [parity-sweep] M2: live retention window (0 days = keep forever).
     retentionMs: (): number => settings.retentionSettings().days * 86_400_000,
   });
-  const publishingQueue = new PublishingJobQueue(sqliteQueue, (job): void => {
-    wsHub.publish(toJobWire(job));
-  });
+  // [error-mapping] the WS frame carries the same registry display name
+  // the REST rows do (a patch must not drop it) — O(1) map lookup only.
+  const publishingQueue = new PublishingJobQueue(sqliteQueue, jobFramePublisher(wsHub, moduleService));
   // §4 job counters: the instrumented wrapper sits OUTSIDE the WS
   // publisher so every mutation (WS-mirrored or not) feeds the series,
   // and the depth/state gauges snapshot the LIVE queue at scrape.

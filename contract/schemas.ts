@@ -42,6 +42,12 @@ export const JobSchema = z.object({
   id: z.string(),
   type: z.literal('download'),
   moduleId: z.string(),
+  /**
+   * The registry display name of `moduleId`, joined at read/publish
+   * time so no surface renders the raw 32-hex module id. Additive:
+   * absent when the module is no longer installed.
+   */
+  siteName: z.string().optional(),
   payload: z.record(z.string(), z.unknown()),
   state: JobStateSchema,
   priority: z.number().int(),
