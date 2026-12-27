@@ -33,17 +33,48 @@ export function resolveSevenZipBinary(explicit?: string): string {
       return found;
     }
   }
-  // 7zip-bin ships a real 7za per-platform (docker layer via node_modules).
-  try {
-    const require: NodeRequire = createRequire(import.meta.url);
-    const bundled: string = require.resolve('7zip-bin/linux/x64/7za');
-    if (fs.existsSync(bundled)) {
-      return bundled;
-    }
-  } catch {
-    // fall through
+  const bundled: string | undefined = bundledSevenZipPath();
+  if (bundled !== undefined) {
+    return bundled;
   }
   throw new Error('no 7z extractor binary found (FMD_CATALOG_7ZZ, 7zz, 7za, 7zip-bin)');
+}
+
+/**
+ * The 7zip-bin binary for THIS host's architecture (linux/<arch>/7za —
+ * x64, arm64, arm, ia32 all ship), or undefined when the package has no
+ * build for it. A hardcoded linux/x64 path broke catalog installs on
+ * every arm64 host ("Syntax error: \"(\" unexpected" — the kernel hands
+ * the foreign ELF to /bin/sh).
+ *
+ * 7zip-bin@5.2.0's registry tarball ships every 7za WITHOUT the exec
+ * bit (mode 644). The Dockerfile chmods the image's copy; a plain
+ * `npm ci` tree (CI runners, dev checkouts) does not, and extraction
+ * then fails with EACCES. When the file is ours to fix we set the bit
+ * here; a read-only tree (the image's root-owned node_modules) is left
+ * alone and the spawn error stays the diagnostic.
+ */
+export function bundledSevenZipPath(arch: string = process.arch): string | undefined {
+  let bundled: string;
+  try {
+    const require: NodeRequire = createRequire(import.meta.url);
+    bundled = require.resolve(`7zip-bin/linux/${arch}/7za`);
+  } catch {
+    return undefined;
+  }
+  if (!fs.existsSync(bundled)) {
+    return undefined;
+  }
+  try {
+    fs.accessSync(bundled, fs.constants.X_OK);
+  } catch {
+    try {
+      fs.chmodSync(bundled, 0o755);
+    } catch {
+      // not ours to fix (read-only / foreign-owned tree)
+    }
+  }
+  return bundled;
 }
 
 function which(bin: string): string | undefined {

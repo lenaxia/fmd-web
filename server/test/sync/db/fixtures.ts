@@ -17,7 +17,7 @@ import type { AddressInfo } from 'node:net';
 /** Absolute path of the test-shipped 7za binary (docker equivalent). */
 export function sevenZipPath(): string {
   const require: NodeRequire = createRequire(import.meta.url);
-  const bin: string = require.resolve('7zip-bin/linux/x64/7za');
+  const bin: string = require.resolve(`7zip-bin/linux/${process.arch}/7za`);
   fs.chmodSync(bin, 0o755);
   return bin;
 }

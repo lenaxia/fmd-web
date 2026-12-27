@@ -77,7 +77,9 @@ COPY --from=build --chown=root:root /app/web/dist-web ./web/dist-web
 # both need it executable. The dev sandbox's tree carries a locally
 # chmod'd copy, which is why this only surfaced in the first real
 # image build (release workflow run 47004540573, EACCES X_OK).
-RUN chmod +x node_modules/7zip-bin/linux/x64/7za
+# Arch-aware: the build platform's own binary (linux/<process.arch>) —
+# the runtime resolver (server/src/sync/db/extract.ts) picks the same.
+RUN chmod +x "node_modules/7zip-bin/linux/$(node -p process.arch)/7za"
 
 # Native backend smoke check (sodium-native for the crypto shim,
 # DESIGN.md §5.7): fails the image build when the prebuilt libsodium
@@ -86,7 +88,7 @@ RUN node -e "const s = require('sodium-native'); if (typeof s.crypto_scalarmult 
 
 # Catalog extractor smoke check (DESIGN.md §6.3): the docker-shipped 7z
 # binary must resolve and run in the runtime layer.
-RUN node -e "const fs = require('fs'); const p = require.resolve('7zip-bin/linux/x64/7za'); fs.accessSync(p, fs.constants.X_OK); require('child_process').execFileSync(p, ['--help'], { stdio: 'ignore' }); console.log('7z extractor OK in docker target:', p);"
+RUN node -e "const fs = require('fs'); const p = require.resolve('7zip-bin/linux/' + process.arch + '/7za'); fs.accessSync(p, fs.constants.X_OK); require('child_process').execFileSync(p, ['--help'], { stdio: 'ignore' }); console.log('7z extractor OK in docker target:', p);"
 
 # Non-root (official image ships the `node` user, uid 1000).
 USER node

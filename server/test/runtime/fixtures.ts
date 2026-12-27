@@ -203,7 +203,7 @@ export function buildUpstreamTree(options: {
   // one blob per catalog id (the fixture id + any extras).
   const require = createRequire(path.join(repoRoot, 'package.json'));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fmd-runtime-db-'));
-  const sevenZip = require.resolve('7zip-bin/linux/x64/7za');
+  const sevenZip = require.resolve(`7zip-bin/linux/${process.arch}/7za`);
   fs.chmodSync(sevenZip, 0o755);
   const sevenZipDir = path.join(root, 'FMD2-DB', 'master', '7z');
   fs.mkdirSync(sevenZipDir, { recursive: true });

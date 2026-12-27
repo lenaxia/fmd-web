@@ -332,7 +332,7 @@ function main() {
   })();
   db.close();
 
-  const sevenZip = require.resolve('7zip-bin/linux/x64/7za');
+  const sevenZip = require.resolve(`7zip-bin/linux/${process.arch}/7za`);
   fs.chmodSync(sevenZip, 0o755);
   const sevenZipDir = path.join(out, 'FMD2-DB', 'master', '7z');
   fs.mkdirSync(sevenZipDir, { recursive: true });
