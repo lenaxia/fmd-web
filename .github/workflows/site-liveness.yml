@@ -32,10 +32,18 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # The battery's certified toolchain (release.yml gates run
+          # node:24-bookworm; the image is node:24-bookworm-slim).
+          node-version: 24
           cache: npm
 
       - run: npm ci
+
+      # The harness runs from source via tsx, but workspace packages
+      # resolve through their built entry points (@fmd/contract ->
+      # contract/dist) — without this step every run died at import
+      # with ERR_MODULE_NOT_FOUND before touching a single site.
+      - run: npm run build
 
       - name: Run sitecheck (live)
         run: node_modules/.bin/tsx server/tools/sitecheck/run.ts --live --budget-minutes 300

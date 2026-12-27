@@ -114,7 +114,7 @@ export function parseArgs(argv: readonly string[]): SitecheckArgs | { error: str
   return a;
 }
 
-interface SiteRow {
+export interface SiteRow {
   id: string;
   name: string;
   file: string;
@@ -176,11 +176,18 @@ async function bootServer(log: (m: string) => void): Promise<RunnerDeps> {
   throw new Error('server failed to become ready within 300s');
 }
 
-/** Directory walk: the module's own GetNameAndLink, page 1. */
+/** The one listing event the harness samples (FMD2 TModuleContainer.OnGetNameAndLink). */
+export const LISTING_EVENT = 'GetNameAndLink';
+
+/**
+ * Directory walk: the module's own GetNameAndLink, FIRST page. May
+ * throw (Lua load error, shim failure, unbound event) — the sweep's
+ * per-site guard turns any throw into that site's skip.
+ */
 async function listSeries(
   deps: RunnerDeps,
   site: SiteRow,
-): Promise<{ names: string[]; links: string[] } | { error: string }> {
+): Promise<Listing> {
   const inner = new LoopbackHttpTransport({ allowedHosts: ['*'] });
   const logger = createMemoryLogger();
   const host = createLuaHostFactory().createHost(logger);
@@ -191,6 +198,13 @@ async function listSeries(
     const descriptors = await loadRealModuleFile(host, deps.luaRoot, `modules/${site.file}`, hook);
     const descriptor = descriptors[0];
     if (descriptor === undefined) return { error: 'module produced no descriptor' };
+    // FMD2 only walks a directory when the module assigned the handler
+    // (uUpdateThread.pas:233 `if Assigned(...OnGetNameAndLink)`); a
+    // module without one (8Muses, URL-only sites) has no series listing
+    // to sample — a skip with that reason, not a sweep abort (the
+    // dispatcher would throw EventNotBoundError).
+    const handler = descriptor.eventHandlers[LISTING_EVENT];
+    if (handler === undefined || handler === '') return { error: `no ${LISTING_EVENT} handler (module has no directory listing)` };
     const engine = await host.createEngine();
     let installed: ReturnType<typeof installShims> | undefined;
     await engine.loadModule(`modules/${site.file}`, (a, b): void => {
@@ -198,9 +212,13 @@ async function listSeries(
     });
     if (installed === undefined) return { error: 'shim install did not run' };
     const dispatcher = host.createDispatcher(engine, abort, undefined, { makeHTTP: installed.makeHTTP });
-    const result = dispatcher.dispatch(descriptor, 'GetNameAndLink', { url: '1' });
+    // URL = the 0-based directory page index: FMD2 passes
+    // IntToStr(FWorkPtr) (uUpdateThread.pas:234) and the directory-page
+    // walk starts workPtr at 0 (uUpdateThread.pas:695). '1' sampled the
+    // SECOND page, which single-page directories do not have.
+    const result = dispatcher.dispatch(descriptor, LISTING_EVENT, { url: '0' });
     if (result.kind !== 'code' || result.value !== 0) {
-      return { error: `GetNameAndLink failed: ${JSON.stringify(result).slice(0, 80)}` };
+      return { error: `${LISTING_EVENT} failed: ${JSON.stringify(result).slice(0, 80)}` };
     }
     const count = Number(engine.doStringSync('return LINKS.Count'));
     const links: string[] = [];
@@ -225,6 +243,15 @@ async function apiJson<T>(base: string, path: string, init?: RequestInit): Promi
   return (await r.json()) as T;
 }
 
+/** `code: message` of an API error envelope, or undefined for a success body. */
+export function apiErrorOf(body: unknown): string | undefined {
+  if (typeof body !== 'object' || body === null || !('error' in body)) return undefined;
+  const error = (body as { error: unknown }).error;
+  if (typeof error !== 'object' || error === null) return undefined;
+  const { code, message } = error as { code?: unknown; message?: unknown };
+  return `${typeof code === 'string' ? code : 'error'}: ${typeof message === 'string' ? message : ''}`.slice(0, 160);
+}
+
 /** One series attempt: info → random chapter → download → terminal. */
 async function trySeries(
   deps: RunnerDeps,
@@ -232,14 +259,22 @@ async function trySeries(
   link: string,
   rng: () => number,
   chapterTimeoutMs: number,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<AttemptResult> {
   try {
     const info = await apiJson<Record<string, unknown>>(deps.base, '/api/info', {
       method: 'POST',
       body: JSON.stringify({ moduleId: site.id, url: link }),
     });
+    // The API's ONE error envelope ({ error: { code, message } }) is a
+    // failed attempt WITH its reason — reading it as an empty chapter
+    // list reported every upstream/engine failure as "no chapters".
+    const apiError = apiErrorOf(info);
+    if (apiError !== undefined) return { ok: false, error: `info: ${apiError}` };
     const chapterLinks = (info['chapterLinks'] ?? []) as string[];
-    if (chapterLinks.length === 0) return { ok: false, error: 'series has no chapters' };
+    // The link rides along: a site whose every sampled series parses to
+    // zero chapters is a module/markup drift to chase, and the operator
+    // needs the URL to reproduce it.
+    if (chapterLinks.length === 0) return { ok: false, error: `series has no chapters (${link.slice(0, 100)})` };
     const idx = Math.floor(rng() * Math.min(chapterLinks.length, 100));
     const chapterLink = chapterLinks[idx] as string;
     const chapterNames = (info['chapterNames'] ?? []) as string[];
@@ -253,7 +288,10 @@ async function trySeries(
       }),
     });
     const jobId = created.job?.id;
-    if (jobId === undefined) return { ok: false, error: 'job create failed' };
+    if (jobId === undefined) {
+      const createError = apiErrorOf(created);
+      return { ok: false, error: createError !== undefined ? `job create: ${createError}` : 'job create failed' };
+    }
     const deadline = Date.now() + chapterTimeoutMs;
     for (;;) {
       if (Date.now() > deadline) {
@@ -291,6 +329,132 @@ export interface SitecheckReport {
   }>;
 }
 
+export type Listing = { names: string[]; links: string[] } | { error: string };
+export type AttemptResult = { ok: true } | { ok: false; error: string };
+
+/** The per-site live operations the sweep drives (injected — tests stub them). */
+export interface SiteProbe {
+  /** The site's directory sample. May throw: the sweep isolates it. */
+  readonly list: (site: SiteRow) => Promise<Listing>;
+  /** One series attempt (info → chapter → download). May throw: isolated too. */
+  readonly attempt: (site: SiteRow, link: string) => Promise<AttemptResult>;
+}
+
+export type ReportSite = SitecheckReport['sites'][number];
+
+export interface SweepResult {
+  readonly entries: Record<string, LivenessEntry>;
+  readonly reportSites: ReportSite[];
+  readonly tried: number;
+  readonly skipped: number;
+  readonly notRun: number;
+  readonly ok: number;
+  readonly warned: number;
+  readonly failed: number;
+}
+
+function messageOf(error: unknown, max: number): string {
+  return (error instanceof Error ? error.message : String(error)).slice(0, max);
+}
+
+/**
+ * The sweep over the (already filtered + shuffled) candidates. Per-site
+ * isolation is THE invariant: a site whose listing fails, returns an
+ * error, or THROWS is that site's 'skipped' week (counters untouched —
+ * state.ts) and the loop moves on; an attempt that throws is a failed
+ * attempt. Nothing one site does can abort the run.
+ */
+export async function sweepSites(
+  candidates: readonly SiteRow[],
+  probe: SiteProbe,
+  opts: {
+    readonly entries: Readonly<Record<string, LivenessEntry>>;
+    readonly now: string;
+    readonly tries: number;
+    readonly budgetMs: number;
+    readonly rng: () => number;
+    readonly log: (m: string) => void;
+    readonly clock?: () => number;
+  },
+): Promise<SweepResult> {
+  const clock = opts.clock ?? Date.now;
+  const { now, rng, log } = opts;
+  let entries: Record<string, LivenessEntry> = { ...opts.entries };
+  const reportSites: ReportSite[] = [];
+  const startMs = clock();
+  let ok = 0;
+  let warned = 0;
+  let failed = 0;
+  let skipped = 0;
+  let notRun = 0;
+  let tried = 0;
+
+  const skip = (site: SiteRow, reason: string): void => {
+    skipped += 1;
+    entries = mergeWeek(entries, site.id, { outcome: 'skipped', attempts: 0 }, now, DEFAULT_WEEKS_TO_FAILED);
+    reportSites.push({ site: site.name, outcome: 'skipped', attempts: 0, error: reason });
+    log(`${site.name}: skipped (${reason})`);
+  };
+
+  for (const site of candidates) {
+    if (clock() - startMs > opts.budgetMs) {
+      notRun += 1;
+      reportSites.push({ site: site.name, outcome: 'not-run', attempts: 0 });
+      continue;
+    }
+    let listing: Listing;
+    try {
+      listing = await probe.list(site);
+    } catch (error: unknown) {
+      listing = { error: `listing threw: ${messageOf(error, 160)}` };
+    }
+    if ('error' in listing) {
+      skip(site, listing.error);
+      continue;
+    }
+    const pairs = listing.links
+      .map((l, i): { link: string; name: string } => ({ link: l, name: listing.names[i] ?? '' }))
+      .filter((p): boolean => p.link !== '');
+    if (pairs.length === 0) {
+      skip(site, 'empty directory');
+      continue;
+    }
+    tried += 1;
+    const attempts: SeriesAttempt[] = [];
+    const usedIdx = new Set<number>();
+    for (let t = 0; t < opts.tries && attempts.length < opts.tries; t += 1) {
+      let idx = Math.floor(rng() * pairs.length);
+      for (let guard = 0; guard < pairs.length && usedIdx.has(idx); guard += 1) {
+        idx = (idx + 1) % pairs.length;
+      }
+      usedIdx.add(idx);
+      const series = pairs[idx] as { link: string; name: string };
+      let r: AttemptResult;
+      try {
+        r = await probe.attempt(site, series.link);
+      } catch (error: unknown) {
+        r = { ok: false, error: messageOf(error, 120) };
+      }
+      attempts.push({ series: series.name !== '' ? series.name : series.link, ok: r.ok, ...(r.ok ? {} : { error: r.error }) });
+      if (r.ok) break;
+    }
+    const week = weekOutcome(attempts, opts.tries);
+    entries = mergeWeek(entries, site.id, week, now, DEFAULT_WEEKS_TO_FAILED);
+    const status = entries[site.id]?.status ?? 'ok';
+    if (week.outcome === 'ok') ok += 1;
+    else if (status === 'failed') failed += 1;
+    else warned += 1;
+    reportSites.push({
+      site: site.name,
+      outcome: week.outcome,
+      attempts: week.attempts,
+      ...(week.outcome === 'ok' ? { series: week.successfulSeries } : { error: week.lastError }),
+    });
+    log(`${site.name}: ${week.outcome}${week.outcome === 'ok' ? ` (${week.successfulSeries})` : ` — ${week.lastError}`}`);
+  }
+  return { entries, reportSites, tried, skipped, notRun, ok, warned, failed };
+}
+
 export async function runSitecheck(
   args: SitecheckArgs,
   log: (m: string) => void,
@@ -301,14 +465,6 @@ export async function runSitecheck(
     ? (JSON.parse(readFileSync(args.statePath, 'utf8')) as LivenessState)
     : { updatedAt: now, entries: {} };
   const deps = await bootServer(log);
-  const reportSites: {
-    site: string;
-    outcome: string;
-    attempts: number;
-    series?: string;
-    error?: string;
-  }[] = [];
-  let entries: Record<string, LivenessEntry> = { ...prev.entries };
   const rows = (await apiJson<{ modules?: SiteRow[] }>(deps.base, '/api/modules')).modules ?? [];
   let candidates = rows.filter((r): boolean => r.enabled);
   if (!args.includeKnownBroken) candidates = candidates.filter((r): boolean => (r.knownBroken ?? []).length === 0);
@@ -323,70 +479,21 @@ export async function runSitecheck(
     .sort((x, y): number => x.r - y.r)
     .map((x): SiteRow => x.c);
 
-  const startMs = Date.now();
-  let ok = 0;
-  let warned = 0;
-  let failed = 0;
-  let skipped = 0;
-  let notRun = 0;
-  let tried = 0;
-
+  let swept: SweepResult;
   try {
-    for (const site of candidates) {
-      if (Date.now() - startMs > args.budgetMs) {
-        notRun += 1;
-        reportSites.push({ site: site.name, outcome: 'not-run', attempts: 0 });
-        continue;
-      }
-      const listing = await listSeries(deps, site);
-      if ('error' in listing) {
-        skipped += 1;
-        entries = mergeWeek(entries, site.id, { outcome: 'skipped', attempts: 0 }, now, DEFAULT_WEEKS_TO_FAILED);
-        reportSites.push({ site: site.name, outcome: 'skipped', attempts: 0, error: listing.error });
-        log(`${site.name}: skipped (${listing.error})`);
-        continue;
-      }
-      const pairs = listing.links
-        .map((l, i): { link: string; name: string } => ({ link: l, name: listing.names[i] ?? '' }))
-        .filter((p): boolean => p.link !== '');
-      if (pairs.length === 0) {
-        skipped += 1;
-        entries = mergeWeek(entries, site.id, { outcome: 'skipped', attempts: 0 }, now, DEFAULT_WEEKS_TO_FAILED);
-        reportSites.push({ site: site.name, outcome: 'skipped', attempts: 0, error: 'empty directory' });
-        continue;
-      }
-      tried += 1;
-      const attempts: SeriesAttempt[] = [];
-      const usedIdx = new Set<number>();
-      for (let t = 0; t < args.tries && attempts.length < args.tries; t += 1) {
-        let idx = Math.floor(rng() * pairs.length);
-        for (let guard = 0; guard < pairs.length && usedIdx.has(idx); guard += 1) {
-          idx = (idx + 1) % pairs.length;
-        }
-        usedIdx.add(idx);
-        const series = pairs[idx] as { link: string; name: string };
-        const r = await trySeries(deps, site, series.link, rng, args.chapterTimeoutMs);
-        attempts.push({ series: series.name !== '' ? series.name : series.link, ok: r.ok, ...(r.ok ? {} : { error: (r as { error: string }).error }) });
-        if (r.ok) break;
-      }
-      const week = weekOutcome(attempts, args.tries);
-      entries = mergeWeek(entries, site.id, week, now, DEFAULT_WEEKS_TO_FAILED);
-      const status = entries[site.id]?.status ?? 'ok';
-      if (week.outcome === 'ok') ok += 1;
-      else if (status === 'failed') failed += 1;
-      else warned += 1;
-      reportSites.push({
-        site: site.name,
-        outcome: week.outcome,
-        attempts: week.attempts,
-        ...(week.outcome === 'ok' ? { series: week.successfulSeries } : { error: week.lastError }),
-      });
-      log(`${site.name}: ${week.outcome}${week.outcome === 'ok' ? ` (${week.successfulSeries})` : ` — ${week.lastError}`}`);
-    }
+    swept = await sweepSites(
+      candidates,
+      {
+        list: (site): Promise<Listing> => listSeries(deps, site),
+        attempt: (site, link): Promise<AttemptResult> => trySeries(deps, site, link, rng, args.chapterTimeoutMs),
+      },
+      { entries: prev.entries, now, tries: args.tries, budgetMs: args.budgetMs, rng, log },
+    );
   } finally {
     // discard: the temp data dir held every download
     rmSync(deps.dataDir, { recursive: true, force: true });
   }
+  const { entries, reportSites, ok, warned, failed, skipped, notRun, tried } = swept;
 
   const report: SitecheckReport = {
     ranAt: now,
