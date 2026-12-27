@@ -57,7 +57,24 @@ echo "==> test (unit + integration — the one offline suite, DESIGN.md §13)"
 # release workflow's gates container). Serial file execution is
 # deterministic; plain `npm test` stays available for fast local
 # iteration.
-npm test -- --no-file-parallelism
+# STILL UNROOT-CAUSED (tsk-daring-hurdle-kicks, 2026-12-27): the CI run
+# that crashed (47009455584) has its logs + artifacts behind auth (403
+# anonymously; no token in the dev sandbox), and the crash does not
+# reproduce locally — 3/3 consecutive full PARALLEL runs green on a
+# 4-CPU / 16 GiB cgroup at load 6-11, peak RSS of the whole vitest tree
+# 2.1 GiB, largest single fork 673 MiB (docs/evidence-daring-hurdle-
+# kicks.md). Memory exhaustion of a 16 GiB runner is therefore not a
+# plausible cause, and the observed "V8 fatal" signature needs the
+# dying fork's own report to name. So the NEXT occurrence is made
+# self-diagnosing: every node process of this leg (vitest, its forks,
+# test-spawned children) writes a Node diagnostic report (JS + native
+# stack, heap spaces, resource usage, the failing file's module graph)
+# on a V8 fatal error into web/test-results/node-reports, which the
+# release workflow's failure-artifacts step already uploads. Serial
+# stays until a report names the cause.
+mkdir -p web/test-results/node-reports
+NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--report-on-fatalerror --report-directory=$(pwd)/web/test-results/node-reports" \
+  npm test -- --no-file-parallelism
 
 echo "==> design-system gate (tokens-only styling; tsk-fuzzy-titanium-folds)"
 bash scripts/design-gate.sh
