@@ -105,28 +105,18 @@ async function main(): Promise<void> {
 
   server.listen(config.port, (): void => {
     log(`listening on port ${String(config.port)} (/healthz up, /readyz gated on bootstrap)`);
-    // D20 bootstrap with a small start-order retry: containers in the
-    // compose test stack come up concurrently, and the mock upstream
-    // may still be starting when the first sync attempt fires.
+    // D20 bootstrap, supervised (operator F13): retried with capped
+    // exponential backoff (1.5 s → 60 s) until it succeeds or SIGTERM
+    // cancels it. The first retry still covers the compose start-order
+    // race (the mock upstream may be starting when the first sync
+    // fires); a real outage no longer strands the process unready
+    // forever behind a green /healthz — /readyz carries the last
+    // failure and the retry countdown while it waits.
     void (async (): Promise<void> => {
-      const attempts = 3;
-      for (let attempt = 1; attempt <= attempts; attempt += 1) {
-        if (attempt > 1) {
-          log(`bootstrap: retrying (attempt ${String(attempt)}/${String(attempts)})`);
-          await new Promise<void>((resolve): void => {
-            setTimeout(resolve, 1500);
-          });
-        }
-        await runtime.bootstrap.run();
-        if (runtime.bootstrap.isDone) {
-          log('ready: bootstrap complete — /readyz now 200');
-          return;
-        }
-        if (runtime.bootstrap.readiness().reason?.includes('cancelled') === true) {
-          return;
-        }
+      const done = await runtime.bootstrap.runUntilDone();
+      if (done) {
+        log('ready: bootstrap complete — /readyz now 200');
       }
-      log('bootstrap: giving up — /readyz stays 503 (see bootstrap FAILED above)');
     })();
   });
 }

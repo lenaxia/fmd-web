@@ -37,6 +37,7 @@ import { ApiError, notFound } from './errors.js';
 import type { ModuleService } from './services.js';
 import {
   ACCEPT_IMAGE_VALUE,
+  ALLOW_HOSTS_FIX_HINT,
   DEFAULT_TIMEOUT_MS,
   DEFAULT_USER_AGENT,
   OutboundPolicy,
@@ -291,7 +292,7 @@ export class CoverProxyService {
       throw new ApiError(
         502,
         'upstream_error',
-        `cover host ${host} is outside the module HTTP egress allow-list (FMD_HTTP_ALLOW_HOSTS)`,
+        `cover host ${host} is outside the module HTTP egress allow-list (FMD_HTTP_ALLOW_HOSTS) — ${ALLOW_HOSTS_FIX_HINT}`,
       );
     }
     return { url };

@@ -19,6 +19,11 @@ services:
       PORT: "3000"
       NODE_ENV: production
       FMD_WEB_DATA_DIR: /app/data
+      # Live site traffic (operator F1): `*` = any PUBLIC host for module
+      # HTTP (private/link-local IP literals stay refused; covers stay
+      # module-bound). Narrow with a csv of site hosts, e.g.
+      # FMD_HTTP_ALLOW_HOSTS=mangapill.com,cdn.example docker compose up.
+      FMD_HTTP_ALLOW_HOSTS: ${FMD_HTTP_ALLOW_HOSTS:-*}
       # The SPA needs NO env here (published image or local build
       # alike): FMD_STATIC_DIR unset defaults to the image's
       # /app/web/dist-web bundle layer (assembly.ts resolveStaticDir).

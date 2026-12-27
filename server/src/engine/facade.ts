@@ -142,7 +142,7 @@ export { EgressPolicy } from './shims/http-egress.js';
 export type { HttpTransportPort } from './shims/http-shim.js';
 export type { ProxyConfig } from './shims/http-proxy.js';
 export { normalizeProxyConfig } from './shims/http-proxy.js';
-export { LoopbackHttpTransport } from './shims/http-transport.js';
+export { ALLOW_HOSTS_FIX_HINT, LoopbackHttpTransport } from './shims/http-transport.js';
 export {
   OutboundPolicy,
   OutboundPolicies,

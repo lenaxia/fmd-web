@@ -34,10 +34,20 @@ needed to pull). Run it:
 docker pull ghcr.io/lenaxia/fmd-web:latest   # or pin an exact release: v0.3.2
 docker run -d --name fmd-web --init -p 3000:3000 \
   -v fmd-web-data:/app/data --restart unless-stopped \
+  -e FMD_HTTP_ALLOW_HOSTS='*' \
   ghcr.io/lenaxia/fmd-web:latest
 # first boot performs the D20 bootstrap (module+catalog sync);
 # /readyz flips to 200 when done — the UI shows the progress banner.
 ```
+
+`FMD_HTTP_ALLOW_HOSTS` is the live-site switch: without it module HTTP
+is loopback-only and every site call fails with `loopback transport
+refuses non-loopback host: <host> — set FMD_HTTP_ALLOW_HOSTS …`. Images
+built after 0.4.4 and `docker/compose.yml` default it to `*` (any
+public host; private/link-local IP literals stay refused, covers stay
+bound to their module's domain); older tags need the `-e` above. Narrow
+it to a csv of site hosts (`-e FMD_HTTP_ALLOW_HOSTS=mangapill.com,…`)
+to pin egress — a site's off-domain image CDN then needs its own entry.
 
 Or the compose form (mirrors `docker/compose.yml`'s `app` service —
 `init`, port, data volume, restart policy; the repo compose accepts
@@ -56,6 +66,7 @@ services:
       PORT: "3000"
       NODE_ENV: production
       FMD_WEB_DATA_DIR: /app/data
+      FMD_HTTP_ALLOW_HOSTS: "*"   # live site traffic (csv of hosts to narrow)
       # FMD_WEB_API_TOKEN: pin the script key in the environment
       # FMD_WEB_SECRET: set in production (account encryption, §8)
     volumes:
@@ -79,6 +90,7 @@ docker compose -f docker/compose.yml up -d --no-build
 ```sh
 # 1. run the stack (builds the image, serves the SPA on :3000)
 docker compose -f docker/compose.yml up --build
+#    (compose.yml defaults FMD_HTTP_ALLOW_HOSTS='*' — live site traffic)
 #    first boot performs the D20 bootstrap (module+catalog sync);
 #    /readyz flips to 200 when done — the UI shows the progress banner.
 
@@ -95,7 +107,9 @@ No Docker? The process twin is the same app without the container:
 npm install
 npm run build && npm run build -w @fmd/web
 PORT=3000 FMD_STATIC_DIR=web/dist-web FMD_WEB_DATA_DIR=./data \
-  node server/dist/src/runtime-entry.js
+  FMD_HTTP_ALLOW_HOSTS='*' node server/dist/src/runtime-entry.js
+# (the process twin has NO egress default — without the allow-list every
+#  live site call is refused; the boot log says so: `egress: …`)
 ```
 
 Docs: product direction for the post-v0.3.2 batch ("pipe with an
@@ -222,6 +236,10 @@ docker compose -f docker/compose.yml up --build
   tree at the configured pin, sweeps the registry, and installs the
   catalogs in `FMD_BOOTSTRAP_CATALOGS` — `/readyz` stays 503 (with the
   bootstrap stage as `reason`) until done. `/healthz` is liveness-only.
+  A failed bootstrap (upstream unreachable) is retried indefinitely
+  with capped exponential backoff (1.5 s doubling to 60 s) until it
+  succeeds or SIGTERM; meanwhile `/readyz` reports the last failure and
+  the retry countdown.
   Set `FMD_BOOTSTRAP_DISABLE=1` to skip the first-run sync entirely
   (see the env table below).
 - SIGTERM → bounded drain (≤25 s bound): stops accepting, logs the
@@ -275,7 +293,7 @@ everything runs on the built-in `GITHUB_TOKEN`. The weekly
 | `FMD_BOOTSTRAP_DELAY_MS` | `0` | D20 minimum stage wall time (demo/e2e observability; leave 0 in production) |
 | `FMD_BOOTSTRAP_DISABLE` | unset | D20 disable switch: `1` skips the first-run module+catalog sync ENTIRELY (bootstrap short-circuits to done, `/readyz` stays green, the lua-tree readiness check is dropped — the operator owns provisioning) |
 | `FMD_NORMALIZE_PATHS` | unset | D5 opt-out: `1` (or the `--normalize-paths` CLI alias) switches filename resolution from the default Windows-desktop parity (tail truncation over `CurrentMaxFileNameLength`) to sanitized Linux-normalized paths — same sanitization, control units deleted, NO tail truncation |
-| `FMD_HTTP_ALLOW_HOSTS` | empty | Non-loopback hosts module HTTP, page images and covers may reach over http/https (csv; `*` = any host — required for live site traffic; TLS-verified, SNI set); loopback is always allowed; a site's off-domain image CDN needs its own entry |
+| `FMD_HTTP_ALLOW_HOSTS` | empty (image + `docker/compose.yml`: `*`) | Non-loopback hosts module HTTP, page images and covers may reach over http/https (csv; `*` = any public host — required for live site traffic; TLS-verified, SNI set); loopback is always allowed; private/link-local IP literals stay refused even under `*`; with an explicit csv, a site's off-domain image CDN needs its own entry. Unset/empty = loopback-only: every site call fails `loopback transport refuses non-loopback host: <host> — set FMD_HTTP_ALLOW_HOSTS …` (502 on `/api/info`) |
 | `FMD_STATIC_DIR` | image: `/app/web/dist-web` | SPA dist dir served at `/` (explicit value always wins; unset = the image's bundle dir when that path exists, else API-only) |
 | `FMD_WEB_BROWSER_SIDECAR_URL` | empty | §5.11 browser sidecar (FlareSolverr) — enables the `browser` profile wiring |
 | `FMD_FAVORITE_THREADS` / `FMD_FAVORITE_INTERVAL_MS` / `FMD_FAVORITE_JITTER_MS` | scheduler defaults | §7.2 favorites scheduler bounds |

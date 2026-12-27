@@ -104,6 +104,22 @@ semver (0.x = pre-1.0 development line).
   that re-checks every redirect hop. A dead proxy fails the request; it
   never falls back to direct.
 
+- **Fixed: a quickstart install can reach live sites, and a stalled
+  first-run bootstrap recovers on its own
+  (`tsk-weathered-plaza-supports`)** — operator review F1 + F13. The
+  image, `docker/compose.yml` and every README quickstart left
+  `FMD_HTTP_ALLOW_HOSTS` unset, so every site call failed (502
+  `loopback transport refuses non-loopback host`) and the error never
+  named the variable. The image and compose now default it to `*`
+  (any public host; private/link-local IP literals stay refused,
+  covers stay bound to their module), the quickstarts set it
+  explicitly, the refusal names `FMD_HTTP_ALLOW_HOSTS` and the fix, and
+  the boot log states the egress posture. The first-run bootstrap used
+  to give up after 3 attempts and stay unready forever behind a green
+  `/healthz`; it now retries with capped exponential backoff (1.5 s →
+  60 s) until it succeeds or SIGTERM, and `/readyz` shows the last
+  failure and the retry countdown.
+
 ## [0.4.4] — 2026-12-05
 
 - **Fixed: the download queue renders by a deterministic state-priority

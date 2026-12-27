@@ -138,6 +138,28 @@ export class RecordedHttpTransport implements HttpTransportPort {
   }
 }
 
+/**
+ * The allow-list refusal text (operator review F1): a fresh deployment
+ * without `FMD_HTTP_ALLOW_HOSTS` refuses every live site hop, and the
+ * pre-fix text ("loopback transport refuses non-loopback host: x")
+ * never named the variable — operators hunted through docs for it.
+ * The refusal now names the variable AND the fix. The leading
+ * `loopback transport refuses` prefix is load-bearing (availability.ts
+ * classifies it as a platform refusal, the worker keeps it off stderr)
+ * and stays verbatim. One template, used by BOTH the host-side gate and
+ * the worker-side re-check (interpolated into the worker script).
+ * Kept SHORT on purpose: GetInfo's net_problem detail (module-info.ts
+ * httpFailureDetail) caps the transport text at 200 chars, and the hint
+ * must survive that cap whole for any host up to 45 chars.
+ */
+export const ALLOW_HOSTS_FIX_HINT =
+  "set FMD_HTTP_ALLOW_HOSTS='*' (any public site) or a csv of hostnames (docker: -e FMD_HTTP_ALLOW_HOSTS='*')";
+
+/** Refusal error for a host outside the allow-list (`what` = host | proxy host). */
+export function allowListRefusal(host: string, what: 'host' | 'proxy host' = 'host'): string {
+  return `loopback transport refuses non-loopback ${what}: ${host} — ${ALLOW_HOSTS_FIX_HINT}`;
+}
+
 // ---------------------------------------------------------------------------
 // Loopback worker pump
 // ---------------------------------------------------------------------------
@@ -164,6 +186,7 @@ const LOOPBACK_WORKER_SCRIPT = `
   const allowAnyHost = allowedHosts.has('*');
   const tlsCa = (workerData.tlsCa || []).map((p) => String(p));
   const tlsVerify = workerData.tlsVerify !== false;
+  const ALLOW_HOSTS_FIX_HINT = ${JSON.stringify(ALLOW_HOSTS_FIX_HINT)};
   let lastSeq = 0;
 
   function isLoopbackHost(h) {
@@ -362,12 +385,12 @@ const LOOPBACK_WORKER_SCRIPT = `
     const secure = u.protocol === 'https:';
     const originPort = u.port === '' ? (secure ? 443 : 80) : Number(u.port);
     if (!isAllowedHost(u.hostname)) {
-      writeResult(seq, { ok: false, error: 'loopback transport refuses non-loopback host: ' + u.hostname, status: 0, statusText: '', headers: [], setCookie: [], bodyB64: '' });
+      writeResult(seq, { ok: false, error: 'loopback transport refuses non-loopback host: ' + u.hostname + ' — ' + ALLOW_HOSTS_FIX_HINT, status: 0, statusText: '', headers: [], setCookie: [], bodyB64: '' });
       return;
     }
     const proxy = req.proxy || null;
     if (proxy !== null && !isAllowedHost(proxy.host)) {
-      writeResult(seq, { ok: false, error: 'loopback transport refuses non-loopback proxy host: ' + proxy.host, status: 0, statusText: '', headers: [], setCookie: [], bodyB64: '' });
+      writeResult(seq, { ok: false, error: 'loopback transport refuses non-loopback proxy host: ' + proxy.host + ' — ' + ALLOW_HOSTS_FIX_HINT, status: 0, statusText: '', headers: [], setCookie: [], bodyB64: '' });
       return;
     }
     const body = Buffer.from(req.bodyB64, 'base64');
@@ -707,9 +730,7 @@ export class LoopbackHttpTransport implements HttpTransportPort {
       !this.allowedHosts.includes('*') &&
       !this.allowedHosts.includes(urlHost.toLowerCase())
     ) {
-      return TRANSPORT_ERROR(
-        `loopback transport refuses non-loopback host: ${urlHost}`,
-      );
+      return TRANSPORT_ERROR(allowListRefusal(urlHost));
     }
     // Wire-boundary guard, host side (audit F-1): module-controlled
     // header values keep FMD2-raw storage (the jar stores verbatim), but

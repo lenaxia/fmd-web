@@ -40,6 +40,7 @@ import {
   EgressPolicy,
   FlareSolverrBypassExecutor,
   InMemoryModuleRegistryPersistence,
+  ALLOW_HOSTS_FIX_HINT,
   LoopbackHttpTransport,
   ModuleStateService,
   OutboundPolicies,
@@ -514,6 +515,15 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // (http AND https — TLS-verified with SNI; `*` = any host). The
   // transport re-asserts the host policy before opening any socket.
   const transport = new LoopbackHttpTransport({ allowedHosts: config.httpAllowedHosts });
+  // Egress posture at boot (operator F1): the auth posture was logged,
+  // the egress posture was not — an unset FMD_HTTP_ALLOW_HOSTS made
+  // every live site call 502 with nothing in the log pointing at it.
+  log(
+    config.httpAllowedHosts.length === 0
+      ? `egress: FMD_HTTP_ALLOW_HOSTS unset — module HTTP is loopback-only, every live site call will be refused; ${ALLOW_HOSTS_FIX_HINT}`
+      : `egress: module HTTP allow-list FMD_HTTP_ALLOW_HOSTS=${config.httpAllowedHosts.join(',')}` +
+          ' (private/link-local IP literals stay refused unless listed)',
+  );
   const egress = new EgressPolicy({
     allow: [...config.httpAllowedHosts, '127.0.0.1', 'localhost', '::1'],
   });

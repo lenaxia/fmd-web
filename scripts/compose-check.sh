@@ -135,6 +135,10 @@ PY
 # ── Dockerfile contract (what the compose build produces) ──────────────
 grep -q '^USER node' docker/Dockerfile || fail "Dockerfile must run as USER node (non-root)"
 grep -q 'HEALTHCHECK' docker/Dockerfile || fail "Dockerfile must carry a HEALTHCHECK"
+# Operator F1: the image ships the documented live egress setting (an
+# unset allow-list refuses every site hop — nothing downloads).
+grep -Eq '^[[:space:]]+FMD_HTTP_ALLOW_HOSTS=\*$' docker/Dockerfile \
+  || fail "Dockerfile ENV must ship FMD_HTTP_ALLOW_HOSTS=* (live site traffic default, operator F1)"
 CMD_FILE=$(sed -n 's/^CMD \["node", "\([^"]*\)"\]$/\1/p' docker/Dockerfile | tail -1)
 [[ -n "$CMD_FILE" ]] || fail "Dockerfile CMD must run a node entry file"
 # CMD_FILE is the dist-tree path (server/dist/src/runtime-entry.js):
@@ -170,7 +174,7 @@ log "rendering the §5.11 browser profile (docker compose config — real merge,
 "$DOCKER_BIN" compose -p fmd-browser -f docker/compose.yml --profile browser config --format json > "$ART/compose-config.browser.json" 2>/dev/null \
   || fail "docker compose config rejected the browser profile render"
 python3 - "$ART/compose-config.json" "$ART/compose-config.browser.json" <<'PY'
-import json, sys
+import json, os, sys
 
 base = json.load(open(sys.argv[1]))
 browser = json.load(open(sys.argv[2]))
@@ -199,6 +203,11 @@ app_env = (services.get("app") or {}).get("environment") or {}
 sidecar = app_env.get("FMD_WEB_BROWSER_SIDECAR_URL")
 if sidecar is None:
     fail("app must carry the FMD_WEB_BROWSER_SIDECAR_URL env pass-through (empty default)")
+# Operator F1: the standalone (user-facing) compose renders the live
+# egress default; the e2e merge above stays pinned to e2e-mock.
+allow = app_env.get("FMD_HTTP_ALLOW_HOSTS")
+if os.environ.get("FMD_HTTP_ALLOW_HOSTS") is None and allow != "*":
+    fail(f"docker/compose.yml app must default FMD_HTTP_ALLOW_HOSTS to '*' (live site traffic), got {allow!r}")
 print("[compose-check] §5.11 browser profile OK (digest-pinned flaresolverr + healthcheck + sidecar env pass-through)")
 PY
 
