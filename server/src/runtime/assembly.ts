@@ -86,6 +86,7 @@ import {
   startDownloadLane,
   toJobWire,
 } from './download-lane.js';
+import { PREBOOT_REQUEUE_SETTING, requeuePrebootBurnedJobs } from './preboot-requeue.js';
 import type { LaneRunner } from '../jobs/queue/queue.js';
 import { SqliteLibraryService } from './library-service.js';
 import { SqliteLibraryFileStateService } from './library-file-state.js';
@@ -513,12 +514,17 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // a future native-registry substrate) boots pre-seeded — no sweep.
   let moduleRows: readonly RegistrationRecord[] = [...(substrate.initialModules ?? [])];
   let booted = substrate.initialModules !== undefined;
+  // [check-races] post-boot hooks (registered once the job service exists).
+  const afterRegistryBoot: Array<() => void> = [];
   const bootRegistry = async (): Promise<{ source: string; modules: number; summary?: SweepOutcomeShape }> => {
     const { StartupRegistryService } = await import('../engine/index.js');
     registry = new StartupRegistryService(sweep, new InMemoryModuleRegistryPersistence());
     const result = await registry.boot();
     moduleRows = result.modules;
     booted = true;
+    for (const hook of afterRegistryBoot) {
+      hook();
+    }
     return {
       source: result.source,
       modules: result.modules.length,
@@ -1013,7 +1019,40 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       webhookNotifier.emit('chapter.downloaded', chapter);
     },
     log,
+  }, {
+    // [check-races] F10 lane boot gate: no claim before the registry is
+    // booted — queued jobs wait out the D20 bootstrap instead of failing
+    // terminally with "unknown module" on every restart.
+    ready: (): boolean => booted,
   });
+  // [check-races] The one-time repair of rows earlier versions burned
+  // that way (preboot-requeue.ts): runs at the first registry boot with
+  // modules, then never again on this data dir.
+  const requeuePrebootBurns = (): void => {
+    if (moduleRows.length === 0 || libraryStore.getSetting(PREBOOT_REQUEUE_SETTING) !== undefined) {
+      return;
+    }
+    try {
+      const known = new Set(moduleRows.map((module): string => module.id));
+      const requeued = requeuePrebootBurnedJobs({
+        queue,
+        retry: (jobId): void => {
+          jobs.action(jobId, 'retry');
+        },
+        isKnownModule: (moduleId): boolean => known.has(moduleId),
+      });
+      libraryStore.setSetting(PREBOOT_REQUEUE_SETTING, JSON.stringify({ at: Date.now(), requeued }));
+      if (requeued > 0) {
+        log(`download lane: re-enqueued ${String(requeued)} job(s) an earlier restart failed with "unknown module"`);
+      }
+    } catch (error: unknown) {
+      log(`download lane: pre-boot requeue skipped: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  afterRegistryBoot.push(requeuePrebootBurns);
+  if (booted) {
+    requeuePrebootBurns();
+  }
 
   // ── favorites engine + scheduler (§7.2/D8) ─────────────────────────
   // DoCheck parity over the app.db store; auto-download enqueues
@@ -1026,6 +1065,14 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     info: infoService,
     downloads: {
       createDownload: (input): { jobId: string } => ({ jobId: jobs.createDownload(input).job.id }),
+    },
+    // [check-races] one failed auto-download enqueue is logged and the
+    // rest of the check's chapters still enqueue.
+    onEnqueueError: (favorite, chapterLink, error): void => {
+      logger.forModule(favorite.moduleId).warn(
+        `favorites: auto-download enqueue failed for ${chapterLink}: ${error instanceof Error ? error.message : String(error)}`,
+        { event: 'favorite_enqueue_failed' },
+      );
     },
     // [pipe-health] every live favorites fetch (scheduler sweep, manual
     // check-now, batch check, missing-chapter check) is paced per host.

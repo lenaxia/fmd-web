@@ -33,6 +33,7 @@ import {
   type LaneHandler,
   type LaneHandlerOutcome,
   type LaneRunnerLaneOptions,
+  type LaneRunnerOptions,
   type QueueJob,
 } from '../jobs/queue/queue.js';
 import { DownloadChapterRunner } from '../jobs/download/download-runner.js';
@@ -1028,8 +1029,66 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
 export function startDownloadLane(
   queue: JobQueue,
   deps: Omit<DownloadLaneDeps, 'queue'>,
+  gate?: LaneBootGate,
 ): LaneRunner {
-  const runner = new LaneRunner(queue, { lanes: { download: downloadLane({ ...deps, queue }) } });
+  const options: LaneRunnerOptions = { lanes: { download: downloadLane({ ...deps, queue }) } };
+  const runner = gate === undefined ? new LaneRunner(queue, options) : new BootGatedLaneRunner(queue, options, gate);
   runner.start();
   return runner;
+}
+
+/**
+ * [check-races] TLA+ FavoritesPipe F10 / FixLaneBootGate: the download
+ * lane must not CLAIM before the module registry is ready. The lane
+ * starts inside buildRuntime while the D20 bootstrap is still sweeping,
+ * and every job claimed then failed in milliseconds with a terminal
+ * "unknown module" — so every ordinary restart burned the whole queue
+ * (and the dual-written auto-download chapters were never re-detected).
+ * Until `ready()` holds no slot is spawned: queued/retry rows simply
+ * stay queued (non-terminal) and the lane starts the first poll after
+ * the registry lands. Isolated to this file on purpose — no queue
+ * internals change.
+ */
+export interface LaneBootGate {
+  /** True once the module registry is booted (claims may begin). */
+  readonly ready: () => boolean;
+  /** Readiness poll cadence (default 250 ms — the lane's claim poll). */
+  readonly pollMs?: number;
+}
+
+class BootGatedLaneRunner extends LaneRunner {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private stopped = false;
+
+  public constructor(
+    queue: JobQueue,
+    options: LaneRunnerOptions,
+    private readonly gate: LaneBootGate,
+  ) {
+    super(queue, options);
+  }
+
+  public override start(): void {
+    if (this.stopped) {
+      return;
+    }
+    if (this.gate.ready()) {
+      super.start();
+      return;
+    }
+    this.timer = setTimeout((): void => {
+      this.timer = undefined;
+      this.start();
+    }, this.gate.pollMs ?? 250);
+    this.timer.unref();
+  }
+
+  public override async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.timer !== undefined) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    await super.stop();
+  }
 }

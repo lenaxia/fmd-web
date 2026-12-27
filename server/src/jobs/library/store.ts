@@ -86,6 +86,23 @@ export interface FavoriteRow {
   readonly coverLink?: string;
 }
 
+/**
+ * The columns a favorites check owns (TLA+ FavoritesPipe FixFreshRow):
+ * written by an UPDATE that never re-creates a deleted row and never
+ * touches the user-owned columns (title, autoDownload, saveTo, enabled).
+ * Absent fields are left as stored.
+ */
+export interface FavoriteCheckUpdate {
+  readonly status?: string;
+  readonly currentChapter?: number;
+  readonly lastCheck?: number;
+  readonly lastUpdated?: number;
+  readonly newChapterCount?: number;
+  readonly coverLink?: string;
+  /** Replace the stored list (the tag-100 transfer branch only). */
+  readonly downloadedChapterList?: string;
+}
+
 export interface ChapterCompletionRequest {
   readonly moduleId: string;
   /** The manga link — the global dedupe key component. */
@@ -121,6 +138,24 @@ export interface LibraryStore extends DownloadedChaptersAccess {
   listFavorites(): FavoriteRow[];
   /** Delete a favorite (its downloaded_chapters row is NOT touched). */
   deleteFavorite(mangaKey: string): void;
+  /**
+   * Persist a check's own columns onto an EXISTING favorite (UPDATE
+   * only). Returns false when the row is gone (deleted mid-check).
+   */
+  recordFavoriteCheck(mangaKey: string, update: FavoriteCheckUpdate): boolean;
+  /**
+   * Merge links into an EXISTING favorite's stored downloaded list
+   * (case-insensitive, UPDATE only — a no-op for an absent row).
+   */
+  mergeFavoriteDownloadedList(mangaKey: string, chapters: string): void;
+  /**
+   * The links this favorite already fed to the Home inbox — kept on the
+   * favorite row, so the 30-day purge of acknowledged inbox rows never
+   * makes them new again ('' when absent).
+   */
+  getFavoriteAnnouncedList(mangaKey: string): string;
+  /** Merge links into an EXISTING favorite's announced list (UPDATE only). */
+  mergeFavoriteAnnouncedList(mangaKey: string, chapters: string): void;
   /** §7.2 dual-write chapter completion (see module doc). */
   completeChapter(request: ChapterCompletionRequest): ChapterCompletionResult;
   /** §7.1 step 5 — atomic move into library/<manga>/. */
@@ -300,6 +335,11 @@ export function ensureLibrarySchema(db: Database.Database): void {
   if (!favoriteColumns.has('library_folder')) {
     db.exec('ALTER TABLE favorite ADD COLUMN library_folder TEXT');
   }
+  // Inbox-announced links (FixAnnounce): engine-owned, never part of the
+  // whole-row upsert, so user edits and re-imports cannot reset it.
+  if (!favoriteColumns.has('announced_chapter_list')) {
+    db.exec('ALTER TABLE favorite ADD COLUMN announced_chapter_list TEXT');
+  }
   // Library file-state story (additive, same guarded-ALTER pattern):
   // verified_at = the stat-verified truth stamp (lazy verify); manga_url
   // + chapter_link = the download-lane provenance that keys per-title
@@ -459,6 +499,63 @@ export class SqliteLibraryStore implements LibraryStore {
 
   public deleteFavorite(mangaKey: string): void {
     this.options.db.prepare('DELETE FROM favorite WHERE manga_key = ?').run(mangaKey);
+  }
+
+  public recordFavoriteCheck(mangaKey: string, update: FavoriteCheckUpdate): boolean {
+    const columns: Array<[string, string | number]> = [];
+    if (update.status !== undefined) columns.push(['status', update.status]);
+    if (update.currentChapter !== undefined) columns.push(['current_chapter', update.currentChapter]);
+    if (update.lastCheck !== undefined) columns.push(['last_check', update.lastCheck]);
+    if (update.lastUpdated !== undefined) columns.push(['last_updated', update.lastUpdated]);
+    if (update.newChapterCount !== undefined) columns.push(['new_chapter_count', update.newChapterCount]);
+    if (update.coverLink !== undefined) columns.push(['cover_link', update.coverLink]);
+    if (update.downloadedChapterList !== undefined) {
+      columns.push(['downloaded_chapter_list', update.downloadedChapterList]);
+    }
+    if (columns.length === 0) {
+      return this.getFavorite(mangaKey) !== undefined;
+    }
+    const result = this.options.db
+      .prepare(`UPDATE favorite SET ${columns.map(([name]) => `${name} = ?`).join(', ')} WHERE manga_key = ?`)
+      .run(...columns.map(([, value]) => value), mangaKey);
+    return result.changes > 0;
+  }
+
+  public mergeFavoriteDownloadedList(mangaKey: string, chapters: string): void {
+    this.mergeFavoriteListColumn('downloaded_chapter_list', mangaKey, chapters);
+  }
+
+  public getFavoriteAnnouncedList(mangaKey: string): string {
+    const row = this.options.db
+      .prepare('SELECT announced_chapter_list FROM favorite WHERE manga_key = ?')
+      .get(mangaKey) as { announced_chapter_list: string | null } | undefined;
+    return row?.announced_chapter_list ?? '';
+  }
+
+  public mergeFavoriteAnnouncedList(mangaKey: string, chapters: string): void {
+    this.mergeFavoriteListColumn('announced_chapter_list', mangaKey, chapters);
+  }
+
+  private mergeFavoriteListColumn(
+    column: 'downloaded_chapter_list' | 'announced_chapter_list',
+    mangaKey: string,
+    chapters: string,
+  ): void {
+    if (chapters === '') {
+      return;
+    }
+    const merge = this.options.db.transaction((): void => {
+      const row = this.options.db
+        .prepare(`SELECT ${column} AS list FROM favorite WHERE manga_key = ?`)
+        .get(mangaKey) as { list: string | null } | undefined;
+      if (row === undefined) {
+        return;
+      }
+      this.options.db
+        .prepare(`UPDATE favorite SET ${column} = ? WHERE manga_key = ?`)
+        .run(mergeCaseInsensitive(row.list ?? '', chapters), mangaKey);
+    });
+    merge();
   }
 
   public completeChapter(request: ChapterCompletionRequest): ChapterCompletionResult {
