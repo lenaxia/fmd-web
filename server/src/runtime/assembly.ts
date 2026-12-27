@@ -772,18 +772,30 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // [error-mapping] the WS frame carries the same registry display name
   // the REST rows do (a patch must not drop it) — O(1) map lookup only.
   const publishJobFrame = jobFramePublisher(wsHub, moduleService);
-  const publishingQueue = new PublishingJobQueue(sqliteQueue, (job): void => {
-    // [job-lifecycle] The WS mirror must never fail a queue mutation: the
-    // drain closes the hub BEFORE the lane settles (runtime-entry), and a
-    // throw here used to fail the in-flight download with "hub is closed"
-    // (operator F6). A closed hub means no live clients — the snapshot is
-    // dropped; reconnecting clients backfill from the durable rows.
-    try {
-      publishJobFrame(job);
-    } catch {
-      // hub closed (shutdown) — nothing to fan out to
-    }
-  });
+  const publishingQueue = new PublishingJobQueue(
+    sqliteQueue,
+    (job): void => {
+      // [job-lifecycle] The WS mirror must never fail a queue mutation:
+      // the drain closes the hub BEFORE the lane settles (runtime-entry),
+      // and a throw here used to fail the in-flight download with "hub is
+      // closed" (operator F6). A closed hub means no live clients — the
+      // snapshot is dropped; reconnecting clients backfill from the
+      // durable rows.
+      try {
+        publishJobFrame(job);
+      } catch {
+        // hub closed (shutdown) — nothing to fan out to
+      }
+    },
+    (removedJobIds): void => {
+      // [ws-convergence] removals invalidate (same never-throw rule).
+      try {
+        wsHub.invalidate(removedJobIds);
+      } catch {
+        // hub closed (shutdown) — nothing to fan out to
+      }
+    },
+  );
   // §4 job counters: the instrumented wrapper sits OUTSIDE the WS
   // publisher so every mutation (WS-mirrored or not) feeds the series,
   // and the depth/state gauges snapshot the LIVE queue at scrape.

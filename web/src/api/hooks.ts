@@ -24,6 +24,7 @@ import {
 import type { components, operations } from './openapi';
 import { ApiError, throwEnvelope, throwNetwork, unreachableResponseError } from './errors';
 import { useApiClient } from './context';
+import { jobsStructuralSharing } from '../state/jobs-convergence';
 
 // ── wire aliases (all GENERATED — never hand-written) ────────────────
 export type ModuleSummaryT = components['schemas']['ModuleSummary'];
@@ -992,12 +993,16 @@ export function useJobsList(
   enabled: boolean = true,
 ): UseInfiniteQueryResult<InfiniteData<JobsPageT, { cursor?: string }>, ApiError> {
   const client = useApiClient();
+  const queryClient = useQueryClient();
   // Stable, serialized filter key — the WS feed patches every ['jobs', *]
   // query by prefix, so a richer key stays live-patched.
   const filterKey = JSON.stringify(filters);
   return useInfiniteQuery<JobsPageT, ApiError, InfiniteData<JobsPageT, { cursor?: string }>, QueryKey, { cursor?: string }>({
     queryKey: ['jobs', filterKey],
     enabled,
+    // Version-merged writes: a fetch that resolves after a newer WS
+    // patch keeps the newer row (jobs-convergence.ts).
+    structuralSharing: jobsStructuralSharing(queryClient),
     initialPageParam: {},
     queryFn: async ({ pageParam }): Promise<JobsPageT> =>
       unwrap(

@@ -285,6 +285,45 @@ describe('SqliteJobQueue — watchdog & recovery primitives (§4/§7.1)', () => 
   });
 });
 
+describe('SqliteJobQueue — updatedAt is a per-row version (TLA+ WsBackfill GuardFix)', () => {
+  let dir: string;
+  let harness: QueueHarness;
+
+  beforeEach(() => {
+    dir = mkTmpDir('queue-version');
+    harness = openHarness(dir);
+  });
+
+  afterEach(() => {
+    harness.queue.close();
+    rmDir(dir);
+  });
+
+  it('writes inside one millisecond still strictly increase updatedAt (clients order snapshots by it)', () => {
+    // Frozen clock: claim, an instant failure into retry, the next claim,
+    // pause/resume and a progress flush all land in the same millisecond.
+    const { job } = harness.queue.enqueue(downloadPayload('/v'));
+    const seen: number[] = [job.updatedAt];
+    const claimed = harness.queue.claim('download');
+    seen.push(claimed?.updatedAt ?? -1);
+    seen.push(harness.queue.transition(job.id, 'retry', { error: 'net down' }).updatedAt);
+    seen.push(harness.queue.claim('download')?.updatedAt ?? -1);
+    harness.queue.updateProgress(job.id, { done: 1, total: 2 });
+    harness.queue.close();
+    harness = openHarness(dir); // close() flushes the coalesced progress write
+    seen.push(harness.queue.get(job.id)?.updatedAt ?? -1);
+    for (let i = 1; i < seen.length; i += 1) {
+      expect(seen[i]).toBeGreaterThan(seen[i - 1] ?? Number.POSITIVE_INFINITY);
+    }
+  });
+
+  it('a real clock step still wins: updatedAt follows the wall clock when it is ahead', async () => {
+    const { job } = harness.queue.enqueue(downloadPayload('/w'));
+    await harness.clock.advance(5_000);
+    expect(harness.queue.cancel(job.id).updatedAt).toBe(5_000);
+  });
+});
+
 describe('SqliteJobQueue — retention (§9)', () => {
   let dir: string;
   let harness: QueueHarness;
@@ -325,8 +364,11 @@ describe('SqliteJobQueue — retention (§9)', () => {
     await harness.clock.advance(RETENTION_MS - 1);
     expect(harness.queue.pruneRetention()).toBe(0);
 
-    // Cross the boundary: t = 30d + 1 ms → cutoff = 1 ms > updated_at(0).
-    await harness.clock.advance(2);
+    // Cross the boundary: cutoff = newest updated_at + 1 ms. (The frozen
+    // clock still advances each row's updated_at by 1 ms per write —
+    // per-row strictly increasing versions — so the newest is a few ms.)
+    const newest = Math.max(doneJob.updatedAt, failedJob.updatedAt, cancelledJob.updatedAt);
+    await harness.clock.advance(newest + 2);
     expect(harness.queue.pruneRetention()).toBe(3);
     expect(harness.queue.get(doneJob.id)).toBeUndefined();
     expect(harness.queue.get(failedJob.id)).toBeUndefined();

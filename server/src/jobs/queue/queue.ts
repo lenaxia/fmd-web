@@ -14,7 +14,12 @@
  * - WAL auto-checkpoint sized (default 1000 pages, tunable);
  * - progress writes coalesced ≤1 flush/sec/job (`ProgressCoalescer`);
  * - retention prunes terminal jobs after 30 days (§9), injectable
- *   clock for deterministic tests.
+ *   clock for deterministic tests;
+ * - `updated_at` is strictly increasing PER ROW: every UPDATE writes
+ *   `MAX(@now, updated_at + 1)`, so two writes in the same millisecond
+ *   (claim then an instant failure) still order. `updatedAt` is the
+ *   row's version — clients merging WS patches and REST pages keep the
+ *   newer snapshot by it (TLA+ WsBackfill GuardFix, F1).
  *
  * §7.1: the persisted state machine is enforced by
  * {@link assertJobTransition} — invalid transitions THROW; jobs are
@@ -371,7 +376,7 @@ export class SqliteJobQueue implements JobQueue {
     this.coalescer = new ProgressCoalescer({
       write: (jobId, progress): void => {
         this.db
-          .prepare('UPDATE job SET progress = @progress, updated_at = @now WHERE id = @id')
+          .prepare('UPDATE job SET progress = @progress, updated_at = MAX(@now, updated_at + 1) WHERE id = @id')
           .run({ progress: JSON.stringify(progress), now: this.clock.now(), id: Number(jobId) });
       },
       clock: this.clock,
@@ -387,7 +392,7 @@ export class SqliteJobQueue implements JobQueue {
          claimed_at = @now,
          attempts = attempts + 1,
          next_attempt_at = NULL,
-         updated_at = @now
+         updated_at = MAX(@now, updated_at + 1)
        WHERE id = (
          SELECT id FROM job
          WHERE type = @lane AND state IN ('queued', 'retry') AND paused = 0
@@ -450,12 +455,12 @@ export class SqliteJobQueue implements JobQueue {
        WHERE id = @id AND state = 'running'`,
     );
     this.stmtResume = this.db.prepare(
-      `UPDATE job SET paused = 0, updated_at = @now
+      `UPDATE job SET paused = 0, updated_at = MAX(@now, updated_at + 1)
        WHERE id = @id AND paused = 1
        RETURNING ${SELECT_COLUMNS}`,
     );
     this.stmtHold = this.db.prepare(
-      `UPDATE job SET paused = 1, updated_at = @now
+      `UPDATE job SET paused = 1, updated_at = MAX(@now, updated_at + 1)
        WHERE id = @id AND paused = 0
        RETURNING ${SELECT_COLUMNS}`,
     );
@@ -470,11 +475,11 @@ export class SqliteJobQueue implements JobQueue {
          error = @error,
          progress = COALESCE(@progress, progress),
          next_attempt_at = @nextAttempt,
-         updated_at = @now
+         updated_at = MAX(@now, updated_at + 1)
        WHERE id = @id AND state = @from`,
     );
     this.stmtRecover = this.db.prepare(
-      `UPDATE job SET state = 'retry', claimed_by = NULL, claimed_at = NULL, updated_at = @now
+      `UPDATE job SET state = 'retry', claimed_by = NULL, claimed_at = NULL, updated_at = MAX(@now, updated_at + 1)
        WHERE state = 'running'`,
     );
     this.stmtPrune = this.db.prepare(

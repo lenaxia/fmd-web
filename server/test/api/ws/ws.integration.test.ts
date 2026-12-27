@@ -31,6 +31,8 @@ interface Frame {
   fromId?: string;
   toId?: string;
   job?: JobT;
+  epoch?: string;
+  replay?: boolean;
 }
 
 // ── harness ──────────────────────────────────────────────────────────
@@ -122,8 +124,22 @@ function recorder(ws: WsClient): { readonly frames: Frame[]; stop(): void } {
   };
 }
 
-function hello(ws: WsClient, lastEventId?: string): void {
-  send(ws, lastEventId !== undefined ? { type: 'hello', lastEventId } : { type: 'hello' });
+/** Reconnect hello: the cursor plus the epoch it was issued in. */
+function hello(ws: WsClient, lastEventId: string, epoch: string): void {
+  send(ws, { type: 'hello', lastEventId, epoch });
+}
+
+/**
+ * First-connect hello (no cursor): the hub answers `resync` followed by
+ * the full buffered tail as replays. Resolves with the tail once the
+ * resync plus `tail` frames arrived.
+ */
+async function helloFresh(ws: WsClient, tail: number = 0): Promise<Frame[]> {
+  const received = collect(ws, 1 + tail);
+  send(ws, { type: 'hello' });
+  const frames = await received;
+  expect(frames[0]?.type).toBe('resync');
+  return frames.slice(1);
 }
 
 /** Expect a rejected upgrade on `path` (plain-HTTP error response). */
@@ -202,7 +218,7 @@ describe('/ws — live events', (): void => {
     const server = await track(startServer());
     const ws = await connect(server.port);
     openClients.push(ws);
-    hello(ws);
+    await helloFresh(ws);
     const received = collect(ws, 3);
     publish(server.hub, { id: 'j1', state: 'running' }); // 1
     publish(server.hub, { id: 'j1', state: 'running', progress: { page: 2 } }); // 2
@@ -214,18 +230,21 @@ describe('/ws — live events', (): void => {
     // Frames are contract-valid: the hub validated them, but assert the
     // envelope too (id + snapshot pairing).
     expect(frames.every((f) => f.type === 'event')).toBe(true);
+    // Live frames carry the hub epoch and no replay flag.
+    expect(frames.every((f) => f.epoch === server.hub.epoch && f.replay === undefined)).toBe(true);
   });
 
-  it('a hello without lastEventId gets the full buffered tail, then live events', async (): Promise<void> => {
+  it('a hello without lastEventId gets resync + the full buffered tail (as replays), then live events', async (): Promise<void> => {
     const server = await track(startServer());
     const first = publish(server.hub, { state: 'queued' }); // pre-dates the client
     const ws = await connect(server.port);
     openClients.push(ws);
-    hello(ws);
-    const received = collect(ws, 2); // tail frame + the live frame below
+    const tail = await helloFresh(ws, 1);
+    expect(tail.map((f) => [f.id, f.replay])).toEqual([[first, true]]);
+    const received = collect(ws, 1); // the live frame below
     const second = publish(server.hub, { state: 'done' });
     const frames = await received;
-    expect(frames.map((f) => f.id)).toEqual([first, second]);
+    expect(frames.map((f) => [f.id, f.replay])).toEqual([[second, undefined]]);
     expect(Number(second)).toBe(Number(first) + 1);
   });
 
@@ -244,7 +263,7 @@ describe('/ws — D19 exact backfill (acceptance)', (): void => {
     // Session 1: live client sees events 1..3.
     const first = await connect(port);
     openClients.push(first);
-    hello(first);
+    await helloFresh(first);
     const seenFirst = collect(first, 3);
     publish(server.hub, { id: 'jobA', state: 'queued' }); // 1
     publish(server.hub, { id: 'jobA', state: 'running' }); // 2
@@ -267,7 +286,7 @@ describe('/ws — D19 exact backfill (acceptance)', (): void => {
     // which is the property under test.
     const second = await connect(port);
     openClients.push(second);
-    hello(second, '3');
+    hello(second, '3', server.hub.epoch);
     const rest = collect(second, 5);
     publish(server.hub, { id: 'jobB', state: 'done' }); // 8 — the live seam
     expect((await rest).map((f) => f.id)).toEqual(['4', '5', '6', '7', '8']);
@@ -288,13 +307,13 @@ describe('/ws — D19 resync hint (acceptance: beyond buffer + age)', (): void =
 
     const stale = await connect(server.port);
     openClients.push(stale);
-    hello(stale, '0'); // needs event 1 — evicted
+    hello(stale, '0', server.hub.epoch); // needs event 1 — evicted
     const hint = await collect(stale, 1);
     expect(hint.map((f) => f.type)).toEqual(['resync']);
 
     const exact = await connect(server.port);
     openClients.push(exact);
-    hello(exact, '1'); // at the watermark — the replay is exact (events 2..1001)
+    hello(exact, '1', server.hub.epoch); // at the watermark — the replay is exact (events 2..1001)
     const frames = await collect(exact, 1000);
     expect(frames.map((f) => f.id)).toEqual(
       Array.from({ length: 1000 }, (_, i) => String(i + 2)),
@@ -309,21 +328,21 @@ describe('/ws — D19 resync hint (acceptance: beyond buffer + age)', (): void =
 
     const fresh = await connect(server.port);
     openClients.push(fresh);
-    hello(fresh, '1');
+    hello(fresh, '1', server.hub.epoch);
     expect((await collect(fresh, 1)).map((f) => f.id)).toEqual(['2']);
 
     // 1 ms UNDER the max age: still reconstructable.
     now += WS_RING_MAX_AGE_MS - 1;
     const under = await connect(server.port);
     openClients.push(under);
-    hello(under, '1');
+    hello(under, '1', server.hub.epoch);
     expect((await collect(under, 1)).map((f) => f.id)).toEqual(['2']);
 
     // Exactly AT the max age: swept → resync (cursor 1 < watermark 2).
     now += 1;
     const aged = await connect(server.port);
     openClients.push(aged);
-    hello(aged, '1');
+    hello(aged, '1', server.hub.epoch);
     expect((await collect(aged, 1)).map((f) => f.type)).toEqual(['resync']);
   });
 
@@ -332,8 +351,50 @@ describe('/ws — D19 resync hint (acceptance: beyond buffer + age)', (): void =
     publish(server.hub, { state: 'running' }); // 1
     const ws = await connect(server.port);
     openClients.push(ws);
-    hello(ws, '500');
+    hello(ws, '500', server.hub.epoch);
     expect((await collect(ws, 1)).map((f) => f.type)).toEqual(['resync']);
+  });
+
+  it('server restart: a cursor from the previous instance gets resync, never a replay of the new epoch', async (): Promise<void> => {
+    // Instance 1: the client saw ids 1..2, then the server stops.
+    const before = await track(startServer());
+    const ws1 = await connect(before.port);
+    openClients.push(ws1);
+    await helloFresh(ws1);
+    const seen = collect(ws1, 2);
+    publish(before.hub, { id: 'A', state: 'queued' }); // 1
+    publish(before.hub, { id: 'B', state: 'queued' }); // 2
+    const last = (await seen).at(-1);
+    expect(last?.id).toBe('2');
+    const oldEpoch = last?.epoch ?? '';
+    expect(oldEpoch).toBe(before.hub.epoch);
+
+    // Instance 2 (fresh hub, ids restart at 1): both jobs finish before
+    // the client's backoff fires — the new newest id reaches the old cursor.
+    const after = await track(startServer());
+    expect(after.hub.epoch).not.toBe(oldEpoch);
+    publish(after.hub, { id: 'A', state: 'done' }); // 1
+    publish(after.hub, { id: 'B', state: 'done' }); // 2
+    publish(after.hub, { id: 'C', state: 'queued' }); // 3
+
+    const ws2 = await connect(after.port);
+    openClients.push(ws2);
+    hello(ws2, '2', oldEpoch);
+    const answer = await collect(ws2, 4);
+    // resync first (the client refetches), then the whole new-epoch tail
+    // as replays — never the bare `(2, 3]` window of the new epoch.
+    expect(answer.map((f) => [f.type, f.id, f.replay])).toEqual([
+      ['resync', undefined, undefined],
+      ['event', '1', true],
+      ['event', '2', true],
+      ['event', '3', true],
+    ]);
+
+    // A legacy hello (cursor without any epoch) is never trusted either.
+    const ws3 = await connect(after.port);
+    openClients.push(ws3);
+    send(ws3, { type: 'hello', lastEventId: '2' });
+    expect((await collect(ws3, 1)).map((f) => f.type)).toEqual(['resync']);
   });
 
   it('undecodable first frame → resync, and the wrong path is rejected at upgrade', async (): Promise<void> => {
@@ -355,8 +416,8 @@ describe('/ws — multiple concurrent subscribers', (): void => {
     const a = await connect(server.port);
     const b = await connect(server.port);
     openClients.push(a, b);
-    hello(a);
-    hello(b);
+    await helloFresh(a);
+    await helloFresh(b);
     const gotA = collect(a, 2);
     const gotB = collect(b, 2);
     publish(server.hub, { id: 'job', state: 'running' }); // 1
@@ -367,7 +428,7 @@ describe('/ws — multiple concurrent subscribers', (): void => {
     // A third subscriber reconnects with a mid-stream cursor: exact backfill.
     const c = await connect(server.port);
     openClients.push(c);
-    hello(c, '1');
+    hello(c, '1', server.hub.epoch);
     expect((await collect(c, 1)).map((f) => f.id)).toEqual(['2']);
   });
 });
@@ -389,7 +450,7 @@ describe('/ws — D21 slow-consumer policy under a stalled reader (acceptance)',
     const hub = server.hub;
     const ws = await connect(server.port);
     openClients.push(ws);
-    hello(ws);
+    await helloFresh(ws);
     // The D21 bound applies to LIVE subscribers — wait for the hello to
     // be processed before stalling/publishing (deterministic).
     await waitForHub(hub, (stats) => stats.liveSubscribers === 1);

@@ -44,6 +44,15 @@ describe('client parser vs the shared contract schemas', (): void => {
     const job = JobSchema.parse(jobFixture('j1', { state: 'running', progress: { page: 2 } })) as JobWire;
     const frames: WsServerMessageT[] = [
       { type: 'event', id: '1', job: job as JobWire } as WsJobEventMessageT,
+      // The hub epoch + replay flag ride the envelope (TLA+ WsBackfill F2/F5).
+      { type: 'event', id: '2', job: job as JobWire, epoch: 'aB3_-x', replay: true } as WsJobEventMessageT,
+      {
+        type: 'sync',
+        id: '3',
+        epoch: 'aB3_-x',
+        replay: true,
+        sync: { jobId: catalogSyncJobId('a'.repeat(32)), moduleId: 'a'.repeat(32), phase: 'checking' },
+      } as WsSyncEventMessageT,
       { type: 'resync' },
       { type: 'gap', fromId: '4', toId: '9' },
     ];
@@ -78,9 +87,10 @@ describe('client parser vs the shared contract schemas', (): void => {
 
   it('the client hello satisfies the shared hello schema', (): void => {
     const firstConnect: HelloMessage = { type: 'hello' };
-    const reconnect: HelloMessage = { type: 'hello', lastEventId: '41' };
+    const reconnect: HelloMessage = { type: 'hello', lastEventId: '41', epoch: 'aB3_-x' };
     expect(WsHelloMessageSchema.parse(firstConnect)).toEqual(firstConnect);
     expect(WsHelloMessageSchema.parse(reconnect)).toEqual(reconnect);
+    expect(WsHelloMessageSchema.safeParse({ type: 'hello', lastEventId: '41', epoch: 'no spaces' }).success).toBe(false);
     expect(WsHelloMessageSchema.safeParse({ type: 'hello', lastEventId: 'nope' }).success).toBe(false);
   });
 

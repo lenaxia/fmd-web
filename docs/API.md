@@ -241,13 +241,22 @@ node -e '
 '
 ```
 
-Frames: `{type:"event", id, job}` job snapshots, `{type:"gap", fromId, toId}`
-after a slow-consumer drop, `{type:"resync"}` when your cursor cannot be
-reconstructed. **Reconnect/backfill**: on reconnect send
-`{"type":"hello","lastEventId":"<last seen id>"}` — the hub replays EXACTLY the
-missing tail (bounded ring: 1000 events / 15 min per job); beyond that you get
-`resync` and refetch state over REST. Event ids are hub-global and strictly
-increasing — store the last one you handled.
+Frames: `{type:"event", id, job, epoch, replay?}` job snapshots,
+`{type:"gap", fromId, toId}` after a slow-consumer drop, `{type:"resync"}` when
+your cursor cannot be reconstructed — refetch state over REST. **Reconnect/
+backfill**: on reconnect send
+`{"type":"hello","lastEventId":"<last seen id>","epoch":"<that frame's epoch>"}`
+— the hub replays EXACTLY the missing tail (bounded ring: 1000 events / 15 min
+per job). Every other hello is answered with `resync` followed by the full
+buffered tail: no cursor (a first connect), a cursor without an epoch or from
+another epoch (the server restarted — ids restart at 1 with each epoch), or a
+window beyond the ring. Replayed frames carry `replay: true`; live ones don't.
+Event ids are hub-global and strictly increasing within one epoch — store the
+id AND epoch of the last frame you handled. Snapshots are idempotent: apply
+one only if its `updatedAt` is not older than the row you hold (`updatedAt`
+strictly increases with every write to a job, so it doubles as the row's
+version). Deletes and retention prunes have no snapshot: live connections get a
+`resync`, and a later hello with a cursor from before the delete resyncs too.
 
 ### Favorites
 

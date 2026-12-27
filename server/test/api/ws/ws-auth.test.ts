@@ -83,7 +83,8 @@ function publish(hub: WsHub): string {
   return hub.publish(job).id;
 }
 
-/** Full end-to-end proof: hello → publish → the frame arrives on the wire. */
+/** Full end-to-end proof: hello → publish → the event frame arrives on
+ * the wire (the cursor-less hello's `resync` answer is skipped). */
 function nextFrame(ws: WsClient, timeoutMs = 5000): Promise<{ type: string; id?: string }> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -91,11 +92,15 @@ function nextFrame(ws: WsClient, timeoutMs = 5000): Promise<{ type: string; id?:
       reject(new Error('frame timed out'));
     }, timeoutMs);
     function onMessage(data: unknown): void {
+      const frame = JSON.parse(String(data)) as { type: string; id?: string };
+      if (frame.type !== 'event') {
+        return;
+      }
       clearTimeout(timer);
       ws.off('message', onMessage);
-      resolve(JSON.parse(String(data)) as { type: string; id?: string });
+      resolve(frame);
     }
-    ws.once('message', onMessage);
+    ws.on('message', onMessage);
   });
 }
 

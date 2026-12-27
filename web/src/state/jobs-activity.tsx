@@ -12,7 +12,8 @@
  *                   polling); a resync/reconnect invalidates it, so
  *                   the count is reconnect-safe by construction.
  *   completionDot — set when a job completes LIVE while the app is
- *                   open (backfill replays never re-set it — the away
+ *                   open (hub-flagged replays — reconnect backfill and
+ *                   the page-load tail — never re-set it; the away
  *                   summary owns offline gaps), cleared by the shell
  *                   when the user VISITS Downloads.
  *
@@ -28,12 +29,13 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { unwrap, type JobsPageT, type JobT } from '../api/hooks';
 import { useApiClient } from '../api/context';
 import { ApiError } from '../api/errors';
 import { useJobsFeed, type JobsFeed } from './use-jobs-feed';
+import { jobsStructuralSharing } from './jobs-convergence';
 
 export interface JobsActivity {
   readonly feed: JobsFeed;
@@ -93,9 +95,13 @@ export function JobsActivityProvider(props: { readonly children: ReactNode }): R
   // WS-driven, never polled. One page of 100 covers any realistic
   // active queue; the client re-filters defensively.
   const client = useApiClient();
+  const queryClient = useQueryClient();
   const activity = useInfiniteQuery<JobsPageT, ApiError, InfiniteData<JobsPageT, { cursor?: string }>, readonly unknown[], { cursor?: string }>({
     queryKey: ['jobs', 'activity', JSON.stringify({ states: ['queued', 'running'] })],
     initialPageParam: {},
+    // Version-merged writes: a stale refetch never reverts a newer WS
+    // patch, so the always-mounted badge cannot stick on a wrong count.
+    structuralSharing: jobsStructuralSharing(queryClient),
     queryFn: async ({ pageParam }): Promise<JobsPageT> =>
       unwrap(
         client.GET('/api/jobs', {

@@ -27,7 +27,10 @@ class FakeSocket implements HubSocket {
 
 function hello(hub: WsHub, socket: FakeSocket, lastEventId?: string): WsSubscription {
   const sub = hub.connect(socket);
-  hub.onMessage(sub, JSON.stringify({ type: 'hello', ...(lastEventId !== undefined ? { lastEventId } : {}) }));
+  hub.onMessage(
+    sub,
+    JSON.stringify({ type: 'hello', ...(lastEventId !== undefined ? { lastEventId, epoch: hub.epoch } : {}) }),
+  );
   return sub;
 }
 
