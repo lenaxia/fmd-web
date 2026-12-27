@@ -82,13 +82,18 @@ export class BatchStateStore {
     });
   }
 
-  /** Record a completed catalog: store its blob ETag, drop it from pending. */
-  markFetched(id: ModuleId, etag: string): void {
+  /** Record a completed catalog: store its blob ETag, drop it from
+   * pending — unless `keepPending` (the id was re-pended by an update
+   * check while this fetch was in flight: the installed bytes may
+   * predate the new head, so it must be re-verified). */
+  markFetched(id: ModuleId, etag: string, keepPending = false): void {
     this.mutate((state) => {
       if (etag !== '') {
         state.etags[id] = etag;
       }
-      state.pending = state.pending.filter((p) => p !== id);
+      if (!keepPending) {
+        state.pending = state.pending.filter((p) => p !== id);
+      }
     });
   }
 

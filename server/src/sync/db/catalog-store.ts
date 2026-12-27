@@ -33,6 +33,7 @@ import type {
   CatalogStore,
   ModuleId,
 } from '@fmd/contract';
+import { probeCatalogFile, type CatalogProbe } from './integrity.js';
 import { dateToJdn } from './jdn.js';
 
 /** Page bounds (§10 `page=` / FTS cursors). */
@@ -144,6 +145,7 @@ export class CatalogFileStore implements CatalogStore {
   private readonly dataDir: string;
   private readonly catalogHandles: Map<ModuleId, CatalogHandle> = new Map();
   private readonly sidecarHandles: Map<ModuleId, SidecarHandle> = new Map();
+  private readonly verified: Map<ModuleId, string> = new Map();
 
   constructor(paths: { readonly dataDir: string }) {
     this.dataDir = paths.dataDir;
@@ -183,10 +185,72 @@ export class CatalogFileStore implements CatalogStore {
     return { id: catalogId, dbSha, fetchedAt, bytes: st.size };
   }
 
+  /**
+   * Can the installed copy be trusted? The db exists, opens read-only,
+   * answers the `masterlist` probe, and — when a receipt is present —
+   * its bytes hash to the receipt's `dbSha`. A receipt alone is NOT an
+   * install (TLA SyncInstall F9). The verdict is memoized by file
+   * identity (inode + size + mtime + receipt sha) so a re-sync does not re-hash
+   * an unchanged 300 MB catalog.
+   */
+  verifyInstalled(catalogId: ModuleId): CatalogProbe {
+    const file: string = catalogPath(this.dataDir, catalogId);
+    let st: fs.Stats;
+    try {
+      st = fs.statSync(file);
+    } catch {
+      return { ok: false, reason: 'missing', detail: 'catalog db is not installed' };
+    }
+    const receiptSha: string | undefined = this.readReceipt(catalogId).dbSha;
+    const identity: string = `${String(st.ino)}:${String(st.size)}:${String(st.mtimeMs)}:${receiptSha ?? ''}`;
+    if (this.verified.get(catalogId) === identity) {
+      return { ok: true };
+    }
+    const probe: CatalogProbe = probeCatalogFile(file, { deep: false });
+    if (!probe.ok) {
+      return probe;
+    }
+    if (receiptSha !== undefined && receiptSha !== fileSha256(file)) {
+      return { ok: false, reason: 'corrupt', detail: 'installed bytes do not match the install receipt sha' };
+    }
+    this.verified.set(catalogId, identity);
+    return { ok: true };
+  }
+
+  /** Seed the verification memo right after a probed install landed. */
+  markVerified(catalogId: ModuleId, dbSha: string): void {
+    const st: fs.Stats = fs.statSync(catalogPath(this.dataDir, catalogId));
+    this.verified.set(catalogId, `${String(st.ino)}:${String(st.size)}:${String(st.mtimeMs)}:${dbSha}`);
+  }
+
+  /** Ids with an installed catalog db (`catalogs/<32-hex>.db`). */
+  installedIds(): ModuleId[] {
+    let names: string[];
+    try {
+      names = fs.readdirSync(path.join(this.dataDir, 'catalogs'));
+    } catch {
+      return [];
+    }
+    return names
+      .filter((name) => name.endsWith('.db'))
+      .map((name) => name.slice(0, -'.db'.length))
+      .filter((id) => isValidCatalogId(id))
+      .sort();
+  }
+
+  private readReceipt(catalogId: ModuleId): InstallReceipt {
+    try {
+      return JSON.parse(fs.readFileSync(metaPath(this.dataDir, catalogId), 'utf8')) as InstallReceipt;
+    } catch {
+      return {};
+    }
+  }
+
   /** Drop cached handles for one catalog — called after a fresh install
    * (new db_sha) so NEW reads open the new file. Any in-flight reader
    * keeps its old handle (rename semantics) and stays deterministic. */
   invalidate(catalogId: ModuleId): void {
+    this.verified.delete(catalogId);
     const handle: CatalogHandle | undefined = this.catalogHandles.get(catalogId);
     if (handle !== undefined) {
       this.catalogHandles.delete(catalogId);

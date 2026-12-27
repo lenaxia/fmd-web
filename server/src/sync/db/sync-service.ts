@@ -9,16 +9,25 @@
  * 2. Fetch: `<dbUrl>/7z/<ID>.7z`, conditional GET (ETag /
  *    If-None-Match), every request gated by the token-bucket budget
  *    (10 req/s, burst 50).
- * 3. Extract: 7zz → a fresh temp dir → sha256 the extracted db →
- *    ATOMIC RENAME into `data/catalogs/<ID>.db` (never in-place; a
- *    crash anywhere before the rename leaves the previous catalog — or
- *    no catalog — visible, never a partial one).
+ * 3. Extract: 7zz → a fresh, uniquely named temp dir → PROBE the
+ *    extracted db (SQLite header, read-only open, quick_check, the
+ *    `masterlist` columns) → sha256 → ATOMIC RENAME into
+ *    `data/catalogs/<ID>.db` (never in-place; a crash anywhere before
+ *    the rename leaves the previous catalog — or no catalog — visible,
+ *    never a partial one; a payload that fails the probe is refused
+ *    with a typed `invalid-catalog:` failure and the previous copy stays).
+ *    Syncs of one id are single-flight: a second request joins the one
+ *    in flight instead of racing it into the same target.
+ * 3b. Self-repair: the stored ETag is only sent when the installed copy
+ *    verifies (exists, opens, receipt sha matches) — a missing/broken
+ *    catalog drops its ETag and fetches unconditionally (no 304-forever).
  * 4. Batch state: pending set + per-file ETags persist atomically
  *    after every step; a crash mid-batch resumes exactly where it
  *    stopped (GitHubRepoV3.pas:69-113 work-file model, extended).
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import type {
   CatalogStore,
   CatalogSyncResult,
@@ -29,6 +38,7 @@ import type {
 import { BatchStateStore, type CatalogBatchState } from './batch-state.js';
 import { CatalogFileStore, fileSha256, isValidCatalogId } from './catalog-store.js';
 import { listFiles, SevenZipExtractor, type Extractor } from './extract.js';
+import { CatalogIntegrityError, probeCatalogFile, type CatalogProbe } from './integrity.js';
 import { RateLimitedError, RATE_LIMIT_MESSAGE_PREFIX, SyncHttpClient } from './http-client.js';
 import {
   CATALOG_RATE_BUDGET,
@@ -111,6 +121,12 @@ export class CatalogSync implements CatalogSyncService {
   private readonly state: BatchStateStore;
   private readonly onBeforeInstall: ((catalogId: ModuleId) => void) | undefined;
   private readonly fileStore: CatalogFileStore;
+  /** Per-id single-flight: concurrent syncs of one id join this promise. */
+  private readonly inflight: Map<ModuleId, Promise<CatalogSyncResult>> = new Map();
+  /** Per-id re-pend generation (bumped when an update check pends the
+   * id); an install that started under an older generation keeps the id
+   * pending (TLA SyncInstall F2). */
+  private readonly pendGeneration: Map<ModuleId, number> = new Map();
 
   constructor(options: CatalogSyncOptions) {
     this.dataDir = options.dataDir;
@@ -173,6 +189,9 @@ export class CatalogSync implements CatalogSyncService {
       this.state.mutate((state) => {
         state.pending = [...frozen];
       });
+      for (const id of frozen) {
+        this.pendGeneration.set(id, (this.pendGeneration.get(id) ?? 0) + 1);
+      }
     }
     this.state.markChecked(headSha, etag);
     return {
@@ -196,8 +215,71 @@ export class CatalogSync implements CatalogSyncService {
     if (!isValidCatalogId(catalogId)) {
       return { id: catalogId, state: 'failed', error: `invalid catalog id: ${catalogId}` };
     }
+    // Single-flight (TLA SyncInstall F1): a second sync of the same id
+    // joins the in-flight one (its progress callback is not replayed —
+    // the joiner receives the same terminal result).
+    const running: Promise<CatalogSyncResult> | undefined = this.inflight.get(catalogId);
+    if (running !== undefined) {
+      return running;
+    }
+    const flight: Promise<CatalogSyncResult> = this.syncCatalogOnce(catalogId, onProgress).finally((): void => {
+      this.inflight.delete(catalogId);
+    });
+    this.inflight.set(catalogId, flight);
+    return flight;
+  }
+
+  /** Ids with an installed catalog db (user-installed ones included). */
+  installedIds(): ModuleId[] {
+    return this.fileStore.installedIds();
+  }
+
+  /** Is the installed copy of `catalogId` trustworthy (db exists, opens,
+   * answers the masterlist probe, matches its receipt sha)? */
+  verifyInstalled(catalogId: ModuleId): CatalogProbe {
+    return this.fileStore.verifyInstalled(catalogId);
+  }
+
+  /**
+   * Boot-time garbage collection (TLA SyncInstall NEW-4): `tmp/` only
+   * ever holds in-flight archives/extract dirs, so anything present
+   * before the first sync of this process is crash residue. Call before
+   * any sync starts.
+   */
+  sweepTempDir(): number {
+    const tmpDir: string = path.join(this.dataDir, 'tmp');
+    let names: string[];
+    try {
+      names = fs.readdirSync(tmpDir);
+    } catch {
+      return 0;
+    }
+    let removed = 0;
+    for (const name of names) {
+      try {
+        fs.rmSync(path.join(tmpDir, name), { recursive: true, force: true });
+        removed += 1;
+      } catch {
+        // best effort — retried next boot
+      }
+    }
+    return removed;
+  }
+
+  private async syncCatalogOnce(
+    catalogId: ModuleId,
+    onProgress?: (phase: 'downloading' | 'extracting' | 'installing') => void,
+  ): Promise<CatalogSyncResult> {
     const url: string = catalogBlobUrl(this.dbUrl, catalogId);
-    const etag: string = this.state.load().etags[catalogId] ?? '';
+    const generation: number = this.pendGeneration.get(catalogId) ?? 0;
+    let etag: string = this.state.load().etags[catalogId] ?? '';
+    if (etag !== '' && !this.fileStore.verifyInstalled(catalogId).ok) {
+      // NEW-1/F9: an ETag vouches for bytes we no longer hold (deleted,
+      // truncated, corrupt, receipt mismatch) — a conditional GET would
+      // answer 304 forever. Drop it and fetch unconditionally.
+      this.state.clearEtag(catalogId);
+      etag = '';
+    }
     onProgress?.('downloading');
     let response;
     try {
@@ -210,7 +292,7 @@ export class CatalogSync implements CatalogSyncService {
     }
     if (response.status === 304) {
       // Unchanged: drop from pending, keep the ETag (§6.1 conditional GET).
-      this.state.markFetched(catalogId, etag);
+      this.state.markFetched(catalogId, etag, this.repended(catalogId, generation));
       return { id: catalogId, state: 'unchanged' };
     }
     try {
@@ -222,18 +304,24 @@ export class CatalogSync implements CatalogSyncService {
           onProgress?.('installing');
         },
       );
-      this.state.markFetched(catalogId, response.etag);
+      this.state.markFetched(catalogId, response.etag, this.repended(catalogId, generation));
       return { id: catalogId, state: 'updated', dbSha: meta.dbSha, bytes: meta.bytes };
     } catch (err: unknown) {
       return { id: catalogId, state: 'failed', error: String((err as Error).message) };
     }
   }
 
+  private repended(catalogId: ModuleId, startedAt: number): boolean {
+    return (this.pendGeneration.get(catalogId) ?? 0) !== startedAt;
+  }
+
   /**
    * Install pipeline: tmp 7z → extract into a FRESH temp dir → locate
-   * the single .db → sha256 → ATOMIC RENAME to data/catalogs/<ID>.db.
-   * Never in-place: the rename either fully lands the new file or (on
-   * a crash before it) leaves the previous state untouched.
+   * the single .db → probe → sha256 → ATOMIC RENAME to
+   * data/catalogs/<ID>.db. Never in-place: the rename either fully
+   * lands the new file or (on a crash before it) leaves the previous
+   * state untouched; a payload that fails the probe never reaches the
+   * rename (CatalogIntegrityError, previous copy + receipt kept).
    */
   private async installBlob(
     catalogId: ModuleId,
@@ -242,7 +330,9 @@ export class CatalogSync implements CatalogSyncService {
   ): Promise<{ dbSha: string; bytes: number }> {
     const tmpDir: string = path.join(this.dataDir, 'tmp');
     fs.mkdirSync(tmpDir, { recursive: true });
-    const nonce: string = `${Date.now()}-${process.pid}`;
+    // Unique per install (not just per ms+pid: two same-ms syncs shared
+    // one extract dir — TLA SyncInstall F1).
+    const nonce: string = `${String(Date.now())}-${String(process.pid)}-${randomBytes(4).toString('hex')}`;
     const archivePath: string = path.join(tmpDir, `${catalogId}.${nonce}.7z`);
     const extractDir: string = path.join(tmpDir, `${catalogId}.${nonce}.x`);
     try {
@@ -259,6 +349,11 @@ export class CatalogSync implements CatalogSyncService {
         throw new Error(`catalog archive must contain exactly one .db (got ${String(dbs.length)})`);
       }
       const extracted: string = path.join(extractDir, dbs[0] as string);
+      // F8: validate BEFORE anything touches the installed copy.
+      const probe: CatalogProbe = probeCatalogFile(extracted, { deep: true });
+      if (!probe.ok) {
+        throw new CatalogIntegrityError(probe.reason, probe.detail);
+      }
       const dbSha: string = fileSha256(extracted);
       const bytes: number = fs.statSync(extracted).size;
       const catalogsDir: string = path.join(this.dataDir, 'catalogs');
@@ -275,6 +370,7 @@ export class CatalogSync implements CatalogSyncService {
       this.fileStore.invalidate(catalogId);
       fs.renameSync(extracted, target);
       this.fileStore.writeInstallReceipt(catalogId, dbSha, new Date().toISOString());
+      this.fileStore.markVerified(catalogId, dbSha);
       // Fresh install → the sidecar rebuilds from the new db_sha on the
       // next search (§6.5 keyed-by-db_sha invalidation).
       return { dbSha, bytes };

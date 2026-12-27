@@ -594,7 +594,9 @@ manager.
     choice is stored **by its position** in the list, matching the Lua
     module's expectations), the **cookies** editor, and a **module proxy
     override** (unchecked = inherit the global proxy).
-- Header actions: **Sync modules** and **Sync all catalogs**, with result
+- Header actions: **Sync modules** and **Sync all catalogs** (every catalog
+  installed on this instance — the bootstrap ones and those you installed
+  from Browse/Settings), with result
   reports (including tolerated upstream-broken module files, itemized).
 
 ## Troubleshooting

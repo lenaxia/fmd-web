@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ReadinessStatus } from '@fmd/contract';
+import { recoverModuleTree } from '../sync/modules/swap.js';
 
 /**
  * D20 first-run bootstrap (DESIGN.md D20): with an EMPTY data dir the
@@ -16,6 +17,12 @@ import type { ReadinessStatus } from '@fmd/contract';
  * catalogs (7z fetch + atomic install). Every stage is SKIPPED when its
  * artifact is already installed, so restarts over a populated data dir
  * (or a partially completed bootstrap) resume instead of re-syncing.
+ * "Installed" is verified, not presumed: the module tree must be at the
+ * CONFIGURED pin (a bumped FMD2_LUA_SHA re-syncs — runbook "redeploy;
+ * the runtime syncs only the new pin"), and a catalog counts only when
+ * its db verifies (a receipt without a valid db is not an install). A
+ * `lua/` lost between the swap's two renames is restored from its
+ * backup before the stage decides anything.
  *
  * Explicit opt-out (D20 disable switch): `FMD_BOOTSTRAP_DISABLE=1`
  * (wired as `BootstrapDeps.disabled`) skips the ENTIRE first-run sync —
@@ -45,6 +52,21 @@ export interface BootstrapDeps {
   readonly syncCatalog: (id: string) => Promise<{ state: string; error?: string }>;
   /** Catalog ids the bootstrap installs (FMD_BOOTSTRAP_CATALOGS). */
   readonly catalogIds: readonly string[];
+  /**
+   * Does the installed catalog verify (db exists, opens, matches its
+   * receipt)? Defaults to "receipt AND db file exist" — never the
+   * receipt alone (TLA SyncInstall F9).
+   */
+  readonly catalogInstalled?: (id: string) => boolean;
+  /**
+   * Module pin check (operator F12): the configured pin and the sha the
+   * installed tree was recorded at (sync_state). A mismatch on a
+   * populated data dir runs module sync. Omitted = presence-only check.
+   */
+  readonly modulePin?: {
+    readonly configured: string;
+    readonly installed: () => Promise<string | undefined>;
+  };
   /**
    * §6.1 update check (commits API) before the per-id blob syncs —
    * the real pipeline's ONE-call check; the bootstrap asserts it ran.
@@ -189,27 +211,38 @@ export class BootstrapRunner {
     try {
       this.enter('modules');
       await this.pace();
-      if (this.skippedModuleSync()) {
+      // F3: a crash between the swap's two renames leaves no lua/ and the
+      // previous tree in a backup — put it back before deciding anything.
+      const recovery = recoverModuleTree(this.deps.dataDir, { sweepLeftovers: false });
+      if (recovery.restored !== undefined) {
+        this.deps.log(`bootstrap: lua tree missing — restored the interrupted swap's backup (${recovery.restored})`);
+      }
+      const decision = await this.moduleSyncDecision();
+      if (decision.kind === 'skip') {
         this.deps.log('bootstrap: lua tree already installed — module sync skipped');
+      } else if (decision.kind === 'pin-changed') {
+        this.deps.log(
+          `bootstrap: module pin changed (installed ${decision.installed?.slice(0, 10) ?? 'unknown'} → ` +
+            `configured ${decision.configured.slice(0, 10)}) — running module sync`,
+        );
+        try {
+          this.logModuleSync(await this.deps.syncModules());
+        } catch (error: unknown) {
+          // The sync never mutates lua/ on refusal (staged validation,
+          // over-threshold, fetch failure): keep serving the installed
+          // tree LOUDLY rather than take a working instance down. The
+          // next boot (or POST /api/sync/modules) retries the pin.
+          if (!this.luaTreePresent()) {
+            throw error;
+          }
+          this.deps.log(
+            `bootstrap: WARNING — module sync to the configured pin failed; keeping the installed tree ` +
+              `(${decision.installed?.slice(0, 10) ?? 'unknown'}): ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
       } else {
         this.deps.log('bootstrap: empty data dir — running module sync (D20)');
-        const result = await this.deps.syncModules();
-        this.deps.log(
-          `bootstrap: module sync installed sha ${result.sha.slice(0, 10)} (${String(result.report.modules)} modules)`,
-        );
-        // Tolerated upstream-broken files are WARNED, never silent: the
-        // tree installed, but these files registered nothing (excluded
-        // from the registry) — the sync-state report carries the same
-        // list for the Settings surface.
-        const failures = result.report.failures ?? [];
-        if (failures.length > 0) {
-          this.deps.log(
-            `bootstrap: WARNING — module sync tolerated ${String(failures.length)} upstream-broken file(s):`,
-          );
-          for (const failure of failures) {
-            this.deps.log(`bootstrap:   - ${failure.file}: ${failure.firstError}`);
-          }
-        }
+        this.logModuleSync(await this.deps.syncModules());
       }
       this.checkCancelled();
 
@@ -228,8 +261,7 @@ export class BootstrapRunner {
       // populated data dir makes zero upstream traffic).
       const toSync: string[] = [];
       for (const id of this.deps.catalogIds) {
-        const receipt = join(this.deps.dataDir, 'catalogs', `${id}.meta.json`);
-        if (existsSync(receipt)) {
+        if (this.catalogInstalled(id)) {
           this.deps.log(`bootstrap: catalog ${id} already installed — sync skipped`);
           continue;
         }
@@ -244,11 +276,15 @@ export class BootstrapRunner {
       for (const id of toSync) {
         this.deps.log(`bootstrap: syncing catalog ${id}`);
         const result = await this.deps.syncCatalog(id);
+        // F7: a SIGTERM that landed during this sync must not be
+        // overwritten by the next stage / `done`.
+        this.checkCancelled();
         if (result.state === 'failed') {
           throw new Error(`catalog ${id} failed to install: ${result.error ?? 'unknown error'}`);
         }
         this.deps.log(`bootstrap: catalog ${id} ${result.state}`);
       }
+      this.checkCancelled();
       this.stage = 'done';
       this.deps.log(`bootstrap: done (${String(this.deps.catalogIds.length)} catalog(s) configured)`);
     } catch (error: unknown) {
@@ -342,6 +378,9 @@ export class BootstrapRunner {
   }
 
   private checkCancelled(): void {
+    if (this.stage === 'cancelled') {
+      throw new Error('shutdown requested');
+    }
     if (this.deps.isCancelled?.() === true) {
       this.stage = 'cancelled';
       this.deps.log('bootstrap: cancelled by shutdown');
@@ -349,10 +388,58 @@ export class BootstrapRunner {
     }
   }
 
-  private skippedModuleSync(): boolean {
-    return (
-      existsSync(join(this.deps.dataDir, 'lua', 'modules')) &&
-      existsSync(join(this.deps.dataDir, 'sync-state.json'))
+  private logModuleSync(result: Awaited<ReturnType<BootstrapDeps['syncModules']>>): void {
+    this.deps.log(
+      `bootstrap: module sync installed sha ${result.sha.slice(0, 10)} (${String(result.report.modules)} modules)`,
     );
+    // Tolerated upstream-broken files are WARNED, never silent: the
+    // tree installed, but these files registered nothing (excluded
+    // from the registry) — the sync-state report carries the same
+    // list for the Settings surface.
+    const failures = result.report.failures ?? [];
+    if (failures.length > 0) {
+      this.deps.log(
+        `bootstrap: WARNING — module sync tolerated ${String(failures.length)} upstream-broken file(s):`,
+      );
+      for (const failure of failures) {
+        this.deps.log(`bootstrap:   - ${failure.file}: ${failure.firstError}`);
+      }
+    }
+  }
+
+  private luaTreePresent(): boolean {
+    return existsSync(join(this.deps.dataDir, 'lua', 'modules'));
+  }
+
+  private async moduleSyncDecision(): Promise<
+    | { kind: 'skip' }
+    | { kind: 'empty' }
+    | { kind: 'pin-changed'; configured: string; installed: string | undefined }
+  > {
+    if (!this.luaTreePresent() || !existsSync(join(this.deps.dataDir, 'sync-state.json'))) {
+      return { kind: 'empty' };
+    }
+    const pin = this.deps.modulePin;
+    if (pin === undefined) {
+      return { kind: 'skip' };
+    }
+    let installed: string | undefined;
+    try {
+      installed = await pin.installed();
+    } catch {
+      installed = undefined; // unreadable sync_state = unknown pin → re-sync
+    }
+    if (installed?.toLowerCase() === pin.configured.toLowerCase()) {
+      return { kind: 'skip' };
+    }
+    return { kind: 'pin-changed', configured: pin.configured, installed };
+  }
+
+  private catalogInstalled(id: string): boolean {
+    if (this.deps.catalogInstalled !== undefined) {
+      return this.deps.catalogInstalled(id);
+    }
+    const catalogs = join(this.deps.dataDir, 'catalogs');
+    return existsSync(join(catalogs, `${id}.meta.json`)) && existsSync(join(catalogs, `${id}.db`));
   }
 }

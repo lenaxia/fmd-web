@@ -399,6 +399,64 @@ describe('D20 auto-bootstrap (offline, real pipelines, real mock script)', (): v
     fs.rmSync(dataDir, { recursive: true, force: true });
   }, 120_000);
 
+  it('populated data dir self-repairs: a lost catalog db is re-fetched past its ETag, a bumped module pin re-syncs (story 15)', async (): Promise<void> => {
+    const e2e = e2eConstants();
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fmd-runtime-data-'));
+    const first = await buildRuntime({
+      config: runtimeConfig(dataDir, mock.base),
+      log: (): void => undefined,
+      version: '0.1.0-test',
+    });
+    await first.bootstrap.run();
+    expect(first.bootstrap.isDone).toBe(true);
+    await first.dispose();
+
+    // F9/NEW-1: the db is lost, the receipt and the batch ETag survive
+    // (partial restore). Crash residue from a previous process too (NEW-4).
+    fs.rmSync(path.join(dataDir, 'catalogs', `${e2e.catalogId}.db`));
+    expect(fs.existsSync(path.join(dataDir, 'catalogs', `${e2e.catalogId}.meta.json`))).toBe(true);
+    // (the mock serves no ETags — plant the one a real upstream would have
+    // left, so the repair has to get past it)
+    const batchPath = path.join(dataDir, 'sync', 'catalog-batch.json');
+    const batch = JSON.parse(fs.readFileSync(batchPath, 'utf8')) as { etags: Record<string, string> };
+    batch.etags[e2e.catalogId] = '"installed-before-loss"';
+    fs.writeFileSync(batchPath, JSON.stringify(batch));
+    fs.mkdirSync(path.join(dataDir, 'tmp', `${e2e.catalogId}.1-1.x`), { recursive: true });
+    fs.mkdirSync(path.join(dataDir, '.sync-crashed-x', 'lua'), { recursive: true });
+
+    // F12: the operator bumps FMD2_LUA_SHA (the mock does not serve it —
+    // the refusal must keep the installed tree and the instance ready).
+    const bumped = runtimeConfig(dataDir, mock.base);
+    const logs: string[] = [];
+    const second = await buildRuntime({
+      config: { ...bumped, moduleSync: { ...bumped.moduleSync, sha: 'f'.repeat(40) } },
+      log: (message): void => {
+        logs.push(message);
+      },
+      version: '0.1.0-test',
+    });
+    await second.bootstrap.run();
+    expect(logs).toContainEqual(expect.stringContaining('module pin changed'));
+    expect(logs).toContainEqual(expect.stringContaining('keeping the installed tree'));
+    expect(logs.some((entry) => entry.includes('module sync skipped'))).toBe(false);
+    expect(logs).toContainEqual(expect.stringContaining(`syncing catalog ${e2e.catalogId}`));
+    expect(logs).toContainEqual(expect.stringContaining(`catalog ${e2e.catalogId} updated`));
+    expect(logs).toContainEqual(expect.stringContaining('catalog temp leftover'));
+    expect(logs).toContainEqual(expect.stringContaining('module-sync leftover'));
+    expect(second.bootstrap.isDone).toBe(true);
+    expect(fs.existsSync(path.join(dataDir, 'lua', 'modules'))).toBe(true);
+    expect(fs.existsSync(path.join(dataDir, '.sync-crashed-x'))).toBe(false);
+    expect(fs.readdirSync(path.join(dataDir, 'tmp'))).toEqual([]);
+    const latest2 = second.services.catalogs.latest(e2e.catalogId, { limit: 20 });
+    expect(latest2.entries[0]?.title).toBe('Alpha Quest');
+    // the stale ETag was dropped before the GET (no If-None-Match sent)
+    const after = JSON.parse(fs.readFileSync(batchPath, 'utf8')) as { etags: Record<string, string> };
+    expect(after.etags[e2e.catalogId]).not.toBe('"installed-before-loss"');
+
+    await second.dispose();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }, 120_000);
+
   it('R4 *arr token bootstrap: fresh data dir, no FMD_WEB_PASSWORD/FMD_WEB_API_TOKEN → generated, persisted, served, rotatable', async (): Promise<void> => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fmd-runtime-data-'));
     const logs: string[] = [];
