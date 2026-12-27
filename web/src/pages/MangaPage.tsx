@@ -40,6 +40,18 @@ import { cn } from 'cn';
 import { hasInAppHistory, navigate, type Route } from '../router';
 import { pushRecentManga } from '../state/recents';
 
+/**
+ * The title a follow stores: the site's, unless GetInfo only produced its
+ * empty-title placeholder 'N/A' (uData.pas:137) — then the title the page
+ * was opened with is the real one.
+ */
+export function knownTitle(infoTitle: string | undefined, routeTitle: string): string {
+  if (infoTitle !== undefined && infoTitle !== 'N/A') {
+    return infoTitle;
+  }
+  return routeTitle;
+}
+
 export function MangaPage(props: { route: Route }): ReactElement {
   const moduleId = props.route.query['module'] ?? '';
   const url = props.route.query['url'] ?? '';
@@ -159,7 +171,7 @@ export function MangaPage(props: { route: Route }): ReactElement {
   const toggleFavorite = (): void => {
     void (favorite.isFavorited
       ? favorite.remove()
-      : favorite.add({ title: info.data?.title ?? title }));
+      : favorite.add({ title: knownTitle(info.data?.title, title) }));
   };
 
   return (

@@ -6,6 +6,29 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Fixed: paste-URL Follow works for every site, and a blocked page is
+  an error instead of an "N/A" series (`tsk-basic-spiral-tramps`)** —
+  (a) FMD2 fills `MANGAINFO.URL` with `FillHost(RootURL, url)` before a
+  module's GetInfo runs (`uData.pas:105`), and fmd-web did not. Only
+  32 of 417 modules set the URL themselves, so `/api/info` returned
+  `url: ""` (and `link: ""`) for MangaPill, MangaDex and most other
+  sites. Paste-URL Follow then failed with "invalid favorite body",
+  "Open by URL" and "Open manga page" broke, and the duplicate-follow
+  check missed. The dispatcher now fills the URL the same way.
+  (b) A Cloudflare 403 challenge body counts as a successful GET in
+  FMD2 too (a non-empty body is success, `httpsendthread.pas:717`), so
+  `/api/info` answered 200 with title "N/A" and 0 chapters, cached that
+  for 60 s, and left the site's availability "unknown". A GetInfo that
+  finds no title and no chapters, where the last request was an HTTP
+  failure or an anti-bot page (FMD2's `checkantibot.lua` check), now
+  returns a 502 `upstream_error` that names the cause. That error is
+  not cached. An anti-bot page records the site as `unreachable` with
+  an "anti-bot challenge" reason, and Attention files those failures
+  under anti-bot, not dead site. A clean 200 that parses to nothing
+  still gives FMD2's "N/A" result. Favorites no longer store the "N/A"
+  placeholder as a title: the manga page sends the title it was opened
+  with, and the server drops the placeholder.
+
 ## [0.4.4] — 2026-12-05
 
 - **Fixed: the download queue renders by a deterministic state-priority

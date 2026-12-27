@@ -6,7 +6,7 @@
  */
 import type { HostLogRecord } from '@fmd/contract';
 import type { LuaHost, LuaHostFactory } from '../contract.js';
-import { ApiError, type NormalizedInfo } from '@fmd/contract';
+import { ApiError, MANGAINFO_TITLE_PLACEHOLDER, type NormalizedInfo } from '@fmd/contract';
 import { DeadlineAbortHandle, createDeadlineCells } from '../lua/abort.js';
 import { createMemoryLogger, TeeMemoryLogger, type MemoryLogger } from '../lua/logger.js';
 import { initShimsHook, installShims, loadRealModuleFile } from '../shims/install.js';
@@ -16,12 +16,18 @@ import type { ProxyConfig } from '../shims/http-proxy.js';
 import type { BypassExecutorPort } from '../sidecar/bypass-adapter.js';
 import type { SwallowSharedDeduper } from '../shims/txquery-shim.js';
 import { normalizeMangaInfo } from '../normalize/udata.js';
+import { fillHost } from '../lua/pascal-strings.js';
+import type { HttpPipeline } from '../shims/http-pipeline.js';
+import { checkAntiBot } from '../state/antibot.js';
 import type { RegistrationRecord } from '../registry/capabilities.js';
 import type { ModuleSharedState } from '../state/module-state.js';
 import {
+  ANTIBOT_REASON_PREFIX,
+  antiBotOutcome,
   classifyHttpOutcome,
   readHttpOutcome,
   type AvailabilitySink,
+  type SiteAvailabilityOutcome,
 } from './availability.js';
 
 /**
@@ -189,29 +195,51 @@ export class EngineInfoService implements ModuleInfoPort {
           makeHTTP: shimKit.makeHTTP,
           ...(sharedCookies !== undefined ? { moduleCookies: () => sharedCookies } : {}),
         });
-        const result = dispatcher.dispatch(descriptor, 'GetInfo', { url });
-        // Site-availability opportunistic write: ONE seam point after
-        // the dispatch — the §5.2 readback classifies the site's HTTP
-        // state on success AND failure paths alike.
-        this.reportAvailability(descriptor.id, engine);
-        if (sharedState !== undefined) {
-          await sharedState.persist();
-        }
+        // uData.pas:103-106: GetInfoFromURL seeds MANGAINFO.URL with
+        // FillHost(Module.RootURL, AURL) before OnGetInfo — only 32/417
+        // modules assign URL themselves. (The Clear of CoverLink /
+        // NumChapter / chapter lists at :97-101 and the base-info restore
+        // at :95/:140 are no-ops here: every call gets a fresh MANGAINFO.)
+        const result = dispatcher.dispatch(descriptor, 'GetInfo', {
+          url,
+          mangaInfo: { url: fillHost(descriptor.rootURL, url) },
+        });
+        const antiBot = antiBotCause(shimKit.lastHttpHandle()?.pipeline);
+        let failure: ApiError | undefined;
+        let info: NormalizedInfo | undefined;
         if (result.kind === 'failed') {
-          throw new ApiError(
+          failure = new ApiError(
             502,
             'upstream_error',
             `GetInfo failed: ${result.reason}${result.timedOut ? ' (deadline)' : ''}`,
           );
-        }
-        if (result.kind !== 'code' || result.value !== NO_ERROR) {
-          throw new ApiError(
+        } else if (result.kind !== 'code' || result.value !== NO_ERROR) {
+          failure = new ApiError(
             502,
             'upstream_error',
-            `GetInfo returned net_problem for ${url}${this.httpFailureDetail(engine)}`,
+            `GetInfo returned net_problem for ${url}${this.httpFailureDetail(engine)}${
+              antiBot !== undefined ? ` — blocked by ${antiBot}` : ''}`,
           );
+        } else {
+          info = this.readNormalizedInfo(engine.doStringSync.bind(engine));
+          failure = this.blockedPageFailure(url, info, shimKit.lastHttpHandle()?.pipeline, antiBot);
         }
-        return this.readNormalizedInfo(engine.doStringSync.bind(engine));
+        // Site-availability opportunistic write: ONE seam point after
+        // the dispatch — the §5.2 readback classifies the site's HTTP
+        // state on success AND failure paths alike; an anti-bot page that
+        // cost us the result is recorded as such (not left 'unknown').
+        this.reportAvailability(
+          descriptor.id,
+          engine,
+          failure !== undefined && antiBot !== undefined ? antiBotOutcome(antiBot) : undefined,
+        );
+        if (sharedState !== undefined) {
+          await sharedState.persist();
+        }
+        if (failure !== undefined || info === undefined) {
+          throw failure ?? new ApiError(502, 'upstream_error', `GetInfo produced no result for ${url}`);
+        }
+        return info;
       } finally {
         await engine.dispose();
       }
@@ -246,16 +274,23 @@ export class EngineInfoService implements ModuleInfoPort {
    * availability sink (never throws — a broken sink must not take the
    * info path down with it).
    */
-  private reportAvailability(moduleId: string, engine: { doStringSync: (code: string) => unknown }): void {
+  private reportAvailability(
+    moduleId: string,
+    engine: { doStringSync: (code: string) => unknown },
+    override?: SiteAvailabilityOutcome,
+  ): void {
     const sink = this.options.availabilitySink;
     if (sink === undefined) {
       return;
     }
-    const read = readHttpOutcome(engine.doStringSync.bind(engine));
-    if (read === undefined) {
-      return;
+    let outcome = override;
+    if (outcome === undefined) {
+      const read = readHttpOutcome(engine.doStringSync.bind(engine));
+      if (read === undefined) {
+        return;
+      }
+      outcome = classifyHttpOutcome(read.resultCode, read.resultString);
     }
-    const outcome = classifyHttpOutcome(read.resultCode, read.resultString);
     if (outcome === undefined) {
       return;
     }
@@ -264,6 +299,42 @@ export class EngineInfoService implements ModuleInfoPort {
     } catch {
       // fire-and-forget by contract
     }
+  }
+
+  /**
+   * The "blocked page" rule (web-side; FMD2 has no equivalent seam).
+   * FMD2's HTTP.GET succeeds whenever the body is non-empty
+   * (httpsendthread.pas:717), so a 403 challenge page reaches the
+   * module's parser, every XPath swallows, and GetInfoFromURL turns the
+   * empty title into 'N/A' (uData.pas:137) — the desktop shows an empty
+   * series the user immediately sees is broken. Unattended (favorites
+   * checks, paste-URL follow) that silent result is the failure, so a
+   * GetInfo with NO title AND NO chapters whose last hop was an HTTP
+   * failure (≥400, incl. the transport's synthetic 500) or an anti-bot
+   * page is treated exactly like FMD2's net_problem branch (the
+   * "cannot get info" outcome, uGetMangaInfosThread.pas:93-96,135).
+   * A clean 2xx that parses to nothing keeps the FMD2 'N/A' parity.
+   */
+  private blockedPageFailure(
+    url: string,
+    info: NormalizedInfo,
+    pipeline: HttpPipeline | undefined,
+    antiBot: string | undefined,
+  ): ApiError | undefined {
+    if (info.title !== MANGAINFO_TITLE_PLACEHOLDER || info.chapterLinks.length > 0 || pipeline === undefined) {
+      return undefined;
+    }
+    const code = Math.trunc(pipeline.resultCode);
+    if (antiBot === undefined && code < 400) {
+      return undefined;
+    }
+    const status = `HTTP ${String(code)}${pipeline.resultString !== '' ? `: ${pipeline.resultString.slice(0, 200)}` : ''}`;
+    return new ApiError(
+      502,
+      'upstream_error',
+      `GetInfo found no title and no chapters for ${url} (${status})${
+        antiBot !== undefined ? ` — blocked by ${antiBot}` : ''}`,
+    );
   }
 
   /**
@@ -312,6 +383,19 @@ export class EngineInfoService implements ModuleInfoPort {
       numChapter: normalized.numChapter,
     };
   }
+}
+
+/**
+ * The anti-bot verdict on the dispatch's last hop (FMD2 `____CheckAntiBot`,
+ * checkantibot.lua:5-12 — the same heuristic the download interceptor
+ * runs), read from the pipeline snapshot that survives a module Reset.
+ */
+function antiBotCause(pipeline: HttpPipeline | undefined): string | undefined {
+  const view = pipeline?.lastResponse;
+  if (view === undefined || !checkAntiBot(view)) {
+    return undefined;
+  }
+  return `${ANTIBOT_REASON_PREFIX} (HTTP ${String(view.resultCode)}, Server: ${view.server})`;
 }
 
 /** Shape used only for the log projection of a failed dispatch. */

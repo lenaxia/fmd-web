@@ -181,6 +181,18 @@ export interface EventContext {
    * after the call (the dispatcher's readTask accessor).
    */
   readonly task?: EventTaskSeed;
+  /**
+   * Host-provided MANGAINFO seed (GetInfo): TMangaInformation.GetInfoFromURL
+   * writes `MANGAINFO.URL := FillHost(Module.RootURL, AURL)` BEFORE it
+   * calls OnGetInfo (uData.pas:103-106), so a module that never assigns
+   * URL itself still reports the manga's address.
+   */
+  readonly mangaInfo?: EventMangaInfoSeed;
+}
+
+/** Host-side MANGAINFO seed (the fields FMD2 writes before OnGetInfo). */
+export interface EventMangaInfoSeed {
+  readonly url?: string;
 }
 
 /** Host-side TASK seed/readback snapshot (dispatcher-managed backing). */

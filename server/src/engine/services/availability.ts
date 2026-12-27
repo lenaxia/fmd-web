@@ -16,7 +16,8 @@
  *   construction, no timers);
  * - HTTP 4xx (403/429 anti-bot, rate-limit, a parked domain's 405
  *   lander) → NO verdict: the origin is alive but possibly blocking;
- *   the record is left untouched;
+ *   the record is left untouched (except an anti-bot page that cost a
+ *   GetInfo its result, see {@link antiBotOutcome});
  * - ResultCode 0 / unreadable (no HTTP use, abort, egress-policy
  *   deny — OUR policy, never site health) → NO verdict.
  *
@@ -82,6 +83,26 @@ export function classifyHttpOutcome(
     return { verdict: 'reachable' };
   }
   return undefined;
+}
+
+/**
+ * The one exception to "4xx → no verdict": a GetInfo that LOST its
+ * result to an anti-bot page (checkantibot.lua:5-12 heuristic) records
+ * `unreachable` — the origin is alive, but this server cannot get
+ * content from it without a bypass, which is what the record answers
+ * for the user. The reason carries the {@link ANTIBOT_REASON_PREFIX}
+ * so triage files later failures under `antibot`, not `site_dead`; a
+ * later 2xx flips the record back to reachable as usual.
+ */
+export const ANTIBOT_REASON_PREFIX = 'anti-bot challenge';
+
+export function antiBotOutcome(cause: string): SiteAvailabilityOutcome {
+  return { verdict: 'unreachable', reason: shortReason(cause, 0) };
+}
+
+/** Whether an availability reason was written by {@link antiBotOutcome}. */
+export function isAntiBotAvailabilityReason(reason: string | null | undefined): boolean {
+  return reason !== null && reason !== undefined && reason.startsWith(ANTIBOT_REASON_PREFIX);
 }
 
 /**

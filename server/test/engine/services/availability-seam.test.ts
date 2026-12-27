@@ -150,7 +150,7 @@ describe('module-info availability sink (opportunistic write seam)', () => {
   );
 
   it(
-    'Cloudflare 523 with body → the module "succeeds" on the error page (N/A title parity) but the 523 readback still records unreachable',
+    'Cloudflare 523 with body → the module "succeeds" on the error page, which is now a 502 (blocked-page rule) and the 523 readback still records unreachable',
     async (): Promise<void> => {
       const { outcomes, sink } = collectingSink();
       const service = new EngineInfoService({
@@ -162,12 +162,16 @@ describe('module-info availability sink (opportunistic write seam)', () => {
         hostFactory: createLuaHostFactory(),
       });
       try {
-        // Size>0 makes HTTP.Get TRUE, the module parses the error page
-        // and returns no_error (uData.pas:137 N/A-title parity) — the
-        // dispatch does NOT fail, which is exactly why classification
-        // is STATUS-FIRST: the 523 readback names the dead origin.
-        const info = await service.getInfo(MODULE_ID, MANGA_URL);
-        expect(info.title).toBe('N/A');
+        // Size>0 makes HTTP.Get TRUE and the module parses the error
+        // page to nothing (uData.pas:137 would call it an 'N/A' series):
+        // no title + no chapters behind an HTTP failure is a typed
+        // upstream_error, and classification stays STATUS-FIRST — the
+        // 523 readback names the dead origin.
+        await expect(service.getInfo(MODULE_ID, MANGA_URL)).rejects.toMatchObject({
+          status: 502,
+          code: 'upstream_error',
+          message: `GetInfo found no title and no chapters for ${MANGA_URL} (HTTP 523: Origin Unreachable)`,
+        });
       } finally {
         await service.dispose();
       }
