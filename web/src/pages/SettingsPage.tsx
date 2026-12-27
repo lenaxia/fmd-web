@@ -220,6 +220,7 @@ function ModuleEditor(props: { module: ModuleSummaryT; onDone: () => void }): Re
     <div className="module-editor mt-3 rounded-lg border bg-surface/40 p-4" aria-label={`Editor for ${props.module.name}`}>
       <OptionsEditor
         module={props.module}
+        {...(props.module.optionValues !== undefined ? { stored: props.module.optionValues } : {})}
         saving={update.isPending}
         onSave={(values): void => {
           update.mutate({ id: props.module.id, options: values });

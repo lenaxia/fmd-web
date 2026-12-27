@@ -6825,6 +6825,19 @@
               "$ref": "#/components/schemas/ModuleOptionDescriptor"
             }
           },
+          "optionValues": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "string",
+                "number"
+              ]
+            }
+          },
           "capabilities": {
             "$ref": "#/components/schemas/ModuleCapabilities"
           },
