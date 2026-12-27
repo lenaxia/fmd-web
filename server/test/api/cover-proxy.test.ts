@@ -37,6 +37,8 @@ import {
   registrableDomain,
 } from '../../src/api/cover-proxy.js';
 import { InMemoryModuleService } from '../../src/api/services.js';
+import { OutboundPolicies } from '../../src/engine/facade.js';
+import { deadPort } from '../engine/shims/outbound-fixtures.js';
 import { expectEnvelope, makeRegistration } from './helpers.js';
 
 const MODULE_ID = 'a'.repeat(32);
@@ -126,7 +128,7 @@ interface Harness {
 
 function harness(
   rootUrl: string,
-  options: { apiToken?: string; allowedHosts?: string[]; maxCacheBytes?: number } = {},
+  options: { apiToken?: string; allowedHosts?: string[]; maxCacheBytes?: number; outbound?: OutboundPolicies } = {},
 ): Harness {
   const modules = new InMemoryModuleService([makeRegistration({ id: MODULE_ID, rootURL: rootUrl })]);
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fmd-cover-cache-'));
@@ -135,6 +137,9 @@ function harness(
     cacheDir,
     ...(options.allowedHosts !== undefined ? { allowedHosts: options.allowedHosts } : {}),
     ...(options.maxCacheBytes !== undefined ? { maxCacheBytes: options.maxCacheBytes } : {}),
+    ...(options.outbound !== undefined
+      ? { outbound: (moduleId: string) => (options.outbound as OutboundPolicies).forModule(moduleId) }
+      : {}),
   });
   const services: ApiServices = {
     ...createDefaultServices({ modules }),
@@ -333,6 +338,24 @@ describe('cover proxy contract', (): void => {
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toBe('image/png');
     expect(new Uint8Array(res.rawPayload)).toEqual(PNG_BYTES);
+  });
+
+  it('rides the module proxy and fails closed: a dead SOCKS5 proxy is a 502 and the origin sees nothing', async (): Promise<void> => {
+    const port = await deadPort();
+    const outbound = new OutboundPolicies({
+      allowedHosts: [],
+      proxyFor: () => ({ type: 'SOCKS5', host: '127.0.0.1', port: String(port), user: '', pass: '' }),
+    });
+    const { app } = harness(rootUrl, { outbound });
+    const before = plainHits();
+    const res = await app.inject({
+      method: 'GET',
+      url: coverUrl(originUrl, MODULE_ID, `${originUrl}/cover.png?behind-proxy=1`),
+    });
+    expect(res.statusCode).toBe(502);
+    expect(res.body).toContain(`proxy request failed via SOCKS5 proxy 127.0.0.1:${String(port)}`);
+    expect(plainHits()).toBe(before);
+    await outbound.dispose();
   });
 
   it('escalates the request posture on a 403: the browser UA is dropped, the Referer kept (mangadex-edge behavior)', async (): Promise<void> => {

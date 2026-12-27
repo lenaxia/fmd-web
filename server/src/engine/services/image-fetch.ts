@@ -1,6 +1,7 @@
 import { applyAcceptImage, composeReset, NameValueMap } from '../shims/http-headers.js';
 import { DEFAULT_USER_AGENT } from '../shims/http-pipeline.js';
 import { massageUrl } from '../shims/http-url.js';
+import { OutboundPolicy, OutboundRefusedError } from '../shims/outbound-policy.js';
 import type { CancelToken, ImageDownloader, ImageFetchResult } from './download-ports.js';
 
 /**
@@ -25,6 +26,12 @@ export interface ModuleImageDownloaderOptions {
   readonly timeoutMs?: number;
   /** Extra headers the module set (e.g. Referer via BeforeDownloadImage). */
   readonly extraHeaders?: Readonly<Record<string, string>>;
+  /**
+   * The module's outbound policy (allow-list + SSRF guard + effective
+   * proxy, outbound-policy.ts). Default: loopback-only and direct, so an
+   * unwired caller can never reach the network.
+   */
+  readonly outbound?: OutboundPolicy;
 }
 
 const DEFAULT_RETRY_COUNT = 2;
@@ -39,8 +46,10 @@ export class ModuleImageDownloader implements ImageDownloader {
   private readonly headers = new NameValueMap();
   private readonly retryCount: number;
   private readonly timeoutMs: number;
+  private readonly outbound: OutboundPolicy;
 
   constructor(private readonly options: ModuleImageDownloaderOptions) {
+    this.outbound = options.outbound ?? new OutboundPolicy();
     this.retryCount = Math.max(0, Math.trunc(options.retryCount ?? DEFAULT_RETRY_COUNT));
     this.timeoutMs = Math.trunc(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   }
@@ -64,7 +73,7 @@ export class ModuleImageDownloader implements ImageDownloader {
       };
       for (let attempt = 0; attempt <= this.retryCount; attempt += 1) {
         result = await this.hop(url, extraHeaders);
-        if (result.cancelled || result.ok) {
+        if (result.cancelled || result.ok || result.refused === true) {
           return result;
         }
         if (this.options.cancel.cancelled) {
@@ -107,12 +116,13 @@ export class ModuleImageDownloader implements ImageDownloader {
     try {
       // FMD2 URL massaging parity (:612-616): protocol-relative image
       // links (FanFox serves `//zjcdn…`) get their scheme prepended —
-      // raw fetch would refuse to parse them
-      const response = await fetch(massageUrl(url), {
+      // raw fetch would refuse to parse them. The outbound policy checks
+      // every hop (redirects included) and carries the module's proxy
+      // (operator review NEW-3: this used to be Node's global fetch).
+      const response = await this.outbound.fetch(massageUrl(url), {
         method: 'GET',
         headers: requestHeaders,
         signal: controller.signal,
-        redirect: 'follow',
       });
       const bytes = new Uint8Array(await response.arrayBuffer());
       return {
@@ -122,7 +132,7 @@ export class ModuleImageDownloader implements ImageDownloader {
         bytes,
         cancelled: false,
       };
-    } catch {
+    } catch (error: unknown) {
       // transport error / abort — the aborted flag distinguishes §4 cancel
       const aborted = this.options.cancel.cancelled;
       return {
@@ -131,6 +141,8 @@ export class ModuleImageDownloader implements ImageDownloader {
         contentType: '',
         bytes: new Uint8Array(0),
         cancelled: aborted,
+        error: error instanceof Error ? error.message : String(error),
+        ...(error instanceof OutboundRefusedError ? { refused: true } : {}),
       };
     } finally {
       clearTimeout(timer);

@@ -7,6 +7,7 @@ import { RecordedResponseResolver } from '../shims/http-shim.js';
 import type { EgressPolicy, HttpTransportPort } from '../shims/http-shim.js';
 import type { SwallowSharedDeduper } from '../shims/txquery-shim.js';
 import type { RegistrationRecord } from '../registry/capabilities.js';
+import type { ProxyConfig } from '../shims/http-proxy.js';
 import type { ModuleSharedState } from '../state/module-state.js';
 
 /**
@@ -50,6 +51,12 @@ export interface EngineLoginDriverOptions {
    * via module_state at the end of the login.
    */
   readonly moduleState?: (moduleId: string) => Promise<ModuleSharedState>;
+  /**
+   * Settings-resolved per-module proxy (module override → global →
+   * none): a login carries credentials, so it rides the proxy like
+   * every other module hop (outbound-policy.ts).
+   */
+  readonly proxyFor?: (moduleId: string) => ProxyConfig | undefined;
   /**
    * Lua host factory (injected by the composition root): constructs the
    * per-call host behind the contract LuaHost interface — substitute
@@ -161,6 +168,7 @@ export class EngineLoginSession implements ModuleLoginPort {
           : undefined;
         const sharedCookies = sharedState?.cookies;
         let installed: ReturnType<typeof installShims> | undefined;
+        const initialProxy = this.options.proxyFor?.(descriptor.id);
         await engine.loadModule(modulePath, (inner, bridge): void => {
           installed = installShims(inner, bridge, {
             resolver,
@@ -171,6 +179,7 @@ export class EngineLoginSession implements ModuleLoginPort {
             egress: this.options.egress,
             transport: this.options.transport,
             ...(sharedCookies !== undefined ? { sharedCookies } : {}),
+            ...(initialProxy !== undefined ? { initialProxy } : {}),
             ...(this.options.swallowDeduper !== undefined
               ? { swallowDeduper: this.options.swallowDeduper }
               : {}),

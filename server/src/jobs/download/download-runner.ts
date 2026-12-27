@@ -4,7 +4,7 @@ import { PAGE_LINK_WAITING, isDoneMarker, isWaitingMarker } from '../../engine/f
 import type { PipelineWorkId } from '../../engine/facade.js';
 import { composeFileName } from './filenames.js';
 import { findImageFile, saveImageStreamToFile } from './image-files.js';
-import { ModuleImageDownloader } from '../../engine/facade.js';
+import { ModuleImageDownloader, type OutboundPolicy } from '../../engine/facade.js';
 import type {
   CancelToken,
   ChapterModuleHooks,
@@ -92,6 +92,11 @@ export interface DownloadChapterOptions {
   readonly extraHeaders?: Readonly<Record<string, string>>;
   /** Downloader override (tests); default ModuleImageDownloader. */
   readonly downloader?: ImageDownloader;
+  /**
+   * The module's outbound policy for page images (allow-list + proxy).
+   * Absent = loopback-only, direct (the downloader's fail-closed default).
+   */
+  readonly outbound?: OutboundPolicy;
   /** Per-image retry budget (transport/5xx). */
   readonly imageRetryBudget?: number;
 }
@@ -147,6 +152,7 @@ export class DownloadChapterRunner {
           ? { retryCount: options.imageRetryBudget }
           : {}),
         ...(options.extraHeaders !== undefined ? { extraHeaders: options.extraHeaders } : {}),
+        ...(options.outbound !== undefined ? { outbound: options.outbound } : {}),
       });
   }
 
@@ -345,7 +351,11 @@ export class DownloadChapterRunner {
         return; // §4 aborted in-flight
       }
       if (!fetched.ok || fetched.bytes.length === 0) {
-        fail(`download failed (${fetched.status})`);
+        fail(
+          fetched.error !== undefined && fetched.error !== ''
+            ? `download failed (${fetched.status}: ${fetched.error})`
+            : `download failed (${fetched.status})`,
+        );
         return;
       }
 

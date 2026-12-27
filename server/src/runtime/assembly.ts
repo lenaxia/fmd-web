@@ -42,6 +42,7 @@ import {
   InMemoryModuleRegistryPersistence,
   LoopbackHttpTransport,
   ModuleStateService,
+  OutboundPolicies,
   SyncHostGate,
   normalizeProxyConfig,
   setDefaultRequestTimeoutMs,
@@ -622,6 +623,11 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       ? undefined
       : normalizeProxyConfig(effective.type, effective.host, effective.port, effective.user, effective.pass);
   };
+  // Outbound policy for the async (non-engine) site hops — page images
+  // and covers: the same allow-list as module HTTP plus the module's
+  // effective proxy, fail closed (outbound-policy.ts). Engine HTTP gets
+  // the proxy through proxyFor → installShims, pinned on the transport.
+  const outboundPolicies = new OutboundPolicies({ allowedHosts: config.httpAllowedHosts, proxyFor });
 
   const info = substrate.createInfoService({
     luaRoot,
@@ -1074,6 +1080,10 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       },
     },
     active,
+    // Page images ride the module's outbound policy (operator review
+    // NEW-3: they used to go out on Node's global fetch — no proxy, no
+    // allow-list).
+    outbound: (moduleId) => outboundPolicies.forModule(moduleId),
     // Output defaults (FMD2 Save-to parity): read per-job so a
     // PUT /api/settings/output change applies to NEW jobs only.
     outputDefaults: (): OutputDefaultsT => settings.outputDefaults(),
@@ -1386,6 +1396,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       modules: (): readonly RegistrationRecord[] => moduleRows,
       transport,
       egress,
+      proxyFor,
       swallowDeduper: logger.expressionDedup,
       logSink: (record): void => {
         const scoped = logger.forModule(record.moduleId === '' ? '(host)' : record.moduleId);
@@ -1429,6 +1440,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     covers: new CoverProxyService(moduleService, {
       cacheDir: join(config.dataDir, 'covers'),
       allowedHosts: config.httpAllowedHosts,
+      outbound: (moduleId) => outboundPolicies.forModule(moduleId),
     }),
     info: infoService,
     accounts,
@@ -1490,6 +1502,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       await info.dispose();
       bypass?.dispose();
       transport.dispose();
+      await outboundPolicies.dispose();
       (catalogSync.store as CatalogFileStore).closeAll();
       sqliteQueue.close();
       db.close();
