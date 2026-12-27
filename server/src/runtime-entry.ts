@@ -5,6 +5,7 @@ import { registerStatic } from './runtime/static.js';
 import { respondAsync } from './main.js';
 import { SERVER_VERSION } from './main.js';
 import { attachWebSocketHub, type WsAttachment } from './api/ws/attach.js';
+import { installProcessSafetyNet } from './runtime/process-safety.js';
 
 /**
  * Production runtime entry (DESIGN §4): assemble the real services,
@@ -50,8 +51,12 @@ async function main(): Promise<void> {
   const ws: WsAttachment = attachWebSocketHub(server, runtime.wsHub);
 
   let draining = false;
+  // A crash-initiated drain (uncaughtException) leaves non-zero even if
+  // it lands while an operator SIGTERM drain is already under way.
+  let exitCode = 0;
 
-  const drain = (signal: string): void => {
+  const drain = (signal: string, code = 0): void => {
+    exitCode = Math.max(exitCode, code);
     if (draining) {
       return;
     }
@@ -81,8 +86,8 @@ async function main(): Promise<void> {
         await runtime.dispose();
         log('drain: catalog stores closed, engines disposed (flush complete)');
         const elapsed = Date.now() - startedAt;
-        log(`drain: complete in ${String(elapsed)}ms — exiting 0`);
-        process.exit(0);
+        log(`drain: complete in ${String(elapsed)}ms — exiting ${String(exitCode)}`);
+        process.exit(exitCode);
       } catch (error: unknown) {
         log(`drain: error during flush — ${error instanceof Error ? error.message : String(error)}`);
         process.exit(1);
@@ -91,10 +96,12 @@ async function main(): Promise<void> {
 
     // Never hang the drain past the bound (§4).
     setTimeout((): void => {
-      log('drain: timeout bound reached — exiting 0 (forced)');
-      process.exit(0);
+      log(`drain: timeout bound reached — exiting ${String(exitCode)} (forced)`);
+      process.exit(exitCode);
     }, DRAIN_TIMEOUT_MS).unref();
   };
+
+  installProcessSafetyNet(process, { log, drain });
 
   process.on('SIGTERM', (): void => {
     drain('SIGTERM');

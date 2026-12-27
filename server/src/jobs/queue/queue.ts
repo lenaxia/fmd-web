@@ -252,6 +252,23 @@ export class IdempotencyConflictError extends Error {
   }
 }
 
+/**
+ * Thrown by `transition` when the row no longer exists. Rows may be
+ * DELETEd in any state (downloads-parity delete task), so for the lane
+ * runner this is a LOST RACE — the outcome of a handler whose row the
+ * user removed mid-flight simply no longer applies (TLA+ JobLifecycle
+ * F2/NEW-2, `MC_fixed`) — never a fatal error.
+ */
+export class JobNotFoundError extends Error {
+  public readonly jobId: JobId;
+
+  public constructor(jobId: JobId) {
+    super(`transition target not found: job ${jobId}`);
+    this.name = 'JobNotFoundError';
+    this.jobId = jobId;
+  }
+}
+
 function moduleIdOf(payload: JobPayload): string | null {
   if (payload.type === 'download' || payload.type === 'info') {
     return payload.moduleId;
@@ -282,6 +299,7 @@ export class SqliteJobQueue implements JobQueue {
 
   private readonly stmtClaim: Database.Statement;
   private readonly stmtInsert: Database.Statement;
+  private readonly stmtNextId: Database.Statement;
   private readonly stmtByIdempotencyKey: Database.Statement;
   private readonly stmtTransition: Database.Statement;
   private readonly stmtResume: Database.Statement;
@@ -346,10 +364,20 @@ export class SqliteJobQueue implements JobQueue {
     );
     this.stmtInsert = this.db.prepare(
       `INSERT INTO job
-         (type, module_id, payload, state, priority, idempotency_key, idempotency_fp, paused, created_at, updated_at)
+         (id, type, module_id, payload, state, priority, idempotency_key, idempotency_fp, paused, created_at, updated_at)
        VALUES
-         (@type, @moduleId, @payload, 'queued', @priority, @key, @fp, @paused, @now, @now)
+         (@id, @type, @moduleId, @payload, 'queued', @priority, @key, @fp, @paused, @now, @now)
        RETURNING ${SELECT_COLUMNS}`,
+    );
+    // Never-reused ids (connection.ts job_id_seq): one WRITE statement
+    // allocates the next id past BOTH the persisted high-water mark and
+    // every live row (a pre-upgrade db seeds from MAX(id)).
+    this.stmtNextId = this.db.prepare(
+      `INSERT INTO job_id_seq (k, last)
+         VALUES (1, (SELECT COALESCE(MAX(id), 0) FROM job) + 1)
+       ON CONFLICT(k) DO UPDATE SET
+         last = MAX(last, (SELECT COALESCE(MAX(id), 0) FROM job)) + 1
+       RETURNING last`,
     );
     this.stmtResume = this.db.prepare(
       `UPDATE job SET paused = 0, updated_at = @now
@@ -417,7 +445,9 @@ export class SqliteJobQueue implements JobQueue {
           return { row: existing, replayed: true };
         }
       }
+      const { last: id } = this.stmtNextId.get() as { last: number };
       const row: JobRow = this.stmtInsert.get({
+        id,
         type: input.payload.type,
         moduleId: input.moduleId,
         payload: JSON.stringify(input.payload),
@@ -530,7 +560,7 @@ export class SqliteJobQueue implements JobQueue {
     this.assertOpen();
     const current: QueueJob | undefined = this.get(jobId);
     if (current === undefined) {
-      throw new Error(`transition target not found: job ${jobId}`);
+      throw new JobNotFoundError(jobId);
     }
     assertJobTransition(current.state, to, detail);
     // Terminal transitions carry the coalesced snapshot atomically
@@ -557,7 +587,10 @@ export class SqliteJobQueue implements JobQueue {
     if (result.changes !== 1) {
       // Raced: another thread moved the row between our read and write.
       const actual: QueueJob | undefined = this.get(jobId);
-      throw new InvalidJobTransitionError(actual?.state ?? current.state, to);
+      if (actual === undefined) {
+        throw new JobNotFoundError(jobId);
+      }
+      throw new InvalidJobTransitionError(actual.state, to);
     }
     const updated: QueueJob | undefined = this.get(jobId);
     if (updated === undefined) {
@@ -747,6 +780,12 @@ export interface LaneRunnerOptions {
    * to pin the curve.
    */
   readonly retryBackoff?: Partial<RetryBackoffPolicy>;
+  /**
+   * Diagnostics sink for the lane's non-fatal events: lost outcome races
+   * (row cancelled/deleted while the handler ran) and slot-level errors
+   * the loop survives. Default: silent.
+   */
+  readonly log?: (message: string) => void;
 }
 
 function messageOf(cause: unknown): string {
@@ -767,6 +806,7 @@ export class LaneRunner {
   private readonly maxAttempts: number;
   private readonly retryBackoff: RetryBackoffPolicy;
   private readonly workerIdPrefix: string;
+  private readonly log: (message: string) => void;
   private readonly active = new Map<LaneId, number>();
   private readonly loopPromises: Promise<void>[] = [];
   private stopping = false;
@@ -780,6 +820,7 @@ export class LaneRunner {
     this.maxAttempts = opts.maxAttempts ?? 3;
     this.retryBackoff = resolveRetryBackoffPolicy(opts.retryBackoff);
     this.workerIdPrefix = opts.workerIdPrefix ?? 'lane';
+    this.log = opts.log ?? ((): void => undefined);
     for (const [lane, laneOpts] of Object.entries(this.lanes) as Array<[LaneId, LaneRunnerLaneOptions]>) {
       if (!Number.isInteger(laneOpts.concurrency) || laneOpts.concurrency < 1) {
         throw new Error(`lane ${lane}: concurrency must be an integer ≥ 1`);
@@ -834,7 +875,18 @@ export class LaneRunner {
     const workerId: string = `${this.workerIdPrefix}-${lane}-${String(slot)}`;
     const pollIntervalMs: number = laneOpts.pollIntervalMs ?? 250;
     while (!this.stopping) {
-      const job: QueueJob | undefined = this.queue.claim(lane, { workerId });
+      let job: QueueJob | undefined;
+      try {
+        job = this.queue.claim(lane, { workerId });
+      } catch (cause: unknown) {
+        // A claim that throws (queue closing under a drain, SQLITE_BUSY
+        // past busy_timeout) must not kill the slot loop: nothing awaits
+        // it outside stop(), so a rejection would be an unhandled
+        // rejection. Log, back off one poll interval, re-check stopping.
+        this.log(`lane ${lane} slot ${String(slot)}: claim failed — ${messageOf(cause)}`);
+        await Promise.race([this.clock.delay(pollIntervalMs), stopPromise]);
+        continue;
+      }
       if (job === undefined) {
         await Promise.race([this.clock.delay(pollIntervalMs), stopPromise]);
         continue;
@@ -855,13 +907,20 @@ export class LaneRunner {
         // OTHER work (different jobs, different hosts) proceeds in
         // parallel instead of waiting out a held slot.
       } catch (cause: unknown) {
-        // Handler escaped without an outcome: the worker misbehaved —
-        // §4 semantics classify that as worker_stalled.
-        this.applyOutcome(job, {
-          type: 'failed',
-          kind: 'worker_stalled',
-          error: `unhandled handler error: ${messageOf(cause)}`,
-        });
+        // Handler escaped without an outcome (or its outcome could not
+        // be applied): the worker misbehaved — §4 semantics classify
+        // that as worker_stalled. Applying THAT must not throw out of
+        // the slot either (TLA+ JobLifecycle F2: a rejected slot loop
+        // is an unhandled rejection that takes the process down).
+        try {
+          this.applyOutcome(job, {
+            type: 'failed',
+            kind: 'worker_stalled',
+            error: `unhandled handler error: ${messageOf(cause)}`,
+          });
+        } catch (secondary: unknown) {
+          this.log(`lane ${lane}: job ${job.id}: outcome not applied — ${messageOf(secondary)}`);
+        }
       } finally {
         this.active.set(lane, Math.max(0, (this.active.get(lane) ?? 0) - 1));
       }
@@ -908,6 +967,13 @@ export class LaneRunner {
           break;
       }
     } catch (cause: unknown) {
+      if (cause instanceof JobNotFoundError) {
+        // Lost race (TLA+ JobLifecycle F2/NEW-2): the row was DELETEd
+        // while the handler ran (delete is legal in any state). There
+        // is nothing left to transition — a no-op, never a throw.
+        this.log(`job ${job.id}: row deleted while running — ${outcome.type} outcome dropped`);
+        return;
+      }
       if (!(cause instanceof InvalidJobTransitionError)) {
         throw cause;
       }

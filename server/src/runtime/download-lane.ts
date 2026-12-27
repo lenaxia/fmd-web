@@ -192,7 +192,10 @@ export class PublishingJobQueue implements JobQueue {
     // persisted row may lag; publish the LIVE snapshot instead.
     const row = this.inner.get(jobId);
     if (row === undefined) {
-      throw new Error(`publish: job ${jobId} vanished`);
+      // Deleted mid-flight (delete is legal in any state): nothing to
+      // mirror — the handler learns of the delete through its own
+      // liveness checks, never through a throw from a progress tick.
+      return;
     }
     const live = this.inner.progressOf(jobId);
     this.publish(live !== undefined ? { ...row, progress: live } : row);
@@ -1029,7 +1032,10 @@ export function startDownloadLane(
   queue: JobQueue,
   deps: Omit<DownloadLaneDeps, 'queue'>,
 ): LaneRunner {
-  const runner = new LaneRunner(queue, { lanes: { download: downloadLane({ ...deps, queue }) } });
+  const runner = new LaneRunner(queue, {
+    lanes: { download: downloadLane({ ...deps, queue }) },
+    log: deps.log,
+  });
   runner.start();
   return runner;
 }

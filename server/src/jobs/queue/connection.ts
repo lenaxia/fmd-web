@@ -102,6 +102,20 @@ export function ensureJobSchema(db: Database.Database): void {
   if (!columns.some((c): boolean => c.name === 'next_attempt_at')) {
     db.exec('ALTER TABLE job ADD COLUMN next_attempt_at INTEGER');
   }
+  // Job ids are NEVER reused (api-surface I3; TLA+ JobLifecycle F2
+  // follow-through). `INTEGER PRIMARY KEY` without AUTOINCREMENT hands a
+  // deleted max id to the next insert, so a lane handler still in flight
+  // for a deleted job could land its outcome on (and the registry could
+  // unregister) an unrelated NEW job under the same id, and WS clients
+  // merge two jobs. The insert path allocates ids from this persisted
+  // high-water mark instead (additive: no table rebuild; a pre-existing
+  // db seeds from MAX(id) on its first insert).
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS job_id_seq (
+      k    INTEGER PRIMARY KEY CHECK (k = 1),
+      last INTEGER NOT NULL
+    );
+  `);
 }
 
 /** Valid checkpoint modes (`PRAGMA wal_checkpoint(<mode>)`). */
