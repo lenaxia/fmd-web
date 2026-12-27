@@ -74,9 +74,63 @@ export interface BootstrapDeps {
 
 type Stage = 'idle' | 'modules' | 'registry' | 'catalogs' | 'done' | 'failed' | 'cancelled';
 
+/**
+ * Supervised-retry policy for {@link BootstrapRunner.runUntilDone}
+ * (operator review F13 / F-bootstrap). Pre-fix the entry point gave up
+ * after 3 attempts 1.5 s apart and left /readyz 503 FOREVER while
+ * /healthz (the Docker HEALTHCHECK target) stayed green — so
+ * `restart: unless-stopped` never restarted the container and a
+ * transient first-boot network blip meant a permanently unready
+ * deployment. Now: retry indefinitely (until done or SIGTERM) with
+ * capped exponential backoff, and /readyz carries the last failure
+ * plus the next-retry countdown.
+ */
+export interface BootstrapRetryPolicy {
+  /** First retry delay (ms). Default 1500 — the pre-fix fixed pause,
+   * which still covers the compose start-order race (mock upstream
+   * coming up concurrently). */
+  readonly initialDelayMs?: number;
+  /** Backoff cap (ms). Default 60000: at most one upstream attempt per
+   * minute once the outage is long, never a tight loop. */
+  readonly maxDelayMs?: number;
+  /** Sleep injection (tests record the delays); cancel() always wakes. */
+  readonly sleep?: (ms: number) => Promise<void>;
+  /** Clock injection for the /readyz countdown. */
+  readonly now?: () => number;
+}
+
+export const DEFAULT_BOOTSTRAP_RETRY_INITIAL_MS = 1_500;
+export const DEFAULT_BOOTSTRAP_RETRY_MAX_MS = 60_000;
+
+/** Delay before retry number `failures` (1-based): initial·2^(n-1), capped. */
+export function bootstrapBackoffMs(
+  failures: number,
+  initialDelayMs: number = DEFAULT_BOOTSTRAP_RETRY_INITIAL_MS,
+  maxDelayMs: number = DEFAULT_BOOTSTRAP_RETRY_MAX_MS,
+): number {
+  const exponent = Math.min(Math.max(0, failures - 1), 30);
+  return Math.min(maxDelayMs, initialDelayMs * 2 ** exponent);
+}
+
+function unrefSleep(ms: number): Promise<void> {
+  return new Promise<void>((resolve): void => {
+    // unref'd: a pending retry never holds the process open (drain
+    // calls process.exit anyway; tests and embedders get a clean loop).
+    setTimeout(resolve, ms).unref();
+  });
+}
+
 export class BootstrapRunner {
   private stage: Stage = 'idle';
   private failure: string | undefined;
+  /** Failed attempts so far (runUntilDone). */
+  private failedAttempts = 0;
+  /** Epoch ms of the next scheduled retry while backing off. */
+  private retryAt: number | undefined;
+  private retryNow: () => number = Date.now;
+  /** Wakes a pending backoff sleep (cancel()). */
+  private wake: (() => void) | undefined;
+  private cancelRequested = false;
 
   constructor(private readonly deps: BootstrapDeps) {}
 
@@ -86,10 +140,29 @@ export class BootstrapRunner {
       case 'idle':
       case 'modules':
       case 'registry':
-      case 'catalogs':
-        return { ready: false, reason: `bootstrap: ${this.stage === 'idle' ? 'starting' : this.stage}…` };
-      case 'failed':
+      case 'catalogs': {
+        const base = `bootstrap: ${this.stage === 'idle' ? 'starting' : this.stage}…`;
+        // A retry in flight keeps the previous failure visible — the
+        // operator sees WHY it is on attempt N, not just a stage name.
+        return this.failedAttempts > 0
+          ? {
+              ready: false,
+              reason: `${base} (attempt ${String(this.failedAttempts + 1)}; last failure: ${this.failure ?? 'unknown error'})`,
+            }
+          : { ready: false, reason: base };
+      }
+      case 'failed': {
+        if (this.retryAt !== undefined) {
+          const seconds = Math.max(0, Math.ceil((this.retryAt - this.retryNow()) / 1000));
+          return {
+            ready: false,
+            reason:
+              `bootstrap failed (attempt ${String(this.failedAttempts)}): ${this.failure ?? 'unknown error'}` +
+              ` — retrying in ${String(seconds)}s (capped backoff; retries until it succeeds)`,
+          };
+        }
         return { ready: false, reason: `bootstrap failed: ${this.failure ?? 'unknown error'}` };
+      }
       case 'cancelled':
         return { ready: false, reason: 'bootstrap cancelled (shutdown)' };
       case 'done':
@@ -188,12 +261,63 @@ export class BootstrapRunner {
     }
   }
 
-  /** SIGTERM during bootstrap: mark cancelled; stages stop between steps. */
+  /**
+   * Supervised run (the production entry point's loop): `run()` until
+   * done, retrying after every failure with capped exponential backoff
+   * — indefinitely, until it succeeds or {@link cancel} (SIGTERM).
+   * Each retry re-enters at the first stage; completed stages skip on
+   * their installed artifacts, so a retry resumes rather than re-syncs.
+   * Resolves true when done, false when cancelled. Never throws.
+   */
+  async runUntilDone(policy: BootstrapRetryPolicy = {}): Promise<boolean> {
+    const initialDelayMs = Math.max(1, policy.initialDelayMs ?? DEFAULT_BOOTSTRAP_RETRY_INITIAL_MS);
+    const maxDelayMs = Math.max(initialDelayMs, policy.maxDelayMs ?? DEFAULT_BOOTSTRAP_RETRY_MAX_MS);
+    const sleep = policy.sleep ?? unrefSleep;
+    this.retryNow = policy.now ?? Date.now;
+    for (;;) {
+      if (this.cancelRequested) {
+        return false;
+      }
+      await this.run();
+      if (this.stage === 'done') {
+        return true;
+      }
+      if (this.stage !== 'failed' || this.cancelRequested) {
+        return false;
+      }
+      this.failedAttempts += 1;
+      const delayMs = bootstrapBackoffMs(this.failedAttempts, initialDelayMs, maxDelayMs);
+      this.retryAt = this.retryNow() + delayMs;
+      this.deps.log(
+        `bootstrap: attempt ${String(this.failedAttempts)} failed — retrying in ${String(delayMs)}ms ` +
+          `(capped exponential backoff, max ${String(maxDelayMs)}ms; /readyz carries the reason)`,
+      );
+      await Promise.race([
+        sleep(delayMs),
+        new Promise<void>((resolve): void => {
+          this.wake = resolve;
+        }),
+      ]);
+      this.wake = undefined;
+      this.retryAt = undefined;
+      if (this.cancelRequested) {
+        return false;
+      }
+      this.deps.log(`bootstrap: retrying (attempt ${String(this.failedAttempts + 1)})`);
+    }
+  }
+
+  /** SIGTERM during bootstrap: mark cancelled; stages stop between steps
+   * and a pending backoff retry is woken and abandoned. */
   cancel(): void {
-    if (this.stage !== 'done' && this.stage !== 'failed') {
+    this.cancelRequested = true;
+    const backingOff = this.stage === 'failed' && this.wake !== undefined;
+    if ((this.stage !== 'done' && this.stage !== 'failed') || backingOff) {
       this.stage = 'cancelled';
+      this.retryAt = undefined;
       this.deps.log('bootstrap: cancelled by shutdown');
     }
+    this.wake?.();
   }
 
   private enter(stage: Stage): void {

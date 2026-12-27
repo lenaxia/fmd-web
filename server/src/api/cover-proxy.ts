@@ -33,7 +33,7 @@ import * as path from 'node:path';
 import { fetch as undiciFetch } from 'undici';
 import { ApiError, notFound } from './errors.js';
 import type { ModuleService } from './services.js';
-import { ACCEPT_IMAGE_VALUE, DEFAULT_TIMEOUT_MS, DEFAULT_USER_AGENT } from '../engine/facade.js';
+import { ACCEPT_IMAGE_VALUE, ALLOW_HOSTS_FIX_HINT, DEFAULT_TIMEOUT_MS, DEFAULT_USER_AGENT } from '../engine/facade.js';
 
 /**
  * Known image-CDN hosts that are NOT under any module's RootURL domain
@@ -274,7 +274,7 @@ export class CoverProxyService {
       throw new ApiError(
         502,
         'upstream_error',
-        `cover host ${host} is outside the module HTTP egress allow-list (FMD_HTTP_ALLOW_HOSTS)`,
+        `cover host ${host} is outside the module HTTP egress allow-list (FMD_HTTP_ALLOW_HOSTS) — ${ALLOW_HOSTS_FIX_HINT}`,
       );
     }
     return { url };

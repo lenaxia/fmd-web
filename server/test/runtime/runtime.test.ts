@@ -11,6 +11,7 @@ import {
 } from '../../src/runtime/assembly.js';
 import { DEFAULT_BOOTSTRAP_CATALOGS } from '../../src/runtime/catalog-defaults.js';
 import { DEFAULT_FMD2_PIN_SHA } from '../../src/index.js';
+import { ALLOW_HOSTS_FIX_HINT } from '../../src/engine/facade.js';
 import { registerStatic } from '../../src/runtime/static.js';
 import { buildApp } from '../../src/api/app.js';
 import {
@@ -257,6 +258,38 @@ describe('D20 auto-bootstrap (offline, real pipelines, real mock script)', (): v
     await expect(runtime.services.info.getInfo('ffffffffffffffffffffffffffffffff', '/x')).rejects.toMatchObject({
       status: 404,
     });
+
+    await runtime.dispose();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }, 120_000);
+
+  it('operator F1: an off-list site host 502s with a refusal that NAMES FMD_HTTP_ALLOW_HOSTS and the fix', async (): Promise<void> => {
+    // Pre-fix the body read `loopback transport refuses non-loopback
+    // host: <host>` — accurate, but it never named the variable, so a
+    // fresh deployment (no FMD_HTTP_ALLOW_HOSTS) looked like a broken
+    // site. `.invalid` (RFC 2606) never resolves: the gate refuses
+    // before any socket, so the test stays offline.
+    const e2e = e2eConstants();
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fmd-runtime-data-'));
+    const runtime = await buildRuntime({
+      config: runtimeConfig(dataDir, mock.base), // httpAllowedHosts: [] — the unset-env posture
+      log: (): void => undefined,
+      version: '0.1.0-test',
+    });
+    await runtime.bootstrap.run();
+
+    const res = await runtime.app.inject({
+      method: 'POST',
+      url: '/api/info',
+      payload: { moduleId: e2e.catalogId, url: 'https://live-site.invalid/manga/alpha-quest' },
+    });
+    expect(res.statusCode).toBe(502);
+    const body = res.json() as { error: { code: string; message: string } };
+    expect(body.error.code).toBe('upstream_error');
+    expect(body.error.message).toContain('loopback transport refuses non-loopback host: live-site.invalid');
+    expect(body.error.message).toContain("set FMD_HTTP_ALLOW_HOSTS='*' (any public site)");
+    // The WHOLE hint survives the 200-char net_problem detail cap.
+    expect(body.error.message).toContain(`— ${ALLOW_HOSTS_FIX_HINT})`);
 
     await runtime.dispose();
     fs.rmSync(dataDir, { recursive: true, force: true });

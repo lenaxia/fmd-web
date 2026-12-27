@@ -24,7 +24,10 @@ surface first, then the procedures.
      scrape);
   3. the lua tree exists with ≥1 `.lua`/`.luac`.
   503 + a human `reason` otherwise: the D20 first-run bootstrap stage
-  while booting (`bootstrap: modules…`), bootstrap failure detail, or
+  while booting (`bootstrap: modules…`), bootstrap failure detail
+  while it backs off (`bootstrap failed (attempt 3): fetch failed —
+  retrying in 6s …`) and on the next attempt (`bootstrap: modules…
+  (attempt 4; last failure: fetch failed)`), or
   the failing probe family (`catalogs (…/X.db): file is not a
   database`). The SPA bootstrap banner polls /readyz and renders the
   reason.
@@ -295,7 +298,8 @@ module's own `SetProxy` call still overrides at runtime (FMD2 parity,
 | `engine_oom` failures / RSS near budget | Engine pool memory (§5.12: 2 GB default budget) | Watch `fmd_engine_pool_rss_bytes` + GC counters; reduce concurrent downloads (queue concurrency per lane); pack failures under memory pressure are retryable by design (D16) |
 | Pack failures (`fmd_job_failures_total{kind="pack"}`) | Packer hit its 512 MB per-job budget or disk full (D16) | Check disk headroom under `library/`; retry the job — packing restarts from persisted markers; persistent failures on one chapter → inspect the page set size |
 | Sync rate-limit (403/429 in sync logs, batch stalls) | GitHub rate budget exhausted (§6.1: 10 req/s, burst 50) | The batch stops CLEANLY — pending catalog ids stay in `data/sync/catalog-batch.json`; wait for the rate window, then `POST /api/sync/catalog/all` resumes from ETags (unchanged blobs skip). Never loop-retry inside the window |
-| /readyz 503 `bootstrap: …` | D20 first-run bootstrap still running (or failed) | Watch the structured/plain bootstrap log lines; on FAILED the reason names the stage — fix upstream reachability, restart (stages skip when their artifact is installed) |
+| /readyz 503 `bootstrap: …` / `bootstrap failed (attempt N): … — retrying in Ns` | D20 first-run bootstrap still running, or failed and backing off | The bootstrap retries ON ITS OWN — indefinitely, capped exponential backoff 1.5 s → 60 s, until it succeeds or SIGTERM (`/healthz` stays 200, so the container is not restarted, and does not need to be). The reason carries the last failure: fix upstream reachability (GitHub codeload / FMD2-DB) and the next retry (≤ 60 s) completes it; stages already installed are skipped |
+| `/api/info` 502 `… loopback transport refuses non-loopback host: <host> — set FMD_HTTP_ALLOW_HOSTS …` (boot log: `egress: FMD_HTTP_ALLOW_HOSTS unset — …`) | The module HTTP allow-list is empty: loopback-only, every live site call refused | Set `FMD_HTTP_ALLOW_HOSTS='*'` (the image + `docker/compose.yml` default) or a csv including `<host>` (and the site's image CDN), then restart. The process twin (`node server/dist/src/runtime-entry.js`) has no default |
 | /readyz 503 `catalogs (…): file is not a database` | Catalog file corrupted (partial copy, bad restore) | /healthz stays 200 — do NOT restart-loop. Re-sync that catalog: `POST /api/sync/catalog/<ID>` (atomic re-install), or full restore from backup (see Backup/restore) |
 | Queue depth grows, nothing claims | Lane stopped / worker drain stuck | `GET /api/jobs?state=queued` for the lane; restart is safe (orphaned `running` rows re-enter as `retry` at boot, progress preserved) |
 
@@ -357,7 +361,13 @@ A green run leaves no trace artifacts (retained on failure only).
   registry sweep; catalogs listed in `FMD_BOOTSTRAP_CATALOGS` (csv)
   without an install receipt → §6.1 commits check + blob sync. Every
   stage skips when its artifact is installed, so restarts resume.
-  Three start-order retries cover compose service races.
+  A failed bootstrap is retried indefinitely with capped exponential
+  backoff (1.5 s doubling to 60 s; `BootstrapRunner.runUntilDone`)
+  until done or SIGTERM — the first retry covers compose start-order
+  races, a longer upstream outage no longer leaves the process
+  permanently unready behind a green `/healthz` (pre-fix: 3 attempts,
+  then "giving up" forever). Log: `bootstrap: attempt N failed —
+  retrying in Xms …`; /readyz carries the reason and countdown.
 - Env surface: `FMD_WEB_DATA_DIR` (data root), `PORT`,
   `FMD_WEB_API_TOKEN` (auth — § *API token (R4)*
   below; the removed `FMD_WEB_PASSWORD` is no longer read),
@@ -366,9 +376,13 @@ A green run leaves no trace artifacts (retained on failure only).
   `FMD_DB_URL` / `FMD_DB_API_BASE` (catalog upstream override),
   `FMD_BOOTSTRAP_CATALOGS`, `FMD_BOOTSTRAP_DISABLE` (D20 disable,
   below), `FMD_HTTP_ALLOW_HOSTS` (non-loopback hosts module HTTP may
-  reach over http/https — csv, `*` = any host; live site traffic
-  requires it; TLS-verified with SNI; loopback is always allowed; the
-  transport re-checks the same set), `FMD_STATIC_DIR` (SPA dist),
+  reach over http/https — csv, `*` = any public host; live site traffic
+  requires it; TLS-verified with SNI; loopback is always allowed;
+  private/link-local IP literals stay refused even under `*`; the
+  transport re-checks the same set. Code default empty = loopback-only;
+  the image ENV and `docker/compose.yml` ship `*`, the e2e overlay pins
+  `e2e-mock`. The boot log states the posture (`egress: …`) and a
+  refusal names the variable and the fix), `FMD_STATIC_DIR` (SPA dist),
   `FMD_BOOTSTRAP_DELAY_MS`
   (demo/e2e stage pacing; leave 0 in production),
   `FMD_NORMALIZE_PATHS` / `--normalize-paths` (D5 filename opt-out,

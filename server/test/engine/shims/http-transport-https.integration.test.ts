@@ -2,7 +2,7 @@ import { Worker } from 'node:worker_threads';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { LoopbackHttpTransport } from '../../../src/engine/shims/http-transport.js';
+import { allowListRefusal, LoopbackHttpTransport } from '../../../src/engine/shims/http-transport.js';
 
 /**
  * https egress through LoopbackHttpTransport (live module traffic,
@@ -214,6 +214,31 @@ describe('LoopbackHttpTransport https egress', () => {
       const r = t.send(GET('https://fanfox.net/manga/x/'));
       expect(r.ok).toBe(false);
       expect(r.error).toContain('refuses non-loopback host');
+      // Operator F1: the refusal names the variable AND the fix.
+      expect(r.error).toBe(
+        "loopback transport refuses non-loopback host: fanfox.net — set FMD_HTTP_ALLOW_HOSTS='*' (any public site) " +
+          "or a csv of hostnames (docker: -e FMD_HTTP_ALLOW_HOSTS='*')",
+      );
+      // The /api/info surface caps transport text at 200 chars
+      // (module-info.ts httpFailureDetail): the hint must survive whole.
+      expect(allowListRefusal('a'.repeat(33) + '.example.com').length).toBeLessThanOrEqual(200);
+    } finally {
+      t.dispose();
+    }
+  });
+
+  it('host gate (worker side): an off-list PROXY host is refused naming FMD_HTTP_ALLOW_HOSTS', () => {
+    // The host-side gate only checks the origin; the proxy host is the
+    // worker's re-check — same template, interpolated into the script.
+    const t = new LoopbackHttpTransport();
+    try {
+      const r = t.send({
+        ...GET('http://127.0.0.1:9/via-proxy', 5000),
+        proxy: { type: 'HTTP', host: 'proxy.invalid', port: '3128', user: '', pass: '' },
+      });
+      expect(r.ok).toBe(false);
+      expect(r.error).toContain('loopback transport refuses non-loopback proxy host: proxy.invalid');
+      expect(r.error).toContain('set FMD_HTTP_ALLOW_HOSTS');
     } finally {
       t.dispose();
     }

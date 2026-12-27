@@ -279,6 +279,9 @@ describe('cover proxy contract', (): void => {
     });
     expect(res.statusCode).toBe(502);
     expectEnvelope(res.json(), 'upstream_error');
+    // Operator F1: the refusal names the variable AND the fix.
+    const message = (res.json() as { error: { message: string } }).error.message;
+    expect(message).toContain("set FMD_HTTP_ALLOW_HOSTS='*' (any public site)");
   });
 
   it('serves from the token-free disk cache: repeats and re-issued tokens never re-hit the origin', async (): Promise<void> => {
