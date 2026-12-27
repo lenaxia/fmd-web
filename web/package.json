@@ -1,7 +1,8 @@
 {
   "name": "@fmd/web",
-  "version": "0.1.0",
+  "version": "0.4.4",
   "private": true,
+  "license": "GPL-2.0-only",
   "type": "module",
   "description": "React + Vite SPA (Browse · Manga · Downloads · Settings) — typed API client GENERATED from the committed OpenAPI snapshot (DESIGN.md §10/§11).",
   "main": "./dist/index.js",

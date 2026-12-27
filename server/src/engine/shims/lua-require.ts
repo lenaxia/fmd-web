@@ -10,6 +10,7 @@ import { installImagePuzzleShim } from './imagepuzzle-shim.js';
 import { makeMangaFoxWatermarkShim } from './mangafoxwatermark-shim.js';
 import type { HttpDocument } from './http-pipeline.js';
 import { makeLoggerShim } from './logger-shim.js';
+import { FMD_WEB_VERSION } from '../../version.js';
 import { makePcre2Shim } from './pcre2-shim.js';
 import { makeSubprocessShim } from '../sidecar/subprocess-stub.js';
 import { REQUIRE_SHIM_REGISTRY } from './require-registry.js';
@@ -91,7 +92,9 @@ const hostLibFactories: Readonly<Record<string, (options: LuaRequireOptions) => 
   'fmd.env': (options) => ({
     Directory: '',
     ExeName: 'fmd-web',
-    Version: options.env?.version ?? '0.1.0',
+    // LuaFMD.pas:22 binds FMD_VERSION_STRING (the running app's version,
+    // FMDOptions.pas:314) — here: the root package.json version.
+    Version: options.env?.version ?? FMD_WEB_VERSION,
     Revision: options.env?.revision ?? '0000',
     // LuaFMD.pas:24 binds LUA_REPO_FOLDER (FMDOptions.pas:297: FMD_DIRECTORY
     // + 'lua' + PathDelim) — the trailing delimiter is part of the surface:

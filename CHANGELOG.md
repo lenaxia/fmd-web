@@ -120,6 +120,20 @@ semver (0.x = pre-1.0 development line).
   60 s) until it succeeds or SIGTERM, and `/readyz` shows the last
   failure and the retry countdown.
 
+- **Fixed: the reported version is the released version
+  (`tsk-amber-marsh-waits`)** — `/healthz`, Settings → About and the
+  OpenAPI `info.version` said `0.1.0` through four releases (a
+  hard-coded `SERVER_VERSION`). The root `package.json` `version` is now
+  the single source of truth: the server reads it at runtime
+  (`server/src/version.ts`), every workspace `package.json` mirrors it
+  (bumped to 0.4.4), and the image version label is the
+  `FMD_WEB_VERSION` build arg the release workflow derives from the tag
+  — the Dockerfile fails the build when tag and `package.json` disagree.
+- **Fixed: license metadata matches `LICENSE`** — every `package.json`
+  `license` field and the image's `org.opencontainers.image.licenses`
+  label said `MIT` while `LICENSE` is GPLv2 (fmd-web re-hosts FMD2's
+  GPLv2 Lua modules, 53622ba); all now say `GPL-2.0-only`.
+
 ## [0.4.4] — 2026-12-05
 
 - **Fixed: the download queue renders by a deterministic state-priority

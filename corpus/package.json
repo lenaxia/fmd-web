@@ -1,7 +1,8 @@
 {
   "name": "@fmd/corpus",
-  "version": "0.1.0",
+  "version": "0.4.4",
   "private": true,
+  "license": "GPL-2.0-only",
   "type": "module",
   "description": "Ground-truth corpus (DESIGN.md \u00a713.1): FPC capture harness, recorded fixtures (triples), the Lua expression harvester, and the offline replay runner.",
   "main": "./dist/runner/replay.js",

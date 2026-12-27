@@ -19,6 +19,7 @@ import {
   type SyncService,
 } from './api/services.js';
 import type { HealthStatus, ReadinessStatus } from '@fmd/contract';
+import { FMD_WEB_VERSION } from './version.js';
 
 /**
  * Server entry point. The ONE §10 Fastify app (`buildApp`) powers both
@@ -30,7 +31,8 @@ import type { HealthStatus, ReadinessStatus } from '@fmd/contract';
  * /readyz are fully functional from boot (Phase-0 contract kept).
  */
 
-export const SERVER_VERSION: string = '0.1.0';
+/** The running version — the ROOT package.json version, read at runtime (./version.ts). */
+export const SERVER_VERSION: string = FMD_WEB_VERSION;
 export const DEFAULT_PORT: number = 3000;
 
 /** Bounded shutdown: SIGTERM drains, hard exit after this many ms (§4). */

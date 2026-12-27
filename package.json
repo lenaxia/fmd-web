@@ -1,10 +1,10 @@
 {
   "name": "fmd-web",
-  "version": "0.1.0",
+  "version": "0.4.4",
   "private": true,
   "description": "Dockerized web rebuild of FMD2 that runs FMD2's Lua site-module ecosystem and FMD2-DB catalogs unchanged (DESIGN.md v5).",
   "type": "module",
-  "license": "MIT",
+  "license": "GPL-2.0-only",
   "engines": {
     "node": ">=20.10"
   },
