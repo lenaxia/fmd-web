@@ -68,8 +68,11 @@ export interface BypassExecutorPort {
   /** One solve round-trip (FlareSolverr `request.get`/`request.post`). */
   solve(request: BypassRequest): Promise<BypassSolution>;
   /**
-   * Blocking variant for synchronous Lua facade calls. Worker threads
-   * only — `Atomics.wait` throws on the main thread.
+   * Blocking variant for synchronous Lua facade calls: it holds its
+   * CALLING thread in `Atomics.wait` for up to the solve budget + 5 s.
+   * Node does NOT refuse `Atomics.wait` on the main thread — it simply
+   * freezes the event loop — so only call it from the engine thread
+   * (every module-HTTP seam is offloaded there; engine-thread.ts).
    */
   solveSync(request: BypassRequest): BypassSolution;
   dispose(): void;

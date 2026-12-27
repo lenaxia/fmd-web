@@ -118,6 +118,25 @@ export class SharedCookieJar {
     }
   }
 
+  /** Merge FMD2 cookie text (`a=1; b=2`) — the persisted jar form. */
+  mergeText(text: string): void {
+    this.mergeEntries(parseCookieText(text));
+  }
+
+  /**
+   * Apply one engine-thread op's own changes (writes + deletions) — the
+   * merge-back of a worker replica. Names the op never touched keep
+   * whatever newer value the jar holds.
+   */
+  applyDelta(delta: { readonly set: Iterable<readonly [string, string]>; readonly removed: Iterable<string> }): void {
+    for (const name of delta.removed) {
+      this.remove(name);
+    }
+    for (const [k, v] of delta.set) {
+      this.set(k, v);
+    }
+  }
+
   snapshotSync(): CookieSnapshot {
     const entries = Object.freeze(Object.fromEntries(this.jar));
     return {

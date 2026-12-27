@@ -6,6 +6,28 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Fixed: browsing, login and cookies on the engine thread
+  (`tsk-wrinkled-sequoia-endures`, tla/EngineState F1–F5, F9)** —
+  (a) The live-scrape directory walk (a browse of any site without an
+  installed catalog — 412 of 418 modules) and account login ran their
+  module HTTP on the server's main thread, so a slow site froze the
+  API, live updates, downloads and health checks for the whole walk
+  (measured: 3 s for 4 pages). Both now run on the engine worker with
+  info and downloads; the main loop stays free. (b) Cookie updates were
+  lost: an operation sent the cookies the server had when it was
+  queued, and wrote its whole cookie copy back afterwards. A rotated
+  session could be reverted to the dead value, and cookies a module or
+  site deleted (logout, the Cloudflare bypass clearing old clearances)
+  came back. An operation now reads the module's cookies when it
+  starts (a download re-reads them before every page step) and writes
+  back only what it changed, deletions included, in completion order.
+  (c) Account login reported success but its session cookies never
+  reached later requests. They now land in the module's cookies, are
+  sealed into the account row, and are restored at startup (FMD2
+  restores module cookies at startup, `WebsiteModules.pas:614-621`).
+  A worker that exits with code 0 now fails its pending requests
+  instead of leaving them hanging.
+
 ## [0.4.4] — 2026-12-05
 
 - **Fixed: the download queue renders by a deterministic state-priority

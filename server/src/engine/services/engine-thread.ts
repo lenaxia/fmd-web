@@ -21,9 +21,12 @@
  * Marshaling discipline (per operation):
  * - registry rows, proxies, timeouts: plain config, re-read live from
  *   the main-thread closures (`modules()`, `proxyFor`) every op;
- * - §5.3 shared cookie jar: snapshot seeded into the worker BEFORE the
- *   dispatch, marshaled back and merged into the real module-state jar
- *   AFTER it (persistence stays main-thread owned);
+ * - §5.3 shared cookie jar: the worker READS the module jar from here
+ *   when the op starts executing (`jar.read`), and the reply carries
+ *   only the op's own changes (writes + deletions), applied to the real
+ *   module-state jar in completion order through one serial chain that
+ *   also answers the reads (persistence stays main-thread owned) —
+ *   tla/EngineState F1/F2/F3/F7;
  * - engine log records: collected worker-side, forwarded to the real
  *   `logSink` after every op;
  * - `ApiError`s: serialized `{status, code, message}` and rehydrated
@@ -34,14 +37,25 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import type { HostLogRecord, NormalizedInfo } from '@fmd/contract';
 import { ApiError } from '@fmd/contract';
+import { CatalogFallbackError, type CatalogEntry } from '@fmd/contract';
 import type { ModuleDownloadHooks } from './download-hooks.js';
 import type { ModuleInfoPort, EngineInfoOptions } from './module-info.js';
+import type { DirectoryWalkPort, EngineDirectoryWalkerOptions } from './directory-walk.js';
+import type {
+  EngineLoginDriverOptions,
+  ModuleLoginCredentials,
+  ModuleLoginOutcome,
+  ModuleLoginPort,
+} from './account-session.js';
+import type { CookieJarDelta } from '../shims/http-cookies.js';
 import type { EngineDownloadOptions } from './download-hooks.js';
 import type { TaskWriter } from './download-ports.js';
 import type { ModuleRuntime } from './module-runtime.js';
 import type { ModuleSharedState } from '../state/module-state.js';
 import type { SerializedAvailabilityOutcome } from './availability.js';
 import type {
+  JarReadReply,
+  JarReadRequest,
   SerializedError,
   TaskSnapshot,
 } from './engine-thread-worker.js';
@@ -55,8 +69,13 @@ export interface EngineThreadRequestDeps {
   readonly tlsVerify?: boolean;
   readonly egressAllow: readonly string[];
   readonly bypassUrl?: string;
-  readonly cookies: ReadonlyArray<readonly [string, string]>;
   readonly proxy?: unknown;
+}
+
+/** The module jar an op reads and writes (absent = no shared state). */
+export interface EngineThreadJarScope {
+  readonly moduleId: string;
+  readonly moduleState?: (moduleId: string) => Promise<ModuleSharedState>;
 }
 
 interface ThreadResponse {
@@ -67,8 +86,10 @@ interface ThreadResponse {
   readonly sessionId?: string;
   readonly value?: unknown;
   readonly task?: TaskSnapshot;
-  readonly cookies?: ReadonlyArray<readonly [string, string]>;
+  readonly jarDelta?: CookieJarDelta;
   readonly records?: readonly HostLogRecord[];
+  readonly entries?: readonly CatalogEntry[];
+  readonly login?: ModuleLoginOutcome;
   /** Site-availability outcomes marshaled home from the worker. */
   readonly availability?: readonly SerializedAvailabilityOutcome[];
   /** Raw probe outcome (availability.check op). */
@@ -139,6 +160,9 @@ function rehydrateError(error: SerializedError): Error {
   if (error.api !== undefined) {
     return new ApiError(error.api.status, error.api.code as ApiError['code'], error.api.message);
   }
+  if (error.catalogFallback !== undefined) {
+    return new CatalogFallbackError(error.catalogFallback.kind, error.message);
+  }
   return new Error(error.message);
 }
 
@@ -148,7 +172,11 @@ export class EngineThread {
   private readonly pending = new Map<number, {
     resolve: (response: ThreadResponse) => void;
     reject: (cause: Error) => void;
+    readonly jar: EngineThreadJarScope | undefined;
   }>();
+  /** ONE serial chain for every jar read and every delta apply: reads
+   * see every earlier completed op's changes, deltas land in order. */
+  private jarChain: Promise<void> = Promise.resolve();
   private disposed = false;
 
   public readonly options: {
@@ -164,8 +192,16 @@ export class EngineThread {
     this.options = options;
   }
 
-  /** Fire one RPC op; the worker answers with a single response. */
-  public call(op: string, payload: Record<string, unknown> = {}): Promise<ThreadResponse> {
+  /**
+   * Fire one RPC op; the worker answers with a single response. `jar`
+   * names the module jar the op may read (at execution) and change —
+   * its delta is applied before the returned promise resolves.
+   */
+  public call(
+    op: string,
+    payload: Record<string, unknown> = {},
+    jar?: EngineThreadJarScope,
+  ): Promise<ThreadResponse> {
     if (this.disposed) {
       return Promise.reject(new Error('engine thread disposed'));
     }
@@ -173,8 +209,28 @@ export class EngineThread {
     const id = this.nextId;
     this.nextId += 1;
     return new Promise<ThreadResponse>((resolve, reject): void => {
-      this.pending.set(id, { resolve, reject });
+      this.pending.set(id, { resolve, reject, jar });
       worker.postMessage({ id, op, ...payload });
+    });
+  }
+
+  private onJar(step: () => Promise<void>): void {
+    this.jarChain = this.jarChain.then(step).catch((): void => undefined);
+  }
+
+  /** Answer a worker `jar.read` with the module jar as of NOW. */
+  private serveJarRead(worker: Worker, request: JarReadRequest): void {
+    const scope = this.pending.get(request.opId)?.jar;
+    this.onJar(async (): Promise<void> => {
+      let cookies: ReadonlyArray<readonly [string, string]> = [];
+      try {
+        if (scope?.moduleState !== undefined) {
+          const state = await scope.moduleState(scope.moduleId);
+          cookies = Object.entries(state.cookies.snapshotSync().entries);
+        }
+      } finally {
+        worker.postMessage({ kind: 'jar', reqId: request.reqId, cookies } satisfies JarReadReply);
+      }
     });
   }
 
@@ -200,13 +256,24 @@ export class EngineThread {
         workerModule: this.options.workerModuleUrl ?? resolveWorkerModuleUrl(),
       },
     });
-    worker.on('message', (message: ThreadResponse): void => {
-      const entry = this.pending.get(message.id);
+    worker.on('message', (message: ThreadResponse | JarReadRequest): void => {
+      if ('kind' in message && message.kind === 'jar.read') {
+        this.serveJarRead(worker, message);
+        return;
+      }
+      const response = message as ThreadResponse;
+      const entry = this.pending.get(response.id);
       if (entry === undefined) {
         return;
       }
-      this.pending.delete(message.id);
-      entry.resolve(message);
+      this.pending.delete(response.id);
+      this.onJar(async (): Promise<void> => {
+        try {
+          await applyJarDelta(entry.jar, response.jarDelta);
+        } finally {
+          entry.resolve(response);
+        }
+      });
     });
     // Resilience (the transport-worker pattern): a dead worker fails
     // its pending RPCs and is FORGOTTEN — the next op respawns fresh.
@@ -222,12 +289,10 @@ export class EngineThread {
     worker.on('error', (error: Error): void => {
       failAll(error.message);
     });
+    // Any exit fails the pending RPCs — exit code 0 included (F9: a
+    // clean exit used to leave every awaiting op hanging forever).
     worker.on('exit', (code: number): void => {
-      if (code !== 0) {
-        failAll(`exit code ${String(code)}`);
-      } else if (this.worker === worker) {
-        this.worker = null;
-      }
+      failAll(`exit code ${String(code)}`);
     });
     this.worker = worker;
     return worker;
@@ -237,14 +302,6 @@ export class EngineThread {
 // ─────────────────────────────────────────────────────────────────────
 // Offloaded services (the ModuleRuntime seams the assembly consumes)
 // ─────────────────────────────────────────────────────────────────────
-
-function jarPairsOf(state: ModuleSharedState | undefined): Array<[string, string]> {
-  if (state === undefined) {
-    return [];
-  }
-  const snapshot = state.cookies.snapshotSync();
-  return Object.entries(snapshot.entries);
-}
 
 function forwardRecords(
   logSink: ((record: HostLogRecord) => void) | undefined,
@@ -258,17 +315,57 @@ function forwardRecords(
   }
 }
 
-async function mergeJarBack(
-  moduleState: ((moduleId: string) => Promise<ModuleSharedState>) | undefined,
-  moduleId: string,
-  cookies: ReadonlyArray<readonly [string, string]> | undefined,
+/** Apply one completed op's own cookie changes to the shared jar. */
+async function applyJarDelta(
+  scope: EngineThreadJarScope | undefined,
+  delta: CookieJarDelta | undefined,
 ): Promise<void> {
-  if (moduleState === undefined || cookies === undefined || cookies.length === 0) {
+  if (scope?.moduleState === undefined || delta === undefined) {
     return;
   }
-  const state = await moduleState(moduleId);
-  state.cookies.mergeEntries(cookies as Array<[string, string]>);
+  if (delta.set.length === 0 && delta.removed.length === 0) {
+    return;
+  }
+  const state = await scope.moduleState(scope.moduleId);
+  state.cookies.applyDelta(delta);
   await state.persist();
+}
+
+type ThreadOptions = {
+  readonly allowedHosts: readonly string[];
+  readonly egressAllow: readonly string[];
+  readonly ca?: readonly string[];
+  readonly tlsVerify?: boolean;
+  readonly bypassUrl?: string;
+};
+
+/** The plain per-op dependency payload. */
+function requestDeps(
+  options: {
+    readonly luaRoot: string;
+    readonly modules: () => unknown;
+    readonly proxyFor?: (moduleId: string) => unknown;
+  },
+  threadOptions: ThreadOptions,
+  moduleId: string,
+): EngineThreadRequestDeps {
+  return {
+    luaRoot: options.luaRoot,
+    modules: options.modules(),
+    allowedHosts: threadOptions.allowedHosts,
+    ...(threadOptions.ca !== undefined ? { ca: threadOptions.ca } : {}),
+    ...(threadOptions.tlsVerify !== undefined ? { tlsVerify: threadOptions.tlsVerify } : {}),
+    egressAllow: threadOptions.egressAllow,
+    ...(threadOptions.bypassUrl !== undefined ? { bypassUrl: threadOptions.bypassUrl } : {}),
+    ...(options.proxyFor !== undefined ? { proxy: options.proxyFor(moduleId) ?? null } : {}),
+  };
+}
+
+function jarScope(
+  moduleId: string,
+  moduleState: ((moduleId: string) => Promise<ModuleSharedState>) | undefined,
+): EngineThreadJarScope {
+  return { moduleId, ...(moduleState !== undefined ? { moduleState } : {}) };
 }
 
 /** Marshal worker-collected availability outcomes into the REAL
@@ -297,43 +394,17 @@ export class OffloadedInfoService implements ModuleInfoPort {
   public constructor(
     private readonly options: EngineInfoOptions,
     private readonly thread: EngineThread,
-    private readonly threadOptions: {
-      readonly allowedHosts: readonly string[];
-      readonly egressAllow: readonly string[];
-      readonly ca?: readonly string[];
-      readonly tlsVerify?: boolean;
-      readonly bypassUrl?: string;
-    },
+    private readonly threadOptions: ThreadOptions,
   ) {}
 
   public async getInfo(moduleId: string, url: string): Promise<NormalizedInfo> {
-    const state = this.options.moduleState !== undefined
-      ? await this.options.moduleState(moduleId)
-      : undefined;
-    const response = await this.thread.call('info.get', {
-      moduleId,
-      url,
-      deps: {
-        luaRoot: this.options.luaRoot,
-        modules: this.options.modules(),
-        allowedHosts: this.threadOptions.allowedHosts,
-        ...(this.threadOptions.ca !== undefined ? { ca: this.threadOptions.ca } : {}),
-        ...(this.threadOptions.tlsVerify !== undefined
-          ? { tlsVerify: this.threadOptions.tlsVerify }
-          : {}),
-        egressAllow: this.threadOptions.egressAllow,
-        ...(this.threadOptions.bypassUrl !== undefined
-          ? { bypassUrl: this.threadOptions.bypassUrl }
-          : {}),
-        cookies: jarPairsOf(state),
-        ...(this.options.proxyFor !== undefined
-          ? { proxy: this.options.proxyFor(moduleId) ?? null }
-          : {}),
-      } satisfies EngineThreadRequestDeps,
-    });
+    const response = await this.thread.call(
+      'info.get',
+      { moduleId, url, deps: requestDeps(this.options, this.threadOptions, moduleId) },
+      jarScope(moduleId, this.options.moduleState),
+    );
     forwardRecords(this.options.logSink, response.records);
     forwardAvailability(this.options.availabilitySink, response.availability);
-    await mergeJarBack(this.options.moduleState, moduleId, response.cookies);
     if (!response.ok) {
       throw rehydrateError(
         response.error ?? { message: 'engine thread: info.get failed without an error envelope' },
@@ -388,34 +459,15 @@ class OffloadedDownloadHooks implements ModuleDownloadHooks {
     moduleId: string,
     options: EngineDownloadOptions,
     thread: EngineThread,
-    threadOptions: {
-      readonly allowedHosts: readonly string[];
-      readonly egressAllow: readonly string[];
-      readonly ca?: readonly string[];
-      readonly tlsVerify?: boolean;
-      readonly bypassUrl?: string;
-    },
+    threadOptions: ThreadOptions,
   ): Promise<OffloadedDownloadHooks> {
-    const state = options.moduleState !== undefined
-      ? await options.moduleState(moduleId)
-      : undefined;
-    const response = await thread.call('chapter.create', {
-      moduleId,
-      deps: {
-        luaRoot: options.luaRoot,
-        modules: options.modules(),
-        allowedHosts: threadOptions.allowedHosts,
-        ...(threadOptions.ca !== undefined ? { ca: threadOptions.ca } : {}),
-        ...(threadOptions.tlsVerify !== undefined ? { tlsVerify: threadOptions.tlsVerify } : {}),
-        egressAllow: threadOptions.egressAllow,
-        ...(threadOptions.bypassUrl !== undefined ? { bypassUrl: threadOptions.bypassUrl } : {}),
-        cookies: jarPairsOf(state),
-        ...(options.proxyFor !== undefined ? { proxy: options.proxyFor(moduleId) ?? null } : {}),
-      } satisfies EngineThreadRequestDeps,
-    });
+    const response = await thread.call(
+      'chapter.create',
+      { moduleId, deps: requestDeps(options, threadOptions, moduleId) },
+      jarScope(moduleId, options.moduleState),
+    );
     forwardRecords(options.logSink, response.records);
     forwardAvailability(options.availabilitySink, response.availability);
-    await mergeJarBack(options.moduleState, moduleId, response.cookies);
     if (!response.ok) {
       throw rehydrateError(
         response.error ?? { message: 'engine thread: chapter.create failed without an error envelope' },
@@ -453,9 +505,12 @@ class OffloadedDownloadHooks implements ModuleDownloadHooks {
     }
     const sessionId = this.sessionId;
     this.sessionId = undefined;
-    const response = await this.thread.call('chapter.dispose', { sessionId });
+    const response = await this.thread.call(
+      'chapter.dispose',
+      { sessionId },
+      jarScope(this.moduleId, this.options.moduleState),
+    );
     forwardRecords(this.options.logSink, response.records);
-    await mergeJarBack(this.options.moduleState, this.moduleId, response.cookies);
     if (!response.ok) {
       throw rehydrateError(
         response.error ?? { message: 'engine thread: chapter.dispose failed without an error envelope' },
@@ -471,24 +526,103 @@ class OffloadedDownloadHooks implements ModuleDownloadHooks {
     if (this.sessionId === undefined) {
       throw new Error('engine thread: chapter session already disposed');
     }
-    const response = await this.thread.call('chapter.call', {
-      sessionId: this.sessionId,
-      method,
-      ...(task !== undefined ? { task: snapshotWriter(task) } : {}),
-      args,
-    });
+    const response = await this.thread.call(
+      'chapter.call',
+      {
+        sessionId: this.sessionId,
+        method,
+        ...(task !== undefined ? { task: snapshotWriter(task) } : {}),
+        args,
+      },
+      jarScope(this.moduleId, this.options.moduleState),
+    );
     if (task !== undefined) {
       applyWriter(task, response.task);
     }
     forwardRecords(this.options.logSink, response.records);
     forwardAvailability(this.options.availabilitySink, response.availability);
-    await mergeJarBack(this.options.moduleState, this.moduleId, response.cookies);
     if (!response.ok) {
       throw rehydrateError(
         response.error ?? { message: `engine thread: ${method} failed without an error envelope` },
       );
     }
     return response.value;
+  }
+}
+
+/**
+ * The §6.8 live-scrape walker, executed on the engine thread (F5): a
+ * walk is GetDirectoryPageNumber + one synchronous GetNameAndLink hop
+ * per page (up to MAX_DIRECTORY_PAGES × the hop budget, plus a possible
+ * anti-bot solve) — on the main thread that froze the API, WS, health
+ * probes and the download lane's worker replies for the whole walk.
+ */
+class OffloadedDirectoryWalker implements DirectoryWalkPort {
+  public constructor(
+    private readonly options: EngineDirectoryWalkerOptions,
+    private readonly thread: EngineThread,
+    private readonly threadOptions: ThreadOptions,
+  ) {}
+
+  public async walk(moduleId: string): Promise<readonly CatalogEntry[]> {
+    const hostGate = this.options.hostGate?.describe?.();
+    const response = await this.thread.call(
+      'directory.walk',
+      {
+        moduleId,
+        deps: requestDeps(this.options, this.threadOptions, moduleId),
+        ...(hostGate !== undefined ? { hostGate } : {}),
+      },
+      jarScope(moduleId, this.options.moduleState),
+    );
+    forwardRecords(this.options.logSink, response.records);
+    forwardAvailability(this.options.availabilitySink, response.availability);
+    if (!response.ok) {
+      throw rehydrateError(
+        response.error ?? { message: 'engine thread: directory.walk failed without an error envelope' },
+      );
+    }
+    return response.entries ?? [];
+  }
+}
+
+/**
+ * The §8.6 OnLogin session, executed on the engine thread (F5) over the
+ * module's shared jar (F4): the session cookies the site sets during
+ * OnLogin are applied to the jar every later info/download op reads.
+ */
+class OffloadedLoginSession implements ModuleLoginPort {
+  public constructor(
+    private readonly options: EngineLoginDriverOptions,
+    private readonly thread: EngineThread,
+    private readonly threadOptions: ThreadOptions,
+  ) {}
+
+  public async login(moduleId: string, credentials: ModuleLoginCredentials): Promise<ModuleLoginOutcome> {
+    const response = await this.thread.call(
+      'account.login',
+      {
+        moduleId,
+        credentials: {
+          enabled: credentials.enabled,
+          username: credentials.username,
+          password: credentials.password,
+        },
+        deps: requestDeps(this.options, this.threadOptions, moduleId),
+      },
+      jarScope(moduleId, this.options.moduleState),
+    );
+    forwardRecords(this.options.logSink, response.records);
+    if (!response.ok || response.login === undefined) {
+      throw rehydrateError(
+        response.error ?? { message: 'engine thread: account.login failed without an error envelope' },
+      );
+    }
+    return response.login;
+  }
+
+  public async dispose(): Promise<void> {
+    // Engines are created and disposed per login on the worker.
   }
 }
 
@@ -521,10 +655,12 @@ export async function probeOnEngineThread(
 }
 
 /**
- * Wrap a substrate so its INFO + DOWNLOAD seams execute on the engine
- * thread. The remaining seams (host factory for the registry sweep,
- * directory walker, login sessions) stay on the calling thread — they
- * are boot-time or user-triggered paths, not the downloads lane.
+ * Wrap a substrate so every seam that makes module HTTP — info,
+ * download hooks, the live-scrape directory walker and login sessions —
+ * executes on the engine thread (DESIGN-NORTHSTAR §3: the main loop
+ * never blocks on module I/O). The host factory and the registry sweep
+ * stay on the calling thread: the sweep runs module Init only and gets
+ * no transport (CPU, no network).
  */
 export function offloadEngineSubstrate(delegate: ModuleRuntime, thread: EngineThread): ModuleRuntime {
   const threadOptions = {
@@ -537,8 +673,10 @@ export function offloadEngineSubstrate(delegate: ModuleRuntime, thread: EngineTh
   return {
     createHostFactory: delegate.createHostFactory,
     createSweep: delegate.createSweep,
-    createDirectoryWalker: delegate.createDirectoryWalker,
-    createLoginSession: delegate.createLoginSession,
+    createDirectoryWalker: (options): DirectoryWalkPort =>
+      new OffloadedDirectoryWalker(options, thread, threadOptions),
+    createLoginSession: (options): ModuleLoginPort =>
+      new OffloadedLoginSession(options, thread, threadOptions),
     ...(delegate.initialModules !== undefined ? { initialModules: delegate.initialModules } : {}),
     createInfoService: (options): ModuleInfoPort =>
       new OffloadedInfoService(options, thread, threadOptions),

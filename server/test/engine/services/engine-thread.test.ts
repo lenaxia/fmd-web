@@ -306,7 +306,6 @@ describe('engine thread site-availability marshaling (dead-site discovery)', ():
         modules: [withRoot],
         allowedHosts: [],
         egressAllow: ['*', '127.0.0.1'],
-        cookies: [],
       },
       MODULE_ID,
     );
@@ -322,7 +321,6 @@ describe('engine thread site-availability marshaling (dead-site discovery)', ():
           modules: [registration()],
           allowedHosts: [],
           egressAllow: ['*', '127.0.0.1'],
-          cookies: [],
         },
         'f'.repeat(32),
       ),

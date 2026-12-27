@@ -89,6 +89,74 @@ export class CookieJar implements CookieJarPort {
 }
 
 /**
+ * What one engine-thread operation did to its module's cookie jar: the
+ * final value of every name it wrote, and every name it deleted
+ * (`RemoveCookies` / `ClearCookies` / `HTTP.ClearCookiesStorage`). The
+ * main thread applies it to the §5.3 shared jar in completion order —
+ * only names the op actually touched move, so a stale op can never
+ * revert a cookie it did not write, and deletions are never lost.
+ */
+export interface CookieJarDelta {
+  readonly set: ReadonlyArray<readonly [string, string]>;
+  readonly removed: readonly string[];
+}
+
+/**
+ * Worker-side replica of a module's shared jar that records its own
+ * writes. `reseed` loads the shared jar as read at the START of an op
+ * (so the op sends the current cookies, not a dispatch-time snapshot)
+ * and forgets earlier changes; `takeDelta` hands the op's changes home.
+ */
+export class DeltaCookieJar extends CookieJar {
+  /** lower(name) → [written name, value] (a write) | null (a deletion). */
+  private readonly changes = new Map<string, readonly [string, string] | null>();
+
+  constructor(seed: ReadonlyArray<readonly [string, string]> = []) {
+    super();
+    this.reseed(seed);
+  }
+
+  reseed(pairs: ReadonlyArray<readonly [string, string]>): void {
+    super.clear();
+    for (const [name, value] of pairs) {
+      super.set(name, value);
+    }
+    this.changes.clear();
+  }
+
+  override set(name: string, value: string): void {
+    super.set(name, value);
+    this.changes.set(name.toLowerCase(), [name, value]);
+  }
+
+  override remove(name: string): void {
+    super.remove(name);
+    this.changes.set(name.toLowerCase(), null);
+  }
+
+  override clear(): void {
+    for (const [name] of this.entries()) {
+      this.changes.set(name.toLowerCase(), null);
+    }
+    super.clear();
+  }
+
+  takeDelta(): CookieJarDelta {
+    const set: Array<readonly [string, string]> = [];
+    const removed: string[] = [];
+    for (const [key, change] of this.changes) {
+      if (change === null) {
+        removed.push(key);
+      } else {
+        set.push(change);
+      }
+    }
+    this.changes.clear();
+    return { set, removed };
+  }
+}
+
+/**
  * First `name=value` pair of a Set-Cookie line (`ParseServerCookies`,
  * httpcookiemanager.pas: attributes after the first ';' are dropped).
  */

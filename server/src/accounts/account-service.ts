@@ -67,6 +67,18 @@ export interface LoginOutcome {
   readonly cookies: string;
 }
 
+/**
+ * The §5.3 module cookie jar, as the account flow sees it (F4: a login's
+ * session cookies must reach every later module request and survive a
+ * restart). The runtime implements it over the module-state service.
+ */
+export interface AccountSessionJar {
+  /** The module jar as `name=value;…` text (read after a login). */
+  read(moduleId: string): Promise<string>;
+  /** Merge persisted `name=value;…` text into the module jar (boot). */
+  restore(moduleId: string, text: string): Promise<void>;
+}
+
 /** The event-runtime seam behind `AccountService.login`. */
 export interface AccountLoginDriver {
   login(moduleId: string, credentials: LoginCredentials): Promise<LoginOutcome>;
@@ -89,6 +101,8 @@ export interface SqliteAccountServiceOptions {
   readonly loginDriver?: AccountLoginDriver;
   /** §5.3 module_state persistence — login cookies land here too. */
   readonly statePersistence?: ModuleStatePersistence;
+  /** §5.3 module jar: read after a login (sealed into the row), re-seeded at boot. */
+  readonly sessionJar?: AccountSessionJar;
 }
 
 export class SqliteAccountService implements AccountService {
@@ -192,10 +206,14 @@ export class SqliteAccountService implements AccountService {
       );
     }
     const secret = this.requireSecret();
+    // The driver ran OnLogin over the module's shared jar, so the jar now
+    // holds the session the site set — seal it as the durable copy.
+    const jar = this.options.sessionJar === undefined ? '' : await this.options.sessionJar.read(moduleId);
     const stored = this.options.store.updateLoginOutcome(
       moduleId,
       outcome.status,
       sealSecret(outcome.cookies, secret),
+      sealSecret(jar, secret),
     );
     // §5.3: the login cookies persist into module_state (merged with the
     // existing row so ua/options/storage survive).
@@ -212,6 +230,42 @@ export class SqliteAccountService implements AccountService {
       });
     }
     return this.toView(stored);
+  }
+
+  /**
+   * Boot: re-seed every enabled account's module jar from the sealed
+   * post-login copy (FMD2 TWebsiteModules.LoadFromFile restores the
+   * module CookieManager cookies at startup, WebsiteModules.pas:614-621).
+   * Returns the module ids restored. Without a secret nothing can be
+   * opened — nothing is restored (accounts are unavailable anyway).
+   */
+  public async restoreSessions(): Promise<readonly string[]> {
+    const jar = this.options.sessionJar;
+    const secret = this.options.secret();
+    if (jar === undefined || secret === '') {
+      return [];
+    }
+    const restored: string[] = [];
+    for (const row of this.options.store.list()) {
+      if (!row.enabled || row.jarEnc === '') {
+        continue;
+      }
+      let text: string;
+      try {
+        text = openSecret(row.jarEnc, secret);
+      } catch (err: unknown) {
+        if (err instanceof SecretBoxError) {
+          continue;
+        }
+        throw err;
+      }
+      if (text === '') {
+        continue;
+      }
+      await jar.restore(row.moduleId, text);
+      restored.push(row.moduleId);
+    }
+    return restored;
   }
 }
 
