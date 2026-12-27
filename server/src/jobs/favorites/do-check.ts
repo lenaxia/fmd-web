@@ -11,7 +11,14 @@
  * 3. tag-100 transfer favorite: the whole live chapter list becomes the
  *    stored downloaded list and the tag resets (:356-361) — no diff;
  * 4. otherwise the new-chapter set is the case-insensitive set-difference
- *    (see `diff.ts`, :364-370);
+ *    (see `diff.ts`, :364-370) of the live list against the favorite's
+ *    stored list AND the `downloaded_chapters` ledger row of the same
+ *    key. FMD2 diffs only the favorite's list, but every FMD2 ledger
+ *    write also merges into that list (`AddToDownloadedChaptersList`,
+ *    uFavoritesManager.pas:1356-1372, called at frmMain.pas:2782-2783
+ *    and uSilentThread.pas:393-396) — so in FMD2 a ledger chapter is
+ *    never new. Reading the ledger here is the same guarantee without
+ *    relying on every web write path keeping the two in lock-step;
  * 5. `DateLastChecked := now` always (after a successful GetInfo);
  *    `DateLastUpdated := now` only when new chapters exist (:376-380);
  * 6. FMD2 drops the fetched info when there is nothing new and the
@@ -36,6 +43,12 @@ export type DoCheckFavorite = Pick<
 > & {
   /** Tag-100 transfer-favorite marker (:356-361). */
   readonly transferIngest?: boolean;
+  /**
+   * The global `downloaded_chapters` text for THIS favorite's key
+   * (`LowerCase(ModuleID+Link)` = the favorite's mangaKey). Links in it
+   * are never new (see rule 4). Absent/'' = no ledger row.
+   */
+  readonly ledgerChapterList?: string;
 };
 
 /** The live §5.8-normalized info slice DoCheck consumes. */
@@ -94,7 +107,7 @@ export function doCheck(
     };
   }
   // Regular check: immediate count/status update, then the diff.
-  const positions = newChapterPositions(live.chapterLinks, stored);
+  const positions = newChapterPositions(live.chapterLinks, stored, favorite.ledgerChapterList ?? '');
   return {
     currentChapter: live.chapterLinks.length,
     status: live.status,

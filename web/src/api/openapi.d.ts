@@ -954,8 +954,8 @@ export interface paths {
         get: operations["listFavorites"];
         put?: never;
         /**
-         * Create a favorite and run its initial check
-         * @description Inserts the favorite and immediately runs the §7.2 DoCheck cycle: live GetInfoFromURL (§5.8-normalized), immediate CurrentChapter/Status update, new-chapter diff against the stored downloaded list.
+         * Create a favorite seeded with its current chapter list
+         * @description Live GetInfoFromURL (§5.8-normalized), then the favorite is inserted with the CURRENT chapter list as already known (FMD2 Add parity) plus the live status and chapter count: its first check reports 0 new chapters and only chapters appended upstream later are new (and auto-downloaded when enabled). A failed fetch creates no favorite (502).
          */
         post: operations["createFavorite"];
         delete?: never;

@@ -12,7 +12,7 @@
  * duplicates in the live list stay distinct positions).
  */
 
-import { asciiLowerCase, hasChapter, splitTextLines } from '../library/merge.js';
+import { asciiLowerCase, splitTextLines } from '../library/merge.js';
 
 /** One new chapter: its live-list position plus the projected name. */
 export interface NewChapter {
@@ -28,15 +28,30 @@ export interface NewChapter {
  * `NewMangaInfoChaptersPos` parity — the positions of live chapters the
  * stored list does not contain (case-insensitive `IndexOf` membership,
  * :364-370). Positions ascend; live order is preserved verbatim.
+ *
+ * `ledgerList` (the `downloaded_chapters` text of the SAME key) is
+ * excluded too: in FMD2 every ledger write also merges into the
+ * favorite's list (`AddToDownloadedChaptersList`,
+ * uFavoritesManager.pas:1356-1372, called at frmMain.pas:2782-2783 and
+ * uSilentThread.pas:393-396), so a downloaded chapter is never in the
+ * new set. Same ASCII-case-insensitive link equality as the stored list.
  */
 export function newChapterPositions(
   liveChapterLinks: readonly string[],
   storedDownloadedList: string,
+  ledgerList = '',
 ): number[] {
+  // `compareLegacyText === 0` ≡ equal `asciiLowerCase` keys (the same
+  // equivalence `missingChapters` relies on), so membership is a key-set
+  // lookup — linear in list size, not quadratic (a 1219-chapter series
+  // is checked against a 1219-line list on every sweep).
+  const known = new Set<string>();
+  for (const line of splitTextLines(storedDownloadedList)) known.add(asciiLowerCase(line));
+  for (const line of splitTextLines(ledgerList)) known.add(asciiLowerCase(line));
   const positions: number[] = [];
   for (let i = 0; i < liveChapterLinks.length; i += 1) {
     const link = liveChapterLinks[i] ?? '';
-    if (!hasChapter(storedDownloadedList, link)) {
+    if (!known.has(asciiLowerCase(link))) {
       positions.push(i);
     }
   }
@@ -48,8 +63,9 @@ export function newChapters(
   liveChapterLinks: readonly string[],
   liveChapterNames: readonly string[],
   storedDownloadedList: string,
+  ledgerList = '',
 ): NewChapter[] {
-  return newChapterPositions(liveChapterLinks, storedDownloadedList).map((position) => ({
+  return newChapterPositions(liveChapterLinks, storedDownloadedList, ledgerList).map((position) => ({
     position,
     link: liveChapterLinks[position] ?? '',
     name: liveChapterNames[position] ?? '',

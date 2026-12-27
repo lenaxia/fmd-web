@@ -15,6 +15,13 @@
  * `importFavorite`: the created favorite immediately runs the transfer
  * branch of DoCheck (:356-361) — the whole live chapter list becomes its
  * stored downloaded list.
+ *
+ * [seed-known] A new favorite never treats its backlog as new: every
+ * FMD2 add path hands `TFavoriteManager.Add` the CURRENT chapter list as
+ * the downloaded list (uFavoritesManager.pas:1213-1232) — `addFavorite`
+ * is that path here (live fetch first, then the seeded insert) — and the
+ * new-chapter diff also skips every link already in the
+ * `downloaded_chapters` ledger row of the same key (see `diff.ts`).
  */
 
 import type { InfoService, JobCreateInput } from '../../api/services.js';
@@ -43,6 +50,7 @@ export interface FavoritesEngineDeps {
     | 'listFavorites'
     | 'upsertFavorite'
     | 'setDownloadedChapters'
+    | 'getDownloadedChapters'
     | 'getFavoriteDownloadedList'
     | 'deleteFavorite'
   >;
@@ -130,11 +138,17 @@ export class FavoritesEngine {
       await this.deps.pacer.acquire(favorite.moduleId);
     }
     const live = await this.deps.info.getInfo(favorite.moduleId, favorite.url);
-    const outcome = doCheck(favorite, live, this.now());
+    // [seed-known] The ledger is read AFTER the live fetch: a concurrent
+    // check of the same favorite that enqueued (and dual-wrote) while
+    // this one awaited is visible here, so its chapters are not
+    // re-detected and re-enqueued.
+    const ledgerChapterList = this.deps.store.getDownloadedChapters(favorite.moduleId, favorite.url);
+    const outcome = doCheck({ ...favorite, ledgerChapterList }, live, this.now());
     const newChapterSet = newChapters(
       live.chapterLinks,
       live.chapterNames,
       favorite.downloadedChapterList ?? '',
+      ledgerChapterList,
     );
 
     // Immediate favorite update (:346-348, :376-380) — BEFORE any
@@ -277,11 +291,59 @@ export class FavoritesEngine {
   }
 
   /**
-   * Plain favorite create (FMD2 `Add` parity): insert the row seeded
-   * from the caller's known state — NO live fetch, the downloaded list
-   * starts EMPTY so the first check reports every live chapter as new
-   * (the badge), and the scheduler picks the favorite up immediately
-   * (rescan marks unseen favorites due now).
+   * The user-facing add (POST /api/favorites — the manga page button,
+   * the catalog row menu and paste-URL follow all land here). FMD2 adds
+   * a favorite only from a fetched info: the info-panel button passes
+   * the shown `mangaInfo.ChapterLinks.Text` (frmMain.pas:2829-2836) and
+   * the silent add thread runs `GetInfoFromURL` and calls
+   * `SyncAddToFavorite` only on NO_ERROR (uSilentThread.pas:500-506),
+   * which hands `FInfo.MangaInfo.ChapterLinks.Text` to `Add`
+   * (uSilentThread.pas:434-441) as `ADownloadedChapterList`
+   * (uFavoritesManager.pas:1213-1232). So: paced live fetch FIRST, then
+   * the row is inserted with the current chapter list as its known set —
+   * the first check reports 0 new and only chapters appended upstream
+   * later are new. A failed fetch throws and creates no row. An empty
+   * title falls back to the live title (uSilentThread.pas:412-413).
+   */
+  public async addFavorite(input: {
+    moduleId: string;
+    url: string;
+    title?: string;
+    autoDownload?: boolean;
+  }): Promise<FavoriteRow> {
+    if (this.deps.pacer !== undefined) {
+      await this.deps.pacer.acquire(input.moduleId);
+    }
+    const live = await this.deps.info.getInfo(input.moduleId, input.url);
+    const mangaKey = downloadedChaptersKey(input.moduleId, input.url);
+    if (this.deps.store.getFavorite(mangaKey) !== undefined) {
+      // a concurrent add won the race while this one fetched
+      throw new ApiError(409, 'conflict', `favorite already exists: ${mangaKey}`);
+    }
+    const title = input.title !== undefined && input.title !== '' ? input.title : live.title;
+    return this.createFavorite({
+      moduleId: input.moduleId,
+      url: input.url,
+      ...(title !== '' ? { title } : {}),
+      ...(input.autoDownload !== undefined ? { autoDownload: input.autoDownload } : {}),
+      known: {
+        downloadedChapterList: linesToText([...live.chapterLinks]),
+        currentChapter: live.chapterLinks.length,
+        status: live.status,
+        ...(live.coverLink !== '' ? { coverLink: live.coverLink } : {}),
+      },
+    });
+  }
+
+  /**
+   * The row insert behind every add (`TFavoriteManager.Add`,
+   * uFavoritesManager.pas:1213-1232): `known` is the
+   * `ADownloadedChapterList`/status/current-chapter the add path
+   * fetched. Without `known` the stored list starts empty — only the
+   * low-level primitive does that (hermetic engine tests); a chapter
+   * already in the `downloaded_chapters` ledger is still never new
+   * (the diff excludes it), so even an unseeded re-add re-downloads
+   * nothing.
    */
   public createFavorite(input: {
     moduleId: string;
@@ -290,19 +352,29 @@ export class FavoritesEngine {
     autoDownload?: boolean;
     saveTo?: string;
     enabled?: boolean;
+    known?: {
+      downloadedChapterList: string;
+      currentChapter?: number;
+      status?: string;
+      coverLink?: string;
+    };
   }): FavoriteRow {
     const mangaKey = downloadedChaptersKey(input.moduleId, input.url);
+    const known = input.known;
     const row: FavoriteRow = {
       mangaKey,
       moduleId: input.moduleId,
       url: input.url,
       ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(known?.status !== undefined && known.status !== '' ? { status: known.status } : {}),
+      ...(known?.currentChapter !== undefined ? { currentChapter: known.currentChapter } : {}),
       autoDownload: input.autoDownload ?? false,
       newChapterCount: 0,
-      downloadedChapterList: '',
+      downloadedChapterList: known?.downloadedChapterList ?? '',
       ...(input.saveTo !== undefined && input.saveTo !== '' ? { saveTo: input.saveTo } : {}),
       enabled: input.enabled ?? true,
       dateAdded: this.now(),
+      ...(known?.coverLink !== undefined ? { coverLink: known.coverLink } : {}),
     };
     this.deps.store.upsertFavorite(row);
     return row;
@@ -332,22 +404,35 @@ export class FavoritesEngine {
       moduleId: target.moduleId,
       url: target.url,
       newChapterCount: 0,
-      ...(target.clearDownloadedList ? { downloadedChapterList: '' } : {}),
+    };
+    if (!target.clearDownloadedList) {
+      // frmTransferFavorites.pas:241-244 — the old downloaded list
+      // carries over verbatim (`dc := DownloadedChapterList`).
+      this.deps.store.deleteFavorite(id);
+      this.deps.store.upsertFavorite(seed);
+      return seed;
+    }
+    // Clear-and-reload (frmTransferFavorites.pas:237-240 `dc := ''`,
+    // then `Tag := 100` :282-285): the next DoCheck stores the LIVE
+    // target-site chapter list as the downloaded list (:356-361). Run
+    // that check now and BEFORE touching any row — a failed fetch
+    // leaves the old favorite in place instead of an emptied target
+    // row whose first check would flood the whole backlog as new.
+    if (this.deps.pacer !== undefined) {
+      await this.deps.pacer.acquire(target.moduleId);
+    }
+    const live = await this.deps.info.getInfo(target.moduleId, target.url);
+    const outcome = doCheck({ ...seed, transferIngest: true }, live, this.now());
+    const reloaded: FavoriteRow = {
+      ...seed,
+      currentChapter: outcome.currentChapter,
+      status: outcome.status,
+      lastCheck: outcome.lastCheck,
+      downloadedChapterList: outcome.downloadedChapterList,
     };
     this.deps.store.deleteFavorite(id);
-    this.deps.store.upsertFavorite(seed);
-    if (target.clearDownloadedList) {
-      // Tag-100 reload: the live target-site chapter list becomes the
-      // stored downloaded list (importFavorite semantics).
-      const reloaded = await this.importFavorite({
-        moduleId: target.moduleId,
-        url: target.url,
-        ...(favorite.title !== undefined ? { title: favorite.title } : {}),
-        ...(favorite.autoDownload !== undefined ? { autoDownload: favorite.autoDownload } : {}),
-      });
-      return reloaded.favorite;
-    }
-    return seed;
+    this.deps.store.upsertFavorite(reloaded);
+    return reloaded;
   }
 
   /**
@@ -418,8 +503,8 @@ export class FavoritesEngine {
         : {}),
     };
     const before = existing;
-    this.deps.store.upsertFavorite(candidate);
     if (seed !== undefined) {
+      this.deps.store.upsertFavorite(candidate);
       if (seed.ledgerChapters !== undefined && seed.ledgerChapters !== '') {
         // SetChapters parity: new row stores as-is, existing merges
         // case-insensitively (store-level semantics).
@@ -440,23 +525,24 @@ export class FavoritesEngine {
         importOutcome,
       };
     }
-    // The transfer branch reads the intent off the check input, then
-    // the persisted row never carries the flag (FMD2 resets Tag to 0).
-    const favorite = this.deps.store.getFavorite(mangaKey);
-    if (favorite === undefined) {
-      throw new ApiError(500, 'internal_error', `favorite vanished during import: ${mangaKey}`);
-    }
-    if (favorite.url === '') {
-      return { favorite, outcome: 'skipped', newChapters: [], queuedDownloads: 0, transferIngest: false, importOutcome: 'unchanged' };
+    if (candidate.url === '') {
+      this.deps.store.upsertFavorite(candidate);
+      return { favorite: candidate, outcome: 'skipped', newChapters: [], queuedDownloads: 0, transferIngest: false, importOutcome: 'unchanged' };
     }
     // [pipe-health] the transfer re-ingest is a live fetch too — paced.
+    // [seed-known] The fetch runs BEFORE the row is written: a failed
+    // fetch leaves no unseeded row behind (that row's first check would
+    // report the whole backlog as new — the flood this path exists to
+    // prevent). The transfer branch reads the intent off the check
+    // input; the persisted row never carries the flag (FMD2 resets Tag
+    // to 0, :360).
     if (this.deps.pacer !== undefined) {
-      await this.deps.pacer.acquire(favorite.moduleId);
+      await this.deps.pacer.acquire(candidate.moduleId);
     }
-    const live = await this.deps.info.getInfo(favorite.moduleId, favorite.url);
-    const outcome = doCheck({ ...favorite, transferIngest: true }, live, this.now());
+    const live = await this.deps.info.getInfo(candidate.moduleId, candidate.url);
+    const outcome = doCheck({ ...candidate, transferIngest: true }, live, this.now());
     const updated: FavoriteRow = {
-      ...favorite,
+      ...candidate,
       currentChapter: outcome.currentChapter,
       status: outcome.status,
       lastCheck: outcome.lastCheck,
