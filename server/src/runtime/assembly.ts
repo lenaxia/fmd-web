@@ -681,7 +681,11 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     retentionMs: (): number => settings.retentionSettings().days * 86_400_000,
   });
   const publishingQueue = new PublishingJobQueue(sqliteQueue, (job): void => {
-    wsHub.publish(toJobWire(job));
+    // [error-mapping] the WS frame carries the same registry display
+    // name the REST rows do (a patch must not drop it from the row).
+    const wire = toJobWire(job);
+    const siteName = moduleService.get(wire.moduleId)?.name;
+    wsHub.publish(siteName !== undefined && siteName !== '' ? { ...wire, siteName } : wire);
   });
   // §4 job counters: the instrumented wrapper sits OUTSIDE the WS
   // publisher so every mutation (WS-mirrored or not) feeds the series,

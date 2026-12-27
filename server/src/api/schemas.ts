@@ -1149,14 +1149,26 @@ export type JobDeletedResponseT = z.infer<typeof JobDeletedResponseSchema>;
  *   deliberately stays `unknown`/`reachable` for these (4xx writes
  *   nothing), so text is the only signal.
  * - `throttled` — HTTP 429 vocabulary in the failure text.
- * - `other` — everything else (pack/engine faults, worker stalls,
- *   unclassified net failures).
+ * - `module_broken` — the site module itself failed (Lua runtime
+ *   error, missing handler, a page list the module parsed as empty):
+ *   NORTHSTAR §2 TRIAGE "module breakage". Never `site_dead`.
+ * - `engine_fault` — fmd-web's own side (typed pack / engine_oom /
+ *   worker_stalled kinds, engine-thread / disk-write text): NORTHSTAR
+ *   §2 TRIAGE "engine faults". Never `site_dead`.
+ * - `other` — everything else (unclassified net failures).
  */
-export const TriageCauseSchema = z.enum(['site_dead', 'antibot', 'throttled', 'other']);
+export const TriageCauseSchema = z.enum(['site_dead', 'antibot', 'throttled', 'module_broken', 'engine_fault', 'other']);
 export type TriageCauseT = z.infer<typeof TriageCauseSchema>;
 
 /** All causes, the fixed presentation order of the attention surface. */
-export const TRIAGE_CAUSES: readonly TriageCauseT[] = ['site_dead', 'antibot', 'throttled', 'other'];
+export const TRIAGE_CAUSES: readonly TriageCauseT[] = [
+  'site_dead',
+  'antibot',
+  'throttled',
+  'module_broken',
+  'engine_fault',
+  'other',
+];
 
 /** One failed job as the attention surface lists it (aggregate, not queue row). */
 export const TriageJobSchema = z.object({

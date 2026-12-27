@@ -34,10 +34,11 @@ export class ApiError extends Error {
 
 /**
  * Statuses that mean "the request never reached a healthy fmd-web
- * server": fetch rejection (status 0) and the proxy gateway class
- * (502 Bad Gateway, 504 Gateway Timeout). The app server itself never
- * emits these — when they appear, something BETWEEN the client and
- * the app answered (or nothing did).
+ * server" WHEN they arrive without the app's error envelope: fetch
+ * rejection (status 0) and the proxy gateway class (502 Bad Gateway,
+ * 504 Gateway Timeout). The app itself DOES emit 502 `upstream_error`
+ * (a site fetch failed: TLS, anti-bot page, module error) — always as
+ * a §10 envelope, which {@link throwEnvelope} reads first.
  */
 export function isServerUnreachableStatus(status: number): boolean {
   return status === 0 || status === 502 || status === 504;
@@ -73,21 +74,40 @@ export function unreachableResponseError(status: number): ApiError {
 }
 
 /**
- * Flatten a wire error envelope into an ApiError (thrown). Malformed
- * bodies (empty strings, proxy HTML, non-envelope JSON — the shapes
- * that previously crashed with 'undefined is not an object') fall
- * back to the typed unreachable class instead of throwing a
- * TypeError. Gateway statuses (502/504) are never trusted to carry a
- * readable envelope, whatever their body claims to be.
+ * Flatten a wire error envelope into an ApiError (thrown). An
+ * app-shaped envelope wins at EVERY status — a 502 `upstream_error`
+ * means the fmd-web server answered and the SITE failed, so its
+ * message (the real cause) renders, never the proxy-outage copy.
+ * Malformed bodies (empty strings, proxy HTML, non-envelope JSON — the
+ * shapes that previously crashed with 'undefined is not an object')
+ * fall back to the typed unreachable class instead of throwing a
+ * TypeError; only those make a 502/504 read as 'server unreachable'.
  */
 export function throwEnvelope(error: unknown, status: number): never {
-  if (isServerUnreachableStatus(status)) {
-    throw unreachableResponseError(status);
-  }
   if (isApiErrorEnvelope(error)) {
     throw new ApiError(error.error.message, error.error.code, status);
   }
   throw unreachableResponseError(status);
+}
+
+/** Retries a query gets for a transport-class failure (React Query `retry`). */
+export const TRANSPORT_RETRY_LIMIT = 2;
+
+/**
+ * React Query retry policy: only the transport classes (fetch
+ * rejection, proxy/unreadable answers — the server may be restarting)
+ * are retried. A typed envelope is the server's deliberate answer: a
+ * 4xx will not change, and re-sending an `upstream_error` request
+ * just hits the failing site again — those surface at once.
+ */
+export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
+  if (failureCount >= TRANSPORT_RETRY_LIMIT) {
+    return false;
+  }
+  if (error instanceof ApiError) {
+    return error.code === 'network_error' || error.code === 'server_unreachable';
+  }
+  return true;
 }
 
 /**

@@ -72,11 +72,13 @@ type FetchResult<TData> = {
  * 'undefined is not an object' (Safari, owner-reported) when the
  * server died mid-request. Hardening contract:
  *
- * - gateway statuses (502/504) and network rejections resolve to the
- *   human 'server unreachable' class — a proxy body is never trusted;
+ * - well-formed §10 envelopes keep their typed code + message at EVERY
+ *   status — a 502 `upstream_error` is the site failing, not the
+ *   server ([error-mapping]: its message is the real cause);
+ * - bodyless/non-envelope gateway statuses (502/504) and network
+ *   rejections resolve to the human 'server unreachable' class;
  * - empty/malformed bodies at any status resolve to a typed ApiError
- *   with a human message, never a TypeError;
- * - well-formed §10 envelopes keep their typed code + message.
+ *   with a human message, never a TypeError.
  */
 export async function unwrap<TData>(promise: Promise<FetchResult<TData>>): Promise<TData> {
   let result: FetchResult<TData>;

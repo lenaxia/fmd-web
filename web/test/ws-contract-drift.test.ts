@@ -100,9 +100,13 @@ describe('client parser vs the shared contract schemas', (): void => {
     expect('progress' in wire).toBe(false);
     expect('error' in wire).toBe(false);
     // With optionals present, they are carried onto the wire projection.
-    const rich = jobFixture('j2', { progress: { page: 2 }, error: 'x', paused: true });
+    const rich = jobFixture('j2', { progress: { page: 2 }, error: 'x', paused: true, siteName: 'MangaKatana' });
     const richWire = eventJobToWire({ type: 'event', id: '8', job: rich as JobEventMessage['job'] });
     expect(richWire.progress).toEqual({ page: 2 });
+    // [error-mapping] the site display name survives a live WS patch
+    // (dropping it would flip the row title back to a fallback).
+    expect(richWire.siteName).toBe('MangaKatana');
+    expect('siteName' in wire).toBe(false);
     expect(richWire.error).toBe('x');
     // The add-as-stopped hold rides the projection too (v0.4.3 ladder:
     // a held row must KEEP tier-2 placement across live WS patches —

@@ -8,7 +8,8 @@
  *   - non-JSON bodies (proxy HTML 502/504 pages),
  *   - non-envelope JSON (proxy {message: ...} bodies, bare JSON
  *     strings),
- *   - gateway statuses 502/504 whatever their body claims,
+ *   - bodyless / non-envelope gateway statuses 502/504 (a 502 carrying
+ *     the app's envelope is upstream_error: the SITE failed),
  *   - and the well-formed §10 envelope (no regression on the typed
  *     path).
  *
@@ -26,7 +27,7 @@
 import { describe, expect, it } from 'vitest';
 import { createApiClient, type ApiClient } from '../src/api/client';
 import { unwrap } from '../src/api/hooks';
-import { ApiError, SERVER_UNREACHABLE_MESSAGE } from '../src/api/errors';
+import { ApiError, SERVER_UNREACHABLE_MESSAGE, TRANSPORT_RETRY_LIMIT, shouldRetryQuery } from '../src/api/errors';
 
 /** Build the real generated client over one canned transport behavior. */
 function clientOver(behavior: () => Promise<Response> | never): ApiClient {
@@ -127,22 +128,51 @@ describe('unwrap: malformed error shapes render a human typed error', () => {
     });
   });
 
-  it('502 with a valid-LOOKING envelope is still the unreachable class', async (): Promise<void> => {
-    // A proxy status is never trusted to carry a readable envelope —
-    // whatever the body claims, the human class renders.
+  it('502 upstream_error envelope (the APP answered: the SITE failed) renders the upstream message, never the unreachable copy', async (): Promise<void> => {
+    // [error-mapping] The app emits 502 upstream_error from 30+ places
+    // (GetInfo failed, blocked by an anti-bot page, TLS failure) — the
+    // fmd-web server WAS reached; only the site was not.
+    const message = 'GetInfo found no title and no chapters for https://site.example/m/1 (HTTP 403) — blocked by anti-bot challenge (HTTP 403, Server: cloudflare)';
     const client = clientOver((): Promise<Response> => {
       return Promise.resolve(
-        new Response(JSON.stringify({ error: { code: 'internal_error', message: 'not really' } }), {
+        new Response(JSON.stringify({ error: { code: 'upstream_error', message } }), {
           status: 502,
           headers: { 'content-type': 'application/json' },
         }),
       );
     });
-    await expectApiError(client, {
-      code: 'server_unreachable',
-      status: 502,
-      message: /^Server unreachable/,
+    let caught: unknown;
+    try {
+      await unwrap(client.GET('/api/modules'));
+    } catch (err: unknown) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ApiError);
+    const apiError = caught as ApiError;
+    expect(apiError.code).toBe('upstream_error');
+    expect(apiError.status).toBe(502);
+    expect(apiError.message).toBe(message);
+    expect(apiError.message).not.toContain('could not be reached');
+    expect(apiError.message).not.toContain(SERVER_UNREACHABLE_MESSAGE);
+  });
+
+  it('504 with an app envelope keeps the typed code + message too', async (): Promise<void> => {
+    const client = clientOver((): Promise<Response> => {
+      return Promise.resolve(
+        new Response(JSON.stringify({ error: { code: 'upstream_error', message: 'GetInfo failed: deadline (deadline)' } }), {
+          status: 504,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
     });
+    await expectApiError(client, { code: 'upstream_error', status: 504, message: /^GetInfo failed: deadline/ });
+  });
+
+  it('a bare 502 (proxy, no envelope) is STILL the server-unreachable class', async (): Promise<void> => {
+    const client = clientOver((): Promise<Response> => {
+      return Promise.resolve(new Response('Bad Gateway', { status: 502, headers: { 'content-type': 'text/plain' } }));
+    });
+    await expectApiError(client, { code: 'server_unreachable', status: 502, message: /could not be reached/ });
   });
 
   it('well-formed §10 envelope: typed passthrough (no hardening regression)', async (): Promise<void> => {
@@ -159,5 +189,20 @@ describe('unwrap: malformed error shapes render a human typed error', () => {
       status: 404,
       message: /^no such module$/,
     });
+  });
+});
+
+describe('shouldRetryQuery: no blind retry loop for a deliberate server answer', () => {
+  it('upstream_error (and every other typed envelope) is never retried', (): void => {
+    expect(shouldRetryQuery(0, new ApiError('GetInfo failed: TLS handshake', 'upstream_error', 502))).toBe(false);
+    expect(shouldRetryQuery(0, new ApiError('no such module', 'not_found', 404))).toBe(false);
+  });
+
+  it('transport classes retry up to the limit, then stop', (): void => {
+    const proxy = new ApiError(SERVER_UNREACHABLE_MESSAGE, 'server_unreachable', 502);
+    const network = new ApiError(SERVER_UNREACHABLE_MESSAGE, 'network_error', 0);
+    expect(shouldRetryQuery(0, proxy)).toBe(true);
+    expect(shouldRetryQuery(1, network)).toBe(true);
+    expect(shouldRetryQuery(TRANSPORT_RETRY_LIMIT, proxy)).toBe(false);
   });
 });

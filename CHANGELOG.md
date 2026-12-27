@@ -6,6 +6,31 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Fixed: a site failure no longer reads "server unreachable", and
+  Attention names sites and separates module/engine faults
+  (`tsk-linear-bloom-sings`)** — (a) The client mapped every 502/504 to
+  the proxy-outage copy ("the fmd-web server could not be reached… retry
+  in a moment") before reading the body, and React Query retried it
+  twice. The server sends 502 `upstream_error` with the real cause (TLS
+  failure, anti-bot page, module error), so a site problem looked like a
+  dead server. An app error envelope now wins at every status: its
+  message renders as-is. Only a 502/504 without the envelope (a real
+  proxy answer) is "server unreachable". Queries now retry only
+  transport failures; a typed server answer surfaces at once instead of
+  hitting the failing site again. (b) Attention headings and title-less
+  Downloads rows showed the raw 32-hex module id: the triage name join
+  was a Map built when the app started, before the module registry
+  loaded, so `siteName` was always null. Names are now looked up live,
+  and job rows (REST and WebSocket) carry an additive `siteName` field.
+  A module that is no longer installed reads "Uninstalled site".
+  (c) Attention gains the two NORTHSTAR §2 groups it was missing:
+  **Site support broken** (Lua runtime errors, a missing handler, an
+  unknown module, an empty page list on a live site) and **fmd-web
+  faults** (pack / out-of-memory / stalled-worker kinds, engine-thread
+  and disk-write errors). These are decided before the availability
+  record, so a module bug or local fault is never filed as "Site down".
+  The `TriageCause` enum gains `module_broken` and `engine_fault`.
+
 ## [0.4.4] — 2026-12-05
 
 - **Fixed: the download queue renders by a deterministic state-priority
