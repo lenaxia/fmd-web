@@ -682,7 +682,16 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     retentionMs: (): number => settings.retentionSettings().days * 86_400_000,
   });
   const publishingQueue = new PublishingJobQueue(sqliteQueue, (job): void => {
-    wsHub.publish(toJobWire(job));
+    // The WS mirror must never fail a queue mutation: the drain closes
+    // the hub BEFORE the lane settles (runtime-entry), and a throw here
+    // used to fail the in-flight download with "hub is closed" (operator
+    // F6). A closed hub means no live clients — the snapshot is dropped;
+    // reconnecting clients backfill from the durable rows.
+    try {
+      wsHub.publish(toJobWire(job));
+    } catch {
+      // hub closed (shutdown) — nothing to fan out to
+    }
   });
   // §4 job counters: the instrumented wrapper sits OUTSIDE the WS
   // publisher so every mutation (WS-mirrored or not) feeds the series,
@@ -1339,7 +1348,16 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       // Webhook story: pending digest windows drop WITHOUT emitting —
       // lossy-tolerated by contract (the inbox stays the truth).
       failureCoalescer.dispose();
-      await lane.stop();
+      // SIGTERM drain (operator F6): stop claiming, then interrupt every
+      // in-flight download IN THE SAME TICK (no claim can slip between)
+      // — each requeues its row resumable (running → retry, attempt
+      // refunded, markers kept) instead of racing the closing stores.
+      const laneStopped = lane.stop();
+      const interrupted = active.interruptAll();
+      if (interrupted > 0) {
+        log(`drain: interrupted ${String(interrupted)} in-flight download(s) — requeued, they resume on restart`);
+      }
+      await laneStopped;
       wsHub.close();
       await info.dispose();
       bypass?.dispose();

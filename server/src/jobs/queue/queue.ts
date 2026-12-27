@@ -131,6 +131,15 @@ export interface JobQueue {
   transition(jobId: JobId, to: JobState, detail?: JobTransitionDetail): QueueJob;
   cancel(jobId: JobId): QueueJob;
   /**
+   * Hand a RUNNING row back to the pool because THIS process is shutting
+   * down (SIGTERM drain), not because the attempt failed: running →
+   * retry, claimable immediately (no backoff), the claim's attempt
+   * refunded, progress (and the work dir's markers) kept — the restart
+   * resumes it. Unknown ids throw JobNotFoundError; a non-running row
+   * throws InvalidJobTransitionError (both lost races for the lane).
+   */
+  requeue(jobId: JobId, reason?: string): QueueJob;
+  /**
    * Lift the add-as-stopped hold (cbAddAsStopped parity): the paused
    * row becomes claimable again. Terminal rows and unknown ids throw
    * (the API service maps both onto the typed envelope).
@@ -315,6 +324,7 @@ export class SqliteJobQueue implements JobQueue {
   private readonly stmtNextId: Database.Statement;
   private readonly stmtLiveChapter: Database.Statement;
   private readonly stmtLatestChapter: Database.Statement;
+  private readonly stmtRequeue: Database.Statement;
   private readonly stmtByIdempotencyKey: Database.Statement;
   private readonly stmtTransition: Database.Statement;
   private readonly stmtResume: Database.Statement;
@@ -420,6 +430,18 @@ export class SqliteJobQueue implements JobQueue {
                 END,
                 id DESC
        LIMIT 1`,
+    );
+    this.stmtRequeue = this.db.prepare(
+      `UPDATE job SET
+         state = 'retry',
+         attempts = MAX(attempts - 1, 0),
+         next_attempt_at = NULL,
+         claimed_by = NULL,
+         claimed_at = NULL,
+         error = @error,
+         progress = COALESCE(@progress, progress),
+         updated_at = @now
+       WHERE id = @id AND state = 'running'`,
     );
     this.stmtResume = this.db.prepare(
       `UPDATE job SET paused = 0, updated_at = @now
@@ -667,6 +689,34 @@ export class SqliteJobQueue implements JobQueue {
     return this.transition(jobId, 'cancelled');
   }
 
+  public requeue(jobId: JobId, reason?: string): QueueJob {
+    this.assertOpen();
+    const current: QueueJob | undefined = this.get(jobId);
+    if (current === undefined) {
+      throw new JobNotFoundError(jobId);
+    }
+    assertJobTransition(current.state, 'retry');
+    const pending: JobProgress | undefined = this.coalescer.take(jobId);
+    const result = this.stmtRequeue.run({
+      id: Number(jobId),
+      error: reason ?? null,
+      progress: pending === undefined ? null : JSON.stringify(pending),
+      now: this.clock.now(),
+    });
+    if (result.changes !== 1) {
+      const actual: QueueJob | undefined = this.get(jobId);
+      if (actual === undefined) {
+        throw new JobNotFoundError(jobId);
+      }
+      throw new InvalidJobTransitionError(actual.state, 'retry');
+    }
+    const updated: QueueJob | undefined = this.get(jobId);
+    if (updated === undefined) {
+      throw new Error(`job ${jobId} vanished after requeue (db corruption)`);
+    }
+    return updated;
+  }
+
   public updateProgress(jobId: JobId, progress: JobProgress): void {
     this.assertOpen();
     this.coalescer.update(jobId, progress);
@@ -819,7 +869,16 @@ export type LaneHandlerOutcome =
       /** Failure kind if this was the last allowed attempt (default `net`). */
       readonly exhaustedKind?: JobFailureKind;
     }
-  | { readonly type: 'failed'; readonly kind: JobFailureKind; readonly error?: string };
+  | { readonly type: 'failed'; readonly kind: JobFailureKind; readonly error?: string }
+  | {
+      /**
+       * The handler was stopped by a process shutdown (SIGTERM drain),
+       * not by a failure: the row goes back to the pool resumable
+       * ({@link JobQueue.requeue}) — never `failed`, never an attempt.
+       */
+      readonly type: 'interrupted';
+      readonly reason?: string;
+    };
 
 export type LaneHandler = (
   job: QueueJob,
@@ -1034,6 +1093,9 @@ export class LaneRunner {
               ? { failureKind: outcome.kind, error: outcome.error }
               : { failureKind: outcome.kind },
           );
+          break;
+        case 'interrupted':
+          this.queue.requeue(job.id, outcome.reason);
           break;
       }
     } catch (cause: unknown) {

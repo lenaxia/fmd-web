@@ -122,6 +122,37 @@ describe('LaneRunner: a row deleted mid-flight is a lost race, not a crash', ():
     });
   }
 
+  it("an 'interrupted' outcome (shutdown) requeues the row resumable: retry, attempt refunded, no backoff", async (): Promise<void> => {
+    const handlerGate = gate();
+    let entered = false;
+    const runner = new LaneRunner(queue, {
+      lanes: {
+        download: {
+          concurrency: 1,
+          pollIntervalMs: 1,
+          handler: async (): Promise<LaneHandlerOutcome> => {
+            entered = true;
+            await handlerGate.wait;
+            return { type: 'interrupted', reason: 'interrupted by shutdown' };
+          },
+        },
+      },
+    });
+    const service = new RuntimeJobService(queue, (): boolean => false);
+    const { job } = service.createDownload({ moduleId: MODULE, mangaUrl: MANGA_URL, chapterLink: '/c/int' });
+    runner.start();
+    await until(() => entered);
+    expect(queue.get(job.id)?.attempts).toBe(1);
+    const stopped = runner.stop();
+    handlerGate.open();
+    await stopped;
+    const row = queue.get(job.id)!;
+    expect(row).toMatchObject({ state: 'retry', attempts: 0, error: 'interrupted by shutdown' });
+    expect(row.nextAttemptAt).toBeUndefined();
+    // requeue is a running-only edge
+    expect(() => queue.requeue(job.id)).toThrow(/invalid job transition/);
+  });
+
   it('a claim that throws (queue closing) is logged and does not reject the slot loop', async (): Promise<void> => {
     const logs: string[] = [];
     let claims = 0;

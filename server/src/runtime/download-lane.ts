@@ -168,6 +168,12 @@ export class PublishingJobQueue implements JobQueue {
     return job;
   }
 
+  requeue(jobId: string, reason?: string): QueueJob {
+    const job = this.inner.requeue(jobId, reason);
+    this.publish(job);
+    return job;
+  }
+
   resume(jobId: string): QueueJob {
     const job = this.inner.resume(jobId);
     this.publish(job);
@@ -630,12 +636,15 @@ export class RuntimeJobService implements JobService {
   }
 }
 
+/** Why a live run is being stopped: the user (cancel/pause/delete) or a process shutdown. */
+export type DownloadStopReason = 'user' | 'shutdown';
+
 /** Live chapter runs by queue job id — the cancel endpoint's reach-in. */
 export class ActiveDownloadRegistry {
-  private readonly runs = new Map<string, () => void>();
+  private readonly runs = new Map<string, (reason: DownloadStopReason) => void>();
 
-  register(jobId: string, cancel: () => void): void {
-    this.runs.set(jobId, cancel);
+  register(jobId: string, stop: (reason: DownloadStopReason) => void): void {
+    this.runs.set(jobId, stop);
   }
 
   unregister(jobId: string): void {
@@ -644,12 +653,26 @@ export class ActiveDownloadRegistry {
 
   /** Returns false when no live run holds the id (queued row: nothing to abort). */
   cancel(jobId: string): boolean {
-    const cancel = this.runs.get(jobId);
-    if (cancel === undefined) {
+    const stop = this.runs.get(jobId);
+    if (stop === undefined) {
       return false;
     }
-    cancel();
+    stop('user');
     return true;
+  }
+
+  /**
+   * SIGTERM drain (operator F6): stop EVERY live run as a shutdown — each
+   * handler aborts its in-flight work and reports `interrupted`, so its
+   * row goes back to the pool resumable instead of finishing (or failing)
+   * against a closing hub/db. Returns how many runs were interrupted.
+   */
+  interruptAll(): number {
+    const stops = [...this.runs.values()];
+    for (const stop of stops) {
+      stop('shutdown');
+    }
+    return stops.length;
   }
 
   get size(): number {
@@ -796,14 +819,18 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
     // delete → gone) and the only check that also covers a cancel
     // landing after run() already returned.
     let abortRequested = false;
+    // A shutdown stop (SIGTERM drain) is not a cancel: the row is still
+    // `running` and must go back to the pool resumable (`interrupted`).
+    let interrupted = false;
     let signalAbort: () => void = (): void => undefined;
     const aborted = new Promise<void>((resolve) => {
       signalAbort = resolve;
     });
-    deps.active.register(job.id, (): void => {
+    deps.active.register(job.id, (reason): void => {
       abortRequested = true;
+      interrupted = interrupted || reason === 'shutdown';
       signalAbort();
-      runner?.cancel('cancelled by user');
+      runner?.cancel(reason === 'shutdown' ? 'interrupted by shutdown' : 'cancelled by user');
     });
     const stillRunning = (): boolean => {
       if (abortRequested) {
@@ -816,6 +843,10 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
       return row !== undefined && !isTerminalJobState(row.state) && !row.paused;
     };
     const abandon = (where: string): LaneHandlerOutcome => {
+      if (interrupted) {
+        deps.log(`job ${job.id}: interrupted by shutdown during ${where} — requeued (markers kept, resumes on restart)`);
+        return { type: 'interrupted', reason: `interrupted by shutdown during ${where} — resumes on restart` };
+      }
       const row = deps.queue.get(job.id);
       deps.log(
         `job ${job.id}: ${row === undefined ? 'deleted' : row.state} during ${where} — abandoned (no library file, no ledger entry)`,
@@ -897,6 +928,9 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
       const result = await runner.run();
       runner = undefined;
 
+      if (result.state === 'cancelled' && interrupted) {
+        return abandon('the image run');
+      }
       if (result.state === 'cancelled') {
         deps.log(`job ${job.id}: cancelled (${result.done}/${result.total} images, markers persisted)`);
         // The row is already `cancelled` (the endpoint transitioned it);
@@ -1138,6 +1172,11 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
       }
       return { type: 'done' };
     } catch (error: unknown) {
+      if (interrupted) {
+        // An error raised by the shutdown itself (closing stores) is not
+        // the chapter's failure.
+        return abandon('shutdown');
+      }
       return {
         type: 'failed',
         kind: 'net',

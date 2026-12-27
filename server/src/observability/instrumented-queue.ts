@@ -83,6 +83,11 @@ export class InstrumentedJobQueue implements JobQueue {
     return job;
   }
 
+  /** Shutdown requeue (non-terminal — no counter). */
+  requeue(jobId: string, reason?: string): QueueJob {
+    return this.inner.requeue(jobId, reason);
+  }
+
   /** cbAddAsStopped parity: hold lift passthrough (non-terminal — no counter). */
   resume(jobId: string): QueueJob {
     return this.inner.resume(jobId);
