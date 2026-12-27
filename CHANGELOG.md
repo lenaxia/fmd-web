@@ -6,49 +6,80 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
-- **Fixed: favorites checks are race-free, a restart never burns the
-  download queue, and a favorite's save-to applies to its auto-downloads
-  (`tsk-skilled-geyser-feels`).** One check per favorite at a time
-  (scheduler, check-now and batch join it); a check never resurrects a
-  deleted favorite or reverts a mid-check edit. The download lane holds
-  its claims until the module registry is booted (it logs "waiting for
-  the module registry" while held); rows an earlier version failed with
-  "unknown module" on a restart are re-enqueued once on upgrade.
-- **Changed: save-to is always RELATIVE to the library root.** Every
-  write path (favorite edit, download and batch-download create) rejects
-  an absolute or escaping (`..`) save-to with a 400, and the finalizer
-  realpath-clamps the folder (symlinks included). A job whose stored
-  save-to escapes the library fails with a clear reason (shown in
-  triage); the stored value is not rewritten — edit the favorite's
-  save-to, then re-run the chapter.
-- **Note (one-time, on upgrade):** each favorite now remembers which
-  chapters it already announced to the Home inbox, so an acknowledged
-  chapter no longer comes back after the 30-day inbox purge. Favorites
-  carried over from an earlier version start with an empty memory: a
-  not-downloaded chapter whose inbox row was already purged may appear
-  in the inbox once more on the first check after the upgrade, then
-  never again.
+- **Fixed: the weekly site-liveness check runs again
+  (`tsk-usable-quadrant-slogs`)** —
+  `.github/workflows/site-liveness.yml` failed every run since
+  2026-11-23 without testing a single site: it started the harness
+  straight after `npm ci`, before the workspace packages were built
+  (`ERR_MODULE_NOT_FOUND`). The workflow now runs `npm run build` first,
+  on Node 24 (the toolchain the release gates and the image use). One
+  site can no longer abort the sweep: a site whose listing errors or
+  throws is recorded as that week's skip and the next site runs (before,
+  8Muses — no GetNameAndLink handler — ended the run with exit 1 and no
+  state written). Modules without a directory listing are skipped up
+  front with that reason (FMD2 only walks a directory when the handler
+  exists, `uUpdateThread.pas:233`), the listing is sampled at page `0`
+  like FMD2 (`uUpdateThread.pas:234`), and an API error envelope is
+  reported as the attempt's failure reason instead of "series has no
+  chapters". The one-off native crash seen during a bootstrap module
+  sync did not reproduce in 14 live and 26 offline runs under glibc's
+  checking allocator; no code change was made for it.
+
+- **Fixed: a new favorite no longer treats its whole backlog as new
+  (`tsk-pitchy-musket-endures`)** — adding a favorite stored an EMPTY
+  known-chapter list, so its first check reported every chapter as new
+  (One Piece: 1219 inbox rows, and with auto-download on, 1219 jobs
+  against one host). FMD2 stores the chapter list it just fetched as
+  already known on every add path (`uFavoritesManager.pas:1213-1232`,
+  `frmMain.pas:2829-2836`, `uSilentThread.pas:434-441`), and fmd-web now
+  does the same: `POST /api/favorites` fetches the series first and
+  seeds its current chapter list (a failed fetch creates no favorite —
+  502), the list import and the transfer "clear downloaded chapters"
+  reload fetch before they write or delete anything, and the FMD2 file
+  import keeps the file's list as FMD2 does. The new-chapter check also
+  skips chapters already in the downloaded-chapters ledger, so
+  favoriting a series you already downloaded, or removing and re-adding
+  an auto-download favorite, re-downloads nothing. Only chapters that
+  appear upstream after the add are new. The code comments that called
+  the empty start "FMD2 parity" are corrected.
+
+- **Fixed: favorites are checked on schedule even with "check at
+  startup" off, and a new favorite is checked without a restart
+  (`tsk-valiant-lobster-restricts`)** — with `checkAtStartup=false` the
+  favorites scheduler never started, so no periodic check ever ran (an
+  FMD2 settings import could switch it off silently). FMD2 keeps the
+  startup check and the interval timer independent
+  (`FMDOptions.pas:152-154`, `frmMain.pas:2078-2081`, `:6335-6336`); now
+  the scheduler always runs when the interval is above 0 and
+  `checkAtStartup` only decides whether the first sweep is immediate or
+  one interval out. The scheduler starts only once the module registry
+  is ready (after the first-run bootstrap, or a manual module sync when
+  the bootstrap is disabled), so a fresh boot no longer produces a
+  failure digest full of "registry not ready" errors. A favorite that is
+  added, re-enabled or imported while nothing was scheduled is now
+  picked up straight away (due one interval later, FMD2's next timer
+  tick) instead of waiting for a restart.
 
 - **Fixed: paste-URL Follow works for every site, and a blocked page is
   an error instead of an "N/A" series (`tsk-basic-spiral-tramps`)** —
   (a) FMD2 fills `MANGAINFO.URL` with `FillHost(RootURL, url)` before a
-  module's GetInfo runs (`uData.pas:105`), and fmd-web did not. Only
-  32 of 417 modules set the URL themselves, so `/api/info` returned
-  `url: ""` (and `link: ""`) for MangaPill, MangaDex and most other
-  sites. Paste-URL Follow then failed with "invalid favorite body",
-  "Open by URL" and "Open manga page" broke, and the duplicate-follow
-  check missed. The dispatcher now fills the URL the same way.
-  (b) A Cloudflare 403 challenge body counts as a successful GET in
-  FMD2 too (a non-empty body is success, `httpsendthread.pas:717`), so
+  module's GetInfo runs (`uData.pas:105`), and fmd-web did not. Only 32
+  of 417 modules set the URL themselves, so `/api/info` returned `url:
+  ""` (and `link: ""`) for MangaPill, MangaDex and most other sites.
+  Paste-URL Follow then failed with "invalid favorite body", "Open by
+  URL" and "Open manga page" broke, and the duplicate-follow check
+  missed. The dispatcher now fills the URL the same way. (b) A
+  Cloudflare 403 challenge body counts as a successful GET in FMD2 too
+  (a non-empty body is success, `httpsendthread.pas:717`), so
   `/api/info` answered 200 with title "N/A" and 0 chapters, cached that
   for 60 s, and left the site's availability "unknown". A GetInfo that
   finds no title and no chapters, where the last request was an HTTP
   failure or an anti-bot page (FMD2's `checkantibot.lua` check), now
-  returns a 502 `upstream_error` that names the cause. That error is
-  not cached. An anti-bot page records the site as `unreachable` with
-  an "anti-bot challenge" reason, and Attention files those failures
-  under anti-bot, not dead site. A clean 200 that parses to nothing
-  still gives FMD2's "N/A" result. Favorites no longer store the "N/A"
+  returns a 502 `upstream_error` that names the cause. That error is not
+  cached. An anti-bot page records the site as `unreachable` with an
+  "anti-bot challenge" reason, and Attention files those failures under
+  anti-bot, not dead site. A clean 200 that parses to nothing still
+  gives FMD2's "N/A" result. Favorites no longer store the "N/A"
   placeholder as a title: the manga page sends the title it was opened
   with, and the server drops the placeholder.
 
@@ -68,71 +99,114 @@ semver (0.x = pre-1.0 development line).
   was a Map built when the app started, before the module registry
   loaded, so `siteName` was always null. Names are now looked up live,
   and job rows (REST and WebSocket) carry an additive `siteName` field.
-  A module that is no longer installed reads "Uninstalled site".
-  (c) Attention gains the two NORTHSTAR §2 groups it was missing:
-  **Site support broken** (Lua runtime errors, a missing handler, an
-  unknown module, an empty page list on a live site) and **fmd-web
-  faults** (pack / out-of-memory / stalled-worker kinds, engine-thread
-  and disk-write errors). These are decided before the availability
-  record, so a module bug or local fault is never filed as "Site down".
-  The `TriageCause` enum gains `module_broken` and `engine_fault`.
+  A module that is no longer installed reads "Uninstalled site". (c)
+  Attention gains the two NORTHSTAR §2 groups it was missing: **Site
+  support broken** (Lua runtime errors, a missing handler, an unknown
+  module, an empty page list on a live site) and **fmd-web faults**
+  (pack / out-of-memory / stalled-worker kinds, engine-thread and
+  disk-write errors). These are decided before the availability record,
+  so a module bug or local fault is never filed as "Site down". The
+  `TriageCause` enum gains `module_broken` and `engine_fault`.
   **Behavior change for API scripts:** cause `other` no longer contains
   pack, out-of-memory or stalled-worker failures (they are now
   `engine_fault`), so a `POST /api/triage/retry {"cause":"other"}`
   retries fewer rows than before; clients should tolerate cause values
   they do not know. A Lua runtime error on a site recorded unreachable
-  stays "Site down" (a dead site's empty body causes it), and
-  `connect EACCES` (an egress firewall) is a network failure, not an
-  fmd-web fault. At 502/504 only error codes the server actually emits
-  are trusted as its envelope; anything else is "server unreachable".
+  stays "Site down" (a dead site's empty body causes it), and `connect
+  EACCES` (an egress firewall) is a network failure, not an fmd-web
+  fault. At 502/504 only error codes the server actually emits are
+  trusted as its envelope; anything else is "server unreachable".
   Queries no longer auto-retry typed server errors, including a
   transient 500 `internal_error` or the 503 a stopping download lane
   answers; transport failures still retry twice.
+
+- **Fixed: proxy, output defaults and per-module settings survive a
+  restart and a module re-sync (`tsk-turbid-tray-kicks`)** — the global
+  proxy and output defaults (also what an FMD2 settings import writes)
+  were never saved to `app.db`, so a restart lost them. Per-module
+  enable/disable, option values, cookies and proxy override lived only
+  in memory and were wiped by every module sync (`POST
+  /api/sync/modules`, the bootstrap) even without a restart; valid
+  option values were checked and then thrown away. All of them are now
+  stored in `app.db` (keys `proxy.global`, `output.defaults`,
+  `modules.settings`), loaded at boot and kept across re-syncs; settings
+  for a module a new tree drops are kept for when it comes back. Module
+  rows gain an optional `optionValues` field (additive wire change) and
+  the Configure dialog starts from the saved values. The proxy password
+  and module cookies are stored in plaintext, like the webhook secret.
+  Known gap: modules do not yet receive the saved option values at run
+  time (the engine still hands Lua the defaults).
 
 - **Fixed: outbound traffic fails closed — the proxy and
   `FMD_HTTP_ALLOW_HOSTS` hold on every site hop
   (`tsk-swarthy-snorkel-wounds`)** — operator review F4 + NEW-3. The
   configured proxy was dropped when module HTTP objects were built, so
   info, favorites checks, chapter hooks and the live-scrape walker all
-  went direct (only the Check button used it); account logins never
-  had it; page images and covers used a plain fetch with no proxy, and
-  page images ignored the allow-list too (a chapter downloaded from an
+  went direct (only the Check button used it); account logins never had
+  it; page images and covers used a plain fetch with no proxy, and page
+  images ignored the allow-list too (a chapter downloaded from an
   off-list CDN). One outbound policy (`engine/shims/outbound-policy.ts`)
   now applies allow-list + SSRF guard + the module's effective proxy:
   pinned on the engine transport (main thread and the engine worker's
-  `transportFor`), and as an async fetch for page images and covers
-  that re-checks every redirect hop. A dead proxy fails the request; it
-  never falls back to direct.
+  `transportFor`), and as an async fetch for page images and covers that
+  re-checks every redirect hop. A dead proxy fails the request; it never
+  falls back to direct.
 
 - **Fixed: a quickstart install can reach live sites, and a stalled
   first-run bootstrap recovers on its own
   (`tsk-weathered-plaza-supports`)** — operator review F1 + F13. The
   image, `docker/compose.yml` and every README quickstart left
-  `FMD_HTTP_ALLOW_HOSTS` unset, so every site call failed (502
-  `loopback transport refuses non-loopback host`) and the error never
-  named the variable. The image and compose now default it to `*`
-  (any public host; private/link-local IP literals stay refused,
-  covers stay bound to their module), the quickstarts set it
-  explicitly, the refusal names `FMD_HTTP_ALLOW_HOSTS` and the fix, and
-  the boot log states the egress posture. The first-run bootstrap used
-  to give up after 3 attempts and stay unready forever behind a green
-  `/healthz`; it now retries with capped exponential backoff (1.5 s →
-  60 s) until it succeeds or SIGTERM, and `/readyz` shows the last
-  failure and the retry countdown.
+  `FMD_HTTP_ALLOW_HOSTS` unset, so every site call failed (502 `loopback
+  transport refuses non-loopback host`) and the error never named the
+  variable. The image and compose now default it to `*` (any public
+  host; private/link-local IP literals stay refused, covers stay bound
+  to their module), the quickstarts set it explicitly, the refusal names
+  `FMD_HTTP_ALLOW_HOSTS` and the fix, and the boot log states the egress
+  posture. The first-run bootstrap used to give up after 3 attempts and
+  stay unready forever behind a green `/healthz`; it now retries with
+  capped exponential backoff (1.5 s → 60 s) until it succeeds or
+  SIGTERM, and `/readyz` shows the last failure and the retry countdown.
+  The outbound-policy gate in front of the transport (entry above) uses
+  the same refusal text, and a policy refusal (off-list host, non-http
+  scheme, private IP literal) is platform policy: it never marks the
+  site `unreachable` (found while integrating the two fixes).
 
-- **Fixed: the reported version is the released version
-  (`tsk-amber-marsh-waits`)** — `/healthz`, Settings → About and the
-  OpenAPI `info.version` said `0.1.0` through four releases (a
-  hard-coded `SERVER_VERSION`). The root `package.json` `version` is now
-  the single source of truth: the server reads it at runtime
-  (`server/src/version.ts`), every workspace `package.json` mirrors it
-  (bumped to 0.4.4), and the image version label is the
+- **Fixed: the reported version is the released version, and license
+  metadata matches `LICENSE` (`tsk-amber-marsh-waits`)** — `/healthz`,
+  Settings → About and the OpenAPI `info.version` said `0.1.0` through
+  four releases (a hard-coded `SERVER_VERSION`). The root `package.json`
+  `version` is now the single source of truth: the server reads it at
+  runtime (`server/src/version.ts`), every workspace `package.json`
+  mirrors it (bumped to 0.4.4), and the image version label is the
   `FMD_WEB_VERSION` build arg the release workflow derives from the tag
   — the Dockerfile fails the build when tag and `package.json` disagree.
-- **Fixed: license metadata matches `LICENSE`** — every `package.json`
-  `license` field and the image's `org.opencontainers.image.licenses`
-  label said `MIT` while `LICENSE` is GPLv2 (fmd-web re-hosts FMD2's
-  GPLv2 Lua modules, 53622ba); all now say `GPL-2.0-only`.
+  License: every `package.json` `license` field and the image's
+  `org.opencontainers.image.licenses` label said `MIT` while `LICENSE`
+  is GPLv2 (fmd-web re-hosts FMD2's GPLv2 Lua modules, 53622ba); all now
+  say `GPL-2.0-only`.
+
+- **Fixed: favorites checks are race-free, a restart never burns the
+  download queue, and a favorite's save-to applies to its auto-downloads
+  (`tsk-skilled-geyser-feels`, merged with
+  `tsk-valiant-lobster-restricts`, which builds on it).** One check per
+  favorite at a time (scheduler, check-now and batch join it); a check
+  never resurrects a deleted favorite or reverts a mid-check edit. The
+  download lane holds its claims until the module registry is booted (it
+  logs "waiting for the module registry" while held); rows an earlier
+  version failed with "unknown module" on a restart are re-enqueued once
+  on upgrade. **Changed: save-to is always RELATIVE to the library
+  root.** Every write path (favorite edit, download and batch-download
+  create) rejects an absolute or escaping (`..`) save-to with a 400, and
+  the finalizer realpath-clamps the folder (symlinks included). A job
+  whose stored save-to escapes the library fails with a clear reason
+  (shown in triage); the stored value is not rewritten — edit the
+  favorite's save-to, then re-run the chapter. **Note (one-time, on
+  upgrade):** each favorite now remembers which chapters it already
+  announced to the Home inbox, so an acknowledged chapter no longer
+  comes back after the 30-day inbox purge. Favorites carried over from
+  an earlier version start with an empty memory: a not-downloaded
+  chapter whose inbox row was already purged may appear in the inbox
+  once more on the first check after the upgrade, then never again.
 
 ## [0.4.4] — 2026-12-05
 
