@@ -104,6 +104,13 @@ export interface EnqueueOptions {
 export interface EnqueueResult {
   readonly job: QueueJob;
   readonly replayed: boolean;
+  /**
+   * Why the result is a replay: `idempotency-key` = the §10 key already
+   * names this row; `live-chapter` = the one-live-job-per-chapter guard
+   * returned the chapter's existing live row instead of inserting a
+   * duplicate (the request's key, if any, is NOT recorded).
+   */
+  readonly replayReason?: 'idempotency-key' | 'live-chapter';
 }
 
 export interface ClaimOptions {
@@ -124,6 +131,15 @@ export interface JobQueue {
   transition(jobId: JobId, to: JobState, detail?: JobTransitionDetail): QueueJob;
   cancel(jobId: JobId): QueueJob;
   /**
+   * Hand a RUNNING row back to the pool because THIS process is shutting
+   * down (SIGTERM drain), not because the attempt failed: running →
+   * retry, claimable immediately (no backoff), the claim's attempt
+   * refunded, progress (and the work dir's markers) kept — the restart
+   * resumes it. Unknown ids throw JobNotFoundError; a non-running row
+   * throws InvalidJobTransitionError (both lost races for the lane).
+   */
+  requeue(jobId: JobId, reason?: string): QueueJob;
+  /**
    * Lift the add-as-stopped hold (cbAddAsStopped parity): the paused
    * row becomes claimable again. Terminal rows and unknown ids throw
    * (the API service maps both onto the typed envelope).
@@ -143,6 +159,12 @@ export interface JobQueue {
   remove(jobId: JobId): QueueJob;
   /** The job row last enqueued under `key`, or undefined (§10 lookup). */
   byIdempotencyKey(key: string): QueueJob | undefined;
+  /**
+   * The download row that best represents one chapter (module, chapter
+   * link): its live row if any, else its newest `done` row, else its
+   * newest row of any state; undefined when none is retained.
+   */
+  latestForChapter(moduleId: string, chapterLink: string): QueueJob | undefined;
   /** Coalesced progress (≤1 durable flush/sec/job, §4). */
   updateProgress(jobId: JobId, progress: JobProgress): void;
   /** Current progress: live in-memory snapshot, else the persisted one. */
@@ -156,7 +178,13 @@ export interface JobQueue {
    * `running` rows (no live claim in THIS instance) → `retry`,
    * progress preserved. Returns rows recovered. */
   recoverOrphans(now?: number): number;
-  /** §4 watchdog input: `running` rows whose claim went quiet. */
+  /**
+   * §4 watchdog input: `running` rows whose claim went quiet.
+   * Deliberately NOT wired to any requeue (TLA+ JobLifecycle F6): a naive
+   * running → retry watchdog double-claims a hung-but-alive handler
+   * (MC_mutant_watchdog breaks S1 NoDoubleClaim). Wiring one needs
+   * claim-epoch fencing (abort the old handler, fence its outcome) first.
+   */
   staleRunningJobs(olderThanMs: number, now?: number): QueueJob[];
   /** Flush buffered progress, then close THIS thread's connection. */
   close(): void;
@@ -252,6 +280,23 @@ export class IdempotencyConflictError extends Error {
   }
 }
 
+/**
+ * Thrown by `transition` when the row no longer exists. Rows may be
+ * DELETEd in any state (downloads-parity delete task), so for the lane
+ * runner this is a LOST RACE — the outcome of a handler whose row the
+ * user removed mid-flight simply no longer applies (TLA+ JobLifecycle
+ * F2/NEW-2, `MC_fixed`) — never a fatal error.
+ */
+export class JobNotFoundError extends Error {
+  public readonly jobId: JobId;
+
+  public constructor(jobId: JobId) {
+    super(`transition target not found: job ${jobId}`);
+    this.name = 'JobNotFoundError';
+    this.jobId = jobId;
+  }
+}
+
 function moduleIdOf(payload: JobPayload): string | null {
   if (payload.type === 'download' || payload.type === 'info') {
     return payload.moduleId;
@@ -282,6 +327,10 @@ export class SqliteJobQueue implements JobQueue {
 
   private readonly stmtClaim: Database.Statement;
   private readonly stmtInsert: Database.Statement;
+  private readonly stmtNextId: Database.Statement;
+  private readonly stmtLiveChapter: Database.Statement;
+  private readonly stmtLatestChapter: Database.Statement;
+  private readonly stmtRequeue: Database.Statement;
   private readonly stmtByIdempotencyKey: Database.Statement;
   private readonly stmtTransition: Database.Statement;
   private readonly stmtResume: Database.Statement;
@@ -306,7 +355,11 @@ export class SqliteJobQueue implements JobQueue {
     readonly paused: number;
     readonly now: number;
     readonly idempotencyKey: string | null;
-  }) => { readonly row: JobRow; readonly replayed: boolean };
+  }) => {
+    readonly row: JobRow;
+    readonly replayed: boolean;
+    readonly replayReason?: 'idempotency-key' | 'live-chapter';
+  };
 
   public constructor(opts: SqliteJobQueueOptions) {
     this.clock = opts.clock ?? systemClock;
@@ -346,10 +399,55 @@ export class SqliteJobQueue implements JobQueue {
     );
     this.stmtInsert = this.db.prepare(
       `INSERT INTO job
-         (type, module_id, payload, state, priority, idempotency_key, idempotency_fp, paused, created_at, updated_at)
+         (id, type, module_id, payload, state, priority, idempotency_key, idempotency_fp, paused, created_at, updated_at)
        VALUES
-         (@type, @moduleId, @payload, 'queued', @priority, @key, @fp, @paused, @now, @now)
+         (@id, @type, @moduleId, @payload, 'queued', @priority, @key, @fp, @paused, @now, @now)
        RETURNING ${SELECT_COLUMNS}`,
+    );
+    // Never-reused ids (connection.ts job_id_seq): one WRITE statement
+    // allocates the next id past BOTH the persisted high-water mark and
+    // every live row (a pre-upgrade db seeds from MAX(id)).
+    this.stmtNextId = this.db.prepare(
+      `INSERT INTO job_id_seq (k, last)
+         VALUES (1, (SELECT COALESCE(MAX(id), 0) FROM job) + 1)
+       ON CONFLICT(k) DO UPDATE SET
+         last = MAX(last, (SELECT COALESCE(MAX(id), 0) FROM job)) + 1
+       RETURNING last`,
+    );
+    // One-live-job-per-chapter guard (TLA+ JobLifecycle F3/F4/F4b/F5):
+    // the live (queued/running/retry) download row for (module, chapter
+    // link), if any. The job_type_state index narrows to the live set.
+    this.stmtLiveChapter = this.db.prepare(
+      `SELECT ${SELECT_COLUMNS} FROM job
+       WHERE type = 'download' AND state IN ('queued', 'running', 'retry')
+         AND module_id = @moduleId
+         AND json_extract(payload, '$.chapterLink') = @chapterLink
+       ORDER BY id ASC
+       LIMIT 1`,
+    );
+    this.stmtLatestChapter = this.db.prepare(
+      `SELECT ${SELECT_COLUMNS} FROM job
+       WHERE type = 'download' AND module_id = @moduleId
+         AND json_extract(payload, '$.chapterLink') = @chapterLink
+       ORDER BY CASE
+                  WHEN state IN ('queued', 'running', 'retry') THEN 0
+                  WHEN state = 'done' THEN 1
+                  ELSE 2
+                END,
+                id DESC
+       LIMIT 1`,
+    );
+    this.stmtRequeue = this.db.prepare(
+      `UPDATE job SET
+         state = 'retry',
+         attempts = MAX(attempts - 1, 0),
+         next_attempt_at = NULL,
+         claimed_by = NULL,
+         claimed_at = NULL,
+         error = @error,
+         progress = COALESCE(@progress, progress),
+         updated_at = @now
+       WHERE id = @id AND state = 'running'`,
     );
     this.stmtResume = this.db.prepare(
       `UPDATE job SET paused = 0, updated_at = @now
@@ -405,7 +503,11 @@ export class SqliteJobQueue implements JobQueue {
       },
     );
 
-    this.enqueueTx = this.db.transaction((input): { row: JobRow; replayed: boolean } => {
+    this.enqueueTx = this.db.transaction((input): {
+      row: JobRow;
+      replayed: boolean;
+      replayReason?: 'idempotency-key' | 'live-chapter';
+    } => {
       if (input.idempotencyKey !== null) {
         const existing = this.stmtByIdempotencyKey.get({ key: input.idempotencyKey }) as
           | JobRowWithFp
@@ -414,10 +516,30 @@ export class SqliteJobQueue implements JobQueue {
           if (existing.idempotency_fp !== input.fingerprint) {
             throw new IdempotencyConflictError(input.idempotencyKey);
           }
-          return { row: existing, replayed: true };
+          return { row: existing, replayed: true, replayReason: 'idempotency-key' };
         }
       }
+      // THE enforcement point of "at most one live job per chapter": a
+      // download enqueue for a chapter that already has a live row
+      // replays that row instead of inserting. It sits inside the insert
+      // transaction, so every path that creates download rows (create,
+      // batch, favorites auto-download, resume/retry/redownload chains,
+      // Resume All, triage retry-all) is covered and none can race past
+      // it. Chosen over a UNIQUE partial index because pre-existing dbs
+      // may already hold duplicate live rows (index creation would fail
+      // at boot); the guard lets those drain naturally.
+      if (input.payload.type === 'download') {
+        const live = this.stmtLiveChapter.get({
+          moduleId: input.payload.moduleId,
+          chapterLink: input.payload.chapterLink,
+        }) as JobRow | undefined;
+        if (live !== undefined) {
+          return { row: live, replayed: true, replayReason: 'live-chapter' };
+        }
+      }
+      const { last: id } = this.stmtNextId.get() as { last: number };
       const row: JobRow = this.stmtInsert.get({
+        id,
         type: input.payload.type,
         moduleId: input.moduleId,
         payload: JSON.stringify(input.payload),
@@ -443,7 +565,7 @@ export class SqliteJobQueue implements JobQueue {
     if (!Number.isInteger(priority)) {
       throw new Error(`priority must be an integer, got ${String(priority)}`);
     }
-    const { row, replayed } = this.enqueueTx({
+    const { row, replayed, replayReason } = this.enqueueTx({
       payload,
       moduleId: moduleIdOf(payload),
       fingerprint: payloadFingerprint(payload),
@@ -452,7 +574,7 @@ export class SqliteJobQueue implements JobQueue {
       now: this.clock.now(),
       idempotencyKey: opts?.idempotencyKey ?? null,
     });
-    return { job: toQueueJob(row), replayed };
+    return { job: toQueueJob(row), replayed, ...(replayReason !== undefined ? { replayReason } : {}) };
   }
 
   /** cbAddAsStopped parity: clear the hold; unknown/terminal rows throw. */
@@ -530,7 +652,7 @@ export class SqliteJobQueue implements JobQueue {
     this.assertOpen();
     const current: QueueJob | undefined = this.get(jobId);
     if (current === undefined) {
-      throw new Error(`transition target not found: job ${jobId}`);
+      throw new JobNotFoundError(jobId);
     }
     assertJobTransition(current.state, to, detail);
     // Terminal transitions carry the coalesced snapshot atomically
@@ -557,7 +679,10 @@ export class SqliteJobQueue implements JobQueue {
     if (result.changes !== 1) {
       // Raced: another thread moved the row between our read and write.
       const actual: QueueJob | undefined = this.get(jobId);
-      throw new InvalidJobTransitionError(actual?.state ?? current.state, to);
+      if (actual === undefined) {
+        throw new JobNotFoundError(jobId);
+      }
+      throw new InvalidJobTransitionError(actual.state, to);
     }
     const updated: QueueJob | undefined = this.get(jobId);
     if (updated === undefined) {
@@ -568,6 +693,34 @@ export class SqliteJobQueue implements JobQueue {
 
   public cancel(jobId: JobId): QueueJob {
     return this.transition(jobId, 'cancelled');
+  }
+
+  public requeue(jobId: JobId, reason?: string): QueueJob {
+    this.assertOpen();
+    const current: QueueJob | undefined = this.get(jobId);
+    if (current === undefined) {
+      throw new JobNotFoundError(jobId);
+    }
+    assertJobTransition(current.state, 'retry');
+    const pending: JobProgress | undefined = this.coalescer.take(jobId);
+    const result = this.stmtRequeue.run({
+      id: Number(jobId),
+      error: reason ?? null,
+      progress: pending === undefined ? null : JSON.stringify(pending),
+      now: this.clock.now(),
+    });
+    if (result.changes !== 1) {
+      const actual: QueueJob | undefined = this.get(jobId);
+      if (actual === undefined) {
+        throw new JobNotFoundError(jobId);
+      }
+      throw new InvalidJobTransitionError(actual.state, 'retry');
+    }
+    const updated: QueueJob | undefined = this.get(jobId);
+    if (updated === undefined) {
+      throw new Error(`job ${jobId} vanished after requeue (db corruption)`);
+    }
+    return updated;
   }
 
   public updateProgress(jobId: JobId, progress: JobProgress): void {
@@ -605,6 +758,12 @@ export class SqliteJobQueue implements JobQueue {
   public byIdempotencyKey(key: string): QueueJob | undefined {
     this.assertOpen();
     const row = this.stmtByIdempotencyKey.get({ key }) as JobRowWithFp | undefined;
+    return row === undefined ? undefined : toQueueJob(row);
+  }
+
+  public latestForChapter(moduleId: string, chapterLink: string): QueueJob | undefined {
+    this.assertOpen();
+    const row = this.stmtLatestChapter.get({ moduleId, chapterLink }) as JobRow | undefined;
     return row === undefined ? undefined : toQueueJob(row);
   }
 
@@ -716,7 +875,16 @@ export type LaneHandlerOutcome =
       /** Failure kind if this was the last allowed attempt (default `net`). */
       readonly exhaustedKind?: JobFailureKind;
     }
-  | { readonly type: 'failed'; readonly kind: JobFailureKind; readonly error?: string };
+  | { readonly type: 'failed'; readonly kind: JobFailureKind; readonly error?: string }
+  | {
+      /**
+       * The handler was stopped by a process shutdown (SIGTERM drain),
+       * not by a failure: the row goes back to the pool resumable
+       * ({@link JobQueue.requeue}) — never `failed`, never an attempt.
+       */
+      readonly type: 'interrupted';
+      readonly reason?: string;
+    };
 
 export type LaneHandler = (
   job: QueueJob,
@@ -747,6 +915,12 @@ export interface LaneRunnerOptions {
    * to pin the curve.
    */
   readonly retryBackoff?: Partial<RetryBackoffPolicy>;
+  /**
+   * Diagnostics sink for the lane's non-fatal events: lost outcome races
+   * (row cancelled/deleted while the handler ran) and slot-level errors
+   * the loop survives. Default: silent.
+   */
+  readonly log?: (message: string) => void;
 }
 
 function messageOf(cause: unknown): string {
@@ -767,6 +941,7 @@ export class LaneRunner {
   private readonly maxAttempts: number;
   private readonly retryBackoff: RetryBackoffPolicy;
   private readonly workerIdPrefix: string;
+  private readonly log: (message: string) => void;
   private readonly active = new Map<LaneId, number>();
   private readonly loopPromises: Promise<void>[] = [];
   private stopping = false;
@@ -780,6 +955,7 @@ export class LaneRunner {
     this.maxAttempts = opts.maxAttempts ?? 3;
     this.retryBackoff = resolveRetryBackoffPolicy(opts.retryBackoff);
     this.workerIdPrefix = opts.workerIdPrefix ?? 'lane';
+    this.log = opts.log ?? ((): void => undefined);
     for (const [lane, laneOpts] of Object.entries(this.lanes) as Array<[LaneId, LaneRunnerLaneOptions]>) {
       if (!Number.isInteger(laneOpts.concurrency) || laneOpts.concurrency < 1) {
         throw new Error(`lane ${lane}: concurrency must be an integer ≥ 1`);
@@ -834,7 +1010,18 @@ export class LaneRunner {
     const workerId: string = `${this.workerIdPrefix}-${lane}-${String(slot)}`;
     const pollIntervalMs: number = laneOpts.pollIntervalMs ?? 250;
     while (!this.stopping) {
-      const job: QueueJob | undefined = this.queue.claim(lane, { workerId });
+      let job: QueueJob | undefined;
+      try {
+        job = this.queue.claim(lane, { workerId });
+      } catch (cause: unknown) {
+        // A claim that throws (queue closing under a drain, SQLITE_BUSY
+        // past busy_timeout) must not kill the slot loop: nothing awaits
+        // it outside stop(), so a rejection would be an unhandled
+        // rejection. Log, back off one poll interval, re-check stopping.
+        this.log(`lane ${lane} slot ${String(slot)}: claim failed — ${messageOf(cause)}`);
+        await Promise.race([this.clock.delay(pollIntervalMs), stopPromise]);
+        continue;
+      }
       if (job === undefined) {
         await Promise.race([this.clock.delay(pollIntervalMs), stopPromise]);
         continue;
@@ -855,13 +1042,20 @@ export class LaneRunner {
         // OTHER work (different jobs, different hosts) proceeds in
         // parallel instead of waiting out a held slot.
       } catch (cause: unknown) {
-        // Handler escaped without an outcome: the worker misbehaved —
-        // §4 semantics classify that as worker_stalled.
-        this.applyOutcome(job, {
-          type: 'failed',
-          kind: 'worker_stalled',
-          error: `unhandled handler error: ${messageOf(cause)}`,
-        });
+        // Handler escaped without an outcome (or its outcome could not
+        // be applied): the worker misbehaved — §4 semantics classify
+        // that as worker_stalled. Applying THAT must not throw out of
+        // the slot either (TLA+ JobLifecycle F2: a rejected slot loop
+        // is an unhandled rejection that takes the process down).
+        try {
+          this.applyOutcome(job, {
+            type: 'failed',
+            kind: 'worker_stalled',
+            error: `unhandled handler error: ${messageOf(cause)}`,
+          });
+        } catch (secondary: unknown) {
+          this.log(`lane ${lane}: job ${job.id}: outcome not applied — ${messageOf(secondary)}`);
+        }
       } finally {
         this.active.set(lane, Math.max(0, (this.active.get(lane) ?? 0) - 1));
       }
@@ -906,8 +1100,18 @@ export class LaneRunner {
               : { failureKind: outcome.kind },
           );
           break;
+        case 'interrupted':
+          this.queue.requeue(job.id, outcome.reason);
+          break;
       }
     } catch (cause: unknown) {
+      if (cause instanceof JobNotFoundError) {
+        // Lost race (TLA+ JobLifecycle F2/NEW-2): the row was DELETEd
+        // while the handler ran (delete is legal in any state). There
+        // is nothing left to transition — a no-op, never a throw.
+        this.log(`job ${job.id}: row deleted while running — ${outcome.type} outcome dropped`);
+        return;
+      }
       if (!(cause instanceof InvalidJobTransitionError)) {
         throw cause;
       }

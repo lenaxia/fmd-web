@@ -51,6 +51,7 @@ export {
 } from './coalesce.js';
 export {
   IdempotencyConflictError,
+  JobNotFoundError,
   LaneRunner,
   RETENTION_MS,
   SqliteJobQueue,

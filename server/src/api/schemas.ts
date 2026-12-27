@@ -1037,6 +1037,16 @@ export const JobCreateRequestSchema = z.object({
    * the library root; the file name keeps §7.1 sanitization.
    */
   saveTo: saveToField(z.string().min(1).max(1024)).optional(),
+  /**
+   * Explicit redownload (NORTHSTAR §3 "no re-downloads"): without it, a
+   * FINISHED chapter (a done job, or its library file on record) is NOT
+   * fetched again (ledger presence alone does not block — FMD2 writes
+   * the ledger at enqueue) — the response replays its live or newest done job (200), or
+   * is a 409 with `details.reason: 'already_downloaded'` when no such job
+   * is retained. `true` fetches it again (still at most one live job per
+   * chapter: a live row replays).
+   */
+  redownload: z.boolean().optional(),
 });
 export type JobCreateRequestT = z.infer<typeof JobCreateRequestSchema>;
 
@@ -1082,6 +1092,13 @@ export type JobBatchCreateRequestT = z.infer<typeof JobBatchCreateRequestSchema>
 export const JobBatchCreatedResponseSchema = z.object({
   jobs: z.array(JobSchema),
   replayed: z.boolean(),
+  /**
+   * Chapter links NOT enqueued because they are finished (library file
+   * on record) and no job row is retained for them (a finished chapter
+   * WITH a retained live/done row appears in `jobs` as that row).
+   * Absent when empty.
+   */
+  skipped: z.array(z.string()).optional(),
 });
 export type JobBatchCreatedResponseT = z.infer<typeof JobBatchCreatedResponseSchema>;
 

@@ -80,8 +80,13 @@ async function createFailed(
       moduleId,
       mangaUrl: 'https://ex.org/manga/x',
       mangaTitle: 'Fixture Manga',
-      chapterLink: 'https://ex.org/manga/x/1',
-      chapterName: 'Ch. 1',
+      // [v0.5 integration] one chapter per failed row: since
+      // tsk-fabled-myriad-hauls triage counts ONE entry per chapter (the
+      // newest failed attempt; older attempts of the same chapter are
+      // superseded history), so rows meant as separate failures must be
+      // separate chapters.
+      chapterLink: `https://ex.org/manga/x/${String(keySeed)}`,
+      chapterName: `Ch. ${String(keySeed)}`,
       idempotencyKey: `triage-key-${String(keySeed)}`,
     },
   });

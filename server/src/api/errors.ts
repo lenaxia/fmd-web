@@ -20,6 +20,31 @@ export function validationError(message: string, issues: readonly unknown[]): Ap
   return new ApiError(400, 'validation_error', message, { issues });
 }
 
+/**
+ * 409 for a create/resume/retry of a FINISHED chapter (its library file
+ * on record) when no retained job row stands for it (NORTHSTAR §3 "no
+ * re-downloads"): only an explicit redownload fetches it again.
+ */
+export function alreadyDownloaded(moduleId: string, chapterLink: string): ApiError {
+  return new ApiError(
+    409,
+    'conflict',
+    `chapter already downloaded: ${chapterLink} — request an explicit redownload to fetch it again`,
+    { reason: 'already_downloaded', moduleId, chapterLink },
+  );
+}
+
+/** Whether `err` is the {@link alreadyDownloaded} 409. */
+export function isAlreadyDownloaded(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    err.status === 409 &&
+    typeof err.details === 'object' &&
+    err.details !== null &&
+    (err.details as { reason?: unknown }).reason === 'already_downloaded'
+  );
+}
+
 /** 404 for an unknown resource of the given kind. */
 export function notFound(kind: string, id: string): ApiError {
   return new ApiError(404, 'not_found', `unknown ${kind}: ${id}`);

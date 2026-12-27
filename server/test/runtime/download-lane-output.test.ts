@@ -120,15 +120,19 @@ describe('download lane honors the output defaults on NEW jobs (PUT /api/setting
           ...(chapterPosition !== undefined ? { chapterPosition } : {}),
         } as never);
         const stages: string[] = [];
-        const outcomePromise = lane.handler(job as never, {
+        // Claim + settle the row like LaneRunner does: a row left `queued`
+        // would make the next same-chapter enqueue replay it (one live
+        // job per chapter) instead of creating the next job.
+        const claimed = queue.claim('download') ?? job;
+        const outcomePromise = lane.handler(claimed as never, {
           setProgress: (p: { stage: string }): void => {
             stages.push(p.stage);
           },
         } as never);
-        return outcomePromise.then((outcome): { stages: string[]; outcome: { type: string } } => ({
-          stages,
-          outcome: outcome as { type: string },
-        }));
+        return outcomePromise.then((outcome): { stages: string[]; outcome: { type: string } } => {
+          queue.transition(job.id, outcome.type === 'done' ? 'done' : 'failed', outcome.type === 'done' ? undefined : { failureKind: 'net' });
+          return { stages, outcome: outcome as { type: string } };
+        });
       },
     };
   };

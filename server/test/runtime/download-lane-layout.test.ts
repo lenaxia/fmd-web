@@ -104,12 +104,19 @@ describe('download lane — flat series layout (library relayout)', (): void => 
           chapterName,
           ...(saveTo !== undefined ? { saveTo } : {}),
         } as never);
+        // Claim + settle the row like LaneRunner does: a row left `queued`
+        // would make the next same-chapter enqueue replay it (one live
+        // job per chapter) instead of creating the re-download.
+        const claimed = queue.claim('download') ?? job;
         return lane
           .handler(
-            job as never,
+            claimed as never,
             { setProgress: (): void => undefined } as never,
           )
-          .then((outcome) => outcome as { type: string });
+          .then((outcome) => {
+            queue.transition(job.id, outcome.type === 'done' ? 'done' : 'failed', outcome.type === 'done' ? undefined : { failureKind: 'net' });
+            return outcome as { type: string };
+          });
       },
     };
   };

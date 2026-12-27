@@ -13,7 +13,7 @@ import {
   type SyncService,
   WsPublishingSyncService,
 } from '../api/services.js';
-import { ApiError } from '../api/errors.js';
+import { ApiError, isAlreadyDownloaded } from '../api/errors.js';
 import { CoverProxyService } from '../api/cover-proxy.js';
 import { AuthService, resolveApiTokenBootstrap } from '../api/auth.js';
 import { WsHub } from '../api/ws/hub.js';
@@ -742,7 +742,19 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   });
   // [error-mapping] the WS frame carries the same registry display name
   // the REST rows do (a patch must not drop it) — O(1) map lookup only.
-  const publishingQueue = new PublishingJobQueue(sqliteQueue, jobFramePublisher(wsHub, moduleService));
+  const publishJobFrame = jobFramePublisher(wsHub, moduleService);
+  const publishingQueue = new PublishingJobQueue(sqliteQueue, (job): void => {
+    // [job-lifecycle] The WS mirror must never fail a queue mutation: the
+    // drain closes the hub BEFORE the lane settles (runtime-entry), and a
+    // throw here used to fail the in-flight download with "hub is closed"
+    // (operator F6). A closed hub means no live clients — the snapshot is
+    // dropped; reconnecting clients backfill from the durable rows.
+    try {
+      publishJobFrame(job);
+    } catch {
+      // hub closed (shutdown) — nothing to fan out to
+    }
+  });
   // §4 job counters: the instrumented wrapper sits OUTSIDE the WS
   // publisher so every mutation (WS-mirrored or not) feeds the series,
   // and the depth/state gauges snapshot the LIVE queue at scrape.
@@ -867,6 +879,12 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     queue,
     (jobId): boolean => active.cancel(jobId),
     (path): boolean => libraryStore.deleteLibraryFileByPath(path),
+    // NORTHSTAR §3 "no re-downloads": a FINISHED chapter (its library
+    // file on record; the service adds the retained done row) gates every
+    // non-explicit enqueue. Not the downloaded_chapters ledger — FMD2
+    // writes it at enqueue (frmMain.pas:2782), so it means "requested".
+    (moduleId, mangaUrl, chapterLink, sinceMs): boolean =>
+      libraryStore.hasLibraryFileForChapter(moduleId, mangaUrl, chapterLink, sinceMs),
   );
 
   // ── [parity-sweep] settings seeds + live sinks (app_settings kv) ──
@@ -1184,7 +1202,19 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     store: libraryStore,
     info: infoService,
     downloads: {
-      createDownload: (input): { jobId: string } => ({ jobId: jobs.createDownload(input).job.id }),
+      createDownload: (input): { jobId: string } => {
+        try {
+          return { jobId: jobs.createDownload(input).job.id };
+        } catch (error: unknown) {
+          // A chapter finished since the diff ran (a manual download
+          // landed its file meanwhile) is not re-fetched and must not
+          // fail the rest of the check's auto-downloads.
+          if (isAlreadyDownloaded(error)) {
+            return { jobId: '' };
+          }
+          throw error;
+        }
+      },
     },
     // [check-races] one failed auto-download enqueue is logged and the
     // rest of the check's chapters still enqueue.
@@ -1525,7 +1555,16 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       // Webhook story: pending digest windows drop WITHOUT emitting —
       // lossy-tolerated by contract (the inbox stays the truth).
       failureCoalescer.dispose();
-      await lane.stop();
+      // SIGTERM drain (operator F6): stop claiming, then interrupt every
+      // in-flight download IN THE SAME TICK (no claim can slip between)
+      // — each requeues its row resumable (running → retry, attempt
+      // refunded, markers kept) instead of racing the closing stores.
+      const laneStopped = lane.stop();
+      const interrupted = active.interruptAll();
+      if (interrupted > 0) {
+        log(`drain: interrupted ${String(interrupted)} in-flight download(s) — requeued, they resume on restart`);
+      }
+      await laneStopped;
       wsHub.close();
       await info.dispose();
       bypass?.dispose();

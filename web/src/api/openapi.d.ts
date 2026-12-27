@@ -583,7 +583,7 @@ export interface paths {
         put?: never;
         /**
          * Create a download job (idempotent, §10)
-         * @description With `idempotencyKey`: an identical-key replay returns the ORIGINAL job with 200 while it is live (queued/running/retry); key reuse with a DIFFERENT payload returns 409. Re-enqueueing a TERMINAL original (done/failed/cancelled) starts a FRESH job chained under the same key (`<key>#<n>`, 201) — the re-download semantic; the fresh attempt resumes from the persisted chapter markers ('D' slots skip their images). Fresh creates return 201. MangaPage parity options (additive): `paused` (FMD2 cbAddAsStopped, frmMain.lfm:1110) creates the job queued-but-held — the download lane will not claim it until POST /api/jobs/{id}/resume; `saveTo` (FMD2 edSaveTo, frmMain.pas:5613) is a custom save directory that REPLACES the `library/<manga>` prefix at finalize (relative paths resolve against the library root).
+         * @description With `idempotencyKey`: an identical-key replay returns the ORIGINAL job with 200 while it is live (queued/running/retry); key reuse with a DIFFERENT payload returns 409. Re-enqueueing a TERMINAL failed/cancelled original starts a FRESH job chained under the same key (`<key>#<n>`, 201) that resumes from the persisted chapter markers ('D' slots skip their images). At most ONE live job per chapter (module + chapter link): a create for a chapter that already has a live job — under any key or none — returns THAT job with 200 (the request key is not recorded). No re-downloads: a FINISHED chapter (a done job, or its library file on record) is fetched again only with `redownload: true` (downloaded_chapters ledger presence alone does not block — FMD2 writes the ledger at enqueue); otherwise the response is its live or newest done job with 200, or 409 `details.reason: "already_downloaded"` when no such job is retained. Fresh creates return 201. MangaPage parity options (additive): `paused` (FMD2 cbAddAsStopped, frmMain.lfm:1110) creates the job queued-but-held — the download lane will not claim it until POST /api/jobs/{id}/resume; `saveTo` (FMD2 edSaveTo, frmMain.pas:5613) is a custom save directory that REPLACES the `library/<manga>` prefix at finalize (relative paths resolve against the library root).
          */
         post: operations["createDownloadJob"];
         delete?: never;
@@ -603,7 +603,7 @@ export interface paths {
         put?: never;
         /**
          * Batch download-all create (idempotent per manga, §10)
-         * @description The browse row-menu Download-all (FMD2 pmMangaList miMangaListDownloadAll, frmMain.lfm:5798) as ONE request per manga instead of one chatty request per chapter. `chapters: "all"` resolves the live chapter list through the SAME cached §5.8 info path POST /api/info uses; an explicit link array enqueues exactly that selection in the given order (no info fetch). `idempotencyKey` is REQUIRED: every per-chapter create derives `<key>:<index>` (index in the resolved chapter order), so the whole batch replays as one unit — identical replay while any original is live returns the SAME jobs with 200 + `replayed: true` (the double-submit case); a shifted/different chapter sequence under the same key surfaces the per-chapter 409 different-payload conflict; TERMINAL originals chain fresh attempts (`<key>:<index>#<n>`) exactly like the single create — the re-download semantic. `paused`/`saveTo` apply to every chapter job.
+         * @description The browse row-menu Download-all (FMD2 pmMangaList miMangaListDownloadAll, frmMain.lfm:5798) as ONE request per manga instead of one chatty request per chapter. `chapters: "all"` resolves the live chapter list through the SAME cached §5.8 info path POST /api/info uses; an explicit link array enqueues exactly that selection in the given order (no info fetch). `idempotencyKey` is REQUIRED: every per-chapter create derives `<key>:<index>` (index in the resolved chapter order), so the whole batch replays as one unit — identical replay while any original is live returns the SAME jobs with 200 + `replayed: true` (the double-submit case); a shifted/different chapter sequence under the same key surfaces the per-chapter 409 different-payload conflict; TERMINAL failed/cancelled originals chain fresh attempts (`<key>:<index>#<n>`) exactly like the single create, under the same one-live-job-per-chapter and no-re-download rules: a FINISHED chapter (done job or library file on record) is returned as its live/newest done job, or — with no such job retained — listed in `skipped` and not enqueued. `paused`/`saveTo` apply to every chapter job.
          */
         post: operations["createDownloadJobsBatch"];
         delete?: never;
@@ -707,7 +707,7 @@ export interface paths {
         put?: never;
         /**
          * Apply one downloads-tab task action (FMD2 pmDownload parity, web-adapted)
-         * @description ONE typed-union route over the per-job task actions (FMD2 pmDownload menu, frmMain.lfm:5538-5617). `pause` — resume-able stop (miDownloadStop): a queued row gains the hold (`paused: true`, not claimable), a running/retry row user-cancels with markers persisted. `resume` — the inverse (miDownloadResume): a held queued row lifts the hold; a cancelled row re-enqueues a FRESH chained attempt that resumes from the persisted markers. `retry` — failed → fresh chained attempt. `redownload` — done → fresh chained attempt (miDownloadRedownload). `disable` — hold a scheduled-but-not-running row (queued only). `enable` — lift that hold (queued+held only). Holding a held row / lifting an unheld one is an idempotent no-op. Every ILLEGAL application is 409 with the typed envelope carrying `{job: {id, state, paused}, action}` details.
+         * @description ONE typed-union route over the per-job task actions (FMD2 pmDownload menu, frmMain.lfm:5538-5617). `pause` — resume-able stop (miDownloadStop): a queued row gains the hold (`paused: true`, not claimable), a running/retry row user-cancels with markers persisted. `resume` — the inverse (miDownloadResume): a held queued row lifts the hold; a cancelled row re-enqueues a FRESH chained attempt that resumes from the persisted markers. `retry` — failed → fresh chained attempt. `redownload` — done → fresh chained attempt (miDownloadRedownload), the one explicit re-fetch of a downloaded chapter. Re-enqueues keep at most ONE live job per chapter (an existing live job is returned instead), and resume/retry of a chapter that is already downloaded return its done job instead of fetching it again (409 `already_downloaded` when none is retained). `disable` — hold a scheduled-but-not-running row (queued only). `enable` — lift that hold (queued+held only). Holding a held row / lifting an unheld one is an idempotent no-op. Every ILLEGAL application is 409 with the typed envelope carrying `{job: {id, state, paused}, action}` details.
          */
         post: operations["jobAction"];
         delete?: never;
@@ -727,7 +727,7 @@ export interface paths {
         put?: never;
         /**
          * Toolbar bulk op: Resume all / Pause all / Delete completed (FMD2 tsDownload toolbar)
-         * @description `{action: "pause"|"resume", scope: "all"}` — Stop All / Resume All (frmMain.lfm:291-339): pause holds every queued row and cancels every running/retry row; resume lifts every hold and re-enqueues every cancelled row (markers resume). `{action: "delete", scope: "completed"}` — Delete completed (miDownloadDeleteCompleted = RemoveAllFinishedTasks): removes every `done` row, artifacts KEPT (per-row delete+data is the explicit choice). Idempotent: a settled queue returns `affected: 0`. Other scope/action pairings are 400.
+         * @description `{action: "pause"|"resume", scope: "all"}` — Stop All / Resume All (frmMain.lfm:291-339): pause holds every queued row and cancels every running/retry row; resume lifts every hold and re-enqueues every cancelled row (markers resume) — never a chapter that already has a live job or is already downloaded, so a second Resume All reports `affected: 0`. `{action: "delete", scope: "completed"}` — Delete completed (miDownloadDeleteCompleted = RemoveAllFinishedTasks): removes every `done` row, artifacts KEPT (per-row delete+data is the explicit choice). Idempotent: a settled queue returns `affected: 0`. Other scope/action pairings are 400.
          */
         post: operations["jobBulkAction"];
         delete?: never;
@@ -3444,11 +3444,12 @@ export interface operations {
                     paused?: boolean;
                     /** @description Save-to folder: a folder RELATIVE to the library root that stays inside it (no absolute path, no escaping ".."). Absolute or escaping values are rejected with 400. */
                     saveTo?: string;
+                    redownload?: boolean;
                 };
             };
         };
         responses: {
-            /** @description Idempotent replay of the original job */
+            /** @description Idempotent replay of the original job (the key's live job), or the chapter's live job, or (ledger chapter) its newest done job */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3479,7 +3480,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorEnvelope"];
                 };
             };
-            /** @description Idempotency key reused with a different payload */
+            /** @description Idempotency key reused with a different payload, or chapter already downloaded (`already_downloaded`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3521,7 +3522,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Full replay — every chapter returned an existing live job */
+            /** @description Full replay — every chapter returned an existing job (or was skipped as already downloaded) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3530,6 +3531,7 @@ export interface operations {
                     "application/json": {
                         jobs: components["schemas"]["Job"][];
                         replayed: boolean;
+                        skipped?: string[];
                     };
                 };
             };
@@ -3542,6 +3544,7 @@ export interface operations {
                     "application/json": {
                         jobs: components["schemas"]["Job"][];
                         replayed: boolean;
+                        skipped?: string[];
                     };
                 };
             };

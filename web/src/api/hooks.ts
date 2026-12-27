@@ -1031,6 +1031,8 @@ export interface DownloadJobInput {
   readonly paused?: boolean;
   /** edSaveTo parity: custom finalize directory (replaces library/<manga>). */
   readonly saveTo?: string;
+  /** Explicit redownload of a chapter the ledger already holds. */
+  readonly redownload?: boolean;
 }
 
 export function useCreateDownloadJob(): UseMutationResult<{ job: JobT }, ApiError, DownloadJobInput> {
@@ -1048,6 +1050,7 @@ export function useCreateDownloadJob(): UseMutationResult<{ job: JobT }, ApiErro
             ...(input.idempotencyKey !== undefined ? { idempotencyKey: input.idempotencyKey } : {}),
             ...(input.paused !== undefined ? { paused: input.paused } : {}),
             ...(input.saveTo !== undefined && input.saveTo !== '' ? { saveTo: input.saveTo } : {}),
+            ...(input.redownload === true ? { redownload: true } : {}),
           },
         }),
       ),

@@ -25,7 +25,7 @@ import type {
 } from '@fmd/contract';
 import { CatalogFallbackError, JobStateSchema, MANGAINFO_TITLE_PLACEHOLDER, type JobStateT } from '@fmd/contract';
 import type { FmdMetrics } from '../observability/metrics.js';
-import { ApiError, toErrorBody, notFound, validationError } from './errors.js';
+import { ApiError, isAlreadyDownloaded, toErrorBody, notFound, validationError } from './errors.js';
 import {
   AccountListResponseSchema,
   AccountLoginResponseSchema,
@@ -1230,6 +1230,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
         ...(chapterPosition !== undefined ? { chapterPosition } : {}),
         ...(body.paused !== undefined ? { paused: body.paused } : {}),
         ...(body.saveTo !== undefined ? { saveTo: body.saveTo } : {}),
+        ...(body.redownload === true ? { redownload: true } : {}),
       },
       body.idempotencyKey,
     );
@@ -1287,9 +1288,16 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
           .filter((pair): pair is [string, string] => pair !== undefined),
       );
     }
-    const results = chapterLinks.map((chapterLink, index) => {
-      const chapterName = chapterNames.get(chapterLink);
-      return services.jobs.createDownload(
+    // A finished chapter with no retained job row (its library file on
+    // record) is SKIPPED (listed in `skipped`), never re-fetched —
+    // download-all over a partly downloaded series enqueues only what is
+    // missing. Ledger-only chapters (requested, never finished) enqueue.
+    const createOne = (
+      chapterLink: string,
+      chapterName: string | undefined,
+      index: number,
+    ): { job: JobRecord; replayed: boolean } =>
+      services.jobs.createDownload(
         {
           moduleId: body.moduleId,
           mangaUrl,
@@ -1304,11 +1312,25 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
         },
         `${body.idempotencyKey}:${String(index)}`,
       );
+    const skipped: string[] = [];
+    const results = chapterLinks.flatMap((chapterLink, index) => {
+      const chapterName = chapterNames.get(chapterLink);
+      try {
+        return [createOne(chapterLink, chapterName, index)];
+      } catch (err: unknown) {
+        if (isAlreadyDownloaded(err)) {
+          skipped.push(chapterLink);
+          return [];
+        }
+        throw err;
+      }
     });
-    void reply.code(results.length > 0 && results.every((r): boolean => r.replayed) ? 200 : 201);
+    const allReplayed = results.length > 0 && results.every((r): boolean => r.replayed);
+    void reply.code(allReplayed || results.length === 0 ? 200 : 201);
     return JobBatchCreatedResponseSchema.parse({
       jobs: toJobsWire(results.map((r): JobRecord => r.job), services.modules),
-      replayed: results.length > 0 && results.every((r): boolean => r.replayed),
+      replayed: allReplayed,
+      ...(skipped.length > 0 ? { skipped } : {}),
     });
   });
 

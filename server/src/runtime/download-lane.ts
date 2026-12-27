@@ -1,3 +1,5 @@
+import { rmdirSync, rmSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type {
   JobActionTypeT,
   JobBulkActionRequestT,
@@ -11,7 +13,7 @@ import {
   compareJobsByDisplayLadder,
   jobDisplayKey,
 } from '@fmd/contract';
-import { ApiError } from '../api/errors.js';
+import { ApiError, alreadyDownloaded } from '../api/errors.js';
 import { decodeCursor, encodeCursor } from '../api/cursor.js';
 import {
   jobsDisplayCursorRecord,
@@ -25,6 +27,7 @@ import type {
   JobsPage,
 } from '../api/services.js';
 import { IdempotencyConflictError, isTerminalJobState, type JobTransitionDetail } from '../jobs/queue/index.js';
+import { payloadFingerprint } from '../jobs/queue/payloads.js';
 import type { DownloadChapterJob } from '../jobs/queue/payloads.js';
 import {
   LaneRunner,
@@ -78,11 +81,22 @@ import type {
  * superseded by a chained re-enqueue (`<key>#<n>`, first free slot) —
  * FMD2's re-download semantic: enqueueing a cancelled/failed chapter
  * again starts a fresh job that resumes from the persisted markers.
+ * Two invariants bound that (TLA+ JobLifecycle F3/F4/NEW-1): at most ONE
+ * live job per chapter (the queue's insert guard replays it), and a
+ * FINISHED chapter (a done row, or its library file on record — not mere
+ * downloaded_chapters ledger presence, which FMD2 writes at enqueue) is
+ * fetched again only on an explicit redownload.
  */
 
-/** Map one queue row onto the §10/WS `Job` wire shape. */
-export function toJobWire(job: QueueJob, idempotencyKey?: string): JobT {
+/**
+ * Map one queue row onto the §10/WS `Job` wire shape. The row's OWN §10
+ * idempotency key rides every read (api-surface I2: it used to be
+ * dropped on get/list/WS, which also blinded triage's live-successor
+ * exclusion).
+ */
+export function toJobWire(job: QueueJob): JobT {
   const payload: Record<string, unknown> = { ...job.payload };
+  const idempotencyKey = job.idempotencyKey;
   return {
     id: job.id,
     type: 'download',
@@ -103,8 +117,8 @@ export function toJobWire(job: QueueJob, idempotencyKey?: string): JobT {
   };
 }
 
-function toJobRecord(job: QueueJob, idempotencyKey?: string): JobRecord {
-  const wire = toJobWire(job, idempotencyKey);
+function toJobRecord(job: QueueJob): JobRecord {
+  const wire = toJobWire(job);
   return {
     id: wire.id,
     type: 'download',
@@ -164,6 +178,12 @@ export class PublishingJobQueue implements JobQueue {
     return job;
   }
 
+  requeue(jobId: string, reason?: string): QueueJob {
+    const job = this.inner.requeue(jobId, reason);
+    this.publish(job);
+    return job;
+  }
+
   resume(jobId: string): QueueJob {
     const job = this.inner.resume(jobId);
     this.publish(job);
@@ -190,13 +210,20 @@ export class PublishingJobQueue implements JobQueue {
     return this.inner.byIdempotencyKey(key);
   }
 
+  latestForChapter(moduleId: string, chapterLink: string): QueueJob | undefined {
+    return this.inner.latestForChapter(moduleId, chapterLink);
+  }
+
   updateProgress(jobId: string, progress: { readonly [key: string]: string | number | boolean | null }): void {
     this.inner.updateProgress(jobId, progress);
     // progress is COALESCED in-memory (§4 ≤1 durable flush/sec/job) — the
     // persisted row may lag; publish the LIVE snapshot instead.
     const row = this.inner.get(jobId);
     if (row === undefined) {
-      throw new Error(`publish: job ${jobId} vanished`);
+      // Deleted mid-flight (delete is legal in any state): nothing to
+      // mirror — the handler learns of the delete through its own
+      // liveness checks, never through a throw from a progress tick.
+      return;
     }
     const live = this.inner.progressOf(jobId);
     this.publish(live !== undefined ? { ...row, progress: live } : row);
@@ -256,6 +283,24 @@ export class RuntimeJobService implements JobService {
      * artifact existed and was removed.
      */
     private readonly deleteArtifact: (path: string) => boolean = (): boolean => false,
+    /**
+     * The finished-artifact probe (module, manga url, chapter link,
+     * recorded-at-or-after ms): whether a finalized library file for the
+     * chapter is on record (a `library_files` provenance row not marked
+     * missing), recorded strictly after `sinceMs` when given. This — with a retained `done` row — is what "already
+     * downloaded" means. It is deliberately NOT the downloaded_chapters
+     * ledger: FMD2 writes that ledger at ENQUEUE on every add path
+     * (frmMain.pas:2782, uSilentThread.pas:393, uFavoritesManager.pas:1133),
+     * so a ledger line means "requested", and an imported or
+     * favorites-seeded ledger holds chapters that never finished.
+     * Absent = no library (hermetic queue drills).
+     */
+    private readonly hasLibraryFile: (
+      moduleId: string,
+      mangaUrl: string,
+      chapterLink: string,
+      sinceMs?: number,
+    ) => boolean = (): boolean => false,
   ) {}
 
   createDownload(input: JobCreateInput, idempotencyKey?: string): { job: JobRecord; replayed: boolean } {
@@ -270,23 +315,30 @@ export class RuntimeJobService implements JobService {
       ...(input.saveTo !== undefined ? { saveTo: input.saveTo } : {}),
     } as const;
     try {
+      // NORTHSTAR §3 "no re-downloads": a FINISHED chapter (a retained
+      // done row, or its library file on record) is only downloaded again
+      // on an EXPLICIT redownload (the create flag, or the redownload
+      // action on a done row) — never by a double-submit, a key replay or
+      // a bulk path. A ledger-only chapter (requested, never finished) is
+      // enqueued like any other.
+      if (input.redownload !== true && this.isFinished(payload)) {
+        return { job: toJobRecord(this.alreadyDownloaded(payload, idempotencyKey)), replayed: true };
+      }
       const result = this.queue.enqueue(payload, {
         ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
         ...(input.paused === true ? { paused: true } : {}),
       });
       if (!result.replayed) {
-        return { job: toJobRecord(result.job, idempotencyKey), replayed: false };
+        return { job: toJobRecord(result.job), replayed: false };
       }
-      // §10 replay — live rows return the original; a TERMINAL original
-      // is superseded by a chained fresh attempt (re-download semantic).
-      if (!isTerminalJobState(result.job.state)) {
-        return { job: toJobRecord(result.job, idempotencyKey), replayed: true };
+      // §10 replay — a live row (by key, or THE chapter's live row by the
+      // queue's one-live-job guard) returns the original; a TERMINAL key
+      // original is superseded by a chained fresh attempt.
+      if (result.replayReason === 'live-chapter' || !isTerminalJobState(result.job.state)) {
+        return { job: toJobRecord(result.job), replayed: true };
       }
       const chained = this.enqueueChained(payload, idempotencyKey);
-      return {
-        job: toJobRecord(chained.job, chained.key ?? idempotencyKey),
-        replayed: chained.replayed,
-      };
+      return { job: toJobRecord(chained.job), replayed: chained.replayed };
     } catch (error: unknown) {
       if (error instanceof IdempotencyConflictError) {
         throw new ApiError(409, 'conflict', error.message);
@@ -295,14 +347,52 @@ export class RuntimeJobService implements JobService {
     }
   }
 
-  /** First free `<key>#<n>` slot (probe; bounded) → fresh queued row. */
+  /**
+   * Whether `payload`'s chapter is finished — a retained `done` row or a
+   * recorded library file. With `after` (retry/resume of that row) only
+   * a finish LATER than `after` counts (NEW-1: a later job already
+   * downloaded it); the row's own never-completed chapter — or the older
+   * file a failed redownload was replacing — is the user's explicit ask.
+   */
+  private isFinished(payload: DownloadChapterJob, after?: QueueJob): boolean {
+    const latest = this.queue.latestForChapter(payload.moduleId, payload.chapterLink);
+    if (latest !== undefined && latest.state === 'done' && (after === undefined || Number(latest.id) > Number(after.id))) {
+      return true;
+    }
+    return this.hasLibraryFile(payload.moduleId, payload.mangaUrl, payload.chapterLink, after?.createdAt);
+  }
+
+  /**
+   * The row standing for an already-downloaded chapter (no new job): its
+   * live row (an explicit redownload in flight) or its newest done row.
+   * With no such row retained (pruned or deleted history, file on disk) the
+   * typed 409 `already_downloaded` names the explicit way out. Key reuse
+   * with a different payload keeps its §10 409.
+   */
+  private alreadyDownloaded(payload: DownloadChapterJob, idempotencyKey: string | undefined): QueueJob {
+    if (idempotencyKey !== undefined) {
+      const keyed = this.queue.byIdempotencyKey(idempotencyKey);
+      if (keyed !== undefined && payloadFingerprint(keyed.payload) !== payloadFingerprint(payload)) {
+        throw new IdempotencyConflictError(idempotencyKey);
+      }
+    }
+    const latest = this.queue.latestForChapter(payload.moduleId, payload.chapterLink);
+    if (latest !== undefined && (!isTerminalJobState(latest.state) || latest.state === 'done')) {
+      return latest;
+    }
+    throw alreadyDownloaded(payload.moduleId, payload.chapterLink);
+  }
+
+  /** First free `<key>#<n>` slot (probe; bounded) → fresh queued row.
+   * The queue's one-live-job guard may answer with the chapter's live
+   * row instead (a different lineage, or keyless) — a replay. */
   private enqueueChained(
     payload: DownloadChapterJob,
     baseKey: string | undefined,
-  ): { job: QueueJob; key?: string; replayed: boolean } {
+  ): { job: QueueJob; replayed: boolean } {
     if (baseKey === undefined) {
       const result = this.queue.enqueue(payload);
-      return { job: result.job, replayed: false };
+      return { job: result.job, replayed: result.replayed };
     }
     for (let n = 1; n <= 64; n += 1) {
       const chainKey = `${baseKey}#${String(n)}`;
@@ -311,13 +401,16 @@ export class RuntimeJobService implements JobService {
         // a LIVE chained row is the re-download in flight — replay it
         // (double-submit protection extends across the chain)
         if (!isTerminalJobState(existing.state)) {
-          return { job: existing, key: chainKey, replayed: true };
+          return { job: existing, replayed: true };
         }
         continue; // superseded terminal attempt — probe the next slot
       }
       const result = this.queue.enqueue(payload, { idempotencyKey: chainKey });
       if (!result.replayed) {
-        return { job: result.job, key: chainKey, replayed: false };
+        return { job: result.job, replayed: false };
+      }
+      if (result.replayReason === 'live-chapter') {
+        return { job: result.job, replayed: true };
       }
       // Lost a race for this slot — probe the next one.
     }
@@ -446,18 +539,20 @@ export class RuntimeJobService implements JobService {
   }
 
   /** Fresh chained attempt for a terminal row (resumes from markers).
-   * A LIVE chained row replays (no duplicate) — `replayed: true`. */
-  private reenqueue(job: QueueJob): { job: JobRecord; replayed: boolean } {
-    const chained = this.enqueueChained(
+   * A LIVE row for the chapter replays (no duplicate) — `replayed: true`.
+   * Only `explicit` (the redownload action) re-fetches a finished
+   * chapter; resume/retry of a row whose chapter a LATER job finished
+   * answer with that job instead (NEW-1). */
+  private reenqueue(job: QueueJob, explicit: boolean): { job: JobRecord; replayed: boolean } {
+    const payload: DownloadChapterJob =
       job.payload.type === 'download'
         ? job.payload
-        : { type: 'download', moduleId: '', mangaUrl: '', chapterLink: '' },
-      job.idempotencyKey,
-    );
-    return {
-      job: toJobRecord(chained.job, chained.key ?? job.idempotencyKey),
-      replayed: chained.replayed,
-    };
+        : { type: 'download', moduleId: '', mangaUrl: '', chapterLink: '' };
+    if (!explicit && this.isFinished(payload, job)) {
+      return { job: toJobRecord(this.alreadyDownloaded(payload, undefined)), replayed: true };
+    }
+    const chained = this.enqueueChained(payload, job.idempotencyKey);
+    return { job: toJobRecord(chained.job), replayed: chained.replayed };
   }
 
   action(id: string, type: JobActionTypeT): JobRecord {
@@ -485,19 +580,19 @@ export class RuntimeJobService implements JobService {
           return job.paused ? toJobRecord(this.queue.resume(id)) : toJobRecord(job);
         }
         if (type === 'resume' && job.state === 'cancelled') {
-          return this.reenqueue(job).job;
+          return this.reenqueue(job, false).job;
         }
         break;
       }
       case 'retry': {
         if (job.state === 'failed') {
-          return this.reenqueue(job).job;
+          return this.reenqueue(job, false).job;
         }
         break;
       }
       case 'redownload': {
         if (job.state === 'done') {
-          return this.reenqueue(job).job;
+          return this.reenqueue(job, true).job;
         }
         break;
       }
@@ -560,7 +655,7 @@ export class RuntimeJobService implements JobService {
           } else if (job.state === 'cancelled') {
             // Chain-aware: a LIVE chained row replays — only FRESH
             // re-enqueues count (a settled queue reports affected: 0).
-            const resumed = this.reenqueue(job);
+            const resumed = this.reenqueue(job, false);
             if (!resumed.replayed) {
               touched.push(resumed.job);
             }
@@ -579,12 +674,15 @@ export class RuntimeJobService implements JobService {
   }
 }
 
+/** Why a live run is being stopped: the user (cancel/pause/delete) or a process shutdown. */
+export type DownloadStopReason = 'user' | 'shutdown';
+
 /** Live chapter runs by queue job id — the cancel endpoint's reach-in. */
 export class ActiveDownloadRegistry {
-  private readonly runs = new Map<string, () => void>();
+  private readonly runs = new Map<string, (reason: DownloadStopReason) => void>();
 
-  register(jobId: string, cancel: () => void): void {
-    this.runs.set(jobId, cancel);
+  register(jobId: string, stop: (reason: DownloadStopReason) => void): void {
+    this.runs.set(jobId, stop);
   }
 
   unregister(jobId: string): void {
@@ -593,12 +691,26 @@ export class ActiveDownloadRegistry {
 
   /** Returns false when no live run holds the id (queued row: nothing to abort). */
   cancel(jobId: string): boolean {
-    const cancel = this.runs.get(jobId);
-    if (cancel === undefined) {
+    const stop = this.runs.get(jobId);
+    if (stop === undefined) {
       return false;
     }
-    cancel();
+    stop('user');
     return true;
+  }
+
+  /**
+   * SIGTERM drain (operator F6): stop EVERY live run as a shutdown — each
+   * handler aborts its in-flight work and reports `interrupted`, so its
+   * row goes back to the pool resumable instead of finishing (or failing)
+   * against a closing hub/db. Returns how many runs were interrupted.
+   */
+  interruptAll(): number {
+    const stops = [...this.runs.values()];
+    for (const stop of stops) {
+      stop('shutdown');
+    }
+    return stops.length;
   }
 
   get size(): number {
@@ -745,11 +857,54 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
 
     let hooks: ModuleDownloadHooks | undefined;
     let runner: DownloadChapterRunner | undefined;
+    // Cancel wins (TLA+ JobLifecycle F1, MC_fixed): the cancel hook is
+    // registered for the WHOLE handler — not just the run() window — so
+    // a cancel/pause/delete landing while the job waits on the host
+    // pacer, builds its hooks, or packs is seen. The hook aborts what is
+    // abortable (the pacer wait, the image run); every side-effecting
+    // step is additionally gated on the ROW still being `running`, which
+    // is the durable truth the API wrote (cancel/pause → cancelled,
+    // delete → gone) and the only check that also covers a cancel
+    // landing after run() already returned.
+    let abortRequested = false;
+    // A shutdown stop (SIGTERM drain) is not a cancel: the row is still
+    // `running` and must go back to the pool resumable (`interrupted`).
+    let interrupted = false;
+    let signalAbort: () => void = (): void => undefined;
+    const aborted = new Promise<void>((resolve) => {
+      signalAbort = resolve;
+    });
+    deps.active.register(job.id, (reason): void => {
+      abortRequested = true;
+      interrupted = interrupted || reason === 'shutdown';
+      signalAbort();
+      runner?.cancel(reason === 'shutdown' ? 'interrupted by shutdown' : 'cancelled by user');
+    });
+    const stillRunning = (): boolean => {
+      if (abortRequested) {
+        return false;
+      }
+      // Production rows are `running` here (claimed); "live, unheld and
+      // not terminal" is the same predicate there and lets the lane's
+      // unit drills hand the handler an unclaimed queued row.
+      const row = deps.queue.get(job.id);
+      return row !== undefined && !isTerminalJobState(row.state) && !row.paused;
+    };
+    const abandon = (where: string): LaneHandlerOutcome => {
+      if (interrupted) {
+        deps.log(`job ${job.id}: interrupted by shutdown during ${where} — requeued (markers kept, resumes on restart)`);
+        return { type: 'interrupted', reason: `interrupted by shutdown during ${where} — resumes on restart` };
+      }
+      const row = deps.queue.get(job.id);
+      deps.log(
+        `job ${job.id}: ${row === undefined ? 'deleted' : row.state} during ${where} — abandoned (no library file, no ledger entry)`,
+      );
+      // Applied as a lost race (the row is cancelled or gone).
+      return { type: 'failed', kind: 'net', error: `cancelled during ${where}` };
+    };
     try {
-      // Terminal-before-start race (cancel landed between claim and here).
-      const current = deps.queue.get(job.id);
-      if (current !== undefined && current.state === 'cancelled') {
-        return { type: 'failed', kind: 'net', error: 'cancelled before start' };
+      if (!stillRunning()) {
+        return abandon('start');
       }
       // [check-races] NORTHSTAR §3 clamp, BEFORE any traffic: a save-to
       // that resolves outside the library root (a stored value from
@@ -769,11 +924,16 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
       // attempt (ahead of the module session), not per image: the
       // §7.1 image-level cadence is the runner's own retry/threads
       // business. Awaiting before any engine state is built keeps the
-      // wait cancellable-cheap (cancel lands on the claim race above
-      // or through the active registry below, and the pacer's FIFO
-      // hands the token to the next waiter — the slot is never lost).
+      // wait cancellable-cheap (the handler-wide registry hook above
+      // releases it, and the pacer's FIFO hands the token to the next
+      // waiter — the slot is never lost).
       if (deps.pacer !== undefined) {
-        await deps.pacer.acquire(payload.moduleId);
+        // A cancel stops the wait (the pacer still hands the abandoned
+        // token on in FIFO order — spacing only ever errs slower).
+        await Promise.race([deps.pacer.acquire(payload.moduleId), aborted]);
+        if (!stillRunning()) {
+          return abandon('the host pacer wait');
+        }
       }
 
       // Default = the wasmoon-backed hooks, loaded lazily through the
@@ -784,6 +944,9 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
         (async (moduleId: string, options: EngineDownloadOptions): Promise<ModuleDownloadHooks> =>
           (await import('../engine/index.js')).EngineDownloadHooks.create(moduleId, options));
       hooks = await createHooks(payload.moduleId, deps.engine);
+      if (!stillRunning()) {
+        return abandon('hook creation');
+      }
       const limiter = new PerHostSiteLimiter();
       const resumeMarkers = readMarkers(workDir);
       // Downloads parity: FMD2 shows the HTTP transfer rate while a
@@ -819,11 +982,12 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
           },
         },
       );
-      deps.active.register(job.id, (): void => runner?.cancel('cancelled by user'));
       const result = await runner.run();
-      deps.active.unregister(job.id);
       runner = undefined;
 
+      if (result.state === 'cancelled' && interrupted) {
+        return abandon('the image run');
+      }
       if (result.state === 'cancelled') {
         deps.log(`job ${job.id}: cancelled (${result.done}/${result.total} images, markers persisted)`);
         // The row is already `cancelled` (the endpoint transitioned it);
@@ -844,6 +1008,11 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
           };
         }
         return { type: 'failed', kind: 'net', error: result.reason ?? 'chapter download failed' };
+      }
+      // run() reports done when the last image landed even if a cancel
+      // arrived meanwhile (it checks isFinished() first) — the row decides.
+      if (!stillRunning()) {
+        return abandon('the image run');
       }
 
       // ── pack (§7.3): savedFiles in WorkId order → archive in the work dir ──
@@ -964,6 +1133,13 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
       });
 
       // ── finalize (§7.1 step 5): atomic move + ledger + listing row ──
+      // Last gate: from here to `return done` the stretch is synchronous
+      // (finalize → recordLibraryFile → completeChapter → progress), so
+      // no cancel can interleave once this check passes.
+      if (!stillRunning()) {
+        rmSync(packed.filePath, { force: true });
+        return abandon('packing');
+      }
       const finalized = deps.library.finalize({
         manga: effectiveManga,
         fileName,
@@ -973,26 +1149,52 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
         // never replaces a file the ledger does not record for this series (F7)
         owner: { moduleId: moduleSegment, mangaUrl: payload.mangaUrl },
       });
-      deps.library.recordLibraryFile({
-        moduleId: moduleSegment,
-        manga: effectiveManga,
-        fileName: `${fileName}.${output.format}`,
-        path: finalized.path,
-        bytes: finalized.bytes,
-        // File-state provenance (one ledger truth): the row keys onto
-        // the downloaded-chapters ledger identity (manga url + chapter
-        // link) so per-title file listings never guess by path layout.
-        mangaUrl: payload.mangaUrl,
-        chapterLink: payload.chapterLink,
-      });
-      // §7.2 ledger dual-write (global row; favorite-side when the job
-      // carries the favorites provenance key).
-      deps.library.completeChapter({
-        moduleId: payload.moduleId,
-        url: payload.mangaUrl,
-        chapterLinks: [payload.chapterLink],
-        ...(payload.mangaKey !== undefined ? { mangaKey: payload.mangaKey } : {}),
-      });
+      try {
+        deps.library.recordLibraryFile({
+          moduleId: moduleSegment,
+          manga: effectiveManga,
+          fileName: `${fileName}.${output.format}`,
+          path: finalized.path,
+          bytes: finalized.bytes,
+          // File-state provenance (one ledger truth): the row keys onto
+          // the downloaded-chapters ledger identity (manga url + chapter
+          // link) so per-title file listings never guess by path layout.
+          mangaUrl: payload.mangaUrl,
+          chapterLink: payload.chapterLink,
+        });
+        // §7.2 ledger dual-write (global row; favorite-side when the job
+        // carries the favorites provenance key).
+        deps.library.completeChapter({
+          moduleId: payload.moduleId,
+          url: payload.mangaUrl,
+          chapterLinks: [payload.chapterLink],
+          ...(payload.mangaKey !== undefined ? { mangaKey: payload.mangaKey } : {}),
+        });
+      } catch (error: unknown) {
+        // TLA+ JobLifecycle F7: the file is already at its final path
+        // but its library_files row / ledger write failed (SQLITE_FULL,
+        // BUSY past the timeout). `failed` left an untracked file that
+        // was never retried (and whose bare folder then read as a
+        // foreign claim, suffixing the next attempt's folder). Instead:
+        // roll a FRESH artifact back (unlink it, drop its folder if that
+        // leaves it empty) and return `retry` — the next attempt resumes
+        // from the markers, re-finalizes onto the same path and records
+        // it once storage recovers. A REPLACED artifact (redownload onto
+        // an existing, already-recorded file) stays where it is.
+        const message = error instanceof Error ? error.message : String(error);
+        if (!finalized.replaced) {
+          try {
+            rmSync(finalized.path, { force: true });
+            rmdirSync(dirname(finalized.path));
+          } catch {
+            // folder not empty / already gone — nothing else to undo
+          }
+        }
+        deps.log(
+          `job ${job.id}: finalized ${finalized.path} but recording it failed — ${message} (${finalized.replaced ? 'kept the replaced file' : 'rolled back'}; will retry)`,
+        );
+        return { type: 'retry', error: `library record failed after finalize: ${message}` };
+      }
       deps.log(`job ${job.id}: done — ${finalized.path} (${String(finalized.bytes)}B, ${String(pages.length)} pages)`);
       // Final + recorded: the work dir (images, markers, archive) is spent (NEW-2).
       workLease.complete();
@@ -1032,6 +1234,11 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
       }
       return { type: 'done' };
     } catch (error: unknown) {
+      if (interrupted) {
+        // An error raised by the shutdown itself (closing stores) is not
+        // the chapter's failure.
+        return abandon('shutdown');
+      }
       return {
         type: 'failed',
         kind: error instanceof SaveToEscapeError ? 'pack' : 'net',
@@ -1062,7 +1269,10 @@ export function startDownloadLane(
   deps: Omit<DownloadLaneDeps, 'queue'>,
   gate?: LaneBootGate,
 ): LaneRunner {
-  const options: LaneRunnerOptions = { lanes: { download: downloadLane({ ...deps, queue }) } };
+  const options: LaneRunnerOptions = {
+    lanes: { download: downloadLane({ ...deps, queue }) },
+    log: deps.log,
+  };
   const runner = gate === undefined ? new LaneRunner(queue, options) : new BootGatedLaneRunner(queue, options, gate);
   runner.start();
   return runner;

@@ -83,6 +83,11 @@ export class InstrumentedJobQueue implements JobQueue {
     return job;
   }
 
+  /** Shutdown requeue (non-terminal — no counter). */
+  requeue(jobId: string, reason?: string): QueueJob {
+    return this.inner.requeue(jobId, reason);
+  }
+
   /** cbAddAsStopped parity: hold lift passthrough (non-terminal — no counter). */
   resume(jobId: string): QueueJob {
     return this.inner.resume(jobId);
@@ -100,6 +105,10 @@ export class InstrumentedJobQueue implements JobQueue {
 
   byIdempotencyKey(key: string): QueueJob | undefined {
     return this.inner.byIdempotencyKey(key);
+  }
+
+  latestForChapter(moduleId: string, chapterLink: string): QueueJob | undefined {
+    return this.inner.latestForChapter(moduleId, chapterLink);
   }
 
   updateProgress(jobId: string, progress: JobProgress): void {

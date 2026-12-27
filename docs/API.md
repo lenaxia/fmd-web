@@ -192,6 +192,20 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
 Idempotency: replaying the same key with the same payload returns the original
 job; the same key with a DIFFERENT payload is a `409`.
 
+One live job per chapter: creating (or resuming/retrying) a chapter that already
+has a queued/running/retry job returns that job (`200`) instead of a duplicate.
+No re-downloads: a FINISHED chapter (a done job, or its library file on record)
+is fetched again only with `"redownload": true` (or the `redownload` action on
+its done job); otherwise the response is its newest done job, or a `409` with
+`details.reason: "already_downloaded"` when that job is no longer retained.
+Presence in the downloaded-chapters ledger alone does not block: like FMD2, the
+ledger is written when a chapter is requested, not when it finishes. Retry or
+resume of a failed/cancelled job re-fetches its chapter unless a LATER job
+finished it. The
+batch endpoint lists such chapters in `skipped` instead. Job reads (`GET
+/api/jobs`, `GET /api/jobs/<id>`, WS snapshots) carry the job's
+`idempotencyKey`.
+
 ### Job actions and polling
 
 ```bash
