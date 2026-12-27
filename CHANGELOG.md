@@ -30,13 +30,25 @@ semver (0.x = pre-1.0 development line).
   restores module cookies at startup, `WebsiteModules.pas:614-621`).
   A worker that exits with code 0 now fails its pending requests
   instead of leaving them hanging.
-  **Known limitation:** one engine worker now carries walks, logins,
-  info and download steps, one at a time. A walk hands the worker back
-  between directory pages, so a queued info or download step waits
-  about one page, not the whole walk. But a single slow page (up to the
-  15 s request budget, or a 65 s anti-bot solve) still holds everything
-  behind it, and a walk has no cancel. A separate walk lane is a
-  follow-up.
+  A long browse no longer holds up anything else — see the next entry.
+
+- **Fixed: a long live-scrape browse never stalls info, logins or
+  downloads; leaving the page stops it (`tsk-ebony-henna-strolls`)** —
+  the live-scrape directory walk now runs on its own engine thread, so
+  a site info request, a login or a download's next page step no
+  longer waits behind a walk page (up to the 15 s request budget, or a
+  65 s anti-bot solve). Measured: during a 24-page walk at 500 ms/page,
+  info for another site took 37–64 ms (alone: 40–156 ms) and a
+  chapter-image step 16–23 ms (alone: 15–27 ms); on one shared thread
+  they took 750–1060 ms and 520–540 ms. Both threads share one cookie
+  jar on the main thread; changes from either apply in completion
+  order. At most `FMD_CATALOG_LIVE_CONCURRENCY` walks run at once
+  (default 2, now capped at 4), one per site. A walk stops when every
+  browser waiting on it disconnects: the page request in flight
+  finishes, then no further request is sent and nothing is cached. The
+  walk thread starts on the first browse and shuts down after 60 s
+  idle. Memory: about +115 MB RSS while both threads are warm, about
+  +80 MB after the walk thread shuts down.
 
 ## [0.4.4] — 2026-12-05
 

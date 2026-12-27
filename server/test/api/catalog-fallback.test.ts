@@ -6,11 +6,11 @@
  * `catalog`; /api/modules publishes the live_scrape_fallback flag.
  */
 import { describe, expect, it } from 'vitest';
-import type { CatalogEntry } from '@fmd/contract';
+import { CatalogFallbackError, type CatalogEntry } from '@fmd/contract';
 import { buildApp } from '../../src/api/app.js';
 import { LiveScrapeCatalogStore } from '../../src/catalog/live-scrape-store.js';
 import { UpdateLaneScrapeGate } from '../../src/catalog/update-lane-gate.js';
-import type { DirectoryWalkPort } from '../../src/engine/services/directory-walk.js';
+import type { DirectoryWalkPort, DirectoryWalkRequest } from '../../src/engine/services/directory-walk.js';
 import type { RegistrationRecord } from '../../src/engine/registry/capabilities.js';
 import {
   InMemoryCatalogStore,
@@ -265,5 +265,119 @@ describe('/api/modules — live_scrape_fallback flag (§6.8)', (): void => {
     const byId = new Map(body.modules.map((m) => [m.id, m.capabilities.live_scrape_fallback]));
     expect(byId.get(LIVE_ID)).toBe(true);
     expect(byId.get(PLAIN_ID)).toBe(false);
+  });
+});
+
+describe('§6.8 live walk cancellation: the browsing client goes away (story 18)', (): void => {
+  it('a client that disconnects mid-walk cancels the walk (its signal reaches the walker)', async (): Promise<void> => {
+    let seen: AbortSignal | undefined;
+    let started = 0;
+    let finish: (() => void) | undefined;
+    const walker: DirectoryWalkPort = {
+      walk: (_id: string, request?: DirectoryWalkRequest): Promise<readonly CatalogEntry[]> => {
+        started += 1;
+        seen = request?.signal;
+        return new Promise<readonly CatalogEntry[]>((resolve, reject): void => {
+          seen?.addEventListener('abort', (): void => {
+            reject(new CatalogFallbackError('walk_cancelled', 'cancelled'));
+          });
+          finish = (): void => {
+            resolve(siteEntries());
+          };
+        });
+      },
+    };
+    const fallback = new LiveScrapeCatalogStore({
+      walk: walker,
+      modules: registrations,
+      laneGate: new UpdateLaneScrapeGate(2),
+    });
+    const app = buildApp(
+      {
+        modules: new InMemoryModuleService(registrations()),
+        catalogs: new InMemoryCatalogStore(catalogFixtures(), []),
+        catalogFallback: fallback,
+        info: new FakeInfoService([LIVE_ID, PLAIN_ID]),
+        jobs: new InMemoryJobService(),
+        library: new InMemoryLibraryService(),
+        favorites: new InMemoryFavoriteService(),
+        sync: new FakeSyncService(),
+        accounts: new InMemoryAccountService(),
+      },
+      { version: '0.1.0-test' },
+    );
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      const client = new AbortController();
+      const request = fetch(`${address}/api/catalog/${LIVE_ID}/latest`, { signal: client.signal });
+      const deadline = Date.now() + 5_000;
+      while (started === 0 && Date.now() < deadline) {
+        await new Promise<void>((resolve): void => {
+          setTimeout(resolve, 5);
+        });
+      }
+      expect(started).toBe(1);
+      expect(seen?.aborted).toBe(false);
+      client.abort();
+      await expect(request).rejects.toThrow();
+      while (seen?.aborted !== true && Date.now() < deadline) {
+        await new Promise<void>((resolve): void => {
+          setTimeout(resolve, 5);
+        });
+      }
+      expect(seen?.aborted).toBe(true);
+      // A client that stays connected still gets its page (fresh walk).
+      const ok = fetch(`${address}/api/catalog/${LIVE_ID}/latest`);
+      while (started < 2 && Date.now() < deadline) {
+        await new Promise<void>((resolve): void => {
+          setTimeout(resolve, 5);
+        });
+      }
+      expect(started).toBe(2);
+      expect(seen?.aborted).toBe(false);
+      finish?.();
+      const res = await ok;
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as PageBody).entries).toHaveLength(3);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('a completed response never aborts its walk signal', async (): Promise<void> => {
+    let seen: AbortSignal | undefined;
+    const walker: DirectoryWalkPort = {
+      walk: async (_id: string, request?: DirectoryWalkRequest): Promise<readonly CatalogEntry[]> => {
+        seen = request?.signal;
+        return siteEntries();
+      },
+    };
+    const fallback = new LiveScrapeCatalogStore({ walk: walker, modules: registrations, laneGate: new UpdateLaneScrapeGate(2) });
+    const app = buildApp(
+      {
+        modules: new InMemoryModuleService(registrations()),
+        catalogs: new InMemoryCatalogStore(catalogFixtures(), []),
+        catalogFallback: fallback,
+        info: new FakeInfoService([LIVE_ID, PLAIN_ID]),
+        jobs: new InMemoryJobService(),
+        library: new InMemoryLibraryService(),
+        favorites: new InMemoryFavoriteService(),
+        sync: new FakeSyncService(),
+        accounts: new InMemoryAccountService(),
+      },
+      { version: '0.1.0-test' },
+    );
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      const res = await fetch(`${address}/api/catalog/${LIVE_ID}/latest`);
+      expect(res.status).toBe(200);
+      await res.json();
+      await new Promise<void>((resolve): void => {
+        setTimeout(resolve, 50);
+      });
+      expect(seen?.aborted).toBe(false);
+    } finally {
+      await app.close();
+    }
   });
 });

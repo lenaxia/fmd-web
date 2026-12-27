@@ -106,6 +106,7 @@ export type {
 } from './services/account-session.js';
 export type {
   DirectoryWalkPort,
+  DirectoryWalkRequest,
   RawDirectoryEntry,
   EngineDirectoryWalkerOptions,
 } from './services/directory-walk.js';
@@ -151,7 +152,12 @@ export { ACCEPT_IMAGE_VALUE } from './shims/http-headers.js';
 export { DEFAULT_TIMEOUT_MS, DEFAULT_USER_AGENT } from './shims/http-pipeline.js';
 // [inbox-bounce] the thread-offload surface + the availability
 // classifier/probe the runtime layer consumes — same facade-only rule.
-export { EngineThread, offloadEngineSubstrate, probeOnEngineThread } from './services/engine-thread.js';
+export {
+  EngineJarLedger,
+  EngineThread,
+  offloadEngineSubstrate,
+  probeOnEngineThread,
+} from './services/engine-thread.js';
 export { runRootUrlProbe, classifyHttpOutcome } from './services/availability.js';
 export type { AvailabilitySink, SiteAvailabilityOutcome } from './services/availability.js';
 export type { BypassExecutorPort } from './sidecar/bypass-adapter.js';

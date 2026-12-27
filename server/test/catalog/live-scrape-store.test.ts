@@ -14,7 +14,7 @@ import { LiveScrapeCatalogStore, DEFAULT_LIVE_SCRAPE_TTL_MS } from '../../src/ca
 import { normalizeDirectoryEntries } from '../../src/engine/services/directory-walk.js';
 import { UpdateLaneScrapeGate } from '../../src/catalog/update-lane-gate.js';
 import { makeRegistration } from '../api/helpers.js';
-import type { DirectoryWalkPort } from '../../src/engine/services/directory-walk.js';
+import type { DirectoryWalkPort, DirectoryWalkRequest } from '../../src/engine/services/directory-walk.js';
 
 const MODULE_ID = 'b'.repeat(32);
 const OTHER_ID = 'd'.repeat(32);
@@ -340,5 +340,108 @@ describe('§5.8 normalization of scraped directory pairs (normalizeDirectoryEntr
       expect(entryRow.jdn).toBe(0);
       expect(entryRow.status).toBe('');
     }
+  });
+});
+
+/** A walk double that blocks until released and records the signal it got. */
+class HeldWalker implements DirectoryWalkPort {
+  calls = 0;
+  signals: Array<AbortSignal | undefined> = [];
+  private releases: Array<() => void> = [];
+
+  async walk(moduleId: string, request: DirectoryWalkRequest = {}): Promise<readonly CatalogEntry[]> {
+    void moduleId;
+    this.calls += 1;
+    this.signals.push(request.signal);
+    await new Promise<void>((resolve) => {
+      this.releases.push(resolve);
+    });
+    if (request.signal?.aborted === true) {
+      throw new CatalogFallbackError('walk_cancelled', 'cancelled');
+    }
+    return siteFixture();
+  }
+
+  release(): void {
+    for (const r of this.releases.splice(0)) {
+      r();
+    }
+  }
+}
+
+function heldStore(slots = 2): { store: LiveScrapeCatalogStore; walker: HeldWalker; gate: UpdateLaneScrapeGate } {
+  const walker = new HeldWalker();
+  const gate = new UpdateLaneScrapeGate(slots);
+  const store = new LiveScrapeCatalogStore({
+    walk: walker,
+    modules: (): readonly ReturnType<typeof makeRegistration>[] => [
+      makeRegistration({ id: MODULE_ID, name: 'LiveSource' }),
+      makeRegistration({ id: OTHER_ID, name: 'LiveSourceOther' }),
+    ],
+    laneGate: gate,
+    clock: { now: (): number => 0 },
+  });
+  return { store, walker, gate };
+}
+
+describe('LiveScrapeCatalogStore — walk cancellation when the browsing client goes away (story 18)', (): void => {
+  it('the walk is cancelled only when the LAST waiting client leaves', async (): Promise<void> => {
+    const { store, walker } = heldStore();
+    const a = new AbortController();
+    const b = new AbortController();
+    const pa = store.latest(MODULE_ID, {}, { signal: a.signal });
+    const pb = store.byTitle(MODULE_ID, {}, { signal: b.signal });
+    await untilGate((): boolean => walker.calls === 1);
+    a.abort();
+    await expect(pa).rejects.toMatchObject({ kind: 'walk_cancelled' });
+    expect(walker.signals[0]?.aborted).toBe(false); // b still waits
+    b.abort();
+    await expect(pb).rejects.toMatchObject({ kind: 'walk_cancelled' });
+    expect(walker.signals[0]?.aborted).toBe(true);
+    walker.release();
+    // Nothing cached: the next request starts a FRESH walk.
+    const pc = store.latest(MODULE_ID);
+    await untilGate((): boolean => walker.calls === 2);
+    walker.release();
+    expect((await pc).total).toBe(5);
+  });
+
+  it('a waiter without a signal pins the walk; the leaving client alone is rejected', async (): Promise<void> => {
+    const { store, walker } = heldStore();
+    const a = new AbortController();
+    const pa = store.latest(MODULE_ID, {}, { signal: a.signal });
+    const pinned = store.latest(MODULE_ID);
+    await untilGate((): boolean => walker.calls === 1);
+    a.abort();
+    await expect(pa).rejects.toMatchObject({ kind: 'walk_cancelled' });
+    expect(walker.signals[0]?.aborted).toBe(false);
+    walker.release();
+    expect((await pinned).total).toBe(5);
+    expect(walker.calls).toBe(1);
+  });
+
+  it('a walk cancelled while queued for its lane slot never starts', async (): Promise<void> => {
+    const { store, walker, gate } = heldStore(1);
+    const first = store.latest(OTHER_ID);
+    await untilGate((): boolean => walker.calls === 1);
+    const queued = new AbortController();
+    const pq = store.latest(MODULE_ID, {}, { signal: queued.signal });
+    await untilGate((): boolean => gate.queued === 1);
+    queued.abort();
+    await expect(pq).rejects.toMatchObject({ kind: 'walk_cancelled' });
+    walker.release();
+    await first;
+    await untilGate((): boolean => gate.active === 0 && gate.queued === 0);
+    expect(walker.calls).toBe(1); // the cancelled walk never reached the walker
+  });
+
+  it('an already-aborted request never starts a walk', async (): Promise<void> => {
+    const { store, walker } = heldStore();
+    const gone = new AbortController();
+    gone.abort();
+    await expect(store.search(MODULE_ID, { query: 'x' }, { signal: gone.signal })).rejects.toMatchObject({
+      kind: 'walk_cancelled',
+    });
+    expect(walker.calls).toBe(0);
   });
 });

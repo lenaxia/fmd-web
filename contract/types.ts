@@ -875,14 +875,17 @@ export type CatalogSource = 'catalog' | 'live';
 export type CatalogFallbackErrorKind =
   | 'fallback_unavailable'
   | 'walk_failed'
-  | 'lane_closed';
+  | 'lane_closed'
+  | 'walk_cancelled';
 
 /**
  * Typed fallback error. `fallback_unavailable` → 404 (no catalog AND
  * the module cannot serve a directory walk); `walk_failed` → 502 (the
  * module's directory events failed or returned net_problem — callers
  * must discard ALL partial results); `lane_closed` → 503 (the update
- * lane is shutting down).
+ * lane is shutting down); `walk_cancelled` → 503 (every browsing client
+ * waiting on the walk went away, so it stopped issuing requests — only
+ * a caller whose own request was aborted ever observes it).
  */
 export class CatalogFallbackError extends Error {
   readonly kind: CatalogFallbackErrorKind;
@@ -923,6 +926,16 @@ export interface UpdateLaneGate {
  * throw {@link CatalogFallbackError}; cursor pagination follows the
  * catalog endpoints' opaque base64url offset scheme (query-bound).
  */
+/** Per-request options of a {@link CatalogFallbackStore} read. */
+export interface CatalogFallbackRequest {
+  /**
+   * The browsing client's lifetime (aborted when it disconnects). A
+   * walk shared by several waiting clients (per-module single-flight)
+   * is cancelled only when the LAST of them goes away.
+   */
+  readonly signal?: AbortSignal;
+}
+
 export interface CatalogFallbackStore {
   /**
    * True when `catalogId` can be served live — the module is
@@ -934,14 +947,14 @@ export interface CatalogFallbackStore {
   supports(catalogId: ModuleId): boolean;
   /** Latest-first browse over the cached walk (§6.8; the walk order IS
    * the site's newest-first directory order). */
-  latest(catalogId: ModuleId, query?: CatalogBrowseQuery): Promise<CatalogPage>;
+  latest(catalogId: ModuleId, query?: CatalogBrowseQuery, request?: CatalogFallbackRequest): Promise<CatalogPage>;
   /** Title-ordered browse over the cached walk (§6.8; NOCASE + link
    * tiebreak, same ordering as §6.6 `title`). */
-  byTitle(catalogId: ModuleId, query?: CatalogBrowseQuery): Promise<CatalogPage>;
+  byTitle(catalogId: ModuleId, query?: CatalogBrowseQuery, request?: CatalogFallbackRequest): Promise<CatalogPage>;
   /** In-memory LIKE search (title/alttitles/summary terms ANDed,
    * exact `status`, substring `genre`) with the catalog endpoints'
    * cursor scheme (§6.8). */
-  search(catalogId: ModuleId, query: CatalogSearchQuery): Promise<CatalogPage>;
+  search(catalogId: ModuleId, query: CatalogSearchQuery, request?: CatalogFallbackRequest): Promise<CatalogPage>;
   /** Drop the cached walk for one id — called when a catalog arrives
    * (§6.8: the live→catalog switch). */
   invalidate(catalogId: ModuleId): void;

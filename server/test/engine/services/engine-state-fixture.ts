@@ -66,17 +66,25 @@ server.listen(0, '127.0.0.1', () => {
 });
 `;
 
-function probeModule(base: string): string {
+/** A second module id (story 18: "an op for ANOTHER module"). */
+export const OTHER_PROBE_ID = 'e57a7e00000000000000000000000002';
+
+function moduleName(id: string): string {
+  return id === PROBE_ID ? 'EngineStateProbe' : `EngineStateProbe${id.slice(-4)}`;
+}
+
+function probeModule(base: string, id: string): string {
   return `
 function Init()
   local m = NewWebsiteModule()
-  m.ID = '${PROBE_ID}'
-  m.Name = 'EngineStateProbe'
+  m.ID = '${id}'
+  m.Name = '${moduleName(id)}'
   m.RootURL = '${base}'
   m.Category = 'English'
   m.AccountSupport = true
   m.OnGetInfo = 'GetInfo'
   m.OnGetPageNumber = 'GetPageNumber'
+  m.OnGetImageURL = 'GetImageURL'
   m.OnGetDirectoryPageNumber = 'GetDirectoryPageNumber'
   m.OnGetNameAndLink = 'GetNameAndLink'
   m.OnLogin = 'Login'
@@ -108,6 +116,14 @@ function GetPageNumber()
   return false
 end
 
+function GetImageURL()
+  if HTTP.GET(URL .. '/image-' .. tostring(WORKID)) then
+    TASK.PageLinks[WORKID - 1] = MODULE.RootURL .. '/img/' .. tostring(WORKID) .. '.png'
+    return true
+  end
+  return false
+end
+
 function GetDirectoryPageNumber()
   if not HTTP.GET(MODULE.RootURL .. '/dir/count') then return net_problem end
   PAGENUMBER = tonumber(HTTP.Document.ToString())
@@ -134,10 +150,10 @@ end
 `;
 }
 
-export function probeRegistration(base: string): RegistrationRecord {
+export function probeRegistration(base: string, id: string = PROBE_ID): RegistrationRecord {
   return {
-    id: PROBE_ID,
-    name: 'EngineStateProbe',
+    id,
+    name: moduleName(id),
     rootURL: base,
     category: 'English',
     accountSupport: true,
@@ -148,11 +164,11 @@ export function probeRegistration(base: string): RegistrationRecord {
       bypass_python_gated: false,
       requires_imagepuzzle: false,
       requires_mangafoxwatermark: false,
-      events: ['GetInfo', 'GetPageNumber', 'GetDirectoryPageNumber', 'GetNameAndLink', 'Login'],
+      events: ['GetInfo', 'GetPageNumber', 'GetImageURL', 'GetDirectoryPageNumber', 'GetNameAndLink', 'Login'],
       known_broken_flags: [],
       live_scrape_fallback: true,
     },
-    file: 'EngineStateProbe.lua',
+    file: `${moduleName(id)}.lua`,
   };
 }
 
@@ -166,9 +182,9 @@ export interface ProbeOrigin {
 }
 
 /** Start the out-of-process origin (`slowMs` = /dir/* and /login delay;
- * `pages` = the directory page count /dir/count reports)
- * and write the probe module into a fresh lua tree. */
-export async function startProbeOrigin(slowMs: number, pages = 3): Promise<ProbeOrigin> {
+ * `pages` = the directory page count /dir/count reports; `id` = the
+ * probe module's id) and write the probe module into a fresh lua tree. */
+export async function startProbeOrigin(slowMs: number, pages = 3, id: string = PROBE_ID): Promise<ProbeOrigin> {
   const child: ChildProcess = spawn(process.execPath, ['-e', ORIGIN_SCRIPT], {
     env: { ...process.env, SLOW_MS: String(slowMs), PAGES: String(pages) },
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -187,7 +203,7 @@ export async function startProbeOrigin(slowMs: number, pages = 3): Promise<Probe
   const base = `http://127.0.0.1:${port}`;
   const luaRoot = mkdtempSync(join(tmpdir(), 'engine-state-probe-'));
   mkdirSync(join(luaRoot, 'modules'), { recursive: true });
-  writeFileSync(join(luaRoot, 'modules', 'EngineStateProbe.lua'), probeModule(base));
+  writeFileSync(join(luaRoot, 'modules', `${moduleName(id)}.lua`), probeModule(base, id));
   return {
     base,
     luaRoot,

@@ -2,6 +2,7 @@ import {
   CatalogFallbackError,
   type CatalogBrowseQuery,
   type CatalogEntry,
+  type CatalogFallbackRequest,
   type CatalogFallbackStore,
   type CatalogPage,
   type CatalogSearchQuery,
@@ -34,6 +35,13 @@ import type { DirectoryWalkPort } from '../engine/facade.js';
  *   sees a partial page. Catalog arrival invalidates via
  *   {@link LiveScrapeCatalogStore.invalidate} and the API's lookup
  *   order flips the module back to `catalog` on its next request.
+ * - Walk cancellation: every read may carry its browsing client's
+ *   `signal`. A walk is shared by every client waiting on it, so it is
+ *   cancelled only when the LAST waiter's signal aborts (a waiter with
+ *   no signal pins it). A cancelled walk stops issuing module HTTP
+ *   (see DirectoryWalkRequest), caches nothing, and is forgotten at
+ *   once — the next request starts a fresh walk. A walk still queued
+ *   for its lane slot when it is cancelled never starts.
  */
 
 /** §6.8 default cache TTL: 6 hours. */
@@ -45,6 +53,20 @@ const CURSOR_GENRE_SEP = '\x1f';
 interface CacheEntry {
   readonly entries: readonly CatalogEntry[];
   readonly fetchedAt: number;
+}
+
+/** One single-flight walk and the clients waiting on it. */
+interface InflightWalk {
+  readonly task: Promise<CacheEntry>;
+  readonly controller: AbortController;
+  waiters: number;
+}
+
+function cancelledError(): CatalogFallbackError {
+  return new CatalogFallbackError(
+    'walk_cancelled',
+    'the browsing client went away before the live directory walk finished',
+  );
 }
 
 export interface FmdClock {
@@ -154,7 +176,7 @@ export class LiveScrapeCatalogStore implements CatalogFallbackStore {
   private readonly ttlMs: number;
   private readonly clock: FmdClock;
   private readonly cache = new Map<ModuleId, CacheEntry>();
-  private readonly walking = new Map<ModuleId, Promise<CacheEntry>>();
+  private readonly walking = new Map<ModuleId, InflightWalk>();
 
   constructor(options: LiveScrapeStoreOptions) {
     this.walkFn = options.walk;
@@ -174,18 +196,30 @@ export class LiveScrapeCatalogStore implements CatalogFallbackStore {
     return row?.capabilities.live_scrape_fallback === true;
   }
 
-  async latest(catalogId: ModuleId, query: CatalogBrowseQuery = {}): Promise<CatalogPage> {
-    const { entries } = await this.entriesFor(catalogId);
+  async latest(
+    catalogId: ModuleId,
+    query: CatalogBrowseQuery = {},
+    request: CatalogFallbackRequest = {},
+  ): Promise<CatalogPage> {
+    const { entries } = await this.entriesFor(catalogId, request.signal);
     return this.paginateBrowse(entries, query);
   }
 
-  async byTitle(catalogId: ModuleId, query: CatalogBrowseQuery = {}): Promise<CatalogPage> {
-    const { entries } = await this.entriesFor(catalogId);
+  async byTitle(
+    catalogId: ModuleId,
+    query: CatalogBrowseQuery = {},
+    request: CatalogFallbackRequest = {},
+  ): Promise<CatalogPage> {
+    const { entries } = await this.entriesFor(catalogId, request.signal);
     return this.paginateBrowse([...entries].sort(byTitleOrder), query);
   }
 
-  async search(catalogId: ModuleId, query: CatalogSearchQuery): Promise<CatalogPage> {
-    const { entries } = await this.entriesFor(catalogId);
+  async search(
+    catalogId: ModuleId,
+    query: CatalogSearchQuery,
+    request: CatalogFallbackRequest = {},
+  ): Promise<CatalogPage> {
+    const { entries } = await this.entriesFor(catalogId, request.signal);
     const rawQuery = query.query ?? '';
     const status = query.status;
     const genre = query.genre ?? '';
@@ -312,27 +346,74 @@ export class LiveScrapeCatalogStore implements CatalogFallbackStore {
   }
 
   /** Cache snapshot (single-flight shared): hit within TTL, else ONE
-   * walk under the update-lane gate. */
-  private async entriesFor(catalogId: ModuleId): Promise<CacheEntry> {
+   * walk under the update-lane gate, joined by every concurrent waiter. */
+  private async entriesFor(catalogId: ModuleId, signal: AbortSignal | undefined): Promise<CacheEntry> {
+    if (signal?.aborted === true) {
+      throw cancelledError();
+    }
     const now = this.clock.now();
     const cached = this.cache.get(catalogId);
     if (cached !== undefined && now - cached.fetchedAt < this.ttlMs) {
       return cached;
     }
-    const inflight = this.walking.get(catalogId);
-    if (inflight !== undefined) {
-      return inflight;
+    let inflight = this.walking.get(catalogId);
+    if (inflight === undefined) {
+      const controller = new AbortController();
+      const task = this.refresh(catalogId, controller.signal);
+      const walk: InflightWalk = { task, controller, waiters: 0 };
+      inflight = walk;
+      this.walking.set(catalogId, walk);
+      // Settled with nobody left waiting (cancelled) must not surface as
+      // an unhandled rejection; each waiter observes the task itself.
+      task.then(
+        (): void => undefined,
+        (): void => undefined,
+      ).finally((): void => {
+        if (this.walking.get(catalogId) === walk) {
+          this.walking.delete(catalogId);
+        }
+      });
     }
-    const task = this.refresh(catalogId).finally((): void => {
-      this.walking.delete(catalogId);
+    return this.waitOn(catalogId, inflight, signal);
+  }
+
+  /** Join a walk as one waiter; leaving (abort) cancels the walk only
+   * when this was its last waiter. */
+  private waitOn(catalogId: ModuleId, walk: InflightWalk, signal: AbortSignal | undefined): Promise<CacheEntry> {
+    walk.waiters += 1;
+    if (signal === undefined) {
+      return walk.task;
+    }
+    return new Promise<CacheEntry>((resolve, reject): void => {
+      const onAbort = (): void => {
+        walk.waiters -= 1;
+        if (walk.waiters === 0) {
+          walk.controller.abort();
+          // Forget it now: a new request starts a fresh walk instead of
+          // joining one that is winding down.
+          if (this.walking.get(catalogId) === walk) {
+            this.walking.delete(catalogId);
+          }
+        }
+        reject(cancelledError());
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      walk.task.then(
+        (entry): void => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(entry);
+        },
+        (cause: unknown): void => {
+          signal.removeEventListener('abort', onAbort);
+          reject(cause);
+        },
+      );
     });
-    this.walking.set(catalogId, task);
-    return task;
   }
 
   /** One walk under an update-lane slot; the double-check under the
    * slot covers waiters whose cache was refreshed while they queued. */
-  private async refresh(catalogId: ModuleId): Promise<CacheEntry> {
+  private async refresh(catalogId: ModuleId, signal: AbortSignal): Promise<CacheEntry> {
     const release = await this.laneGate.acquire();
     if (release === null) {
       throw new CatalogFallbackError(
@@ -341,12 +422,16 @@ export class LiveScrapeCatalogStore implements CatalogFallbackStore {
       );
     }
     try {
+      // Every waiter left while this walk queued for its slot.
+      if (signal.aborted) {
+        throw cancelledError();
+      }
       const now = this.clock.now();
       const cached = this.cache.get(catalogId);
       if (cached !== undefined && now - cached.fetchedAt < this.ttlMs) {
         return cached;
       }
-      const entries = await this.walkFn.walk(catalogId);
+      const entries = await this.walkFn.walk(catalogId, { signal });
       const fresh: CacheEntry = { entries, fetchedAt: this.clock.now() };
       this.cache.set(catalogId, fresh);
       return fresh;

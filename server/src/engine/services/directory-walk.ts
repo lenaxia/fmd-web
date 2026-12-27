@@ -8,6 +8,8 @@ import { CatalogFallbackError, type CatalogEntry } from '@fmd/contract';
 import type { EventDispatcher, LuaHostFactory, LuaModuleDescriptor } from '../contract.js';
 import type { RegistrationRecord } from '../registry/capabilities.js';
 import { DeadlineAbortHandle, createDeadlineCells } from '../lua/abort.js';
+import type { HttpAbortHandle } from '../contract.js';
+import { cancelWalkCell, createWalkCancelCell, isWalkCancelled } from './walk-cancel.js';
 import { createMemoryLogger, TeeMemoryLogger, type MemoryLogger } from '../lua/logger.js';
 import { initShimsHook, installShims, loadRealModuleFile } from '../shims/install.js';
 import { RecordedResponseResolver } from '../shims/http-shim.js';
@@ -59,9 +61,63 @@ export interface RawDirectoryEntry {
   readonly link: string;
 }
 
+/** Per-walk request options (§6.8 walk cancellation). */
+export interface DirectoryWalkRequest {
+  /**
+   * Aborted when every browsing client waiting on this walk went away.
+   * The walk then issues no further module HTTP: the hop already in
+   * flight finishes (a synchronous hop cannot be pre-empted), every
+   * later request, retry, redirect, host-gate wait and `sleep` is
+   * refused, no further page is dispatched, and the walk rejects with
+   * `CatalogFallbackError('walk_cancelled')`.
+   */
+  readonly signal?: AbortSignal;
+}
+
+/** Engine-internal walk request: the engine thread hands the walker
+ * the SHARED cancel cell its main-side signal flips (the walk worker is
+ * blocked in `Atomics.wait` during a hop — a message could not reach
+ * it; shared memory can). */
+export interface EngineDirectoryWalkRequest extends DirectoryWalkRequest {
+  /** Int32Array over a SharedArrayBuffer; cell 0 !== 0 = cancelled. */
+  readonly cancelCell?: Int32Array;
+}
+
 /** The module-API walk seam the fallback store consumes (§6.8). */
 export interface DirectoryWalkPort {
-  walk(moduleId: string): Promise<readonly CatalogEntry[]>;
+  walk(moduleId: string, request?: DirectoryWalkRequest): Promise<readonly CatalogEntry[]>;
+}
+
+function walkCancelledError(): CatalogFallbackError {
+  return new CatalogFallbackError(
+    'walk_cancelled',
+    'live directory walk cancelled: every browsing client waiting on it went away',
+  );
+}
+
+/**
+ * The walk's abort handle: the per-walk deadline handle OR the shared
+ * cancel cell. Every HTTP request/retry/redirect, host-gate wait and
+ * `sleep` consults `terminated`, so a cancelled walk stops issuing
+ * module HTTP at the next request boundary.
+ */
+class WalkAbortHandle implements HttpAbortHandle {
+  constructor(
+    private readonly inner: DeadlineAbortHandle,
+    private readonly cancel: Int32Array,
+  ) {}
+
+  abort(reason?: string): void {
+    this.inner.abort(reason);
+  }
+
+  get terminated(): boolean {
+    return isWalkCancelled(this.cancel) || this.inner.terminated;
+  }
+
+  get reason(): string | undefined {
+    return isWalkCancelled(this.cancel) ? 'walk cancelled' : this.inner.reason;
+  }
 }
 
 /** Sane ceiling on a module-reported directory page count — a hostile
@@ -128,7 +184,30 @@ export class EngineDirectoryWalker implements DirectoryWalkPort {
     return row?.capabilities.live_scrape_fallback === true;
   }
 
-  async walk(moduleId: string): Promise<readonly CatalogEntry[]> {
+  async walk(moduleId: string, request: EngineDirectoryWalkRequest = {}): Promise<readonly CatalogEntry[]> {
+    const cancel = request.cancelCell ?? createWalkCancelCell();
+    const signal = request.signal;
+    const onAbort = (): void => {
+      cancelWalkCell(cancel);
+    };
+    if (signal !== undefined) {
+      if (signal.aborted) {
+        onAbort();
+      } else {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    }
+    try {
+      return await this.walkWith(moduleId, cancel);
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  private async walkWith(moduleId: string, cancel: Int32Array): Promise<readonly CatalogEntry[]> {
+    if (isWalkCancelled(cancel)) {
+      throw walkCancelledError();
+    }
     const registration = this.options.modules().find((m) => m.id === moduleId);
     if (registration === undefined || registration.capabilities.live_scrape_fallback !== true) {
       throw new CatalogFallbackError(
@@ -142,7 +221,7 @@ export class EngineDirectoryWalker implements DirectoryWalkPort {
       : new TeeMemoryLogger(sink);
     const host = this.options.hostFactory.createHost(logger);
     try {
-      const abort = new DeadlineAbortHandle(createDeadlineCells());
+      const abort = new WalkAbortHandle(new DeadlineAbortHandle(createDeadlineCells()), cancel);
       const resolver = new RecordedResponseResolver([]);
       const luaRoot = this.options.luaRoot;
       const hook = initShimsHook({
@@ -204,13 +283,21 @@ export class EngineDirectoryWalker implements DirectoryWalkPort {
         // GetDirectoryPageNumber/GetNameAndLink with the transport error
         // still on the HTTP object).
         try {
-          const raw = await walkDirectory(dispatcher, descriptor, runLua, this.options.betweenPages);
+          const raw = await walkDirectory(dispatcher, descriptor, runLua, this.options.betweenPages, cancel);
           if (sharedState !== undefined) {
             await sharedState.persist();
           }
           return normalizeDirectoryEntries(raw);
+        } catch (cause: unknown) {
+          // A hop refused BECAUSE the walk was cancelled surfaces as a
+          // failed page — report the cancellation, not a site failure.
+          throw isWalkCancelled(cancel) ? walkCancelledError() : cause;
         } finally {
-          this.reportAvailability(descriptor.id, runLua);
+          // A cancelled walk's refused request is no evidence about the
+          // site: never classify it into the availability record.
+          if (!isWalkCancelled(cancel)) {
+            this.reportAvailability(descriptor.id, runLua);
+          }
         }
       } finally {
         await engine.dispose();
@@ -249,12 +336,18 @@ async function walkDirectory(
   descriptor: LuaModuleDescriptor,
   runLua: (code: string) => unknown,
   betweenPages: (() => Promise<void>) | undefined,
+  cancel: Int32Array,
 ): Promise<readonly RawDirectoryEntry[]> {
   const pages = readDirectoryPageCount(dispatcher, descriptor);
   const raw: RawDirectoryEntry[] = [];
   for (let page = 0; page < pages; page += 1) {
     if (betweenPages !== undefined) {
       await betweenPages();
+    }
+    // Cancelled while this walk waited for its turn (or during the page
+    // that just finished): dispatch nothing more.
+    if (isWalkCancelled(cancel)) {
+      throw walkCancelledError();
     }
     const result = dispatcher.dispatch(descriptor, 'GetNameAndLink', { url: String(page) });
     if (result.kind === 'failed') {

@@ -76,7 +76,7 @@ import { SiteFailureCoalescer } from '../webhook/digest.js';
 import { SweepAccumulator } from '../webhook/sweep.js';
 import { openQueueDb, ensureJobSchema } from '../jobs/queue/connection.js';
 import { SqliteJobQueue } from '../jobs/queue/queue.js';
-import { EngineThread, offloadEngineSubstrate, probeOnEngineThread } from '../engine/facade.js';
+import { EngineJarLedger, EngineThread, offloadEngineSubstrate, probeOnEngineThread } from '../engine/facade.js';
 import { SqliteLibraryStore } from '../jobs/library/store.js';
 import { ModuleHostPacer } from '../jobs/host-pacing.js';
 import { migrateLibraryLayout } from '../jobs/library/migrate.js';
@@ -107,6 +107,11 @@ import {
   DEFAULT_MAX_CONCURRENT,
   FavoriteScheduler,
 } from '../jobs/favorites/scheduler.js';
+
+/** Global cap on concurrent live-scrape walks (the update-lane slots). */
+export const MAX_CONCURRENT_LIVE_WALKS = 4;
+/** The walk engine thread retires after this long without a walk. */
+export const WALK_THREAD_IDLE_MS = 60_000;
 
 /**
  * The PRODUCTION service assembly (DESIGN §4/§9/§10): the real module
@@ -168,7 +173,9 @@ export interface RuntimeConfig {
   readonly browserSidecarUrl: string;
   /** §6.8 live-scrape cache TTL (FMD_CATALOG_LIVE_TTL_MS, default 6 h). */
   readonly liveScrapeTtlMs: number;
-  /** §6.8 update-lane scrape slot budget (FMD_CATALOG_LIVE_CONCURRENCY, default 2). */
+  /** §6.8 update-lane scrape slot budget = the global concurrent-walk cap
+   * (FMD_CATALOG_LIVE_CONCURRENCY, default 2, clamped to
+   * MAX_CONCURRENT_LIVE_WALKS); one walk per module by single-flight. */
   readonly liveScrapeConcurrency: number;
   /** §6.8 per-host connection gate limit for scrape page fetches (FMD_CATALOG_LIVE_HOST_LIMIT, default 4). */
   readonly liveScrapeHostLimit: number;
@@ -290,7 +297,10 @@ export function loadRuntimeConfig(
       Number.isInteger(favJitterParsed) && favJitterParsed > 0 ? favJitterParsed : DEFAULT_JITTER_MS,
     browserSidecarUrl: (env['FMD_WEB_BROWSER_SIDECAR_URL'] ?? '').trim(),
     liveScrapeTtlMs: positiveIntEnv(env['FMD_CATALOG_LIVE_TTL_MS'], DEFAULT_LIVE_SCRAPE_TTL_MS),
-    liveScrapeConcurrency: positiveIntEnv(env['FMD_CATALOG_LIVE_CONCURRENCY'], 2),
+    liveScrapeConcurrency: Math.min(
+      MAX_CONCURRENT_LIVE_WALKS,
+      positiveIntEnv(env['FMD_CATALOG_LIVE_CONCURRENCY'], 2),
+    ),
     liveScrapeHostLimit: positiveIntEnv(env['FMD_CATALOG_LIVE_HOST_LIMIT'], 4),
     // R4 auth env: the token pin applies only when non-empty (compose
     // `env_file` blanks mean unset). The password env var is no longer
@@ -441,16 +451,34 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // (GET /api/jobs and /readyz stalled for the duration of a chapter's
   // GetPageNumber/GetImageURL dispatches). Injected substrates (tests)
   // keep the in-process behavior exactly as before.
+  //
+  // [engine-topology] TWO engine threads over ONE main-side jar ledger:
+  // the interactive thread (info, download steps, logins, probes) and a
+  // dedicated walk thread for §6.8 live-scrape walks — a walk is up to
+  // 10,000 slow hops and must never sit in front of an info request or
+  // a chapter's next page. The walk thread is spawned on the first walk
+  // and retired after WALK_THREAD_IDLE_MS idle (its wasmoon heap is
+  // freed; a browse-free server pays for one engine thread only).
+  const engineThreadOptions = {
+    allowedHosts: config.httpAllowedHosts,
+    egressAllow: [...config.httpAllowedHosts, '127.0.0.1', 'localhost', '::1'],
+    ...(config.browserSidecarUrl !== '' ? { bypassUrl: config.browserSidecarUrl } : {}),
+  };
+  const jarLedger = new EngineJarLedger();
   const engineThread = options.substrate === undefined
+    ? new EngineThread({ ...engineThreadOptions, jarLedger, name: 'fmd-engine' })
+    : undefined;
+  const walkThread = options.substrate === undefined
     ? new EngineThread({
-      allowedHosts: config.httpAllowedHosts,
-      egressAllow: [...config.httpAllowedHosts, '127.0.0.1', 'localhost', '::1'],
-      ...(config.browserSidecarUrl !== '' ? { bypassUrl: config.browserSidecarUrl } : {}),
+      ...engineThreadOptions,
+      jarLedger,
+      name: 'fmd-engine-walk',
+      idleRetireMs: WALK_THREAD_IDLE_MS,
     })
     : undefined;
   const substrate: ModuleRuntime = engineThread === undefined
     ? baseSubstrate
-    : offloadEngineSubstrate(baseSubstrate, engineThread);
+    : offloadEngineSubstrate(baseSubstrate, engineThread, walkThread !== undefined ? { walkThread } : {});
   const luaHostFactory = substrate.createHostFactory();
 
   // ── observability (§4/§15) ─────────────────────────────────────────
@@ -1338,6 +1366,8 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       await info.dispose();
       bypass?.dispose();
       transport.dispose();
+      engineThread?.dispose();
+      walkThread?.dispose();
       (catalogSync.store as CatalogFileStore).closeAll();
       sqliteQueue.close();
       db.close();
