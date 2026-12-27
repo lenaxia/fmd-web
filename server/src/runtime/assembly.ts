@@ -86,6 +86,7 @@ import {
   startDownloadLane,
   toJobWire,
 } from './download-lane.js';
+import { PREBOOT_REQUEUE_SETTING, requeuePrebootBurnedJobs } from './preboot-requeue.js';
 import type { LaneRunner } from '../jobs/queue/queue.js';
 import { SqliteLibraryService } from './library-service.js';
 import { SqliteLibraryFileStateService } from './library-file-state.js';
@@ -105,6 +106,7 @@ import {
   DEFAULT_JITTER_MS,
   DEFAULT_MAX_CONCURRENT,
   FavoriteScheduler,
+  type FavoriteClock,
 } from '../jobs/favorites/scheduler.js';
 
 /**
@@ -361,6 +363,11 @@ export interface BuildRuntimeOptions {
    * corpus report lands.
    */
   readonly corpusPassRates?: () => readonly CorpusPassRateEntry[];
+  /**
+   * Favorites scheduler clock override (tests drive virtual time with a
+   * FakeClock); production runs on the wall clock.
+   */
+  readonly favoritesClock?: FavoriteClock;
 }
 
 /** Module registry that can be refreshed after a (re-)sync (swap-in). */
@@ -513,12 +520,17 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // a future native-registry substrate) boots pre-seeded — no sweep.
   let moduleRows: readonly RegistrationRecord[] = [...(substrate.initialModules ?? [])];
   let booted = substrate.initialModules !== undefined;
+  // [check-races] post-boot hooks (registered once the job service exists).
+  const afterRegistryBoot: Array<() => void> = [];
   const bootRegistry = async (): Promise<{ source: string; modules: number; summary?: SweepOutcomeShape }> => {
     const { StartupRegistryService } = await import('../engine/index.js');
     registry = new StartupRegistryService(sweep, new InMemoryModuleRegistryPersistence());
     const result = await registry.boot();
     moduleRows = result.modules;
     booted = true;
+    for (const hook of afterRegistryBoot) {
+      hook();
+    }
     return {
       source: result.source,
       modules: result.modules.length,
@@ -1013,7 +1025,51 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       webhookNotifier.emit('chapter.downloaded', chapter);
     },
     log,
+  }, {
+    // [check-races] F10 lane boot gate: no claim before the registry is
+    // booted — queued jobs wait out the D20 bootstrap instead of failing
+    // terminally with "unknown module" on every restart.
+    ready: (): boolean => booted,
+    onHold: (): void => {
+      logger.warn(
+        config.bootstrapDisabled
+          ? 'download lane: waiting for the module registry (FMD_BOOTSTRAP_DISABLE=1 — run POST /api/sync/modules); queued jobs stay queued'
+          : 'download lane: waiting for the module registry (first-run bootstrap still running); queued jobs stay queued',
+        { event: 'download_lane_waiting_registry' },
+      );
+    },
+    onOpen: (): void => {
+      logger.info('download lane: module registry ready — claiming queued jobs', { event: 'download_lane_open' });
+    },
   });
+  // [check-races] The one-time repair of rows earlier versions burned
+  // that way (preboot-requeue.ts): runs at the first registry boot with
+  // modules, then never again on this data dir.
+  const requeuePrebootBurns = (): void => {
+    if (moduleRows.length === 0 || libraryStore.getSetting(PREBOOT_REQUEUE_SETTING) !== undefined) {
+      return;
+    }
+    try {
+      const known = new Set(moduleRows.map((module): string => module.id));
+      const requeued = requeuePrebootBurnedJobs({
+        queue,
+        retry: (jobId): void => {
+          jobs.action(jobId, 'retry');
+        },
+        isKnownModule: (moduleId): boolean => known.has(moduleId),
+      });
+      libraryStore.setSetting(PREBOOT_REQUEUE_SETTING, JSON.stringify({ at: Date.now(), requeued }));
+      if (requeued > 0) {
+        log(`download lane: re-enqueued ${String(requeued)} job(s) an earlier restart failed with "unknown module"`);
+      }
+    } catch (error: unknown) {
+      log(`download lane: pre-boot requeue skipped: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  afterRegistryBoot.push(requeuePrebootBurns);
+  if (booted) {
+    requeuePrebootBurns();
+  }
 
   // ── favorites engine + scheduler (§7.2/D8) ─────────────────────────
   // DoCheck parity over the app.db store; auto-download enqueues
@@ -1026,6 +1082,14 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     info: infoService,
     downloads: {
       createDownload: (input): { jobId: string } => ({ jobId: jobs.createDownload(input).job.id }),
+    },
+    // [check-races] one failed auto-download enqueue is logged and the
+    // rest of the check's chapters still enqueue.
+    onEnqueueError: (favorite, chapterLink, error): void => {
+      logger.forModule(favorite.moduleId).warn(
+        `favorites: auto-download enqueue failed for ${chapterLink}: ${error instanceof Error ? error.message : String(error)}`,
+        { event: 'favorite_enqueue_failed' },
+      );
     },
     // [pipe-health] every live favorites fetch (scheduler sweep, manual
     // check-now, batch check, missing-chapter check) is paced per host.
@@ -1093,11 +1157,26 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     maxConcurrent: config.favoriteMaxConcurrent,
     intervalMs: favoritesSettingsSeed.intervalMinutes * 60_000,
     jitterMs: config.favoriteJitterMs,
+    ...(options.favoritesClock !== undefined ? { clock: options.favoritesClock } : {}),
   });
-  const favoritesService = new SqliteFavoritesService(favoritesEngine, {
-    catalogs: catalogSync.store,
-    info: infoService,
-  });
+  const favoritesService = new SqliteFavoritesService(
+    favoritesEngine,
+    {
+      catalogs: catalogSync.store,
+      info: infoService,
+    },
+    // [favorites-scheduler] F2: a created / re-enabled / transferred /
+    // imported favorite is scheduled without a restart, even when the
+    // scheduler had nothing armed. The write already committed — a poke
+    // failure must never fail the request.
+    (): void => {
+      try {
+        favoritesScheduler.poke();
+      } catch (error: unknown) {
+        log(`favorites: scheduler poke failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    },
+  );
   settings.setFavoritesSettingsLive(
     {
       intervalMinutes: favoritesSettingsSeed.intervalMinutes,
@@ -1108,8 +1187,27 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       favoritesScheduler.setDefaultIntervalMs(next.intervalMinutes * 60_000);
     },
   );
-  if (favoritesSettingsSeed.checkAtStartup) {
-    favoritesScheduler.start();
+  // [favorites-scheduler] F1/F1b: the scheduler ALWAYS runs, and starts
+  // only once the module registry is ready — the same `booted` signal
+  // the download lane's boot gate reads (bootstrap done, or the registry
+  // provisioned via POST /api/sync/modules when the bootstrap is
+  // disabled). A pre-boot sweep would only collect 503 "registry not
+  // ready" failures and a false failure digest on every boot. FMD2
+  // keeps the startup check and the periodic timer independent
+  // (FMDOptions.pas:152-154; frmMain.pas:2078-2081 vs :6335-6336):
+  // checkAtStartup picks only whether the first sweep is immediate or
+  // one interval out; intervalMinutes 0 is "periodic off". The live
+  // setting is read at boot time (a change made while booting counts).
+  const startFavoritesScheduler = (): void => {
+    try {
+      favoritesScheduler.start({ immediate: settings.getFavoritesSettings().checkAtStartup });
+    } catch (error: unknown) {
+      log(`favorites: scheduler start failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  afterRegistryBoot.push(startFavoritesScheduler);
+  if (booted) {
+    startFavoritesScheduler();
   }
 
   const syncService: SyncService = {

@@ -178,8 +178,9 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
        "idempotencyKey":"my-script-1","paused":true}' \
   "$BASE/api/jobs/download" | jq '{id: .job.id, state: .job.state, paused: .job.paused}'
 
-# custom save-to directory (edSaveTo parity)
-… -d '{"…","idempotencyKey":"my-script-2","saveTo":"/data/manga/manual"}' …
+# custom save-to directory (edSaveTo parity) — RELATIVE to the library root;
+# an absolute or escaping ("../…") value is a 400 validation_error
+… -d '{"…","idempotencyKey":"my-script-2","saveTo":"manual/one-shots"}' …
 
 # batch download-all — ONE request per manga; REQUIRED idempotencyKey
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \

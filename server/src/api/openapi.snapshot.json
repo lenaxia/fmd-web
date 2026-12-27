@@ -3017,7 +3017,8 @@
                   "saveTo": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 1024
+                    "maxLength": 1024,
+                    "description": "Save-to folder: a folder RELATIVE to the library root that stays inside it (no absolute path, no escaping \"..\"). Absolute or escaping values are rejected with 400."
                   }
                 },
                 "required": [
@@ -3188,7 +3189,8 @@
                   "saveTo": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 1024
+                    "maxLength": 1024,
+                    "description": "Save-to folder: a folder RELATIVE to the library root that stays inside it (no absolute path, no escaping \"..\"). Absolute or escaping values are rejected with 400."
                   }
                 },
                 "required": [
@@ -5174,7 +5176,8 @@
                   },
                   "saveTo": {
                     "type": "string",
-                    "maxLength": 1024
+                    "maxLength": 1024,
+                    "description": "Save-to folder: a folder RELATIVE to the library root that stays inside it (no absolute path, no escaping \"..\"). Absolute or escaping values are rejected with 400."
                   },
                   "enabled": {
                     "type": "boolean"

@@ -26,7 +26,7 @@ import {
 } from '../../src/jobs/host-pacing.js';
 import { FavoriteScheduler, type FavoriteClock } from '../../src/jobs/favorites/scheduler.js';
 import { FavoritesEngine } from '../../src/jobs/favorites/engine.js';
-import type { FavoriteRow, LibraryStore } from '../../src/jobs/library/store.js';
+import type { FavoriteCheckUpdate, FavoriteRow, LibraryStore } from '../../src/jobs/library/store.js';
 import type { NormalizedInfo } from '../../src/api/services.js';
 
 interface Timer {
@@ -212,6 +212,10 @@ class MapStore implements Pick<
   | 'getDownloadedChapters'
   | 'getFavoriteDownloadedList'
   | 'deleteFavorite'
+  | 'recordFavoriteCheck'
+  | 'mergeFavoriteDownloadedList'
+  | 'getFavoriteAnnouncedList'
+  | 'mergeFavoriteAnnouncedList'
 > {
   private readonly rows = new Map<string, FavoriteRow>();
 
@@ -241,6 +245,27 @@ class MapStore implements Pick<
 
   deleteFavorite(key: string): void {
     this.rows.delete(key);
+  }
+
+  recordFavoriteCheck(key: string, update: FavoriteCheckUpdate): boolean {
+    const row = this.rows.get(key);
+    if (row === undefined) {
+      return false;
+    }
+    this.rows.set(key, { ...row, ...update });
+    return true;
+  }
+
+  mergeFavoriteDownloadedList(): void {
+    throw new Error('unexpected mergeFavoriteDownloadedList in the pacing sweep test');
+  }
+
+  getFavoriteAnnouncedList(): string {
+    return '';
+  }
+
+  mergeFavoriteAnnouncedList(): void {
+    // no inbox in the pacing sweep test
   }
 }
 

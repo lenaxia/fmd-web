@@ -27,9 +27,11 @@
 import type { InfoService, JobCreateInput } from '../../api/services.js';
 import { ApiError } from '../../api/errors.js';
 import {
+  asciiLowerCase,
   downloadedChaptersKey,
   linesToText,
   mergeCaseInsensitive,
+  splitTextLines,
 } from '../library/merge.js';
 import type { FavoriteRow, LibraryStore } from '../library/store.js';
 import type { HostPacerPort } from '../host-pacing.js';
@@ -53,6 +55,10 @@ export interface FavoritesEngineDeps {
     | 'getDownloadedChapters'
     | 'getFavoriteDownloadedList'
     | 'deleteFavorite'
+    | 'recordFavoriteCheck'
+    | 'mergeFavoriteDownloadedList'
+    | 'getFavoriteAnnouncedList'
+    | 'mergeFavoriteAnnouncedList'
   >;
   readonly info: InfoService;
   readonly downloads: FavoriteDownloadQueue;
@@ -81,6 +87,12 @@ export interface FavoritesEngineDeps {
       at: number,
     ): void;
   };
+  /**
+   * One auto-download enqueue failed (the remaining chapters still
+   * enqueue; the failed one is not marked known, so the next check
+   * retries it). Absent = silently skipped (hermetic tests).
+   */
+  readonly onEnqueueError?: (favorite: FavoriteRow, chapterLink: string, error: unknown) => void;
   /** Wall/fake clock (epoch ms). */
   readonly now?: () => number;
 }
@@ -112,6 +124,8 @@ export interface FavoriteMissingCheckResult {
 }
 
 export class FavoritesEngine {
+  private readonly checksInFlight = new Map<string, Promise<FavoriteCheckResult>>();
+
   public constructor(private readonly deps: FavoritesEngineDeps) {}
 
   private now(): number {
@@ -124,20 +138,48 @@ export class FavoritesEngine {
    * dual-write. Throws on live-info failure (the scheduler logs and
    * continues; the API maps it to a typed 502).
    */
-  public async checkFavorite(mangaKey: string): Promise<FavoriteCheckResult> {
-    const favorite = this.deps.store.getFavorite(mangaKey);
-    if (favorite === undefined) {
+  public checkFavorite(mangaKey: string): Promise<FavoriteCheckResult> {
+    // [check-races] Single-flight per favorite (TLA+ FavoritesPipe
+    // FixSingleFlight): the scheduler, check-now and the batch all land
+    // here, and a request for a favorite whose check is in flight JOINS
+    // that check instead of fetching (and enqueueing) a second time.
+    // FMD2 gets the same exclusion from the item status: a favorite is
+    // only queued for a check while STATUS_IDLE
+    // (uFavoritesManager.pas:844-846, :866-868).
+    const inFlight = this.checksInFlight.get(mangaKey);
+    if (inFlight !== undefined) {
+      return inFlight;
+    }
+    const check = this.runCheck(mangaKey).finally((): void => {
+      this.checksInFlight.delete(mangaKey);
+    });
+    this.checksInFlight.set(mangaKey, check);
+    return check;
+  }
+
+  private async runCheck(mangaKey: string): Promise<FavoriteCheckResult> {
+    const snapshot = this.deps.store.getFavorite(mangaKey);
+    if (snapshot === undefined) {
       throw new ApiError(404, 'not_found', `unknown favorite: ${mangaKey}`);
     }
-    if (favorite.url === '') {
+    if (snapshot.url === '') {
       // :332-334 — a link-less favorite exits before anything happens.
-      return { favorite, outcome: 'skipped', newChapters: [], queuedDownloads: 0, transferIngest: false };
+      return { favorite: snapshot, outcome: 'skipped', newChapters: [], queuedDownloads: 0, transferIngest: false };
     }
     // [pipe-health] per-host pacing before the live fetch (§2 PIPE).
     if (this.deps.pacer !== undefined) {
-      await this.deps.pacer.acquire(favorite.moduleId);
+      await this.deps.pacer.acquire(snapshot.moduleId);
     }
-    const live = await this.deps.info.getInfo(favorite.moduleId, favorite.url);
+    const live = await this.deps.info.getInfo(snapshot.moduleId, snapshot.url);
+    // [check-races] FixFreshRow: everything after the awaits works off
+    // the row as it is NOW. A favorite deleted (or transferred away)
+    // mid-check stays gone; a mid-check edit (disable, auto-download
+    // off, rename, save-to) is neither reverted nor ignored. Nothing
+    // below awaits, so the row cannot change again before the writes.
+    const favorite = this.deps.store.getFavorite(mangaKey);
+    if (favorite === undefined) {
+      return { favorite: snapshot, outcome: 'skipped', newChapters: [], queuedDownloads: 0, transferIngest: false };
+    }
     // [seed-known] The ledger is read AFTER the live fetch: a concurrent
     // check of the same favorite that enqueued (and dual-wrote) while
     // this one awaited is visible here, so its chapters are not
@@ -152,21 +194,21 @@ export class FavoritesEngine {
     );
 
     // Immediate favorite update (:346-348, :376-380) — BEFORE any
-    // download bookkeeping, exactly FMD2's order. The §5.8 coverLink
+    // download bookkeeping, exactly FMD2's order. Only the columns the
+    // check owns are written (never the whole row). The §5.8 coverLink
     // rides along (covers live-defect): the favorites grid renders
     // covers through the same-origin proxy off the STORED url — an
     // empty live cover never clobbers a previously captured one.
-    const updated: FavoriteRow = {
-      ...favorite,
+    this.deps.store.recordFavoriteCheck(mangaKey, {
       currentChapter: outcome.currentChapter,
       status: outcome.status,
       lastCheck: outcome.lastCheck,
       ...(outcome.lastUpdated !== undefined ? { lastUpdated: outcome.lastUpdated } : {}),
       newChapterCount: outcome.newChapterPositions.length,
-      downloadedChapterList: outcome.downloadedChapterList,
+      ...(outcome.transferIngest ? { downloadedChapterList: outcome.downloadedChapterList } : {}),
       ...(live.coverLink !== '' ? { coverLink: live.coverLink } : {}),
-    };
-    this.deps.store.upsertFavorite(updated);
+    });
+    const updated = this.deps.store.getFavorite(mangaKey) ?? favorite;
 
     if (outcome.transferIngest) {
       // Tag-100 branch (:356-361): everything is marked downloaded, no
@@ -179,38 +221,66 @@ export class FavoritesEngine {
     // entry keeps rendering even after the favorite is later deleted.
     // Guarded: a feed sink must never take the check down (the same
     // posture as the availability sink).
+    // [check-races] FixAnnounce: a chapter is fed ONCE per favorite. The
+    // favorite's own announced list is the truth, not the inbox rows —
+    // the hourly purge drops acknowledged rows after 30 days, and a
+    // not-downloaded chapter of a non-auto favorite stays in the diff
+    // (FMD2's badge semantics), so without this it came back as new.
     if (newChapterSet.length > 0 && this.deps.inbox !== undefined) {
-      try {
-        this.deps.inbox.recordNewChapters(updated, newChapterSet, this.now());
-      } catch {
-        // recorded nowhere — the check itself already persisted fine
+      const announced = new Set(
+        splitTextLines(this.deps.store.getFavoriteAnnouncedList(mangaKey)).map(asciiLowerCase),
+      );
+      const toAnnounce = newChapterSet.filter((chapter) => !announced.has(asciiLowerCase(chapter.link)));
+      if (toAnnounce.length > 0) {
+        try {
+          this.deps.inbox.recordNewChapters(updated, toAnnounce, this.now());
+          this.deps.store.mergeFavoriteAnnouncedList(
+            mangaKey,
+            linesToText(toAnnounce.map((chapter) => chapter.link)),
+          );
+        } catch {
+          // recorded nowhere — the check itself already persisted fine
+          // (and the chapters stay un-announced, so the next check retries)
+        }
       }
     }
 
     // Auto-download: queue every new chapter through the Phase-3
     // pipeline, then dual-write the merged list (:1131-1133). The
-    // enqueue payload carries the favorite's mangaKey so the per-chapter
-    // completion ledger write updates the favorite side too.
+    // decision and every payload field come from the CURRENT row, so
+    // turning auto-download off mid-check enqueues nothing. The enqueue
+    // payload carries the favorite's mangaKey so the per-chapter
+    // completion ledger write updates the favorite side too, and its
+    // save-to: FMD2 copies `FavoriteInfo.SaveTo` into the task's
+    // `DownloadInfo.SaveTo` (uFavoritesManager.pas:1100).
     if (favorite.autoDownload === true && newChapterSet.length > 0) {
-      const newLinks = newChapterSet.map((chapter) => chapter.link);
+      const queuedLinks: string[] = [];
       for (const chapter of newChapterSet) {
-        this.deps.downloads.createDownload({
-          moduleId: favorite.moduleId,
-          mangaUrl: favorite.url,
-          ...(favorite.title !== undefined ? { mangaTitle: favorite.title } : {}),
-          chapterLink: chapter.link,
-          ...(chapter.name !== '' ? { chapterName: chapter.name } : {}),
-          // D1 §7: <numbering> = the 1-based ordinal in the live
-          // chapter list — the diff already carries the position (the
-          // live-list index), assigned at enqueue exactly like FMD2's
-          // silent thread (uSilentThread.pas:338). Never parsed from
-          // the chapter name.
-          chapterPosition: chapter.position + 1,
-          mangaKey: favorite.mangaKey,
-        });
+        // One failed enqueue never skips the rest. A chapter that did not
+        // enqueue is not dual-written either, so the next check retries it.
+        try {
+          this.deps.downloads.createDownload({
+            moduleId: favorite.moduleId,
+            mangaUrl: favorite.url,
+            ...(favorite.title !== undefined ? { mangaTitle: favorite.title } : {}),
+            chapterLink: chapter.link,
+            ...(chapter.name !== '' ? { chapterName: chapter.name } : {}),
+            // D1 §7: <numbering> = the 1-based ordinal in the live
+            // chapter list — the diff already carries the position (the
+            // live-list index), assigned at enqueue exactly like FMD2's
+            // silent thread (uSilentThread.pas:338). Never parsed from
+            // the chapter name.
+            chapterPosition: chapter.position + 1,
+            mangaKey: favorite.mangaKey,
+            ...(favorite.saveTo !== undefined && favorite.saveTo !== '' ? { saveTo: favorite.saveTo } : {}),
+          });
+          queuedLinks.push(chapter.link);
+        } catch (error: unknown) {
+          this.deps.onEnqueueError?.(favorite, chapter.link, error);
+        }
       }
-      const merged = this.dualWriteNewChapters(updated, newLinks);
-      return { favorite: merged, outcome: 'checked', newChapters: newChapterSet, queuedDownloads: newLinks.length, transferIngest: false };
+      const merged = this.dualWriteNewChapters(updated, queuedLinks);
+      return { favorite: merged, outcome: 'checked', newChapters: newChapterSet, queuedDownloads: queuedLinks.length, transferIngest: false };
     }
 
     return { favorite: updated, outcome: 'checked', newChapters: newChapterSet, queuedDownloads: 0, transferIngest: false };
@@ -254,18 +324,22 @@ export class FavoritesEngine {
       await this.deps.pacer.acquire(favorite.moduleId);
     }
     const live = await this.deps.info.getInfo(favorite.moduleId, favorite.url);
-    const missing = missingChapters(live.chapterLinks, favorite.downloadedChapterList ?? '');
-    const now = this.now();
-    const updated: FavoriteRow = {
-      ...favorite,
+    // [check-races] FixFreshRow, as in checkFavorite: diff the row as it
+    // is now, write only the check's columns, never resurrect a delete.
+    const fresh = this.deps.store.getFavorite(mangaKey);
+    if (fresh === undefined) {
+      return { favorite, outcome: 'skipped', missingChapters: [] };
+    }
+    const missing = missingChapters(live.chapterLinks, fresh.downloadedChapterList ?? '');
+    this.deps.store.recordFavoriteCheck(mangaKey, {
       // Immediate count/status update (DoCheckMissing :421-422).
       currentChapter: live.chapterLinks.length,
       status: live.status,
       // DateLastChecked := now (:509).
-      lastCheck: now,
+      lastCheck: this.now(),
       ...(live.coverLink !== '' ? { coverLink: live.coverLink } : {}),
-    };
-    this.deps.store.upsertFavorite(updated);
+    });
+    const updated = this.deps.store.getFavorite(mangaKey) ?? fresh;
     return { favorite: updated, outcome: 'checked', missingChapters: missing };
   }
 
@@ -281,13 +355,11 @@ export class FavoritesEngine {
       return base;
     }
     this.deps.store.setDownloadedChapters(base.moduleId, base.url, newText);
-    const stored = this.deps.store.getFavoriteDownloadedList(base.mangaKey);
-    const merged: FavoriteRow = {
-      ...base,
-      downloadedChapterList: mergeCaseInsensitive(stored, newText),
-    };
-    this.deps.store.upsertFavorite(merged);
-    return merged;
+    // [check-races] merged into the STORED list in place (UPDATE only) —
+    // never a whole-row write-back (F4b: a later-finishing check used to
+    // overwrite the list with its own snapshot).
+    this.deps.store.mergeFavoriteDownloadedList(base.mangaKey, newText);
+    return this.deps.store.getFavorite(base.mangaKey) ?? base;
   }
 
   /**
