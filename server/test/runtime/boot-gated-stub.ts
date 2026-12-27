@@ -214,9 +214,13 @@ export function bootGateConfig(dataDir: string): RuntimeConfig {
 
 export type StubRuntime = Awaited<ReturnType<typeof buildRuntime>>;
 
-export async function bootStubRuntime(dataDir: string, stub: BootGatedStub): Promise<StubRuntime> {
+export async function bootStubRuntime(
+  dataDir: string,
+  stub: BootGatedStub,
+  overrides: Partial<RuntimeConfig> = {},
+): Promise<StubRuntime> {
   return buildRuntime({
-    config: bootGateConfig(dataDir),
+    config: { ...bootGateConfig(dataDir), ...overrides },
     log: (): void => undefined,
     version: '0.0.0-boot-gate',
     substrate: stub,

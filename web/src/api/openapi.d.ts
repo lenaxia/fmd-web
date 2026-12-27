@@ -3438,6 +3438,7 @@ export interface operations {
                     chapterPosition?: number;
                     idempotencyKey?: string;
                     paused?: boolean;
+                    /** @description Save-to folder: a folder RELATIVE to the library root that stays inside it (no absolute path, no escaping ".."). Absolute or escaping values are rejected with 400. */
                     saveTo?: string;
                 };
             };
@@ -3510,6 +3511,7 @@ export interface operations {
                     chapters: "all" | components["schemas"]["CreateDownloadJobsBatchBody0"][];
                     idempotencyKey: string;
                     paused?: boolean;
+                    /** @description Save-to folder: a folder RELATIVE to the library root that stays inside it (no absolute path, no escaping ".."). Absolute or escaping values are rejected with 400. */
                     saveTo?: string;
                 };
             };
@@ -4719,6 +4721,7 @@ export interface operations {
                 "application/json": {
                     title?: string;
                     autoDownload?: boolean;
+                    /** @description Save-to folder: a folder RELATIVE to the library root that stays inside it (no absolute path, no escaping ".."). Absolute or escaping values are rejected with 400. */
                     saveTo?: string;
                     enabled?: boolean;
                 };

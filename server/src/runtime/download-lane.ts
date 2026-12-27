@@ -37,6 +37,7 @@ import {
   type QueueJob,
 } from '../jobs/queue/queue.js';
 import { DownloadChapterRunner } from '../jobs/download/download-runner.js';
+import { SaveToEscapeError } from '../jobs/library/save-to.js';
 import { ConcurrentImageWorkerPool } from '../jobs/download/image-worker-pool.js';
 import { PerHostSiteLimiter } from '../jobs/download/site-limiter.js';
 import type { HostPacerPort } from '../jobs/host-pacing.js';
@@ -738,6 +739,14 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
       if (current !== undefined && current.state === 'cancelled') {
         return { type: 'failed', kind: 'net', error: 'cancelled before start' };
       }
+      // [check-races] NORTHSTAR §3 clamp, BEFORE any traffic: a save-to
+      // that resolves outside the library root (a stored value from
+      // before the API check, or a symlink) fails the job with its
+      // reason (kind 'pack' via the catch below — triage shows it); the
+      // stored value is never rewritten.
+      if (payload.saveTo !== undefined) {
+        deps.library.saveToDir(payload.saveTo);
+      }
 
       // [pipe-health] Per-host pacing (DESIGN-NORTHSTAR §2 PIPE): the
       // claimed job's FIRST module hop waits for its host's bucket —
@@ -1007,7 +1016,7 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
     } catch (error: unknown) {
       return {
         type: 'failed',
-        kind: 'net',
+        kind: error instanceof SaveToEscapeError ? 'pack' : 'net',
         error: error instanceof Error ? error.message : String(error),
       };
     } finally {
@@ -1054,11 +1063,16 @@ export interface LaneBootGate {
   readonly ready: () => boolean;
   /** Readiness poll cadence (default 250 ms — the lane's claim poll). */
   readonly pollMs?: number;
+  /** Told once when a start is first held (so a held queue is never silent). */
+  readonly onHold?: () => void;
+  /** Told once when the gate opens after having held. */
+  readonly onOpen?: () => void;
 }
 
 class BootGatedLaneRunner extends LaneRunner {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
+  private held = false;
 
   public constructor(
     queue: JobQueue,
@@ -1073,8 +1087,15 @@ class BootGatedLaneRunner extends LaneRunner {
       return;
     }
     if (this.gate.ready()) {
+      if (this.held) {
+        this.gate.onOpen?.();
+      }
       super.start();
       return;
+    }
+    if (!this.held) {
+      this.held = true;
+      this.gate.onHold?.();
     }
     this.timer = setTimeout((): void => {
       this.timer = undefined;

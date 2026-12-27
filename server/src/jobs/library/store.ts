@@ -33,6 +33,7 @@ import { lexicalRelFromRoot } from '../../fs-walk.js';
 import type { LibraryLedgerRow } from './reconcile.js';
 import type { FinalizeRequest, FinalizeResult } from './finalize.js';
 import { LibraryFinalizer } from './finalize.js';
+import { resolveSaveToDir } from './save-to.js';
 
 /** §9 `downloaded_chapters` — set/read/delete + key (TDownloadedChaptersDB parity). */
 export interface DownloadedChaptersAccess {
@@ -599,6 +600,17 @@ export class SqliteLibraryStore implements LibraryStore {
     });
     const favoriteUpdated: boolean = write();
     return { key, globalUpdated: true, favoriteUpdated };
+  }
+
+  /**
+   * The clamped folder a save-to resolves to (save-to.ts): throws
+   * SaveToEscapeError when it would land outside the library root.
+   */
+  public saveToDir(saveTo: string): string {
+    if (this.options.libraryRoot === undefined) {
+      throw new Error('SqliteLibraryStore was opened without a libraryRoot — save-to unavailable');
+    }
+    return resolveSaveToDir(this.options.libraryRoot, saveTo);
   }
 
   public finalize(request: FinalizeRequest): FinalizeResult {

@@ -113,10 +113,10 @@ describe('POST /api/jobs/download — saveTo (edSaveTo parity)', (): void => {
     const res = await h.app.inject({
       method: 'POST',
       url: '/api/jobs/download',
-      payload: downloadBody({ paused: true, saveTo: '/abs/save' }),
+      payload: downloadBody({ paused: true, saveTo: 'nested/save' }),
     });
     const job = res.json().job as { paused: boolean; payload: Record<string, unknown> };
     expect(job.paused).toBe(true);
-    expect(job.payload.saveTo).toBe('/abs/save');
+    expect(job.payload.saveTo).toBe('nested/save');
   });
 });

@@ -6,6 +6,29 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Fixed: favorites checks are race-free, a restart never burns the
+  download queue, and a favorite's save-to applies to its auto-downloads
+  (`tsk-skilled-geyser-feels`).** One check per favorite at a time
+  (scheduler, check-now and batch join it); a check never resurrects a
+  deleted favorite or reverts a mid-check edit. The download lane holds
+  its claims until the module registry is booted (it logs "waiting for
+  the module registry" while held); rows an earlier version failed with
+  "unknown module" on a restart are re-enqueued once on upgrade.
+- **Changed: save-to is always RELATIVE to the library root.** Every
+  write path (favorite edit, download and batch-download create) rejects
+  an absolute or escaping (`..`) save-to with a 400, and the finalizer
+  realpath-clamps the folder (symlinks included). A job whose stored
+  save-to escapes the library fails with a clear reason (shown in
+  triage); the stored value is not rewritten — edit the favorite's
+  save-to, then re-run the chapter.
+- **Note (one-time, on upgrade):** each favorite now remembers which
+  chapters it already announced to the Home inbox, so an acknowledged
+  chapter no longer comes back after the 30-day inbox purge. Favorites
+  carried over from an earlier version start with an empty memory: a
+  not-downloaded chapter whose inbox row was already purged may appear
+  in the inbox once more on the first check after the upgrade, then
+  never again.
+
 ## [0.4.4] — 2026-12-05
 
 - **Fixed: the download queue renders by a deterministic state-priority

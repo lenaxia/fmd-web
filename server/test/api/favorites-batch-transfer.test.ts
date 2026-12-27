@@ -339,9 +339,9 @@ describe('PUT /api/favorites/:id — rename / save-to / enable (pmFavorites pari
     const set = await h.app.inject({
       method: 'PUT',
       url: `/api/favorites/${encodeURIComponent(FAV_ID)}`,
-      payload: { saveTo: '/custom/dir' },
+      payload: { saveTo: 'custom/dir' },
     });
-    expect(set.json().favorite).toMatchObject({ saveTo: '/custom/dir' });
+    expect(set.json().favorite).toMatchObject({ saveTo: 'custom/dir' });
     const reset = await h.app.inject({
       method: 'PUT',
       url: `/api/favorites/${encodeURIComponent(FAV_ID)}`,

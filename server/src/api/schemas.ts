@@ -27,6 +27,20 @@ import { ApiError } from './errors.js';
 import { JobSchema, JobStateSchema, TimestampSchema, JobFailureKindSchema } from '@fmd/contract';
 import type { TimestampT, JobStateT, JobT } from '@fmd/contract';
 import { DEFAULT_CHAPTER_NAME_TEMPLATE } from '../jobs/library/filenames.js';
+import { SAVE_TO_RULE, saveToProblem } from '../jobs/library/save-to.js';
+
+/**
+ * Save-to field (NORTHSTAR §3 containment, jobs/library/save-to.ts): an
+ * absolute value or one whose `..` segments climb out of the library
+ * root is a 400 validation_error on every write path.
+ */
+function saveToField(base: z.ZodString): z.ZodType<string> {
+  return base
+    .refine((value): boolean => saveToProblem(value) === undefined, {
+      message: `saveTo must be ${SAVE_TO_RULE}`,
+    })
+    .describe(`Save-to folder: ${SAVE_TO_RULE}. Absolute or escaping values are rejected with 400.`);
+}
 export {
   TimestampSchema,
   JobStateSchema,
@@ -1015,7 +1029,7 @@ export const JobCreateRequestSchema = z.object({
    * `library/<manga>` path. Relative paths resolve against
    * the library root; the file name keeps §7.1 sanitization.
    */
-  saveTo: z.string().min(1).max(1024).optional(),
+  saveTo: saveToField(z.string().min(1).max(1024)).optional(),
 });
 export type JobCreateRequestT = z.infer<typeof JobCreateRequestSchema>;
 
@@ -1049,7 +1063,7 @@ export const JobBatchCreateRequestSchema = z.object({
   /** Add-as-stopped parity — applied to every chapter job. */
   paused: z.boolean().optional(),
   /** Save-to override parity — applied to every chapter job. */
-  saveTo: z.string().min(1).max(1024).optional(),
+  saveTo: saveToField(z.string().min(1).max(1024)).optional(),
 });
 export type JobBatchCreateRequestT = z.infer<typeof JobBatchCreateRequestSchema>;
 
@@ -1541,7 +1555,7 @@ export const FavoriteUpdateRequestSchema = z.object({
   title: z.string().min(1).optional(),
   autoDownload: z.boolean().optional(),
   /** Custom save-to directory ('' resets to the default layout). */
-  saveTo: z.string().max(1024).optional(),
+  saveTo: saveToField(z.string().max(1024)).optional(),
   enabled: z.boolean().optional(),
 });
 export type FavoriteUpdateRequestT = z.infer<typeof FavoriteUpdateRequestSchema>;

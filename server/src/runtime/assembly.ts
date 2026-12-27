@@ -1024,6 +1024,17 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     // booted — queued jobs wait out the D20 bootstrap instead of failing
     // terminally with "unknown module" on every restart.
     ready: (): boolean => booted,
+    onHold: (): void => {
+      logger.warn(
+        config.bootstrapDisabled
+          ? 'download lane: waiting for the module registry (FMD_BOOTSTRAP_DISABLE=1 — run POST /api/sync/modules); queued jobs stay queued'
+          : 'download lane: waiting for the module registry (first-run bootstrap still running); queued jobs stay queued',
+        { event: 'download_lane_waiting_registry' },
+      );
+    },
+    onOpen: (): void => {
+      logger.info('download lane: module registry ready — claiming queued jobs', { event: 'download_lane_open' });
+    },
   });
   // [check-races] The one-time repair of rows earlier versions burned
   // that way (preboot-requeue.ts): runs at the first registry boot with

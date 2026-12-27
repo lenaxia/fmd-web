@@ -34,6 +34,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { normalizeChapterExtension, sanitizeFileName, truncateKeepTail } from './filenames.js';
+import { resolveSaveToDir } from './save-to.js';
 
 /** Named fault-injection points (§13.4 chaos drill). */
 export type FinalizeFaultPoint =
@@ -142,10 +143,12 @@ export class LibraryFinalizer {
     const ext = normalizeChapterExtension(request.ext);
     const name = truncateKeepTail(baseName, request.maxLength ?? 0);
     // edSaveTo parity: a custom save directory replaces the manga
-    // folder prefix (relative values resolve against the library root).
+    // folder prefix (relative values resolve against the library root),
+    // realpath-clamped under the root (NORTHSTAR §3) — an escaping value
+    // throws SaveToEscapeError and nothing is written.
     const dir =
       request.saveTo !== undefined
-        ? path.resolve(this.options.libraryRoot, request.saveTo)
+        ? resolveSaveToDir(this.options.libraryRoot, request.saveTo)
         : path.join(this.options.libraryRoot, safeComponent(request.manga, 'manga'));
     const file = `${name}.${ext}`;
     return { dir, file, path: path.join(dir, file) };

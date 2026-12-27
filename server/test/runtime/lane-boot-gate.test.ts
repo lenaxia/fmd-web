@@ -9,7 +9,7 @@
  * Real assembly end-to-end (queue + lane + library) on the boot-gated
  * stub substrate; images from the loopback fixture site — offline.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import Database from 'better-sqlite3';
@@ -67,8 +67,8 @@ afterEach(async (): Promise<void> => {
   rmDir(dataDir);
 });
 
-async function boot(stub: BootGatedStub): Promise<StubRuntime> {
-  const rt = await bootStubRuntime(dataDir, stub);
+async function boot(stub: BootGatedStub, overrides: Parameters<typeof bootStubRuntime>[2] = {}): Promise<StubRuntime> {
+  const rt = await bootStubRuntime(dataDir, stub, overrides);
   runtimes.push(rt);
   return rt;
 }
@@ -137,6 +137,58 @@ describe('F10: queued downloads survive an ordinary restart (lane boot gate)', (
     } finally {
       queue.close();
     }
+  });
+});
+
+describe('F10: a held queue is never silent', (): void => {
+  /** Structured log events written while `run` executes. */
+  async function captureEvents(run: () => Promise<void>): Promise<Array<{ event?: string; msg: string }>> {
+    const lines: string[] = [];
+    const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array): boolean => {
+      lines.push(String(chunk));
+      return true;
+    });
+    try {
+      await run();
+    } finally {
+      spy.mockRestore();
+    }
+    return lines
+      .flatMap((chunk) => chunk.split('\n'))
+      .filter((line) => line.startsWith('{'))
+      .map((line) => JSON.parse(line) as { event?: string; msg: string });
+  }
+
+  it('the gate logs ONE "waiting for the module registry" warning while held and one line when it opens', async (): Promise<void> => {
+    const stub = new BootGatedStub(() => base);
+    const events = await captureEvents(async (): Promise<void> => {
+      const rt = await boot(stub);
+      await enqueue(rt, 1);
+      const bootstrap = rt.bootstrap.run();
+      await sleep(700);
+      stub.release();
+      await bootstrap;
+      await waitFor(() => states(rt).every((state) => state === 'done'));
+    });
+    const waiting = events.filter((e) => e.event === 'download_lane_waiting_registry');
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]?.msg).toContain('first-run bootstrap still running');
+    expect(events.filter((e) => e.event === 'download_lane_open')).toHaveLength(1);
+  });
+
+  it('bootstrap DISABLED and never provisioned: jobs stay queued (not burned) and the warning names the fix', async (): Promise<void> => {
+    const stub = new BootGatedStub(() => base);
+    const events = await captureEvents(async (): Promise<void> => {
+      const rt = await boot(stub, { bootstrapDisabled: true });
+      await enqueue(rt, 1);
+      await rt.bootstrap.run(); // short-circuits to done — no registry sweep
+      await sleep(700);
+      expect(states(rt)).toEqual(['queued']);
+    });
+    expect(stub.unknownModuleRefusals).toBe(0);
+    const waiting = events.filter((e) => e.event === 'download_lane_waiting_registry');
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]?.msg).toContain('POST /api/sync/modules');
   });
 });
 
