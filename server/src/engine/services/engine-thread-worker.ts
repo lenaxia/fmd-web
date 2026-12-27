@@ -32,6 +32,15 @@
  * login run here too, nothing writes the shared jar between an op's
  * read and its delta.
  *
+ * Topology (story 18): the process runs TWO of these workers — the
+ * interactive one (info, chapter sessions, logins, probes) and the walk
+ * one (live-scrape walks only) — over one main-side jar ledger, so the
+ * reads/deltas above stay ordered across both. "Nothing writes the
+ * shared jar between an op's read and its delta" therefore holds per
+ * worker only; across workers an op merges just its own changes
+ * (FMD2's update thread and task threads share one CookieManager the
+ * same way), and a walk re-reads the jar between pages.
+ *
  * Ops are handled STRICTLY SERIALLY (a FIFO of turns): one engine op
  * runs at a time, mirroring the pre-thread serialization the main event
  * loop imposed anyway — while a hung hop blocks this worker, the
@@ -441,6 +450,7 @@ async function runDirectoryWalk(
   readJar: SharedJarReader,
   yieldTurn: () => Promise<void>,
   shipDelta: (delta: CookieJarDelta) => void,
+  cancelCell: Int32Array | undefined,
 ): Promise<Partial<WorkerResponse>> {
   const records: HostLogRecord[] = [];
   const availability: SerializedAvailabilityOutcome[] = [];
@@ -475,7 +485,7 @@ async function runDirectoryWalk(
     betweenPages,
   });
   try {
-    const entries = await walker.walk(moduleId);
+    const entries = await walker.walk(moduleId, cancelCell !== undefined ? { cancelCell } : {});
     return { entries, jarDelta: jar.takeDelta(), records, availability };
   } catch (cause: unknown) {
     return { error: serializeError(cause), jarDelta: jar.takeDelta(), records, availability };
@@ -526,6 +536,8 @@ interface EngineThreadRequest {
   readonly args?: { readonly url?: string; readonly workId?: number };
   readonly hostGate?: HostGateConfig;
   readonly credentials?: ModuleLoginCredentials;
+  /** directory.walk: the shared cancel cell (main flips it). */
+  readonly cancelCell?: Int32Array;
 }
 
 /** Entry point invoked by the bootstrap script (see engine-thread.ts). */
@@ -635,6 +647,7 @@ export function startEngineWorkerThread(parentPort: MessagePort): void {
             (delta): void => {
               parentPort.postMessage({ kind: 'jar.delta', opId: message.id, delta } satisfies JarDeltaNotice);
             },
+            message.cancelCell,
           );
           reply({ ok: result.error === undefined, ...result });
           return;

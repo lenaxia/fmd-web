@@ -40,7 +40,12 @@ import { ApiError } from '@fmd/contract';
 import { CatalogFallbackError, type CatalogEntry } from '@fmd/contract';
 import type { ModuleDownloadHooks } from './download-hooks.js';
 import type { ModuleInfoPort, EngineInfoOptions } from './module-info.js';
-import type { DirectoryWalkPort, EngineDirectoryWalkerOptions } from './directory-walk.js';
+import type {
+  DirectoryWalkPort,
+  DirectoryWalkRequest,
+  EngineDirectoryWalkerOptions,
+} from './directory-walk.js';
+import { cancelWalkCell, createWalkCancelCell } from './walk-cancel.js';
 import type {
   EngineLoginDriverOptions,
   ModuleLoginCredentials,
@@ -167,6 +172,29 @@ function rehydrateError(error: SerializedError): Error {
   return new Error(error.message);
 }
 
+/**
+ * The ONE main-side serial chain every module-jar read and every delta
+ * apply goes through — shared by every engine thread of the process
+ * (the interactive thread and the walk thread). Worker messages reach
+ * the main loop in arrival order and each is appended here
+ * synchronously, so deltas land in COMPLETION order across threads and
+ * a read always sees every delta that arrived before it, whichever
+ * thread produced it (tla/EngineState F1/F2/F3/F7 across workers).
+ */
+export class EngineJarLedger {
+  private chain: Promise<void> = Promise.resolve();
+
+  /** Append one step (never rejects the chain). */
+  public enqueue(step: () => Promise<void>): void {
+    this.chain = this.chain.then(step).catch((): void => undefined);
+  }
+
+  /** Resolves once every step appended so far has run (tests). */
+  public settled(): Promise<void> {
+    return this.chain;
+  }
+}
+
 export class EngineThread {
   private worker: Worker | null = null;
   private nextId = 1;
@@ -175,10 +203,12 @@ export class EngineThread {
     reject: (cause: Error) => void;
     readonly jar: EngineThreadJarScope | undefined;
   }>();
-  /** ONE serial chain for every jar read and every delta apply: reads
-   * see every earlier completed op's changes, deltas land in order. */
-  private jarChain: Promise<void> = Promise.resolve();
+  /** The serial jar chain (shared with every sibling thread). */
+  private readonly ledger: EngineJarLedger;
   private disposed = false;
+  private idleTimer: NodeJS.Timeout | undefined;
+  /** Worker spawns so far (observability/tests: idle retirement). */
+  private spawnCount = 0;
 
   public readonly options: {
     readonly allowedHosts: readonly string[];
@@ -187,10 +217,39 @@ export class EngineThread {
     readonly tlsVerify?: boolean;
     readonly bypassUrl?: string;
     readonly workerModuleUrl?: string;
+    /** Shared jar chain (siblings over the same module jars MUST share
+     * one); absent = a private chain. */
+    readonly jarLedger?: EngineJarLedger;
+    /**
+     * Retire the worker after this long with no op in flight (its
+     * wasmoon heap and isolate are freed; the next op respawns it).
+     * Only for threads holding no state across ops — never the
+     * interactive thread, whose chapter sessions live worker-side.
+     * Absent = the worker lives until dispose.
+     */
+    readonly idleRetireMs?: number;
+    /** Worker thread name (diagnostics). */
+    readonly name?: string;
   };
 
   public constructor(options: EngineThread['options']) {
     this.options = options;
+    this.ledger = options.jarLedger ?? new EngineJarLedger();
+  }
+
+  /** True while a worker is alive (idle retirement observability). */
+  public get running(): boolean {
+    return this.worker !== null;
+  }
+
+  /** How many workers this thread has spawned (respawn observability). */
+  public get spawns(): number {
+    return this.spawnCount;
+  }
+
+  /** Ops posted and not yet answered. */
+  public get inFlight(): number {
+    return this.pending.size;
   }
 
   /**
@@ -207,6 +266,7 @@ export class EngineThread {
       return Promise.reject(new Error('engine thread disposed'));
     }
     const worker = this.ensureWorker();
+    this.clearIdle();
     const id = this.nextId;
     this.nextId += 1;
     return new Promise<ThreadResponse>((resolve, reject): void => {
@@ -216,7 +276,32 @@ export class EngineThread {
   }
 
   private onJar(step: () => Promise<void>): void {
-    this.jarChain = this.jarChain.then(step).catch((): void => undefined);
+    this.ledger.enqueue(step);
+  }
+
+  private clearIdle(): void {
+    if (this.idleTimer !== undefined) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = undefined;
+    }
+  }
+
+  /** Arm idle retirement once nothing is in flight. */
+  private armIdle(): void {
+    const idleMs = this.options.idleRetireMs;
+    if (idleMs === undefined || this.pending.size > 0 || this.worker === null || this.disposed) {
+      return;
+    }
+    this.clearIdle();
+    const worker = this.worker;
+    this.idleTimer = setTimeout((): void => {
+      this.idleTimer = undefined;
+      if (this.worker === worker && this.pending.size === 0) {
+        this.worker = null;
+        void worker.terminate();
+      }
+    }, idleMs);
+    this.idleTimer.unref();
   }
 
   /** Answer a worker `jar.read` with the module jar as of NOW. */
@@ -237,6 +322,7 @@ export class EngineThread {
 
   public dispose(): void {
     this.disposed = true;
+    this.clearIdle();
     for (const [, entry] of this.pending) {
       entry.reject(new Error('engine thread disposed'));
     }
@@ -251,8 +337,10 @@ export class EngineThread {
     if (this.worker !== null) {
       return this.worker;
     }
+    this.spawnCount += 1;
     const worker = new Worker(ENGINE_WORKER_BOOTSTRAP, {
       eval: true,
+      ...(this.options.name !== undefined ? { name: this.options.name } : {}),
       workerData: {
         workerModule: this.options.workerModuleUrl ?? resolveWorkerModuleUrl(),
       },
@@ -274,6 +362,7 @@ export class EngineThread {
         return;
       }
       this.pending.delete(response.id);
+      this.armIdle();
       this.onJar(async (): Promise<void> => {
         try {
           await applyJarDelta(entry.jar, response.jarDelta);
@@ -285,13 +374,18 @@ export class EngineThread {
     // Resilience (the transport-worker pattern): a dead worker fails
     // its pending RPCs and is FORGOTTEN — the next op respawns fresh.
     const failAll = (why: string): void => {
+      // A worker retired idle (story 18) is already forgotten and had
+      // nothing pending; its late exit must not fail the ops of the
+      // worker spawned since.
+      if (this.worker !== worker) {
+        return;
+      }
       for (const [, entry] of this.pending) {
         entry.reject(new Error(`engine thread died: ${why}`));
       }
       this.pending.clear();
-      if (this.worker === worker) {
-        this.worker = null;
-      }
+      this.worker = null;
+      this.clearIdle();
     };
     worker.on('error', (error: Error): void => {
       failAll(error.message);
@@ -571,17 +665,34 @@ class OffloadedDirectoryWalker implements DirectoryWalkPort {
     private readonly threadOptions: ThreadOptions,
   ) {}
 
-  public async walk(moduleId: string): Promise<readonly CatalogEntry[]> {
+  public async walk(moduleId: string, request: DirectoryWalkRequest = {}): Promise<readonly CatalogEntry[]> {
+    const signal = request.signal;
+    if (signal?.aborted === true) {
+      throw new CatalogFallbackError('walk_cancelled', 'live directory walk cancelled before it started');
+    }
     const hostGate = this.options.hostGate?.describe?.();
-    const response = await this.thread.call(
-      'directory.walk',
-      {
-        moduleId,
-        deps: requestDeps(this.options, this.threadOptions, moduleId),
-        ...(hostGate !== undefined ? { hostGate } : {}),
-      },
-      jarScope(moduleId, this.options.moduleState),
-    );
+    // The worker is blocked in a synchronous hop most of the walk, so
+    // the cancel travels through shared memory, not a message.
+    const cancelCell = createWalkCancelCell();
+    const onAbort = (): void => {
+      cancelWalkCell(cancelCell);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    let response: ThreadResponse;
+    try {
+      response = await this.thread.call(
+        'directory.walk',
+        {
+          moduleId,
+          deps: requestDeps(this.options, this.threadOptions, moduleId),
+          ...(hostGate !== undefined ? { hostGate } : {}),
+          cancelCell,
+        },
+        jarScope(moduleId, this.options.moduleState),
+      );
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
     forwardRecords(this.options.logSink, response.records);
     forwardAvailability(this.options.availabilitySink, response.availability);
     if (!response.ok) {
@@ -664,12 +775,29 @@ export async function probeOnEngineThread(
 /**
  * Wrap a substrate so every seam that makes module HTTP — info,
  * download hooks, the live-scrape directory walker and login sessions —
- * executes on the engine thread (DESIGN-NORTHSTAR §3: the main loop
+ * executes on an engine thread (DESIGN-NORTHSTAR §3: the main loop
  * never blocks on module I/O). The host factory and the registry sweep
  * stay on the calling thread: the sweep runs module Init only and gets
  * no transport (CPU, no network).
+ *
+ * Topology (story 18): `thread` is the INTERACTIVE engine thread — info,
+ * chapter sessions (download steps), logins and the availability probe.
+ * `topology.walkThread` is the dedicated WALK thread: live-scrape
+ * directory walks only, so a walk of up to MAX_DIRECTORY_PAGES slow
+ * hops (or one 15 s hop, or a 65 s anti-bot solve) never sits in front
+ * of an interactive op. Both threads must share ONE EngineJarLedger:
+ * the module cookie jar stays owned by the main thread and every delta
+ * from either thread lands in completion order. Concurrent walks are
+ * capped upstream (the §4 update-lane gate, one walk per module by the
+ * store's single-flight); on the walk thread they interleave page by
+ * page. Absent `walkThread`, walks share `thread` (the pre-18 shape).
  */
-export function offloadEngineSubstrate(delegate: ModuleRuntime, thread: EngineThread): ModuleRuntime {
+export function offloadEngineSubstrate(
+  delegate: ModuleRuntime,
+  thread: EngineThread,
+  topology: { readonly walkThread?: EngineThread } = {},
+): ModuleRuntime {
+  const walkThread = topology.walkThread ?? thread;
   const threadOptions = {
     allowedHosts: thread.options.allowedHosts,
     egressAllow: thread.options.egressAllow,
@@ -681,7 +809,7 @@ export function offloadEngineSubstrate(delegate: ModuleRuntime, thread: EngineTh
     createHostFactory: delegate.createHostFactory,
     createSweep: delegate.createSweep,
     createDirectoryWalker: (options): DirectoryWalkPort =>
-      new OffloadedDirectoryWalker(options, thread, threadOptions),
+      new OffloadedDirectoryWalker(options, walkThread, threadOptions),
     createLoginSession: (options): ModuleLoginPort =>
       new OffloadedLoginSession(options, thread, threadOptions),
     ...(delegate.initialModules !== undefined ? { initialModules: delegate.initialModules } : {}),

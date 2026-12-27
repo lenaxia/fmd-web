@@ -6,6 +6,7 @@ import {
   buildRuntime,
   IMAGE_DEFAULT_STATIC_DIR,
   loadRuntimeConfig,
+  MAX_CONCURRENT_LIVE_WALKS,
   resolveStaticDir,
   type RuntimeConfig,
 } from '../../src/runtime/assembly.js';
@@ -493,6 +494,13 @@ describe('D20 auto-bootstrap (offline, real pipelines, real mock script)', (): v
 });
 
 describe('runtime config (env surface)', (): void => {
+  it('live-scrape walks: default 2 concurrent, env-tunable, clamped to MAX_CONCURRENT_LIVE_WALKS (story 18)', (): void => {
+    expect(loadRuntimeConfig({}).liveScrapeConcurrency).toBe(2);
+    expect(loadRuntimeConfig({ FMD_CATALOG_LIVE_CONCURRENCY: '1' }).liveScrapeConcurrency).toBe(1);
+    expect(loadRuntimeConfig({ FMD_CATALOG_LIVE_CONCURRENCY: '50' }).liveScrapeConcurrency).toBe(MAX_CONCURRENT_LIVE_WALKS);
+    expect(MAX_CONCURRENT_LIVE_WALKS).toBe(4);
+  });
+
   it('loadRuntimeConfig: data dir, bootstrap catalogs, allow-lists, defaults', (): void => {
     const config = loadRuntimeConfig({
       FMD_WEB_DATA_DIR: '/tmp/fmd-data',

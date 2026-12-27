@@ -94,6 +94,25 @@ response carries the `source` discriminator
   queued waiters fast (§4).
 - Catalog arrival (`syncCatalog`/`syncAllCatalogs` → `updated`) calls
   `catalogFallback.invalidate(id)`.
+- Engine topology (story 18, `tsk-ebony-henna-strolls`): walks run on
+  a dedicated WALK engine thread (`fmd-engine-walk`, spawned on the
+  first walk, retired after `WALK_THREAD_IDLE_MS` = 60 s idle); info,
+  download steps, logins and probes stay on the interactive thread.
+  Both share one `EngineJarLedger` (the main-side cookie jar chain), so
+  deltas from either land in completion order. Every walk lives on the
+  one walk worker, so the walk host gate above still paces all
+  concurrent walks per host. Concurrent walks: one per module
+  (single-flight) and at most `FMD_CATALOG_LIVE_CONCURRENCY` overall
+  (clamped to `MAX_CONCURRENT_LIVE_WALKS` = 4).
+- Walk cancellation: each browse/search request passes its client's
+  lifetime (`clientGoneSignal`: the response closed before it was
+  written). When the LAST waiting client goes away, the walk is
+  cancelled through a shared-memory cell (the worker is blocked in a
+  synchronous hop, so a message could not reach it). The hop in flight
+  finishes; no further request, retry, redirect, host-gate wait or page
+  dispatch follows; nothing is cached; the store forgets it at once, so
+  the next request starts a fresh walk. A walk cancelled while it
+  queues for a lane slot never starts.
 
 ### UI
 

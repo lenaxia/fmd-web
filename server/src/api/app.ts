@@ -14,6 +14,7 @@
 import { createReadStream } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
+import type { ServerResponse } from 'node:http';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import multipart from '@fastify/multipart';
 import type {
@@ -398,9 +399,30 @@ function catalogFailure(err: unknown): ApiError {
 }
 
 /**
+ * The browsing client's lifetime as an AbortSignal: aborted when the
+ * response's connection closes before the response was written (the
+ * client navigated away, closed the tab or aborted its fetch). A live-
+ * scrape walk no client waits for any more is cancelled through it.
+ */
+export function clientGoneSignal(response: ServerResponse): AbortSignal {
+  const controller = new AbortController();
+  if (response.destroyed && !response.writableFinished) {
+    controller.abort();
+    return controller.signal;
+  }
+  response.once('close', (): void => {
+    if (!response.writableFinished) {
+      controller.abort();
+    }
+  });
+  return controller.signal;
+}
+
+/**
  * §6.8 fallback failures map onto the envelope: `walk_failed` → 502
  * (upstream module failed; NEVER a partial page leaks), `lane_closed`
- * → 503, and cursor-scheme complaints (plain Errors carrying "cursor")
+ * and `walk_cancelled` (only ever seen by a client that already went
+ * away) → 503, and cursor-scheme complaints (plain Errors carrying "cursor")
  * → 400 — the same mapping class as the catalog store's cursors.
  */
 function fallbackFailure(err: unknown): ApiError {
@@ -408,7 +430,7 @@ function fallbackFailure(err: unknown): ApiError {
     return err;
   }
   if (err instanceof CatalogFallbackError) {
-    if (err.kind === 'lane_closed') {
+    if (err.kind === 'lane_closed' || err.kind === 'walk_cancelled') {
       return new ApiError(503, 'upstream_error', err.message);
     }
     return new ApiError(502, 'upstream_error', `live directory walk failed: ${err.message}`);
@@ -877,27 +899,29 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
     }
   };
 
-  app.get('/api/catalog/:id/latest', async (req): Promise<CatalogPageResponseT> => {
+  app.get('/api/catalog/:id/latest', async (req, reply): Promise<CatalogPageResponseT> => {
     const id = parseOr400(ModuleIdSchema, (req.params as Record<string, unknown>)['id'], 'catalog id');
     const query = parseOr400(CatalogBrowseQuerySchema, req.query, 'browse query');
     return resolveCatalogPage(
       id,
       (): CatalogPage => services.catalogs.latest(id, { page: query.page, limit: query.limit }),
-      (fb): Promise<CatalogPage> => fb.latest(id, { page: query.page, limit: query.limit }),
+      (fb): Promise<CatalogPage> =>
+        fb.latest(id, { page: query.page, limit: query.limit }, { signal: clientGoneSignal(reply.raw) }),
     );
   });
 
-  app.get('/api/catalog/:id/title', async (req): Promise<CatalogPageResponseT> => {
+  app.get('/api/catalog/:id/title', async (req, reply): Promise<CatalogPageResponseT> => {
     const id = parseOr400(ModuleIdSchema, (req.params as Record<string, unknown>)['id'], 'catalog id');
     const query = parseOr400(CatalogBrowseQuerySchema, req.query, 'browse query');
     return resolveCatalogPage(
       id,
       (): CatalogPage => services.catalogs.byTitle(id, { page: query.page, limit: query.limit }),
-      (fb): Promise<CatalogPage> => fb.byTitle(id, { page: query.page, limit: query.limit }),
+      (fb): Promise<CatalogPage> =>
+        fb.byTitle(id, { page: query.page, limit: query.limit }, { signal: clientGoneSignal(reply.raw) }),
     );
   });
 
-  app.get('/api/catalog/:id/search', async (req): Promise<CatalogPageResponseT> => {
+  app.get('/api/catalog/:id/search', async (req, reply): Promise<CatalogPageResponseT> => {
     const id = parseOr400(ModuleIdSchema, (req.params as Record<string, unknown>)['id'], 'catalog id');
     // Boundary normalization: `genres` accepts repeated params or one
     // comma-separated param (FMD2 custom-genres semantics) — both
@@ -935,7 +959,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
     return resolveCatalogPage(
       id,
       (): CatalogPage => services.catalogs.search(id, searchInput),
-      (fb): Promise<CatalogPage> => fb.search(id, searchInput),
+      (fb): Promise<CatalogPage> => fb.search(id, searchInput, { signal: clientGoneSignal(reply.raw) }),
     );
   });
 
