@@ -13,7 +13,10 @@
  *   - the next due time lands in `[interval, interval + jitter)` after
  *     the completion time (deterministic jitter source);
  *   - a failing check feeds `onError` and never breaks the loop;
- *   - favorites created after `start()` are picked up (rescan).
+ *   - favorites created after `start()` are picked up (rescan), first
+ *     due one interval later (FMD2's next timer tick);
+ *   - lifecycle: `start({ immediate: false })` defers the first sweep one
+ *     interval, `poke()` wakes an empty scheduler, `stop()` is final.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -263,7 +266,7 @@ describe('FavoriteScheduler — bounded concurrency under a fake clock', (): voi
     scheduler.stop();
   });
 
-  it('favorites created after start() are picked up by the rescan', async (): Promise<void> => {
+  it('favorites created after start() are picked up by the rescan, first due one interval later (FMD2 next tick)', async (): Promise<void> => {
     const clock = new FakeClock();
     const checks = new GatedChecks();
     const rows: SchedulerFavorite[] = favorites('a');
@@ -282,7 +285,15 @@ describe('FavoriteScheduler — bounded concurrency under a fake clock', (): voi
     rows.push({ mangaKey: 'new' });
     checks.release('a');
     await settle();
-    expect(checks.started).toEqual(['a', 'new']);
+    // FMD2 has one global timer: a favorite added mid-run is checked at
+    // the next tick (frmMain.pas:1871-1882), never re-fetched right
+    // after its Add seeded the list (frmMain.pas:2829-2836).
+    expect(checks.started).toEqual(['a']);
+    await clock.advance(60_000);
+    expect(checks.started).toEqual(['a', 'a']);
+    checks.release('a');
+    await settle();
+    expect(checks.started).toEqual(['a', 'a', 'new']);
     scheduler.stop();
     checks.release('new');
   });
@@ -466,5 +477,123 @@ describe('FavoriteScheduler — onSweepIdle (the favorites.digest boundary)', ()
     await settle();
     expect(started.length).toBe(4);
     scheduler.stop();
+  });
+});
+
+describe('FavoriteScheduler lifecycle (start mode, poke, final stop)', (): void => {
+  const HOUR = 3_600_000;
+
+  function instantScheduler(rows: Map<string, boolean>): {
+    scheduler: FavoriteScheduler;
+    clock: FakeClock;
+    checked: string[];
+  } {
+    const clock = new FakeClock();
+    const checked: string[] = [];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] =>
+        [...rows.entries()].filter(([, enabled]) => enabled).map(([mangaKey]) => ({ mangaKey })),
+      check: (favorite): Promise<void> => {
+        checked.push(favorite.mangaKey);
+        return Promise.resolve();
+      },
+      clock,
+      maxConcurrent: 2,
+      intervalMs: HOUR,
+      jitterMs: 0,
+    });
+    return { scheduler, clock, checked };
+  }
+
+  it('start({ immediate: false }) checks nothing until one interval has passed, then periodically', async (): Promise<void> => {
+    const h = instantScheduler(new Map([['a', true], ['b', true]]));
+    h.scheduler.start({ immediate: false });
+    await settle();
+    expect(h.checked).toEqual([]);
+    expect(h.scheduler.stats().nextWakeAt).toBe(HOUR);
+    await h.clock.advance(HOUR - 1);
+    expect(h.checked).toEqual([]);
+    await h.clock.advance(1);
+    expect(h.checked.sort()).toEqual(['a', 'b']);
+    await h.clock.advance(HOUR);
+    expect(h.checked).toHaveLength(4);
+    h.scheduler.stop();
+  });
+
+  it('start({ immediate: false }) honors the jitter term on the first due point', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const checked: string[] = [];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => favorites('a'),
+      check: (favorite): Promise<void> => {
+        checked.push(favorite.mangaKey);
+        return Promise.resolve();
+      },
+      clock,
+      intervalMs: HOUR,
+      jitterMs: 1_000,
+      jitter: (): number => 0.5,
+    });
+    scheduler.start({ immediate: false });
+    expect(scheduler.stats().nextWakeAt).toBe(HOUR + 500);
+    scheduler.stop();
+  });
+
+  it('an interval change before start() only changes the cadence (no pre-start stamps)', async (): Promise<void> => {
+    const h = instantScheduler(new Map([['a', true]]));
+    h.scheduler.setDefaultIntervalMs(30 * 60_000);
+    expect(h.scheduler.stats().nextWakeAt).toBeUndefined();
+    h.scheduler.start({ immediate: false });
+    await settle();
+    expect(h.checked).toEqual([]);
+    expect(h.scheduler.stats().nextWakeAt).toBe(30 * 60_000);
+    h.scheduler.stop();
+  });
+
+  it('poke() schedules a favorite added to an EMPTY scheduler (nothing was armed)', async (): Promise<void> => {
+    const rows = new Map<string, boolean>();
+    const h = instantScheduler(rows);
+    h.scheduler.start();
+    await settle();
+    expect(h.scheduler.stats().nextWakeAt).toBeUndefined();
+    rows.set('fav-1', true);
+    h.scheduler.poke();
+    expect(h.scheduler.stats().nextWakeAt).toBe(HOUR);
+    await h.clock.advance(HOUR);
+    expect(h.checked).toEqual(['fav-1']);
+    h.scheduler.stop();
+  });
+
+  it('poke() before start() is a no-op; start() then lists the favorite itself', async (): Promise<void> => {
+    const rows = new Map<string, boolean>([['a', true]]);
+    const h = instantScheduler(rows);
+    h.scheduler.poke();
+    await settle();
+    expect(h.checked).toEqual([]);
+    expect(h.scheduler.stats().nextWakeAt).toBeUndefined();
+    h.scheduler.start();
+    await settle();
+    expect(h.checked).toEqual(['a']);
+    h.scheduler.stop();
+  });
+
+  it('stop() is final: a later start() never revives the loop', async (): Promise<void> => {
+    const h = instantScheduler(new Map([['a', true]]));
+    h.scheduler.start();
+    await settle();
+    expect(h.checked).toEqual(['a']);
+    h.scheduler.stop();
+    h.scheduler.start();
+    h.scheduler.poke();
+    await h.clock.advance(10 * HOUR);
+    expect(h.checked).toEqual(['a']);
+  });
+
+  it('a never-started scheduler is stopped too: stop() then start() checks nothing', async (): Promise<void> => {
+    const h = instantScheduler(new Map([['a', true]]));
+    h.scheduler.stop();
+    h.scheduler.start();
+    await h.clock.advance(10 * HOUR);
+    expect(h.checked).toEqual([]);
   });
 });

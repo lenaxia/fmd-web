@@ -93,6 +93,8 @@ export class FavoriteScheduler {
   private readonly nextDue = new Map<string, number>();
   private readonly running = new Set<string>();
   private stopped = true;
+  /** Set by stop(): the loop never restarts after dispose. */
+  private disposed = false;
   /** Set while a dispatch is walking the queue (re-entrancy guard). */
   private dispatching = false;
   /** The wake time the pending delay timer targets (dedupe). */
@@ -115,28 +117,51 @@ export class FavoriteScheduler {
   }
 
   /**
-   * Start the loop: every favorite is due immediately (FMD2 checks all
-   * favorites when the timer enables), bounded by the slot count. The
-   * first dispatch runs synchronously; the wake timer arms for the
+   * Start the loop (once; a stopped scheduler never restarts). FMD2 has
+   * two independent options (FMDOptions.pas:152-154): the startup check
+   * (`OptionAutoCheckFavStartup`, frmMain.pas:2078-2081) and the periodic
+   * timer (`OptionAutoCheckFavInterval`, frmMain.pas:6335-6336) — so the
+   * loop always runs and `immediate` only picks the first due point:
+   * - `immediate` (default): every favorite is due now (the startup
+   *   check), bounded by the slot count;
+   * - otherwise: every favorite is first due one interval (+jitter) from
+   *   now (the timer's first tick).
+   * The first dispatch runs synchronously; the wake timer arms for the
    * following due points.
    */
-  public start(): void {
-    if (!this.stopped) {
+  public start(options: { readonly immediate?: boolean } = {}): void {
+    if (!this.stopped || this.disposed) {
       return;
     }
     this.stopped = false;
     const now = this.clock.now();
+    const immediate = options.immediate !== false;
     for (const favorite of this.deps.list()) {
       if (!this.nextDue.has(favorite.mangaKey) && this.intervalFor(favorite) > 0) {
-        this.nextDue.set(favorite.mangaKey, now);
+        this.nextDue.set(favorite.mangaKey, immediate ? now : now + this.nextDelayMs(favorite));
       }
     }
     this.dispatch();
   }
 
-  /** Stop accepting favorites; in-flight checks settle via {@link drain}. */
+  /**
+   * Stop accepting favorites; in-flight checks settle via {@link drain}.
+   * Final: a later {@link start} is a no-op (a registry boot that lands
+   * after dispose must not revive the loop).
+   */
   public stop(): void {
     this.stopped = true;
+    this.disposed = true;
+  }
+
+  /**
+   * The favorites set changed (create, re-add, enable, transfer, import):
+   * rescan + dispatch so a new or re-enabled favorite is scheduled even
+   * when nothing else is armed (an EMPTY scheduler has no wake timer).
+   * A no-op until {@link start} — start lists every favorite itself.
+   */
+  public poke(): void {
+    this.dispatch();
   }
 
   /** The live default per-favorite interval (Settings → Updates parity). */
@@ -154,6 +179,11 @@ export class FavoriteScheduler {
     this.defaultIntervalMsField = ms;
     if (ms <= 0) {
       this.nextDue.clear();
+      return;
+    }
+    if (this.stopped) {
+      // Not started yet (the registry is still booting) or disposed:
+      // start() stamps every favorite under the new default itself.
       return;
     }
     // Re-arm everything without an explicit per-favorite override at
@@ -249,10 +279,15 @@ export class FavoriteScheduler {
     return base + (this.jitterMs > 0 ? Math.floor(this.jitter() * this.jitterMs) : 0);
   }
 
-  /** Add new favorites (due now, when their interval allows auto-checks);
-   * drop deleted ones (unless running). Interval <= 0 favorites are
-   * check-now only — the scheduler must NEVER schedule them, or the
-   * rescan loop would re-add and re-check them forever. */
+  /** Add new favorites (first due one interval + jitter from now); drop
+   * deleted ones (unless running). FMD2 has one global timer, so a
+   * favorite added or re-enabled mid-run is first checked at the next
+   * tick — at most one interval later (frmMain.pas:1871-1882, :6335);
+   * its Add already fetched and seeded the chapter list
+   * (frmMain.pas:2829-2836), so an immediate re-check would only spend
+   * the site's request budget. Interval <= 0 favorites are check-now
+   * only — the scheduler must NEVER schedule them, or the rescan loop
+   * would re-add and re-check them forever. */
   private rescan(now: number): void {
     const live = new Set(this.deps.list().map((f) => f.mangaKey));
     for (const key of [...this.nextDue.keys()]) {
@@ -261,8 +296,8 @@ export class FavoriteScheduler {
       }
     }
     for (const favorite of this.deps.list()) {
-      if (!this.nextDue.has(favorite.mangaKey) && this.intervalFor(favorite) > 0) {
-        this.nextDue.set(favorite.mangaKey, now);
+      if (!this.nextDue.has(favorite.mangaKey) && !this.running.has(favorite.mangaKey) && this.intervalFor(favorite) > 0) {
+        this.nextDue.set(favorite.mangaKey, now + this.nextDelayMs(favorite));
       }
     }
   }

@@ -106,6 +106,7 @@ import {
   DEFAULT_JITTER_MS,
   DEFAULT_MAX_CONCURRENT,
   FavoriteScheduler,
+  type FavoriteClock,
 } from '../jobs/favorites/scheduler.js';
 
 /**
@@ -362,6 +363,11 @@ export interface BuildRuntimeOptions {
    * corpus report lands.
    */
   readonly corpusPassRates?: () => readonly CorpusPassRateEntry[];
+  /**
+   * Favorites scheduler clock override (tests drive virtual time with a
+   * FakeClock); production runs on the wall clock.
+   */
+  readonly favoritesClock?: FavoriteClock;
 }
 
 /** Module registry that can be refreshed after a (re-)sync (swap-in). */
@@ -1151,11 +1157,26 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     maxConcurrent: config.favoriteMaxConcurrent,
     intervalMs: favoritesSettingsSeed.intervalMinutes * 60_000,
     jitterMs: config.favoriteJitterMs,
+    ...(options.favoritesClock !== undefined ? { clock: options.favoritesClock } : {}),
   });
-  const favoritesService = new SqliteFavoritesService(favoritesEngine, {
-    catalogs: catalogSync.store,
-    info: infoService,
-  });
+  const favoritesService = new SqliteFavoritesService(
+    favoritesEngine,
+    {
+      catalogs: catalogSync.store,
+      info: infoService,
+    },
+    // [favorites-scheduler] F2: a created / re-enabled / transferred /
+    // imported favorite is scheduled without a restart, even when the
+    // scheduler had nothing armed. The write already committed — a poke
+    // failure must never fail the request.
+    (): void => {
+      try {
+        favoritesScheduler.poke();
+      } catch (error: unknown) {
+        log(`favorites: scheduler poke failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    },
+  );
   settings.setFavoritesSettingsLive(
     {
       intervalMinutes: favoritesSettingsSeed.intervalMinutes,
@@ -1166,8 +1187,27 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       favoritesScheduler.setDefaultIntervalMs(next.intervalMinutes * 60_000);
     },
   );
-  if (favoritesSettingsSeed.checkAtStartup) {
-    favoritesScheduler.start();
+  // [favorites-scheduler] F1/F1b: the scheduler ALWAYS runs, and starts
+  // only once the module registry is ready — the same `booted` signal
+  // the download lane's boot gate reads (bootstrap done, or the registry
+  // provisioned via POST /api/sync/modules when the bootstrap is
+  // disabled). A pre-boot sweep would only collect 503 "registry not
+  // ready" failures and a false failure digest on every boot. FMD2
+  // keeps the startup check and the periodic timer independent
+  // (FMDOptions.pas:152-154; frmMain.pas:2078-2081 vs :6335-6336):
+  // checkAtStartup picks only whether the first sweep is immediate or
+  // one interval out; intervalMinutes 0 is "periodic off". The live
+  // setting is read at boot time (a change made while booting counts).
+  const startFavoritesScheduler = (): void => {
+    try {
+      favoritesScheduler.start({ immediate: settings.getFavoritesSettings().checkAtStartup });
+    } catch (error: unknown) {
+      log(`favorites: scheduler start failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  afterRegistryBoot.push(startFavoritesScheduler);
+  if (booted) {
+    startFavoritesScheduler();
   }
 
   const syncService: SyncService = {

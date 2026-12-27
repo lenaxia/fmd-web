@@ -62,6 +62,12 @@ export class SqliteFavoritesService implements FavoriteService {
       readonly catalogs: CatalogService;
       readonly info: InfoService;
     },
+    /**
+     * The favorites set changed (create, update incl. enable, remove,
+     * transfer, import) — the scheduler poke (TLA+ FavoritesPipe F2):
+     * a new or re-enabled favorite must be scheduled without a restart.
+     */
+    private readonly onChanged: () => void = (): void => undefined,
   ) {}
 
   list(): FavoriteT[] {
@@ -98,6 +104,7 @@ export class SqliteFavoritesService implements FavoriteService {
       }
       throw new ApiError(502, 'upstream_error', `module GetInfo failed: ${err instanceof Error ? err.message : String(err)}`);
     }
+    this.onChanged();
     return toFavoriteWire(row);
   }
 
@@ -114,6 +121,7 @@ export class SqliteFavoritesService implements FavoriteService {
       ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
     };
     this.engine.storeView().upsertFavorite(updated);
+    this.onChanged();
     return toFavoriteWire(updated);
   }
 
@@ -122,6 +130,7 @@ export class SqliteFavoritesService implements FavoriteService {
       throw new ApiError(404, 'not_found', `unknown favorite: ${id}`);
     }
     this.engine.storeView().deleteFavorite(id);
+    this.onChanged();
   }
 
   async checkNow(id: string): Promise<FavoriteCheckResponseT> {
@@ -255,6 +264,7 @@ export class SqliteFavoritesService implements FavoriteService {
       throw new ApiError(404, 'not_found', `unknown favorite: ${id}`);
     }
     const row = await this.engine.transferFavorite(id, target);
+    this.onChanged();
     return { favorite: toFavoriteWire(row), reloadedFromServer: target.clearDownloadedList };
   }
 
@@ -278,6 +288,7 @@ export class SqliteFavoritesService implements FavoriteService {
       ...(input.autoDownload !== undefined ? { autoDownload: input.autoDownload } : {}),
       ...(input.seed !== undefined ? { seed: input.seed } : {}),
     });
+    this.onChanged();
     return { favorite: toFavoriteWire(result.favorite), importOutcome: result.importOutcome };
   }
 }
