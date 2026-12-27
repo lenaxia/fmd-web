@@ -185,7 +185,9 @@ describe('triage retry-all — per-host pacing (pipe-health + triage acceptance)
           moduleId,
           mangaUrl: `https://${moduleId === MODULE_A ? 'a' : 'b'}.example/manga/x`,
           mangaTitle: 'Paced Quest',
-          chapterLink: `${base}${CHAPTER_PATH}`,
+          // distinct chapters (one live job per chapter): the query
+          // string keeps the SAME recorded page served for each
+          chapterLink: `${base}${CHAPTER_PATH}?k=${key}`,
           chapterName: 'Chapter 1',
         } as never,
         { idempotencyKey: key },

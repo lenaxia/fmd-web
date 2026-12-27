@@ -278,6 +278,10 @@ describe('MangaPage parity: enqueue options (Start paused + Save to)', (): void 
     await screen.findByRole('status');
     expect(posted[0]).not.toMatchObject({ paused: expect.anything(), saveTo: expect.anything() });
 
+    // The enqueue consumed the selection (no silent double-submit, D-09).
+    expect(screen.queryByRole('button', { name: /Enqueue 1 chapter/ })).toBeNull();
+    await userEvent.click(screen.getByLabelText('Chapter 2'));
+
     // Start paused + Save to appear in BOTH the preview and the POST
     await userEvent.click(screen.getByLabelText('Start paused'));
     await userEvent.type(screen.getByLabelText('Save to directory'), 'custom/dir');
@@ -287,6 +291,26 @@ describe('MangaPage parity: enqueue options (Start paused + Save to)', (): void 
     await userEvent.click(screen.getByRole('button', { name: /Enqueue 1 chapter/ }));
     await screen.findByRole('status');
     expect(posted[1]).toMatchObject({ paused: true, saveTo: 'custom/dir', chapterLink: '/manga/fixture/ch-2' });
+  });
+
+  it('selecting a chapter the ledger marks downloaded sends the explicit redownload; others never do', async (): Promise<void> => {
+    globalThis.localStorage.clear();
+    const posted: Record<string, unknown>[] = [];
+    const { favorites, info, jobs } = buildRoutes(posted);
+    const { fetch } = mockFetch([...favorites, ...info, ...jobs]);
+    renderWithProviders(<MangaPage route={parseHash(hash())} />, { fetch });
+    expect(await screen.findByText(/Chapters \(3\)/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByLabelText('Chapter 1')); // downloaded (fixture ledger)
+    await userEvent.click(screen.getByLabelText('Chapter 2'));
+    expect(screen.getByLabelText('Enqueue request preview').textContent).toContain('"redownload": true');
+    await userEvent.click(screen.getByRole('button', { name: /Enqueue 2 chapters/ }));
+    await screen.findByRole('status');
+    expect(posted[0]).toMatchObject({ chapterLink: '/manga/fixture/ch-1', redownload: true });
+    expect(posted[1]).toMatchObject({ chapterLink: '/manga/fixture/ch-2' });
+    expect(posted[1]).not.toHaveProperty('redownload');
+    // the selection was consumed — no second silent enqueue of the same set
+    expect(screen.queryByRole('button', { name: /Enqueue 2 chapters/ })).toBeNull();
   });
 
   it('save-to persists per manga (localStorage recall)', async (): Promise<void> => {

@@ -13,7 +13,7 @@ import {
   compareJobsByDisplayLadder,
   jobDisplayKey,
 } from '@fmd/contract';
-import { ApiError } from '../api/errors.js';
+import { ApiError, alreadyDownloaded } from '../api/errors.js';
 import { decodeCursor, encodeCursor } from '../api/cursor.js';
 import {
   jobsDisplayCursorRecord,
@@ -27,6 +27,7 @@ import type {
   JobsPage,
 } from '../api/services.js';
 import { IdempotencyConflictError, isTerminalJobState, type JobTransitionDetail } from '../jobs/queue/index.js';
+import { payloadFingerprint } from '../jobs/queue/payloads.js';
 import type { DownloadChapterJob } from '../jobs/queue/payloads.js';
 import {
   LaneRunner,
@@ -77,9 +78,15 @@ import type {
  * again starts a fresh job that resumes from the persisted markers.
  */
 
-/** Map one queue row onto the §10/WS `Job` wire shape. */
-export function toJobWire(job: QueueJob, idempotencyKey?: string): JobT {
+/**
+ * Map one queue row onto the §10/WS `Job` wire shape. The row's OWN §10
+ * idempotency key rides every read (api-surface I2: it used to be
+ * dropped on get/list/WS, which also blinded triage's live-successor
+ * exclusion).
+ */
+export function toJobWire(job: QueueJob): JobT {
   const payload: Record<string, unknown> = { ...job.payload };
+  const idempotencyKey = job.idempotencyKey;
   return {
     id: job.id,
     type: 'download',
@@ -100,8 +107,8 @@ export function toJobWire(job: QueueJob, idempotencyKey?: string): JobT {
   };
 }
 
-function toJobRecord(job: QueueJob, idempotencyKey?: string): JobRecord {
-  const wire = toJobWire(job, idempotencyKey);
+function toJobRecord(job: QueueJob): JobRecord {
+  const wire = toJobWire(job);
   return {
     id: wire.id,
     type: 'download',
@@ -187,6 +194,10 @@ export class PublishingJobQueue implements JobQueue {
     return this.inner.byIdempotencyKey(key);
   }
 
+  latestForChapter(moduleId: string, chapterLink: string): QueueJob | undefined {
+    return this.inner.latestForChapter(moduleId, chapterLink);
+  }
+
   updateProgress(jobId: string, progress: { readonly [key: string]: string | number | boolean | null }): void {
     this.inner.updateProgress(jobId, progress);
     // progress is COALESCED in-memory (§4 ≤1 durable flush/sec/job) — the
@@ -256,6 +267,13 @@ export class RuntimeJobService implements JobService {
      * artifact existed and was removed.
      */
     private readonly deleteArtifact: (path: string) => boolean = (): boolean => false,
+    /**
+     * The downloaded_chapters ledger probe (module, manga url, chapter
+     * link): a ledger chapter is only re-fetched on an explicit
+     * redownload. Absent = no ledger (hermetic queue drills).
+     */
+    private readonly isDownloaded: (moduleId: string, mangaUrl: string, chapterLink: string) => boolean = (): boolean =>
+      false,
   ) {}
 
   createDownload(input: JobCreateInput, idempotencyKey?: string): { job: JobRecord; replayed: boolean } {
@@ -270,23 +288,28 @@ export class RuntimeJobService implements JobService {
       ...(input.saveTo !== undefined ? { saveTo: input.saveTo } : {}),
     } as const;
     try {
+      // NORTHSTAR §3 "no re-downloads": a chapter the downloaded_chapters
+      // ledger already holds is only downloaded again on an EXPLICIT
+      // redownload (the create flag, or the redownload action on a done
+      // row) — never by a double-submit, a key replay or a bulk path.
+      if (input.redownload !== true && this.isDownloaded(payload.moduleId, payload.mangaUrl, payload.chapterLink)) {
+        return { job: toJobRecord(this.alreadyDownloaded(payload, idempotencyKey)), replayed: true };
+      }
       const result = this.queue.enqueue(payload, {
         ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
         ...(input.paused === true ? { paused: true } : {}),
       });
       if (!result.replayed) {
-        return { job: toJobRecord(result.job, idempotencyKey), replayed: false };
+        return { job: toJobRecord(result.job), replayed: false };
       }
-      // §10 replay — live rows return the original; a TERMINAL original
-      // is superseded by a chained fresh attempt (re-download semantic).
-      if (!isTerminalJobState(result.job.state)) {
-        return { job: toJobRecord(result.job, idempotencyKey), replayed: true };
+      // §10 replay — a live row (by key, or THE chapter's live row by the
+      // queue's one-live-job guard) returns the original; a TERMINAL key
+      // original is superseded by a chained fresh attempt.
+      if (result.replayReason === 'live-chapter' || !isTerminalJobState(result.job.state)) {
+        return { job: toJobRecord(result.job), replayed: true };
       }
       const chained = this.enqueueChained(payload, idempotencyKey);
-      return {
-        job: toJobRecord(chained.job, chained.key ?? idempotencyKey),
-        replayed: chained.replayed,
-      };
+      return { job: toJobRecord(chained.job), replayed: chained.replayed };
     } catch (error: unknown) {
       if (error instanceof IdempotencyConflictError) {
         throw new ApiError(409, 'conflict', error.message);
@@ -295,14 +318,37 @@ export class RuntimeJobService implements JobService {
     }
   }
 
-  /** First free `<key>#<n>` slot (probe; bounded) → fresh queued row. */
+  /**
+   * The row standing for an already-downloaded chapter (no new job): its
+   * live row (an explicit redownload in flight) or its newest done row.
+   * With no such row retained (pruned history, an imported ledger) the
+   * typed 409 `already_downloaded` names the explicit way out. Key reuse
+   * with a different payload keeps its §10 409.
+   */
+  private alreadyDownloaded(payload: DownloadChapterJob, idempotencyKey: string | undefined): QueueJob {
+    if (idempotencyKey !== undefined) {
+      const keyed = this.queue.byIdempotencyKey(idempotencyKey);
+      if (keyed !== undefined && payloadFingerprint(keyed.payload) !== payloadFingerprint(payload)) {
+        throw new IdempotencyConflictError(idempotencyKey);
+      }
+    }
+    const latest = this.queue.latestForChapter(payload.moduleId, payload.chapterLink);
+    if (latest !== undefined && (!isTerminalJobState(latest.state) || latest.state === 'done')) {
+      return latest;
+    }
+    throw alreadyDownloaded(payload.moduleId, payload.chapterLink);
+  }
+
+  /** First free `<key>#<n>` slot (probe; bounded) → fresh queued row.
+   * The queue's one-live-job guard may answer with the chapter's live
+   * row instead (a different lineage, or keyless) — a replay. */
   private enqueueChained(
     payload: DownloadChapterJob,
     baseKey: string | undefined,
-  ): { job: QueueJob; key?: string; replayed: boolean } {
+  ): { job: QueueJob; replayed: boolean } {
     if (baseKey === undefined) {
       const result = this.queue.enqueue(payload);
-      return { job: result.job, replayed: false };
+      return { job: result.job, replayed: result.replayed };
     }
     for (let n = 1; n <= 64; n += 1) {
       const chainKey = `${baseKey}#${String(n)}`;
@@ -311,13 +357,16 @@ export class RuntimeJobService implements JobService {
         // a LIVE chained row is the re-download in flight — replay it
         // (double-submit protection extends across the chain)
         if (!isTerminalJobState(existing.state)) {
-          return { job: existing, key: chainKey, replayed: true };
+          return { job: existing, replayed: true };
         }
         continue; // superseded terminal attempt — probe the next slot
       }
       const result = this.queue.enqueue(payload, { idempotencyKey: chainKey });
       if (!result.replayed) {
-        return { job: result.job, key: chainKey, replayed: false };
+        return { job: result.job, replayed: false };
+      }
+      if (result.replayReason === 'live-chapter') {
+        return { job: result.job, replayed: true };
       }
       // Lost a race for this slot — probe the next one.
     }
@@ -446,18 +495,20 @@ export class RuntimeJobService implements JobService {
   }
 
   /** Fresh chained attempt for a terminal row (resumes from markers).
-   * A LIVE chained row replays (no duplicate) — `replayed: true`. */
-  private reenqueue(job: QueueJob): { job: JobRecord; replayed: boolean } {
-    const chained = this.enqueueChained(
+   * A LIVE row for the chapter replays (no duplicate) — `replayed: true`.
+   * Only `explicit` (the redownload action) re-fetches a chapter the
+   * ledger already holds; resume/retry of a row whose chapter a later
+   * job finished answer with that job instead (NEW-1). */
+  private reenqueue(job: QueueJob, explicit: boolean): { job: JobRecord; replayed: boolean } {
+    const payload: DownloadChapterJob =
       job.payload.type === 'download'
         ? job.payload
-        : { type: 'download', moduleId: '', mangaUrl: '', chapterLink: '' },
-      job.idempotencyKey,
-    );
-    return {
-      job: toJobRecord(chained.job, chained.key ?? job.idempotencyKey),
-      replayed: chained.replayed,
-    };
+        : { type: 'download', moduleId: '', mangaUrl: '', chapterLink: '' };
+    if (!explicit && this.isDownloaded(payload.moduleId, payload.mangaUrl, payload.chapterLink)) {
+      return { job: toJobRecord(this.alreadyDownloaded(payload, undefined)), replayed: true };
+    }
+    const chained = this.enqueueChained(payload, job.idempotencyKey);
+    return { job: toJobRecord(chained.job), replayed: chained.replayed };
   }
 
   action(id: string, type: JobActionTypeT): JobRecord {
@@ -485,19 +536,19 @@ export class RuntimeJobService implements JobService {
           return job.paused ? toJobRecord(this.queue.resume(id)) : toJobRecord(job);
         }
         if (type === 'resume' && job.state === 'cancelled') {
-          return this.reenqueue(job).job;
+          return this.reenqueue(job, false).job;
         }
         break;
       }
       case 'retry': {
         if (job.state === 'failed') {
-          return this.reenqueue(job).job;
+          return this.reenqueue(job, false).job;
         }
         break;
       }
       case 'redownload': {
         if (job.state === 'done') {
-          return this.reenqueue(job).job;
+          return this.reenqueue(job, true).job;
         }
         break;
       }
@@ -560,7 +611,7 @@ export class RuntimeJobService implements JobService {
           } else if (job.state === 'cancelled') {
             // Chain-aware: a LIVE chained row replays — only FRESH
             // re-enqueues count (a settled queue reports affected: 0).
-            const resumed = this.reenqueue(job);
+            const resumed = this.reenqueue(job, false);
             if (!resumed.replayed) {
               touched.push(resumed.job);
             }

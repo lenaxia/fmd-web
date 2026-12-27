@@ -85,7 +85,8 @@ class FakeJobSeam {
         moduleId: overrides.moduleId,
         mangaUrl: 'https://ex.org/manga/x',
         mangaTitle: 'Fixture Manga',
-        chapterLink: 'https://ex.org/manga/x/1',
+        // distinct failures are distinct chapters unless a test says otherwise
+        chapterLink: `https://ex.org/manga/x/${overrides.id}`,
         chapterName: 'Ch. 1',
         ...(overrides.payload ?? {}),
       },
@@ -101,12 +102,12 @@ class FakeJobSeam {
     return row;
   }
 
-  addLive(id: string, moduleId: string, idempotencyKey: string): JobRecord {
+  addLive(id: string, moduleId: string, idempotencyKey: string, chapterLink = `https://ex.org/manga/x/${id}`): JobRecord {
     const row: JobRecord = {
       id,
       type: 'download',
       moduleId,
-      payload: { moduleId, mangaUrl: 'https://ex.org/manga/x', chapterLink: 'https://ex.org/manga/x/1' },
+      payload: { moduleId, mangaUrl: 'https://ex.org/manga/x', chapterLink },
       state: 'queued',
       priority: 0,
       idempotencyKey,
@@ -240,6 +241,24 @@ describe('TriageService.snapshot', (): void => {
     expect(site?.jobs.map((job): string => job.id)).toEqual(['2']);
   });
 
+  it('one entry per chapter: older failed attempts of the same chapter are superseded history (api-surface L2 double count)', (): void => {
+    const jobs = new FakeJobSeam();
+    const same = { chapterLink: 'https://ex.org/manga/x/ch-9' };
+    // job 9 failed, was retried (keyless → no chain key) as 10, which failed too
+    jobs.addFailed({ id: '9', moduleId: 'm', failureKind: 'net' as JobFailureKind, error: 'HTTP 429', payload: same });
+    jobs.addFailed({ id: '10', moduleId: 'm', failureKind: 'net' as JobFailureKind, error: 'HTTP 429', payload: same });
+    const snap = makeService(jobs).snapshot();
+    expect(snap.failedTotal).toBe(1);
+    expect(snap.groups.find((group): boolean => group.cause === 'throttled')?.sites[0]?.jobs.map((job): string => job.id)).toEqual(['10']);
+  });
+
+  it('a failed row whose CHAPTER has a live job drops out even without a key lineage', (): void => {
+    const jobs = new FakeJobSeam();
+    jobs.addFailed({ id: '1', moduleId: 'm', failureKind: 'net' as JobFailureKind, error: 'HTTP 429', payload: { chapterLink: 'https://ex.org/manga/x/c' } });
+    jobs.addLive('90', 'm', 'unrelated-key', 'https://ex.org/manga/x/c');
+    expect(makeService(jobs).snapshot().failedTotal).toBe(0);
+  });
+
   it('cursor-paginated failed + live walks cover every row', (): void => {
     const jobs = new FakeJobSeam();
     jobs.pageSize = 2;
@@ -296,6 +315,24 @@ describe('TriageService.retryGroup', (): void => {
     const result = makeService(jobs).retryGroup('throttled');
     expect(result.affected).toBe(1);
     expect(jobs.retried).toEqual(['2']);
+  });
+
+  it('affected counts DISTINCT live results: retries answered by the same live job (or a done one) add nothing', (): void => {
+    const jobs = new FakeJobSeam();
+    jobs.addFailed({ id: '1', moduleId: 'a', failureKind: 'net' as JobFailureKind, error: 'HTTP 429', idempotencyKey: 'k1' });
+    jobs.addFailed({ id: '2', moduleId: 'a', failureKind: 'net' as JobFailureKind, error: 'HTTP 429', idempotencyKey: 'k2' });
+    jobs.addFailed({ id: '3', moduleId: 'a', failureKind: 'net' as JobFailureKind, error: 'HTTP 429', idempotencyKey: 'k3' });
+    const live = jobs.addLive('77', 'a', 'kx');
+    const done: JobRecord = { ...live, id: '78', state: 'done' };
+    const base = jobs.action;
+    // the one-live-job guard answers 1 and 2 with job 77; 3's chapter is already downloaded (done job 78)
+    jobs.action = (id: string, type: 'retry'): JobRecord => {
+      base(id, type);
+      return id === '3' ? done : live;
+    };
+    const result = makeService(jobs).retryGroup('throttled');
+    expect(result.affected).toBe(1);
+    expect(result.jobs.map((job): string => job.id)).toEqual(['77']);
   });
 
   it('an empty group is a clean no-op (affected 0)', (): void => {

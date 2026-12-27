@@ -152,12 +152,18 @@ describe('SqliteJobQueue — §10 idempotency', () => {
     ).toThrow(IdempotencyConflictError);
   });
 
-  it('different keys with identical payloads are distinct jobs', () => {
+  it('different keys with identical payloads: the LIVE row replays (one live job per chapter); once terminal, a distinct job', () => {
     const a = harness.queue.enqueue(downloadPayload('/same'), { idempotencyKey: 'ka' });
     const b = harness.queue.enqueue(downloadPayload('/same'), { idempotencyKey: 'kb' });
     expect(a.replayed).toBe(false);
-    expect(b.replayed).toBe(false);
-    expect(b.job.id).not.toBe(a.job.id);
+    expect(b.replayed).toBe(true);
+    expect(b.replayReason).toBe('live-chapter');
+    expect(b.job.id).toBe(a.job.id);
+    expect(harness.queue.byIdempotencyKey('kb')).toBeUndefined(); // the replay records no key
+    harness.queue.cancel(a.job.id);
+    const c = harness.queue.enqueue(downloadPayload('/same'), { idempotencyKey: 'kb' });
+    expect(c.replayed).toBe(false);
+    expect(c.job.id).not.toBe(a.job.id);
   });
 });
 

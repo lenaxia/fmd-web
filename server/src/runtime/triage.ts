@@ -138,6 +138,12 @@ function hasLiveSuccessor(failed: JobRecord, liveKeys: ReadonlySet<string>): boo
   return false;
 }
 
+/** The chapter identity of a download row (module + chapter link). */
+function chapterIdentity(job: JobRecord): string | undefined {
+  const link = job.payload['chapterLink'];
+  return typeof link === 'string' && link !== '' ? `${job.moduleId}\u0000${link}` : undefined;
+}
+
 /** Newest-first site ordering name first (stable for equal names). */
 function bySiteName(a: TriageSiteT, b: TriageSiteT): number {
   const an = a.siteName ?? a.moduleId;
@@ -207,10 +213,17 @@ export class TriageService {
    */
   public retryGroup(cause: TriageCauseT): { cause: TriageCauseT; affected: number; jobs: JobRecord[] } {
     const action: JobActionTypeT = 'retry';
-    const touched: JobRecord[] = [];
+    // Counted by DISTINCT live result: a retry answered by the chapter's
+    // existing live job (the one-live-job guard) or by a done job (the
+    // chapter was downloaded since) adds no new download (api-surface L2:
+    // "Retry all" used to turn 3 failures into 6 live jobs).
+    const touched = new Map<string, JobRecord>();
     for (const { job } of this.walkFailures(cause)) {
       try {
-        touched.push(this.jobs.action(job.id, action));
+        const result = this.jobs.action(job.id, action);
+        if (result.state === 'queued' || result.state === 'running' || result.state === 'retry') {
+          touched.set(result.id, result);
+        }
       } catch (error) {
         if (error instanceof ApiError && error.status === 409) {
           continue; // row moved between the walk and the action — skip
@@ -218,7 +231,7 @@ export class TriageService {
         throw error;
       }
     }
-    return { cause, affected: touched.length, jobs: touched };
+    return { cause, affected: touched.size, jobs: [...touched.values()] };
   }
 
   /**
@@ -228,7 +241,11 @@ export class TriageService {
    */
   private walkFailures(only?: TriageCauseT): readonly ClassifiedFailure[] {
     const availability = this.availability !== undefined ? this.availability.list() : undefined;
-    const liveKeys = this.liveChainKeys();
+    const { keys: liveKeys, chapters: liveChapters } = this.liveRows();
+    // One entry per chapter: the newest failed row (list order is
+    // newest-first within the failed tier); older failed attempts of the
+    // same chapter are superseded history, not separate failures.
+    const seenChapters = new Set<string>();
     const out: ClassifiedFailure[] = [];
     let cursor: string | undefined;
     // Keyset pagination (stable under inserts); retention bounds the
@@ -238,6 +255,13 @@ export class TriageService {
       for (const job of page.jobs) {
         if (hasLiveSuccessor(job, liveKeys)) {
           continue;
+        }
+        const chapter = chapterIdentity(job);
+        if (chapter !== undefined) {
+          if (liveChapters.has(chapter) || seenChapters.has(chapter)) {
+            continue;
+          }
+          seenChapters.add(chapter);
         }
         const record: SiteAvailabilityRecord | undefined = availability?.get(job.moduleId);
         const cause = classifyFailedJob({
@@ -256,9 +280,10 @@ export class TriageService {
     }
   }
 
-  /** Live-row idempotency keys (the successor probe for exclusions). */
-  private liveChainKeys(): ReadonlySet<string> {
+  /** Live-row idempotency keys + chapter identities (the successor probes for exclusions). */
+  private liveRows(): { keys: ReadonlySet<string>; chapters: ReadonlySet<string> } {
     const keys = new Set<string>();
+    const chapters = new Set<string>();
     const states = ['queued', 'running', 'retry'] as const;
     let cursor: string | undefined;
     for (;;) {
@@ -267,10 +292,14 @@ export class TriageService {
         if (job.idempotencyKey !== undefined && job.idempotencyKey !== '') {
           keys.add(job.idempotencyKey);
         }
+        const chapter = chapterIdentity(job);
+        if (chapter !== undefined) {
+          chapters.add(chapter);
+        }
       }
       cursor = page.nextCursor;
       if (cursor === undefined) {
-        return keys;
+        return { keys, chapters };
       }
     }
   }

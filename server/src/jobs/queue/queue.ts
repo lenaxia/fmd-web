@@ -104,6 +104,13 @@ export interface EnqueueOptions {
 export interface EnqueueResult {
   readonly job: QueueJob;
   readonly replayed: boolean;
+  /**
+   * Why the result is a replay: `idempotency-key` = the §10 key already
+   * names this row; `live-chapter` = the one-live-job-per-chapter guard
+   * returned the chapter's existing live row instead of inserting a
+   * duplicate (the request's key, if any, is NOT recorded).
+   */
+  readonly replayReason?: 'idempotency-key' | 'live-chapter';
 }
 
 export interface ClaimOptions {
@@ -143,6 +150,12 @@ export interface JobQueue {
   remove(jobId: JobId): QueueJob;
   /** The job row last enqueued under `key`, or undefined (§10 lookup). */
   byIdempotencyKey(key: string): QueueJob | undefined;
+  /**
+   * The download row that best represents one chapter (module, chapter
+   * link): its live row if any, else its newest `done` row, else its
+   * newest row of any state; undefined when none is retained.
+   */
+  latestForChapter(moduleId: string, chapterLink: string): QueueJob | undefined;
   /** Coalesced progress (≤1 durable flush/sec/job, §4). */
   updateProgress(jobId: JobId, progress: JobProgress): void;
   /** Current progress: live in-memory snapshot, else the persisted one. */
@@ -300,6 +313,8 @@ export class SqliteJobQueue implements JobQueue {
   private readonly stmtClaim: Database.Statement;
   private readonly stmtInsert: Database.Statement;
   private readonly stmtNextId: Database.Statement;
+  private readonly stmtLiveChapter: Database.Statement;
+  private readonly stmtLatestChapter: Database.Statement;
   private readonly stmtByIdempotencyKey: Database.Statement;
   private readonly stmtTransition: Database.Statement;
   private readonly stmtResume: Database.Statement;
@@ -324,7 +339,11 @@ export class SqliteJobQueue implements JobQueue {
     readonly paused: number;
     readonly now: number;
     readonly idempotencyKey: string | null;
-  }) => { readonly row: JobRow; readonly replayed: boolean };
+  }) => {
+    readonly row: JobRow;
+    readonly replayed: boolean;
+    readonly replayReason?: 'idempotency-key' | 'live-chapter';
+  };
 
   public constructor(opts: SqliteJobQueueOptions) {
     this.clock = opts.clock ?? systemClock;
@@ -378,6 +397,29 @@ export class SqliteJobQueue implements JobQueue {
        ON CONFLICT(k) DO UPDATE SET
          last = MAX(last, (SELECT COALESCE(MAX(id), 0) FROM job)) + 1
        RETURNING last`,
+    );
+    // One-live-job-per-chapter guard (TLA+ JobLifecycle F3/F4/F4b/F5):
+    // the live (queued/running/retry) download row for (module, chapter
+    // link), if any. The job_type_state index narrows to the live set.
+    this.stmtLiveChapter = this.db.prepare(
+      `SELECT ${SELECT_COLUMNS} FROM job
+       WHERE type = 'download' AND state IN ('queued', 'running', 'retry')
+         AND module_id = @moduleId
+         AND json_extract(payload, '$.chapterLink') = @chapterLink
+       ORDER BY id ASC
+       LIMIT 1`,
+    );
+    this.stmtLatestChapter = this.db.prepare(
+      `SELECT ${SELECT_COLUMNS} FROM job
+       WHERE type = 'download' AND module_id = @moduleId
+         AND json_extract(payload, '$.chapterLink') = @chapterLink
+       ORDER BY CASE
+                  WHEN state IN ('queued', 'running', 'retry') THEN 0
+                  WHEN state = 'done' THEN 1
+                  ELSE 2
+                END,
+                id DESC
+       LIMIT 1`,
     );
     this.stmtResume = this.db.prepare(
       `UPDATE job SET paused = 0, updated_at = @now
@@ -433,7 +475,11 @@ export class SqliteJobQueue implements JobQueue {
       },
     );
 
-    this.enqueueTx = this.db.transaction((input): { row: JobRow; replayed: boolean } => {
+    this.enqueueTx = this.db.transaction((input): {
+      row: JobRow;
+      replayed: boolean;
+      replayReason?: 'idempotency-key' | 'live-chapter';
+    } => {
       if (input.idempotencyKey !== null) {
         const existing = this.stmtByIdempotencyKey.get({ key: input.idempotencyKey }) as
           | JobRowWithFp
@@ -442,7 +488,25 @@ export class SqliteJobQueue implements JobQueue {
           if (existing.idempotency_fp !== input.fingerprint) {
             throw new IdempotencyConflictError(input.idempotencyKey);
           }
-          return { row: existing, replayed: true };
+          return { row: existing, replayed: true, replayReason: 'idempotency-key' };
+        }
+      }
+      // THE enforcement point of "at most one live job per chapter": a
+      // download enqueue for a chapter that already has a live row
+      // replays that row instead of inserting. It sits inside the insert
+      // transaction, so every path that creates download rows (create,
+      // batch, favorites auto-download, resume/retry/redownload chains,
+      // Resume All, triage retry-all) is covered and none can race past
+      // it. Chosen over a UNIQUE partial index because pre-existing dbs
+      // may already hold duplicate live rows (index creation would fail
+      // at boot); the guard lets those drain naturally.
+      if (input.payload.type === 'download') {
+        const live = this.stmtLiveChapter.get({
+          moduleId: input.payload.moduleId,
+          chapterLink: input.payload.chapterLink,
+        }) as JobRow | undefined;
+        if (live !== undefined) {
+          return { row: live, replayed: true, replayReason: 'live-chapter' };
         }
       }
       const { last: id } = this.stmtNextId.get() as { last: number };
@@ -473,7 +537,7 @@ export class SqliteJobQueue implements JobQueue {
     if (!Number.isInteger(priority)) {
       throw new Error(`priority must be an integer, got ${String(priority)}`);
     }
-    const { row, replayed } = this.enqueueTx({
+    const { row, replayed, replayReason } = this.enqueueTx({
       payload,
       moduleId: moduleIdOf(payload),
       fingerprint: payloadFingerprint(payload),
@@ -482,7 +546,7 @@ export class SqliteJobQueue implements JobQueue {
       now: this.clock.now(),
       idempotencyKey: opts?.idempotencyKey ?? null,
     });
-    return { job: toQueueJob(row), replayed };
+    return { job: toQueueJob(row), replayed, ...(replayReason !== undefined ? { replayReason } : {}) };
   }
 
   /** cbAddAsStopped parity: clear the hold; unknown/terminal rows throw. */
@@ -638,6 +702,12 @@ export class SqliteJobQueue implements JobQueue {
   public byIdempotencyKey(key: string): QueueJob | undefined {
     this.assertOpen();
     const row = this.stmtByIdempotencyKey.get({ key }) as JobRowWithFp | undefined;
+    return row === undefined ? undefined : toQueueJob(row);
+  }
+
+  public latestForChapter(moduleId: string, chapterLink: string): QueueJob | undefined {
+    this.assertOpen();
+    const row = this.stmtLatestChapter.get({ moduleId, chapterLink }) as JobRow | undefined;
     return row === undefined ? undefined : toQueueJob(row);
   }
 

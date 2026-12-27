@@ -811,6 +811,13 @@ export interface JobCreateInput {
   paused?: boolean;
   /** Save-to directory override honored at library finalize. */
   saveTo?: string;
+  /**
+   * Explicit redownload: fetch the chapter even though the
+   * downloaded_chapters ledger already holds it (without it, a ledger
+   * chapter answers with its existing job — or the 409
+   * `already_downloaded` — and is never fetched again).
+   */
+  redownload?: boolean;
 }
 
 export interface JobsPage {

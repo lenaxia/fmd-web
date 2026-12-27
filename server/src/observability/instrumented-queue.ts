@@ -102,6 +102,10 @@ export class InstrumentedJobQueue implements JobQueue {
     return this.inner.byIdempotencyKey(key);
   }
 
+  latestForChapter(moduleId: string, chapterLink: string): QueueJob | undefined {
+    return this.inner.latestForChapter(moduleId, chapterLink);
+  }
+
   updateProgress(jobId: string, progress: JobProgress): void {
     this.inner.updateProgress(jobId, progress);
   }

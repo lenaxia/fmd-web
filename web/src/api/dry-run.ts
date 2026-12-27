@@ -19,6 +19,8 @@ export interface DryRunInput {
   readonly paused?: boolean;
   /** edSaveTo parity: custom finalize directory. */
   readonly saveTo?: string;
+  /** Explicit redownload of a chapter the ledger already holds. */
+  readonly redownload?: boolean;
 }
 
 /** FNV-1a 32-bit over a `|`-joined key, hex — stable across reloads. */
@@ -52,6 +54,7 @@ export function buildDownloadJobBody(input: DryRunInput): DownloadJobBody {
     ...(input.chapterName !== undefined ? { chapterName: input.chapterName } : {}),
     ...(input.paused !== undefined ? { paused: input.paused } : {}),
     ...(input.saveTo !== undefined && input.saveTo !== '' ? { saveTo: input.saveTo } : {}),
+    ...(input.redownload === true ? { redownload: true } : {}),
     idempotencyKey,
   };
 }
@@ -67,6 +70,7 @@ export function dryRunJson(input: DryRunInput): string {
     ...(body.chapterName !== undefined ? { chapterName: body.chapterName } : {}),
     ...(body.paused !== undefined ? { paused: body.paused } : {}),
     ...(body.saveTo !== undefined ? { saveTo: body.saveTo } : {}),
+    ...(body.redownload !== undefined ? { redownload: body.redownload } : {}),
     idempotencyKey: body.idempotencyKey,
   };
   return JSON.stringify(ordered, null, 2);

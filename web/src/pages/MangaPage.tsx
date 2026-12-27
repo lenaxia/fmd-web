@@ -134,6 +134,7 @@ export function MangaPage(props: { route: Route }): ReactElement {
         chapterLink: chapterLinks[i] ?? '',
         ...(chapters[i] !== undefined ? { chapterName: chapters[i] } : {}),
         ...enqueueExtras,
+        ...(isDownloadedChapter(chapterLinks[i] ?? '', downloaded) ? { redownload: true } : {}),
       }),
     );
 
@@ -152,8 +153,14 @@ export function MangaPage(props: { route: Route }): ReactElement {
         chapterLink: link,
         ...(chapters[i] !== undefined ? { chapterName: chapters[i] } : {}),
         ...enqueueExtras,
+        // Selecting a chapter the ledger already marks downloaded IS the
+        // explicit redownload (the server never re-fetches one otherwise).
+        ...(isDownloadedChapter(link, downloaded) ? { redownload: true } : {}),
       });
     }
+    // The selection was consumed: a second press must be a fresh, explicit
+    // selection — never a silent duplicate of the same enqueue (D-09).
+    setSelected([]);
   };
 
   const toggleFavorite = (): void => {
