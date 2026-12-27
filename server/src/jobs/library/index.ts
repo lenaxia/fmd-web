@@ -27,6 +27,7 @@ export {
 export type { ChapterFileNameParts, ChapterFileFormat } from './filenames.js';
 export {
   LibraryFinalizer,
+  UntrackedFileExistsError,
   finalizeLeftovers,
 } from './finalize.js';
 export type {
@@ -41,6 +42,7 @@ export {
 } from './store.js';
 export type {
   LibraryStore,
+  LibraryFinalizeRequest,
   LibraryFileRow,
   DownloadedChaptersAccess,
   FavoriteRow,

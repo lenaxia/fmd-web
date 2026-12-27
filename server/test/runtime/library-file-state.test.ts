@@ -156,9 +156,9 @@ describe('rescan — conservative reconcile + persisted report', (): void => {
     const h = open();
     const movedId = record(h, { file: 'mangam/ch-moved.cbz', mangaUrl: URL, chapterLink: 'https://ex.org/manga/x/1' });
     const deletedId = record(h, { file: 'mangam/ch-deleted.cbz', mangaUrl: URL, chapterLink: 'https://ex.org/manga/x/2' });
-    // The moved file relocates within the root.
-    mkdirSync(join(h.root, 'imported'), { recursive: true });
-    renameSync(join(h.root, 'mangam/ch-moved.cbz'), join(h.root, 'imported/ch-moved.cbz'));
+    // The moved file relocates within its own series folder (rescan rule 2 never reaches across series).
+    mkdirSync(join(h.root, 'mangam/imported'), { recursive: true });
+    renameSync(join(h.root, 'mangam/ch-moved.cbz'), join(h.root, 'mangam/imported/ch-moved.cbz'));
     // The deleted file just goes away.
     rmSync(join(h.root, 'mangam/ch-deleted.cbz'));
     // An orphan appears.
@@ -172,7 +172,7 @@ describe('rescan — conservative reconcile + persisted report', (): void => {
     expect(report.counts.relinked).toBe(1);
     expect(report.counts.missing).toBe(1);
     expect(report.counts.orphans).toBe(1);
-    expect(report.relinked[0]).toMatchObject({ id: String(movedId), fromPath: 'mangam/ch-moved.cbz', toPath: 'imported/ch-moved.cbz' });
+    expect(report.relinked[0]).toMatchObject({ id: String(movedId), fromPath: 'mangam/ch-moved.cbz', toPath: 'mangam/imported/ch-moved.cbz' });
     expect(report.missing[0]).toMatchObject({ id: String(deletedId), path: 'mangam/ch-deleted.cbz' });
     expect(report.orphans[0]?.path).toBe('stray/orphan.cbz');
     expect(report.durationMs).toBeGreaterThanOrEqual(0);
@@ -181,14 +181,14 @@ describe('rescan — conservative reconcile + persisted report', (): void => {
 
     // The re-link PERSISTED: the row now points at the moved file.
     const rows = new Map(h.store.allLibraryLedgerRows().map((r) => [r.id, r]));
-    expect(rows.get(movedId)?.path).toBe(join(h.root, 'imported/ch-moved.cbz'));
+    expect(rows.get(movedId)?.path).toBe(join(h.root, 'mangam/imported/ch-moved.cbz'));
     expect(rows.get(movedId)?.state).toBe('downloaded');
     expect(rows.get(deletedId)?.state).toBe('missing');
 
     // The report persisted and re-serves.
     const again = h.service.lastRescan();
     expect(again?.counts.relinked).toBe(1);
-    expect(again?.relinked[0]?.toPath).toBe('imported/ch-moved.cbz');
+    expect(again?.relinked[0]?.toPath).toBe('mangam/imported/ch-moved.cbz');
     // Raw persistence check (app_settings kv).
     expect(h.store.getSetting(RESCAN_REPORT_KEY)).toBeDefined();
 

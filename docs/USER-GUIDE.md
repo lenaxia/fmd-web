@@ -321,6 +321,26 @@ different scanlation group) writes `<manga> [<site>]` — the first site
 keeps the plain folder (format from Settings → Output defaults).
 Retrieve them from the [Library](#library) page.
 
+- The folder name is the **whole title** with the characters a file
+  system cannot hold removed (FMD2's rule): *Ranma 1/2* lands in
+  `Ranma 12`, *Is It Wrong to Try to Pick Up Girls in a Dungeon? On the
+  Side: Sword Oratoria* in its own folder next to the main series.
+- A series' folder is decided at its first download and **never
+  changes** — not when the site renames the title, not when you
+  unfavorite it. Two different series never share a folder: a second
+  series with the same title on the same site gets `<manga> [<site>]`
+  (then `(2)`, `(3)`, … for further ones), and a folder you created yourself under that name is never
+  written into (the download takes the suffixed name instead).
+- A download never overwrites a file it did not write. If a file of
+  yours already sits at the chapter's name, the job fails with a
+  message naming the path — move the file, then retry.
+- Work in progress (images, the archive being packed) lives in
+  `<data dir>/staging/`, outside `library/`: a scanner pointed at the
+  library never sees half-finished or hidden files. A chapter's
+  staging folder is deleted as soon as it is in the library; a failed
+  or cancelled chapter keeps it so a retry resumes where it stopped,
+  and anything left over is cleaned up at the next start.
+
 ## Library
 
 The Library page (`#/library` — the **Library segment** of the Downloads
@@ -345,8 +365,11 @@ gone) and a **Copy path** action for the recorded server path.
 - **Rescan library** walks the server's downloads root and reconciles
   the ledger against what is actually on disk. Files that MOVED within
   the root are re-linked automatically when the match is confident
-  (same file name at a different directory, or exactly the app's own
-  `<site>/<title>/<file>` output slot); ambiguous cases are never
+  (same file name in a subfolder of the chapter's OWN series folder,
+  or exactly the app's own `<title>/<file>` output slot). A file moved
+  into ANOTHER series' folder is never re-linked — chapter names like
+  `0001 Chapter 1.cbz` repeat in every series, so that would be a
+  guess; ambiguous cases are never
   auto-linked — they surface as a missing entry listing its same-name
   candidates plus those files as orphans, and you decide by deleting
   the library row (the **Delete file…** action on the row, or ignoring

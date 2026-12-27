@@ -27,7 +27,7 @@ import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { ApiError } from '../api/errors.js';
 import { sanitizeFileName, urlSegment } from '../jobs/library/filenames.js';
-import { suffixedMangaFolder } from '../jobs/library/layout.js';
+import { seriesFolderName, suffixedMangaFolder } from '../jobs/library/layout.js';
 import { splitTextLines } from '../jobs/library/merge.js';
 import { reconcileLibrary, type LibraryLedgerRow } from '../jobs/library/reconcile.js';
 import type { SqliteLibraryStore } from '../jobs/library/store.js';
@@ -226,7 +226,7 @@ export class SqliteLibraryFileStateService {
       url: opts.url,
       verifiedAt: new Date(now).toISOString(),
       files,
-      orphans: this.titleOrphans(rows, opts.manga, opts.url),
+      orphans: this.titleOrphans(rows, opts.moduleId, opts.manga, opts.url),
     };
   }
 
@@ -280,7 +280,7 @@ export class SqliteLibraryFileStateService {
     const orphanScope = titleScoped === undefined
       ? result.orphans
       : (() => {
-          const dirs = this.titleConventionDirs(rows, opts?.manga, titleScoped.url);
+          const dirs = this.titleConventionDirs(rows, titleScoped.moduleId, opts?.manga, titleScoped.url);
           return result.orphans.filter((file): boolean =>
             dirs.some((dir): boolean => file.relPath === dir || file.relPath.startsWith(`${dir}/`)),
           );
@@ -438,6 +438,7 @@ export class SqliteLibraryFileStateService {
       }
     };
     if (manga !== undefined && manga !== '') {
+      push(seriesFolderName(manga, url));
       push(urlSegment(manga, 'manga'));
     }
     push(urlSegment(url, 'manga'));
@@ -448,6 +449,7 @@ export class SqliteLibraryFileStateService {
    * predicted segment when no rows exist yet). */
   private titleConventionDirs(
     rows: readonly LibraryLedgerRow[],
+    moduleId: string,
     manga: string | undefined,
     url: string,
   ): string[] {
@@ -461,7 +463,9 @@ export class SqliteLibraryFileStateService {
     for (const row of rows) {
       dirs.add(row.manga);
     }
-    dirs.add(urlSegment(manga ?? url, 'manga'));
+    // [library-integrity] the series' persisted folder claim, else the
+    // folder its first download would create (the whole-title name).
+    dirs.add(this.store.getSeriesFolder(moduleId, url) ?? seriesFolderName(manga, url));
     return [...dirs];
   }
 
@@ -473,10 +477,11 @@ export class SqliteLibraryFileStateService {
    */
   private titleOrphans(
     rows: readonly LibraryLedgerRow[],
+    moduleId: string,
     manga: string | undefined,
     url: string,
   ): OrphanFileEntry[] {
-    const dirs = this.titleConventionDirs(rows, manga, url);
+    const dirs = this.titleConventionDirs(rows, moduleId, manga, url);
     if (dirs.length === 0) {
       return [];
     }

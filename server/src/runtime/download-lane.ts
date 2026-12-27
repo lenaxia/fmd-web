@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import type {
   JobActionTypeT,
   JobBulkActionRequestT,
@@ -52,6 +51,8 @@ import {
   urlSegment,
 } from '../jobs/library/filenames.js';
 import { SqliteLibraryStore } from '../jobs/library/store.js';
+import { seriesFolderName } from '../jobs/library/layout.js';
+import { chapterWorkDir, workDirLeases } from '../jobs/library/staging.js';
 import type { OutputDefaultsT, PerformanceSettingsT } from '../api/schemas.js';
 import type { FileNamePolicyMode, ChapterDownloadedData } from '@fmd/contract';
 import type { WsHub } from '../api/ws/hub.js';
@@ -721,10 +722,14 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
     if (payload.type !== 'download') {
       return { type: 'failed', kind: 'worker_stalled', error: `non-download payload on the download lane: ${payload.type}` };
     }
-    const mangaSegment = urlSegment(payload.mangaTitle ?? payload.mangaUrl, 'manga');
+    // [library-integrity] the WHOLE sanitized title (FMD2 '%MANGA%'
+    // parity), never its last '/'-segment; the work dir is keyed by the
+    // chapter identity under <dataDir>/staging/work (validated NEW-1).
+    const mangaSegment = seriesFolderName(payload.mangaTitle, payload.mangaUrl);
     const chapterSegment = urlSegment(payload.chapterLink, 'chapter');
     const moduleSegment = sanitizeFileName(payload.moduleId);
-    const workDir = join(deps.dataDir, 'downloads', moduleSegment, mangaSegment, chapterSegment);
+    const workDir = chapterWorkDir(deps.dataDir, payload.moduleId, payload.mangaUrl, payload.chapterLink);
+    const workLease = workDirLeases.acquire(workDir);
     deps.log(`job ${job.id}: downloading ${payload.chapterLink} (work dir ${workDir})`);
 
     ctx.setProgress({ stage: 'prepare', done: 0, total: 0 });
@@ -916,6 +921,7 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
               moduleId: payload.moduleId,
               mangaUrl: payload.mangaUrl,
               segment: mangaSegment,
+              ...(payload.mangaTitle !== undefined ? { title: payload.mangaTitle } : {}),
             });
       // ComicInfo Series = the containing folder's name (D1 §3
       // "folder name = ComicInfo Series"): the effective folder for
@@ -946,6 +952,8 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
         ext: output.format,
         sourcePath: packed.filePath,
         ...(payload.saveTo !== undefined ? { saveTo: payload.saveTo } : {}),
+        // never replaces a file the ledger does not record for this series (F7)
+        owner: { moduleId: moduleSegment, mangaUrl: payload.mangaUrl },
       });
       deps.library.recordLibraryFile({
         moduleId: moduleSegment,
@@ -968,6 +976,8 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
         ...(payload.mangaKey !== undefined ? { mangaKey: payload.mangaKey } : {}),
       });
       deps.log(`job ${job.id}: done — ${finalized.path} (${String(finalized.bytes)}B, ${String(pages.length)} pages)`);
+      // Final + recorded: the work dir (images, markers, archive) is spent (NEW-2).
+      workLease.complete();
       // Downloads parity: the finalized artifact path rides the durable
       // progress snapshot — delete(+data) resolves it to remove the
       // library file alongside the job row.
@@ -1011,6 +1021,10 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
       };
     } finally {
       deps.active.unregister(job.id);
+      const workDirLeft = workLease.release();
+      if (workDirLeft !== undefined) {
+        deps.log(`job ${job.id}: work dir ${workDir} not removed (${workDirLeft}) — the boot sweep retries`);
+      }
       if (hooks !== undefined) {
         await hooks.dispose();
       }

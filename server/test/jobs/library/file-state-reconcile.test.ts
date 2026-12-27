@@ -131,10 +131,10 @@ describe('reconcileLibrary', (): void => {
     expect(result.outsideRoot).toBe(0);
   });
 
-  it('moved within root, exact filename at a different directory → re-link (former path kept)', (): void => {
+  it('moved within its own series folder, exact filename at a different directory → re-link (former path kept)', (): void => {
     const root = makeRoot();
-    // The file MOVED: recorded under mangam, lives under 'imported'.
-    put(root, 'imported/mangam/ch-001.cbz', 12);
+    // The file MOVED: recorded at mangam/, lives in a mangam/ subfolder.
+    put(root, 'mangam/Vol 01/ch-001.cbz', 12);
     const result = reconcileLibrary({
       root,
       rows: [row({ id: 7, path: join(root, 'mangam/ch-001.cbz') })],
@@ -147,8 +147,27 @@ describe('reconcileLibrary', (): void => {
     const relink = result.relinked[0];
     expect(relink?.id).toBe(7);
     expect(relink?.fromPath).toBe('mangam/ch-001.cbz');
-    expect(relink?.toPath).toBe('imported/mangam/ch-001.cbz');
+    expect(relink?.toPath).toBe('mangam/Vol 01/ch-001.cbz');
     expect(relink?.bytes).toBe(12);
+  });
+
+  it('[library-integrity] F6: a same-named file in ANOTHER series folder is never a re-link target (orphan+missing pair)', (): void => {
+    const root = makeRoot();
+    // The default template names chapter 1 "0001 Chapter 1" in EVERY
+    // series: Naruto's file was deleted, the operator's Bleach file is
+    // the only same-named file left in the library.
+    put(root, 'Bleach/0001 Chapter 1.cbz', 77);
+    const result = reconcileLibrary({
+      root,
+      rows: [
+        row({ id: 4, manga: 'Naruto', fileName: '0001 Chapter 1.cbz', path: join(root, 'Naruto/0001 Chapter 1.cbz') }),
+      ],
+      disk: walkTree(root, { skipDotfiles: true, followSymlinkedFiles: true }),
+    });
+    expect(result.relinked).toEqual([]);
+    expect(result.missing.map((m) => m.id)).toEqual([4]);
+    expect(result.missing[0]?.candidates).toEqual(['Bleach/0001 Chapter 1.cbz']);
+    expect(result.orphans.map((o) => o.relPath)).toEqual(['Bleach/0001 Chapter 1.cbz']);
   });
 
   it('moved back onto the naming-convention slot (saveTo row) → convention re-link wins', (): void => {
@@ -231,21 +250,21 @@ describe('reconcileLibrary', (): void => {
 
   it('a claimed file is never an orphan or a second candidate (present row claims its path)', (): void => {
     const root = makeRoot();
-    put(root, 'mangam/ch-001.cbz');
-    put(root, 'copy/ch-001.cbz', 9);
+    put(root, 'mangam/a/ch-001.cbz');
+    put(root, 'mangam/copy/ch-001.cbz', 9);
     const result = reconcileLibrary({
       root,
       rows: [
-        row({ id: 1, path: join(root, 'mangam/ch-001.cbz') }),
-        row({ id: 2, path: join(root, 'gone/ch-001.cbz'), fileName: 'ch-001.cbz' }),
+        row({ id: 1, path: join(root, 'mangam/a/ch-001.cbz') }),
+        row({ id: 2, path: join(root, 'mangam/ch-001.cbz'), fileName: 'ch-001.cbz', manga: 'other' }),
       ],
       disk: walkTree(root, { skipDotfiles: true, followSymlinkedFiles: true }),
     });
     // Row 1 present claims its path; row 2's unique remaining candidate
-    // is copy/ch-001.cbz → confident re-link.
+    // in its own series folder is mangam/copy/ch-001.cbz → re-link.
     expect(result.present.map((p) => p.id)).toEqual([1]);
     expect(result.relinked.map((r) => r.id)).toEqual([2]);
-    expect(result.relinked[0]?.toPath).toBe('copy/ch-001.cbz');
+    expect(result.relinked[0]?.toPath).toBe('mangam/copy/ch-001.cbz');
     expect(result.orphans).toEqual([]);
   });
 

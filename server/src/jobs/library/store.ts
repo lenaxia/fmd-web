@@ -28,7 +28,7 @@ import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { downloadedChaptersKey, linesToText, mergeCaseInsensitive } from './merge.js';
 import { sanitizeFileName } from './filenames.js';
-import { isForeignClaim, safeFolderComponent, suffixedMangaFolder } from './layout.js';
+import { legacySeriesSegment, seriesFolderCandidates } from './layout.js';
 import { lexicalRelFromRoot } from '../../fs-walk.js';
 import type { LibraryLedgerRow } from './reconcile.js';
 import type { FinalizeRequest, FinalizeResult } from './finalize.js';
@@ -123,22 +123,30 @@ export interface LibraryStore extends DownloadedChaptersAccess {
   deleteFavorite(mangaKey: string): void;
   /** §7.2 dual-write chapter completion (see module doc). */
   completeChapter(request: ChapterCompletionRequest): ChapterCompletionResult;
-  /** §7.1 step 5 — atomic move into library/<manga>/. */
-  finalize(request: FinalizeRequest): FinalizeResult;
+  /** §7.1 step 5 — atomic move into library/<manga>/ (see {@link LibraryFinalizeRequest}). */
+  finalize(request: LibraryFinalizeRequest): FinalizeResult;
   /**
-   * [library-layout] The effective folder for a title's next
-   * default-layout download (layout.ts rule 2): the favorite's
-   * persisted folder when computed before (never recomputed), else the
-   * folder this module's own recorded rows already use, else the clean
-   * title folder — suffixed when a DIFFERENT module (or an unattributed
-   * on-disk folder) claims it. Persists the computed value onto the
-   * favorite when one exists (computed-once seam).
+   * [library-layout] The effective folder for a series' next
+   * default-layout download — COMPUTED ONCE and PERSISTED per series
+   * (module, canonical url) in `library_series_folder` in the same
+   * synchronous transaction (TLA+ LibraryLayout FIX_CLAIM): the
+   * persisted claim; else (series that predate the claim table) the
+   * favorite's `library_folder`, else the folder this series' own
+   * recorded rows use; else the first FREE name of the
+   * {@link seriesFolderCandidates} ladder. Free = no other series
+   * claims it (claim table or favorite column), it is not on disk, and
+   * no other series' ledger rows sit under it.
    */
   resolveMangaFolder(input: {
     readonly moduleId: string;
     readonly mangaUrl: string;
+    /** The clean series folder name (layout.ts seriesFolderName). */
     readonly segment: string;
+    /** The payload title — only to find pre-provenance legacy rows. */
+    readonly title?: string;
   }): string;
+  /** The persisted folder claim of a series (undefined = never resolved). */
+  getSeriesFolder(moduleId: string, mangaUrl: string): string | undefined;
   /**
    * [library-layout] Persist the effective folder onto a favorite row
    * (UPDATE-only — never creates a row; a no-op when the favorite is
@@ -231,10 +239,28 @@ export interface LibraryFileRow {
   readonly createdAt: string;
 }
 
+/**
+ * A finalize request from the download lane: `owner` names the series
+ * (the ledger's sanitized module segment + manga url) so the store can
+ * decide whether a file already at the target is that series' own
+ * recorded artifact (swap it — a re-download) or anything else (refuse
+ * — validated F7, TLA+ FIX_NO_REPLACE_UNTRACKED). Without an owner an
+ * existing file is never replaced.
+ */
+export interface LibraryFinalizeRequest extends Omit<FinalizeRequest, 'replaceExisting'> {
+  readonly owner?: { readonly moduleId: string; readonly mangaUrl: string };
+}
+
 export interface SqliteLibraryStoreOptions {
   readonly db: Database.Database;
   /** Library root for finalize; omit to disable finalize support. */
   readonly libraryRoot?: string;
+  /**
+   * Finalize stage root OUTSIDE the library (default
+   * `<parent of libraryRoot>/staging/finalize` = staging.ts
+   * finalizeStagingRoot(dataDir) in production).
+   */
+  readonly stagingRoot?: string;
   /** Deterministic finalize token (tests). */
   readonly finalizeToken?: () => string;
 }
@@ -324,6 +350,42 @@ export function ensureLibrarySchema(db: Database.Database): void {
   if (!libraryColumns.has('mtime')) {
     db.exec('ALTER TABLE library_files ADD COLUMN mtime INTEGER');
   }
+  // [library-integrity] TLA+ LibraryLayout FIX_CLAIM: the persisted
+  // series → folder claim (NORTHSTAR §3 "computed once and persisted"),
+  // one row per series (module, canonical url), favorite or not —
+  // written at resolve time, never updated, never deleted. NOCASE
+  // index: "Naruto" and "naruto" are one folder on case-insensitive
+  // filesystems (bind-mounted SMB/APFS volumes), so they never both
+  // count as free.
+  // LayoutMigration FIX_MIG_JOURNAL: the per-series folder memory and
+  // the per-row move intent of the one-time layout migration.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS library_series_folder (
+      series_key TEXT PRIMARY KEY,
+      module_id  TEXT NOT NULL,
+      manga_url  TEXT NOT NULL,
+      folder     TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS library_series_folder_by_folder
+      ON library_series_folder (folder COLLATE NOCASE);
+    CREATE TABLE IF NOT EXISTS library_layout_series (
+      module_id TEXT NOT NULL,
+      manga     TEXT NOT NULL,
+      folder    TEXT NOT NULL,
+      PRIMARY KEY (module_id, manga)
+    );
+    CREATE TABLE IF NOT EXISTS library_layout_move (
+      row_id INTEGER PRIMARY KEY,
+      target TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS library_pending_commit (
+      path       TEXT PRIMARY KEY,
+      module_id  TEXT NOT NULL,
+      manga_url  TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+  `);
 }
 
 export class SqliteLibraryStore implements LibraryStore {
@@ -335,6 +397,7 @@ export class SqliteLibraryStore implements LibraryStore {
       options.libraryRoot !== undefined
         ? new LibraryFinalizer({
             libraryRoot: options.libraryRoot,
+            ...(options.stagingRoot !== undefined ? { stagingRoot: options.stagingRoot } : {}),
             ...(options.finalizeToken !== undefined ? { token: options.finalizeToken } : {}),
           })
         : undefined;
@@ -504,61 +567,190 @@ export class SqliteLibraryStore implements LibraryStore {
     return { key, globalUpdated: true, favoriteUpdated };
   }
 
-  public finalize(request: FinalizeRequest): FinalizeResult {
+  public finalize(request: LibraryFinalizeRequest): FinalizeResult {
     if (this.finalizer === undefined) {
       throw new Error('SqliteLibraryStore was opened without a libraryRoot — finalize unavailable');
     }
-    return this.finalizer.finalize(request);
+    const { owner, ...rest } = request;
+    if (owner === undefined) {
+      return this.finalizer.finalize(rest);
+    }
+    // Swap an existing target ONLY when it is this series' own artifact
+    // (a re-download, or its own commit whose record never ran);
+    // anything else at the target — an operator file, another series'
+    // file — is refused by the finalizer (validated F7).
+    const target = this.finalizer.targetPath(rest).path;
+    const replaceExisting = this.isOwnFile(target, owner.moduleId, owner.mangaUrl);
+    // The commit intent, written BEFORE the commit and cleared by
+    // recordLibraryFile: a process killed between the commit and the
+    // record (validated F4) leaves it behind, so the retry recognises
+    // the unrecorded file at its own target as its own and re-commits
+    // over it instead of failing on an "untracked" file forever.
+    this.options.db
+      .prepare(
+        `INSERT INTO library_pending_commit (path, module_id, manga_url, created_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(path) DO UPDATE SET module_id = excluded.module_id, manga_url = excluded.manga_url,
+           created_at = excluded.created_at`,
+      )
+      .run(target, owner.moduleId, owner.mangaUrl, Date.now());
+    try {
+      return this.finalizer.finalize({ ...rest, replaceExisting });
+    } catch (error: unknown) {
+      // Nothing was committed (the commit is the finalizer's last
+      // fallible step): the intent must not outlive the attempt, or a
+      // later retry could claim an operator file dropped there.
+      this.options.db.prepare('DELETE FROM library_pending_commit WHERE path = ?').run(target);
+      throw error;
+    }
+  }
+
+  /**
+   * Is the file at `path` the series' (module segment, url) own: its
+   * recorded ledger row, or its own pending commit intent?
+   */
+  private isOwnFile(path: string, moduleSegment: string, mangaUrl: string): boolean {
+    const moduleKeys = new Set([moduleSegment, sanitizeFileName(moduleSegment)]);
+    const row = this.options.db
+      .prepare('SELECT module_id, manga_url FROM library_files WHERE path = ?')
+      .get(path) as { readonly module_id: string; readonly manga_url: string | null } | undefined;
+    if (row !== undefined) {
+      // A pre-provenance row (no url) of the same module is the app's own
+      // earlier write of this chapter path — the legacy re-download case.
+      return moduleKeys.has(row.module_id) && (row.manga_url === null || row.manga_url === mangaUrl);
+    }
+    const pending = this.options.db
+      .prepare('SELECT module_id, manga_url FROM library_pending_commit WHERE path = ?')
+      .get(path) as { readonly module_id: string; readonly manga_url: string } | undefined;
+    return pending !== undefined && moduleKeys.has(pending.module_id) && pending.manga_url === mangaUrl;
+  }
+
+  public getSeriesFolder(moduleId: string, mangaUrl: string): string | undefined {
+    const row = this.options.db
+      .prepare('SELECT folder FROM library_series_folder WHERE series_key = ?')
+      .get(downloadedChaptersKey(moduleId, mangaUrl)) as { readonly folder: string } | undefined;
+    return row?.folder;
   }
 
   public resolveMangaFolder(input: {
     readonly moduleId: string;
     readonly mangaUrl: string;
     readonly segment: string;
+    readonly title?: string;
   }): string {
-    const root = this.options.libraryRoot;
-    const ownSegment = sanitizeFileName(input.moduleId);
-    // 1. Computed-once seam: a favorite that already knows its effective
-    //    folder is never re-derived (adding/deleting other favorites
-    //    must never re-point it).
-    const favorite = this.getFavorite(downloadedChaptersKey(input.moduleId, input.mangaUrl));
+    // ONE synchronous IMMEDIATE transaction: the read of every claim and
+    // the write of this series' claim cannot interleave with another
+    // resolve (validated F1: two series resolving across the pack await
+    // both saw a free folder — the claim was only visible once a ledger
+    // row existed).
+    const resolve = this.options.db.transaction((): string => {
+      const key = downloadedChaptersKey(input.moduleId, input.mangaUrl);
+      const favorite = this.getFavorite(key);
+      const persisted = this.getSeriesFolder(input.moduleId, input.mangaUrl);
+      // 1. The persisted claim — never recomputed (title change, a
+      //    collision discovered later, an unfavorite: NORTHSTAR §3).
+      if (persisted !== undefined) {
+        if (favorite !== undefined) {
+          this.setFavoriteLibraryFolder(favorite.mangaKey, persisted);
+        }
+        return persisted;
+      }
+      const folder =
+        this.legacyFolder(input, favorite) ?? this.firstFreeFolder(key, input.moduleId, input.mangaUrl, input.segment);
+      this.options.db
+        .prepare(
+          'INSERT INTO library_series_folder (series_key, module_id, manga_url, folder, created_at) VALUES (?, ?, ?, ?, ?)',
+        )
+        .run(key, input.moduleId, input.mangaUrl, folder, Date.now());
+      if (favorite !== undefined) {
+        this.setFavoriteLibraryFolder(favorite.mangaKey, folder);
+      }
+      return folder;
+    });
+    return resolve.immediate();
+  }
+
+  /**
+   * Series that predate the claim table keep the folder they already
+   * use (adopted as their claim): 2. the favorite's computed-once
+   * `library_folder`; 3. the folder of this series' newest own recorded
+   * flat-layout row (provenance by url, or a pre-provenance row under
+   * the title's legacy segment).
+   */
+  private legacyFolder(
+    input: { readonly moduleId: string; readonly mangaUrl: string; readonly segment: string; readonly title?: string },
+    favorite: FavoriteRow | undefined,
+  ): string | undefined {
     if (favorite?.libraryFolder !== undefined && favorite.libraryFolder !== '') {
       return favorite.libraryFolder;
     }
-    // 2. The ledger persistence of the folder: this module's own
-    //    recorded layout rows (`<root>/<row.manga>/<row.fileName>`).
-    if (root !== undefined) {
-      let recorded: string | undefined;
-      for (const row of this.listLibraryRowsForTitle(input.moduleId, input.mangaUrl, [input.segment])) {
-        const rel = lexicalRelFromRoot(root, row.path);
-        if (rel === undefined) {
-          continue;
-        }
-        const segments = rel.split('/');
-        if (segments.length === 2 && segments[0] === row.manga) {
-          recorded = row.manga; // rows ascend by id — the last is newest
-        }
+    const root = this.options.libraryRoot;
+    if (root === undefined) {
+      return undefined;
+    }
+    let recorded: string | undefined;
+    const legacy = [...new Set([input.segment, legacySeriesSegment(input.title, input.mangaUrl)])];
+    for (const row of this.listLibraryRowsForTitle(input.moduleId, input.mangaUrl, legacy)) {
+      const rel = lexicalRelFromRoot(root, row.path);
+      if (rel === undefined) {
+        continue;
       }
-      if (recorded !== undefined) {
-        if (favorite !== undefined) {
-          this.setFavoriteLibraryFolder(favorite.mangaKey, recorded);
-        }
-        return recorded;
+      const segments = rel.split('/');
+      if (segments.length === 2 && segments[0] === row.manga) {
+        recorded = row.manga; // rows ascend by id — the last is newest
       }
     }
-    // 3. Fresh computation: clean title folder unless a DIFFERENT module
-    //    (or an unattributed on-disk folder) claims it (layout.ts rule 2).
-    const clean = safeFolderComponent(input.segment);
-    const dirAbs = root !== undefined ? join(root, clean) : undefined;
-    const claimants = dirAbs !== undefined ? this.distinctModuleIdsUnderPath(dirAbs) : [];
-    const diskClaim = dirAbs !== undefined && existsSync(dirAbs);
-    const folder = isForeignClaim(claimants, ownSegment, diskClaim)
-      ? suffixedMangaFolder(clean, ownSegment)
-      : clean;
+    return recorded;
+  }
+
+  /** 4. The first free name of the candidate ladder (layout.ts). */
+  private firstFreeFolder(key: string, moduleId: string, mangaUrl: string, segment: string): string {
+    for (const candidate of seriesFolderCandidates(segment, sanitizeFileName(moduleId))) {
+      if (this.isFolderFree(candidate, key, moduleId, mangaUrl)) {
+        return candidate;
+      }
+    }
+    throw new Error(`no free library folder for ${JSON.stringify(segment)} (every suffix is taken)`);
+  }
+
+  /**
+   * TLA+ FixFolder `Free(f)`: no OTHER series claims `folder` (claim
+   * table, or another favorite's computed-once column — validated F3),
+   * it does not exist on disk (an unattributed folder is an operator's —
+   * UnattributedRespected), and no other series' ledger rows sit under
+   * it (rows of the same MODULE but another url count as another series
+   * — validated F2).
+   */
+  private isFolderFree(folder: string, key: string, moduleId: string, mangaUrl: string): boolean {
+    const claimed = this.options.db
+      .prepare('SELECT 1 FROM library_series_folder WHERE folder = ? COLLATE NOCASE AND series_key != ? LIMIT 1')
+      .get(folder, key);
+    if (claimed !== undefined) {
+      return false;
+    }
+    const favorite = this.options.db
+      .prepare('SELECT 1 FROM favorite WHERE library_folder = ? COLLATE NOCASE AND manga_key != ? LIMIT 1')
+      .get(folder, key);
     if (favorite !== undefined) {
-      this.setFavoriteLibraryFolder(favorite.mangaKey, folder);
+      return false;
     }
-    return folder;
+    const root = this.options.libraryRoot;
+    if (root === undefined) {
+      return true;
+    }
+    const dirAbs = join(root, folder);
+    if (existsSync(dirAbs)) {
+      return false;
+    }
+    const prefix = `${dirAbs}/`;
+    const foreignRow = this.options.db
+      .prepare(
+        `SELECT 1 FROM library_files
+          WHERE substr(path, 1, ?) = ?
+            AND NOT (module_id IN (?, ?) AND manga_url IS NOT NULL AND manga_url = ?)
+          LIMIT 1`,
+      )
+      .get(prefix.length, prefix, moduleId, sanitizeFileName(moduleId), mangaUrl);
+    return foreignRow === undefined;
   }
 
   public setFavoriteLibraryFolder(mangaKey: string, folder: string): void {
@@ -607,6 +799,59 @@ export class SqliteLibraryStore implements LibraryStore {
     write();
   }
 
+  public layoutMigrationJournal(): {
+    readonly series: ReadonlyMap<string, string>;
+    readonly moves: ReadonlyMap<number, string>;
+  } {
+    const series = new Map<string, string>();
+    for (const row of this.options.db
+      .prepare('SELECT module_id, manga, folder FROM library_layout_series')
+      .all() as Array<{ module_id: string; manga: string; folder: string }>) {
+      series.set(layoutSeriesKey(row.module_id, row.manga), row.folder);
+    }
+    const moves = new Map<number, string>();
+    for (const row of this.options.db.prepare('SELECT row_id, target FROM library_layout_move').all() as Array<{
+      row_id: number;
+      target: string;
+    }>) {
+      moves.set(row.row_id, row.target);
+    }
+    return { series, moves };
+  }
+
+  public journalLayoutIntent(intent: {
+    readonly moduleId: string;
+    readonly manga: string;
+    readonly folder: string;
+    readonly move?: { readonly rowId: number; readonly target: string };
+  }): void {
+    const write = this.options.db.transaction((): void => {
+      this.options.db
+        .prepare('INSERT OR IGNORE INTO library_layout_series (module_id, manga, folder) VALUES (?, ?, ?)')
+        .run(intent.moduleId, intent.manga, intent.folder);
+      if (intent.move !== undefined) {
+        this.options.db
+          .prepare('INSERT OR REPLACE INTO library_layout_move (row_id, target) VALUES (?, ?)')
+          .run(intent.move.rowId, intent.move.target);
+      }
+    });
+    write();
+  }
+
+  public commitLayoutMove(row: {
+    readonly id: number;
+    readonly path: string;
+    readonly manga: string;
+    readonly bytes?: number;
+    readonly mtimeMs?: number;
+  }): void {
+    const write = this.options.db.transaction((): void => {
+      this.applyLayoutMigration([row]);
+      this.options.db.prepare('DELETE FROM library_layout_move WHERE row_id = ?').run(row.id);
+    });
+    write();
+  }
+
   public recordLibraryFile(entry: {
     moduleId: string;
     manga: string;
@@ -618,6 +863,8 @@ export class SqliteLibraryStore implements LibraryStore {
     chapterLink?: string;
   }): LibraryFileRow {
     const now = entry.createdAt ?? Date.now();
+    // The commit is recorded: its pending intent is spent.
+    this.options.db.prepare('DELETE FROM library_pending_commit WHERE path = ?').run(entry.path);
     // A recorded artifact was just committed by finalize — it is
     // stat-verified truth on arrival (state/verified_at/mtime seeded,
     // so lazy verification starts warm rather than null).
@@ -905,4 +1152,9 @@ function toLibraryFileRow(row: LibraryFileDbRow): LibraryFileRow {
     bytes: row.bytes,
     createdAt: new Date(row.created_at).toISOString(),
   };
+}
+
+/** The layout-migration series identity: (sanitized module segment, old manga segment). */
+export function layoutSeriesKey(moduleId: string, manga: string): string {
+  return `${moduleId}\u0000${manga}`;
 }

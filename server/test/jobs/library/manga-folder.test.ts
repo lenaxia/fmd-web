@@ -122,8 +122,13 @@ describe('resolveMangaFolder — rule 2 + the computed-once seam', (): void => {
       chapterLink: `${URL_A}/1`,
     });
     expect(store.resolveMangaFolder({ moduleId: MODULE_A, mangaUrl: URL_A, segment: 'Naruto' })).toBe('Naruto');
-    // Same module, different url spelling (folder identity via disk/ledger) — clean.
-    expect(store.resolveMangaFolder({ moduleId: MODULE_A, mangaUrl: `${URL_A}?lang=en`, segment: 'Naruto' })).toBe('Naruto');
+    // [library-integrity] a different url is a different SERIES (identity
+    // = module + canonical url, NORTHSTAR §3) even on the same module: it
+    // never merges into the clean folder (validated F2) — it walks the
+    // suffix ladder instead.
+    expect(store.resolveMangaFolder({ moduleId: MODULE_A, mangaUrl: `${URL_A}?lang=en`, segment: 'Naruto' })).toBe(
+      `Naruto [${MODULE_A}]`,
+    );
     expect(store.resolveMangaFolder({ moduleId: MODULE_B, mangaUrl: URL_B, segment: 'Naruto' })).toBe(
       `Naruto [${MODULE_B}]`,
     );

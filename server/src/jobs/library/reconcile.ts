@@ -13,9 +13,21 @@
  *      recorded `manga` segment IS the effective folder — clean, or the
  *      suffixed duplicate form) points at exactly one unclaimed disk
  *      file (unique by construction);
- *   2. EXACT FILENAME — exactly ONE unclaimed disk file anywhere
- *      under the root carries the same file name at a different
- *      directory.
+ *   2. EXACT FILENAME — exactly ONE unclaimed disk file carries the
+ *      same file name at a different directory INSIDE THE ROW'S OWN
+ *      SERIES FOLDER (the recorded path's directory, any depth below
+ *      it — e.g. moved into a `Vol 01/` subfolder).
+ *
+ * [library-integrity] Rule 2 keeps the [file-state] ruling's intent
+ * (UX-PARITY `[file-state]` ADAPT row "exact filename or unique
+ * convention match"; USER-GUIDE "same file name at a different
+ * directory") but no longer reaches across series: the FROZEN default
+ * template '%NUMBERING% %CHAPTER%' gives "0001 Chapter 1.cbz" in EVERY
+ * series, so a root-wide unique basename is a guess, not a confident
+ * match (validated F6: a Naruto row was re-pointed at the operator's
+ * Bleach file, and deleting that row then deleted the Bleach file).
+ * NORTHSTAR §3: "ambiguity → the orphan+missing pair, never a guess".
+ * A file moved to ANOTHER series folder surfaces as that pair.
  *
  * Anything ambiguous (two+ same-name candidates, none of them at the
  * convention slot) surfaces as an orphan+missing PAIR: the row stays
@@ -95,6 +107,20 @@ export interface ReconcileInput {
   readonly disk: readonly WalkedFile[];
 }
 
+/**
+ * The row's own series folder (root-relative): the directory of its
+ * recorded path. Undefined for a row recorded at the root itself or
+ * outside it — such a row has no series folder to search.
+ */
+function ownSeriesFolder(root: string, row: LibraryLedgerRow): string | undefined {
+  const rel = lexicalRelFromRoot(root, row.path);
+  if (rel === undefined) {
+    return undefined;
+  }
+  const idx = rel.lastIndexOf('/');
+  return idx <= 0 ? undefined : rel.slice(0, idx);
+}
+
 function baseName(relPath: string): string {
   const idx = relPath.lastIndexOf('/');
   return idx === -1 ? relPath : relPath.slice(idx + 1);
@@ -152,13 +178,19 @@ export function reconcileLibrary(input: ReconcileInput): ReconcileResult {
       });
       continue;
     }
-    // Rule 2 — EXACT FILENAME, unique unclaimed candidate.
+    // Rule 2 — EXACT FILENAME, unique unclaimed candidate inside the
+    // row's own series folder (never another series' tree).
     const name = baseName(row.fileName);
     const candidates = disk.filter(
       (file): boolean => !claimed.has(file.relPath) && baseName(file.relPath) === name,
     );
-    if (candidates.length === 1) {
-      const only = candidates[0] as WalkedFile;
+    const ownFolder = ownSeriesFolder(root, row);
+    const ownCandidates =
+      ownFolder === undefined
+        ? []
+        : candidates.filter((file): boolean => file.relPath.startsWith(`${ownFolder}/`));
+    if (ownCandidates.length === 1) {
+      const only = ownCandidates[0] as WalkedFile;
       claimed.add(only.relPath);
       relinked.push({
         id: row.id,
