@@ -59,7 +59,9 @@ export default defineConfig({
     // Zero-network guard (DESIGN.md §13): every test file in every
     // workspace runs with the node net stack patched — any outbound
     // (non-loopback) socket attempt throws and is recorded.
-    setupFiles: ['corpus/test/setup/no-network.ts'],
+    // RTL auto-cleanup for DOM files (globals are off, so RTL cannot
+    // self-register it — web/test/setup/rtl-cleanup.ts has the why).
+    setupFiles: ['corpus/test/setup/no-network.ts', 'web/test/setup/rtl-cleanup.ts'],
     include: [
       'contract/test/**/*.test.ts',
       'server/test/**/*.test.ts',
