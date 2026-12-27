@@ -127,6 +127,21 @@ export async function installMockApi(page: Page): Promise<void> {
   await page.route(API('modules'), (route): void => {
     void route.fulfill(json({ modules: [module], count: 1 }));
   });
+  // [v0.5 integration] GET /api/accounts — no stored accounts. Never
+  // mocked before: the 404 catch-all answered it, and the SPA's old
+  // blanket `retry: 2` kept the query pending through the screenshot, so
+  // the Settings fixtures caught the account cards by accident. Since
+  // tsk-linear-bloom-sings a typed 404 envelope surfaces at once (no
+  // retry), which rendered "not_found unmocked GET /api/accounts" in
+  // place of the cards. The mock now states the empty list explicitly.
+  // Anchored with `(\?|$)` so /api/accounts/:id routes stay unmocked.
+  await page.route(/^https?:\/\/[^/]+\/api\/accounts(\?|$)/, (route): void => {
+    if (route.request().method() !== 'GET') {
+      void route.fallback();
+      return;
+    }
+    void route.fulfill(json({ accounts: [], count: 0 }));
+  });
   // [salted-pintail-shines] the HOME route's feed: an EMPTY new view
   // by default (the caught-up state) so specs landing on the inbox
   // see the real surface (specs layer stateful variants over this).
