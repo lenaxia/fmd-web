@@ -788,8 +788,9 @@ const OPERATIONS: readonly RouteOperation[] = [
       "(`<key>#<n>`, 201) that resumes from the persisted chapter markers ('D' slots skip their " +
       'images). At most ONE live job per chapter (module + chapter link): a create for a chapter ' +
       'that already has a live job — under any key or none — returns THAT job with 200 (the ' +
-      'request key is not recorded). No re-downloads: a chapter already in the downloaded_chapters ' +
-      'ledger is fetched again only with `redownload: true`; otherwise the response is its live or ' +
+      'request key is not recorded). No re-downloads: a FINISHED chapter (a done job, or its library ' +
+      'file on record) is fetched again only with `redownload: true` (downloaded_chapters ledger ' +
+      'presence alone does not block — FMD2 writes the ledger at enqueue); otherwise the response is its live or ' +
       'newest done job with 200, or 409 `details.reason: "already_downloaded"` when no such job is ' +
       'retained. Fresh creates return 201. ' +
       'MangaPage parity options (additive): `paused` (FMD2 cbAddAsStopped, frmMain.lfm:1110) creates ' +
@@ -827,8 +828,8 @@ const OPERATIONS: readonly RouteOperation[] = [
       '200 + `replayed: true` (the double-submit case); a shifted/different chapter sequence under the same ' +
       'key surfaces the per-chapter 409 different-payload conflict; TERMINAL failed/cancelled originals ' +
       'chain fresh attempts (`<key>:<index>#<n>`) exactly like the single create, under the same ' +
-      'one-live-job-per-chapter and no-re-download rules: a chapter already in the downloaded_chapters ' +
-      'ledger is returned as its live/newest done job, or — with no such job retained — listed in ' +
+      'one-live-job-per-chapter and no-re-download rules: a FINISHED chapter (done job or library ' +
+      'file on record) is returned as its live/newest done job, or — with no such job retained — listed in ' +
       '`skipped` and not enqueued. `paused`/`saveTo` apply to every chapter job.',
     tags: ['jobs'],
     body: JobBatchCreateRequestSchema,

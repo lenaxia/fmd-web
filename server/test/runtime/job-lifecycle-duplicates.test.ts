@@ -6,20 +6,29 @@
  * job-lifecycle-duplicates pins (flipped to the correct behavior).
  *
  * Service level: the REAL RuntimeJobService over the REAL SQLite queue
- * (no hand-built state) with a ledger probe. HTTP level: the REAL
- * buildRuntime assembly (scripted substrate, loopback fixture site) —
- * the ledger is the real downloaded_chapters table the lane writes.
+ * (no hand-built state) wired to a REAL SqliteLibraryStore exactly as
+ * assembly.ts wires it. HTTP level: the REAL buildRuntime assembly
+ * (scripted substrate, loopback fixture site).
+ *
+ * "Finished" = a retained done row or a library_files provenance row —
+ * NOT downloaded_chapters ledger presence: FMD2 writes the ledger at
+ * ENQUEUE (frmMain.pas:2782, uSilentThread.pas:393, favorites
+ * uFavoritesManager.pas:1133; here favorites/engine.ts dual-writes it
+ * right after createDownload), so the drills below write the ledger at
+ * enqueue like the real producers do.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import Database from 'better-sqlite3';
 import { RuntimeJobService } from '../../src/runtime/download-lane.js';
+import { TriageService } from '../../src/runtime/triage.js';
 import type { SqliteJobQueue } from '../../src/jobs/queue/queue.js';
 import { SqliteLibraryStore } from '../../src/jobs/library/store.js';
 import type { ModuleDownloadHooks } from '../../src/engine/facade.js';
 import { FixtureMangaSite } from '../jobs/download/fixture-site.js';
 import { mkTmpDir, openHarness, rmDir } from '../jobs/helpers.js';
+import type { FakeClock } from '../../src/sync/db/rate-budget.js';
 import {
   SCRIPTED_MODULE_ID,
   bootScriptedRuntime,
@@ -40,7 +49,9 @@ describe('job lifecycle (service): at most one live job per chapter', (): void =
   let dir = '';
   let queue: SqliteJobQueue;
   let service: RuntimeJobService;
-  const ledger = new Set<string>();
+  let db: Database.Database;
+  let store: SqliteLibraryStore;
+  let clock: FakeClock;
 
   const liveRowsForChapter = (link = INPUT.chapterLink): number =>
     queue
@@ -48,30 +59,59 @@ describe('job lifecycle (service): at most one live job per chapter', (): void =
       .filter((job) => job.payload.type === 'download' && job.payload.chapterLink === link)
       .filter((job) => LIVE.has(job.state)).length;
 
-  /** The lane's done path: row → done, chapter → ledger. */
+  /** A finalized artifact for `link` (the lane's finalize → recordLibraryFile). */
+  const recordFile = (link: string, createdAt?: number): void => {
+    store.recordLibraryFile({
+      moduleId: INPUT.moduleId,
+      manga: 'X',
+      fileName: `${link.split('/').pop() ?? 'ch'}.cbz`,
+      path: path.join(dir, 'library', `${link.replace(/\W/g, '_')}.cbz`),
+      bytes: 1,
+      mangaUrl: INPUT.mangaUrl,
+      chapterLink: link,
+      createdAt: createdAt ?? clock.now(),
+    });
+  };
+
+  /** The lane's done path: row → done, its library file recorded. */
   const finish = (id: string): void => {
     queue.transition(id, 'running');
     queue.transition(id, 'done');
     const job = queue.get(id)!;
     if (job.payload.type === 'download') {
-      ledger.add(job.payload.chapterLink);
+      recordFile(job.payload.chapterLink);
     }
+  };
+
+  /** FMD2 / favorites producers write the ledger at ENQUEUE. */
+  const enqueueLikeFavorites = (link = INPUT.chapterLink): string => {
+    const { job } = service.createDownload({ ...INPUT, chapterLink: link });
+    store.setDownloadedChapters(INPUT.moduleId, INPUT.mangaUrl, link);
+    return job.id;
+  };
+
+  const fail = (id: string): void => {
+    queue.transition(id, 'running');
+    queue.transition(id, 'failed', { failureKind: 'net', error: 'x' });
   };
 
   beforeEach((): void => {
     dir = mkTmpDir('joblife-dup');
-    queue = openHarness(dir).queue;
-    ledger.clear();
+    ({ queue, clock } = openHarness(dir));
+    db = new Database(path.join(dir, 'lib.db'));
+    store = new SqliteLibraryStore({ db });
+    // assembly.ts wiring of the finished-artifact probe
     service = new RuntimeJobService(
       queue,
       (): boolean => false,
       (): boolean => false,
-      (_m, _u, link): boolean => ledger.has(link),
+      (m, u, l, since): boolean => store.hasLibraryFileForChapter(m, u, l, since),
     );
   });
 
   afterEach((): void => {
     queue.close();
+    db.close();
     rmDir(dir);
   });
 
@@ -154,7 +194,7 @@ describe('job lifecycle (service): at most one live job per chapter', (): void =
     const { job: base } = service.createDownload(INPUT, 'KX');
     service.cancel(base.id);
     const k1 = service.createDownload(INPUT, 'KX').job; // KX#1
-    finish(k1.id); // KX#1 done → ledger
+    finish(k1.id); // KX#1 done → library file
     const keyless = service.createDownload({ ...INPUT, chapterLink: '/manga/x/ch-2' }).job;
     service.cancel(keyless.id);
     finish(service.createDownload({ ...INPUT, chapterLink: '/manga/x/ch-2' }).job.id);
@@ -166,7 +206,7 @@ describe('job lifecycle (service): at most one live job per chapter', (): void =
     expect(service.action(base.id, 'resume').id).toBe(k1.id);
   });
 
-  it('a ledger chapter is not re-downloaded by create, retry or key replay — only by an explicit redownload', (): void => {
+  it('a finished chapter is not re-downloaded by create or key replay — only by an explicit redownload', (): void => {
     const { job } = service.createDownload(INPUT, 'K');
     finish(job.id);
     const before = queue.list({ lane: 'download' }).length;
@@ -182,14 +222,88 @@ describe('job lifecycle (service): at most one live job per chapter', (): void =
     expect(liveRowsForChapter()).toBe(1);
   });
 
-  it('a ledger chapter with NO retained job row is a typed 409 already_downloaded (no job created)', (): void => {
-    ledger.add('/manga/x/imported');
-    expect(() => service.createDownload({ ...INPUT, chapterLink: '/manga/x/imported' })).toThrow(
+  it('a finished chapter with NO retained job row (file on record) is a typed 409 already_downloaded (no job created)', (): void => {
+    recordFile('/manga/x/on-disk');
+    expect(() => service.createDownload({ ...INPUT, chapterLink: '/manga/x/on-disk' })).toThrow(
       expect.objectContaining({ status: 409, details: expect.objectContaining({ reason: 'already_downloaded' }) }),
     );
     expect(queue.list({ lane: 'download' })).toEqual([]);
-    const redo = service.createDownload({ ...INPUT, chapterLink: '/manga/x/imported', redownload: true });
+    const redo = service.createDownload({ ...INPUT, chapterLink: '/manga/x/on-disk', redownload: true });
     expect(redo.replayed).toBe(false);
+  });
+
+  it('a ledger-only chapter (imported FMD2 ledger: requested, never finished) is enqueued by a plain create', (): void => {
+    store.setDownloadedChapters(INPUT.moduleId, INPUT.mangaUrl, '/manga/x/imported');
+    const created = service.createDownload({ ...INPUT, chapterLink: '/manga/x/imported' });
+    expect(created).toMatchObject({ replayed: false, job: { state: 'queued' } });
+    expect(liveRowsForChapter('/manga/x/imported')).toBe(1);
+  });
+
+  it('favorites path (ledger written at enqueue): retry of the FAILED auto-download re-enqueues it', (): void => {
+    const id = enqueueLikeFavorites();
+    fail(id);
+    const retried = service.action(id, 'retry');
+    expect(retried.id).not.toBe(id);
+    expect(retried.state).toBe('queued');
+    expect(liveRowsForChapter()).toBe(1);
+  });
+
+  it('favorites path (ledger written at enqueue): resume of the CANCELLED auto-download re-enqueues it', (): void => {
+    const id = enqueueLikeFavorites();
+    service.cancel(id);
+    const resumed = service.action(id, 'resume');
+    expect(resumed.id).not.toBe(id);
+    expect(resumed.state).toBe('queued');
+    expect(liveRowsForChapter()).toBe(1);
+  });
+
+  it('favorites path (ledger written at enqueue): Resume All re-enqueues each cancelled chapter once', (): void => {
+    const a = enqueueLikeFavorites('/manga/x/ch-1');
+    const b = enqueueLikeFavorites('/manga/x/ch-2');
+    service.cancel(a);
+    service.cancel(b);
+    expect(service.bulkAction({ action: 'resume', scope: 'all' }).affected).toBe(2);
+    expect(service.bulkAction({ action: 'resume', scope: 'all' }).affected).toBe(0);
+    expect(liveRowsForChapter('/manga/x/ch-1')).toBe(1);
+    expect(liveRowsForChapter('/manga/x/ch-2')).toBe(1);
+  });
+
+  it('favorites path (ledger written at enqueue): triage Retry all retries every failed auto-download (not a silent no-op)', (): void => {
+    const ids = ['/manga/x/ch-1', '/manga/x/ch-2', '/manga/x/ch-3'].map((link) => enqueueLikeFavorites(link));
+    ids.forEach(fail);
+    const triage = new TriageService({ jobs: service });
+    const listed = triage.snapshot().groups.reduce((n, g) => n + g.count, 0);
+    expect(listed).toBe(3);
+    const res = triage.retryGroup('other');
+    expect(res.affected).toBe(3);
+    expect(triage.retryGroup('other').affected).toBe(0);
+    for (const link of ['/manga/x/ch-1', '/manga/x/ch-2', '/manga/x/ch-3']) {
+      expect(liveRowsForChapter(link)).toBe(1);
+    }
+  });
+
+  it('retry of a FAILED redownload re-fetches it (the older file it was replacing does not block)', async (): Promise<void> => {
+    const { job } = service.createDownload(INPUT);
+    finish(job.id);
+    await clock.advance(1000);
+    const redo = service.action(job.id, 'redownload');
+    fail(redo.id);
+    const retried = service.action(redo.id, 'retry');
+    expect(retried.state).toBe('queued');
+    expect(retried.id).not.toBe(redo.id);
+  });
+
+  it('NEW-1 by file: retry of a failed row whose chapter a LATER job finished (its done row since deleted) is not re-fetched', async (): Promise<void> => {
+    const { job } = service.createDownload(INPUT);
+    fail(job.id);
+    await clock.advance(1000);
+    const later = service.createDownload(INPUT, 'later').job;
+    finish(later.id);
+    service.remove(later.id); // row deleted, file kept
+    expect(() => service.action(job.id, 'retry')).toThrow(
+      expect.objectContaining({ status: 409, details: expect.objectContaining({ reason: 'already_downloaded' }) }),
+    );
+    expect(liveRowsForChapter()).toBe(0);
   });
 
   it('I2: job reads (get + list) carry the row\'s idempotencyKey', (): void => {
@@ -290,6 +404,20 @@ describe('job lifecycle (HTTP): Enqueue twice, Retry all, download-all, key on r
     expect((await post(1, { redownload: true })).job.id).toBe(redo.job.id); // double-press: replay
     await until(async () => (await jobs()).every((job) => job.state === 'done'), 8000);
     expect((await jobs()).length).toBe(3);
+
+    // The lane's finalize provenance is what the probe reads: with every
+    // ch-1 row deleted (job only — the file stays), the chapter is still
+    // finished and a plain create is the typed 409.
+    for (const job of (await jobs()).filter((row) => row.payload.chapterLink === link(1))) {
+      expect((await boot!.runtime.app.inject({ method: 'DELETE', url: `/api/jobs/${job.id}` })).statusCode).toBe(200);
+    }
+    const gone = await boot!.runtime.app.inject({
+      method: 'POST',
+      url: '/api/jobs/download',
+      payload: { moduleId: SCRIPTED_MODULE_ID, mangaUrl: MANGA_URL, chapterLink: link(1) },
+    });
+    expect(gone.statusCode).toBe(409);
+    expect((gone.json() as { error: { details?: { reason?: string } } }).error.details?.reason).toBe('already_downloaded');
   });
 
   it('L2 Retry all twice over 3 failed chapters → 3 live jobs (not 6); second press affected 0', async (): Promise<void> => {
@@ -320,10 +448,22 @@ describe('job lifecycle (HTTP): Enqueue twice, Retry all, download-all, key on r
     hold.open();
   });
 
-  it('download-all skips a ledger chapter that has no job row (listed in skipped) and enqueues only the missing one', async (): Promise<void> => {
+  it('download-all: a ledger-only chapter (requested, never finished) enqueues; a finished chapter with no job row is skipped', async (): Promise<void> => {
     const db = new Database(path.join(boot!.dataDir, 'app.db'));
     try {
-      new SqliteLibraryStore({ db }).setDownloadedChapters(SCRIPTED_MODULE_ID, MANGA_URL, link(5));
+      const store = new SqliteLibraryStore({ db });
+      // FMD2-imported / favorites-seeded ledger line: never finished
+      store.setDownloadedChapters(SCRIPTED_MODULE_ID, MANGA_URL, link(5));
+      // on disk (library file on record), its job row long gone
+      store.recordLibraryFile({
+        moduleId: SCRIPTED_MODULE_ID,
+        manga: 'Dup Quest',
+        fileName: 'Chapter 4.cbz',
+        path: path.join(boot!.dataDir, 'Chapter 4.cbz'),
+        bytes: 1,
+        mangaUrl: MANGA_URL,
+        chapterLink: link(4),
+      });
     } finally {
       db.close();
     }
@@ -335,15 +475,48 @@ describe('job lifecycle (HTTP): Enqueue twice, Retry all, download-all, key on r
       payload: {
         moduleId: SCRIPTED_MODULE_ID,
         mangaUrl: MANGA_URL,
-        chapters: [link(5), link(6)],
+        chapters: [link(4), link(5), link(6)],
         idempotencyKey: 'batch-1',
       },
     });
     expect(res.statusCode).toBe(201);
     const body = res.json() as { jobs: Array<{ payload: { chapterLink: string }; idempotencyKey?: string }>; skipped?: string[] };
-    expect(body.skipped).toEqual([link(5)]);
-    expect(body.jobs.map((job) => job.payload.chapterLink)).toEqual([link(6)]);
-    expect(body.jobs[0]?.idempotencyKey).toBe('batch-1:1');
+    expect(body.skipped).toEqual([link(4)]);
+    expect(body.jobs.map((job) => job.payload.chapterLink)).toEqual([link(5), link(6)]);
+    expect(body.jobs.map((job) => job.idempotencyKey)).toEqual(['batch-1:1', 'batch-1:2']);
+    hold.open();
+  });
+
+  it('favorites path over HTTP: a failed download whose chapter the ledger already holds is retried (single + triage Retry all)', async (): Promise<void> => {
+    const failing: ModuleDownloadHooks = {
+      ...pageHooks(base),
+      getPageNumber: async (): Promise<boolean> => false,
+    } as ModuleDownloadHooks;
+    hooks = async (): Promise<ModuleDownloadHooks> => failing;
+    const a = (await post(1)).job.id;
+    const b = (await post(2)).job.id;
+    // the favorites engine dual-writes the ledger right after createDownload
+    const db = new Database(path.join(boot!.dataDir, 'app.db'));
+    try {
+      const store = new SqliteLibraryStore({ db });
+      store.setDownloadedChapters(SCRIPTED_MODULE_ID, MANGA_URL, `${link(1)}\n${link(2)}`);
+    } finally {
+      db.close();
+    }
+    await until(async () => (await jobs()).filter((job) => job.state === 'failed').length === 2, 8000);
+
+    const hold = gate();
+    hooks = async (): Promise<ModuleDownloadHooks> => pageHooks(base, { beforePages: () => hold.wait });
+    const single = await boot!.runtime.app.inject({ method: 'POST', url: `/api/jobs/${a}/action`, payload: { type: 'retry' } });
+    expect(single.statusCode).toBe(200);
+    expect((single.json().job as { id: string }).id).not.toBe(a);
+    const all = await boot!.runtime.app.inject({ method: 'POST', url: '/api/triage/retry', payload: { cause: 'other' } });
+    expect(all.statusCode).toBe(200);
+    expect((all.json() as { affected: number }).affected).toBe(1); // b (a already live)
+    const live = await livePerChapter();
+    expect(live.get(link(1))).toBe(1);
+    expect(live.get(link(2))).toBe(1);
+    expect(b).not.toBe(a);
     hold.open();
   });
 

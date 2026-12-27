@@ -776,6 +776,27 @@ export class SqliteLibraryStore implements LibraryStore {
   }
 
   /** Downloads parity (delete task + data): file + row at `path`. */
+  /**
+   * Whether a finalized library file for (module, manga url, chapter
+   * link) is on record — a download-lane provenance row the verifier has
+   * not marked missing, recorded strictly AFTER `sinceMs` when given. The
+   * chapter link compares case-insensitively (FMD2 CompareText, the
+   * ledger's line match); module_id matches the raw id or its sanitized
+   * layout segment (what finalize stores). The job lane's "already
+   * downloaded" probe — the finished state, not the enqueue-time ledger.
+   */
+  public hasLibraryFileForChapter(moduleId: string, mangaUrl: string, chapterLink: string, sinceMs?: number): boolean {
+    const row = this.options.db
+      .prepare(
+        `SELECT 1 AS hit FROM library_files
+          WHERE module_id IN (?, ?) AND manga_url = ? AND lower(chapter_link) = lower(?)
+            AND (state IS NULL OR state <> 'missing') AND created_at > ?
+          LIMIT 1`,
+      )
+      .get(moduleId, sanitizeFileName(moduleId), mangaUrl, chapterLink, sinceMs ?? Number.NEGATIVE_INFINITY) as { hit: number } | undefined;
+    return row !== undefined;
+  }
+
   public deleteLibraryFileByPath(path: string): boolean {
     const row = this.options.db
       .prepare('SELECT id FROM library_files WHERE path = ?')

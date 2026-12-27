@@ -154,7 +154,8 @@ export function MangaPage(props: { route: Route }): ReactElement {
         ...(chapters[i] !== undefined ? { chapterName: chapters[i] } : {}),
         ...enqueueExtras,
         // Selecting a chapter the ledger already marks downloaded IS the
-        // explicit redownload (the server never re-fetches one otherwise).
+        // explicit redownload (the server never re-fetches a finished one
+        // otherwise).
         ...(isDownloadedChapter(link, downloaded) ? { redownload: true } : {}),
       });
     }

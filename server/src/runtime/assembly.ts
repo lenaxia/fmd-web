@@ -14,7 +14,6 @@ import {
   WsPublishingSyncService,
 } from '../api/services.js';
 import { ApiError, isAlreadyDownloaded } from '../api/errors.js';
-import { hasChapter } from '../jobs/library/merge.js';
 import { CoverProxyService } from '../api/cover-proxy.js';
 import { AuthService, resolveApiTokenBootstrap } from '../api/auth.js';
 import { WsHub } from '../api/ws/hub.js';
@@ -800,10 +799,12 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     queue,
     (jobId): boolean => active.cancel(jobId),
     (path): boolean => libraryStore.deleteLibraryFileByPath(path),
-    // NORTHSTAR §3 "no re-downloads": the downloaded_chapters ledger
-    // (FMD2 CompareText line match) gates every non-explicit enqueue.
-    (moduleId, mangaUrl, chapterLink): boolean =>
-      hasChapter(libraryStore.getDownloadedChapters(moduleId, mangaUrl), chapterLink),
+    // NORTHSTAR §3 "no re-downloads": a FINISHED chapter (its library
+    // file on record; the service adds the retained done row) gates every
+    // non-explicit enqueue. Not the downloaded_chapters ledger — FMD2
+    // writes it at enqueue (frmMain.pas:2782), so it means "requested".
+    (moduleId, mangaUrl, chapterLink, sinceMs): boolean =>
+      libraryStore.hasLibraryFileForChapter(moduleId, mangaUrl, chapterLink, sinceMs),
   );
 
   // ── [parity-sweep] settings seeds + live sinks (app_settings kv) ──
@@ -1043,8 +1044,8 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
         try {
           return { jobId: jobs.createDownload(input).job.id };
         } catch (error: unknown) {
-          // A chapter the ledger gained since the diff ran (a manual
-          // download finished meanwhile) is not re-fetched and must not
+          // A chapter finished since the diff ran (a manual download
+          // landed its file meanwhile) is not re-fetched and must not
           // fail the rest of the check's auto-downloads.
           if (isAlreadyDownloaded(error)) {
             return { jobId: '' };

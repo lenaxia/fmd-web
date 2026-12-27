@@ -1276,9 +1276,10 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
           .filter((pair): pair is [string, string] => pair !== undefined),
       );
     }
-    // A ledger chapter with no retained job row is SKIPPED (listed in
-    // `skipped`), never re-fetched — download-all over a partly
-    // downloaded series enqueues only what is missing.
+    // A finished chapter with no retained job row (its library file on
+    // record) is SKIPPED (listed in `skipped`), never re-fetched —
+    // download-all over a partly downloaded series enqueues only what is
+    // missing. Ledger-only chapters (requested, never finished) enqueue.
     const createOne = (
       chapterLink: string,
       chapterName: string | undefined,

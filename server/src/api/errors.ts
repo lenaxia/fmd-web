@@ -21,9 +21,9 @@ export function validationError(message: string, issues: readonly unknown[]): Ap
 }
 
 /**
- * 409 for a create/resume/retry of a chapter the downloaded_chapters
- * ledger already holds when no retained job row stands for it (NORTHSTAR
- * §3 "no re-downloads"): only an explicit redownload fetches it again.
+ * 409 for a create/resume/retry of a FINISHED chapter (its library file
+ * on record) when no retained job row stands for it (NORTHSTAR §3 "no
+ * re-downloads"): only an explicit redownload fetches it again.
  */
 export function alreadyDownloaded(moduleId: string, chapterLink: string): ApiError {
   return new ApiError(

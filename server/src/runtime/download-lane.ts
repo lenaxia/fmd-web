@@ -78,8 +78,9 @@ import type {
  * again starts a fresh job that resumes from the persisted markers.
  * Two invariants bound that (TLA+ JobLifecycle F3/F4/NEW-1): at most ONE
  * live job per chapter (the queue's insert guard replays it), and a
- * chapter the downloaded_chapters ledger holds is fetched again only on
- * an explicit redownload.
+ * FINISHED chapter (a done row, or its library file on record — not mere
+ * downloaded_chapters ledger presence, which FMD2 writes at enqueue) is
+ * fetched again only on an explicit redownload.
  */
 
 /**
@@ -278,12 +279,23 @@ export class RuntimeJobService implements JobService {
      */
     private readonly deleteArtifact: (path: string) => boolean = (): boolean => false,
     /**
-     * The downloaded_chapters ledger probe (module, manga url, chapter
-     * link): a ledger chapter is only re-fetched on an explicit
-     * redownload. Absent = no ledger (hermetic queue drills).
+     * The finished-artifact probe (module, manga url, chapter link,
+     * recorded-at-or-after ms): whether a finalized library file for the
+     * chapter is on record (a `library_files` provenance row not marked
+     * missing), recorded strictly after `sinceMs` when given. This — with a retained `done` row — is what "already
+     * downloaded" means. It is deliberately NOT the downloaded_chapters
+     * ledger: FMD2 writes that ledger at ENQUEUE on every add path
+     * (frmMain.pas:2782, uSilentThread.pas:393, uFavoritesManager.pas:1133),
+     * so a ledger line means "requested", and an imported or
+     * favorites-seeded ledger holds chapters that never finished.
+     * Absent = no library (hermetic queue drills).
      */
-    private readonly isDownloaded: (moduleId: string, mangaUrl: string, chapterLink: string) => boolean = (): boolean =>
-      false,
+    private readonly hasLibraryFile: (
+      moduleId: string,
+      mangaUrl: string,
+      chapterLink: string,
+      sinceMs?: number,
+    ) => boolean = (): boolean => false,
   ) {}
 
   createDownload(input: JobCreateInput, idempotencyKey?: string): { job: JobRecord; replayed: boolean } {
@@ -298,11 +310,13 @@ export class RuntimeJobService implements JobService {
       ...(input.saveTo !== undefined ? { saveTo: input.saveTo } : {}),
     } as const;
     try {
-      // NORTHSTAR §3 "no re-downloads": a chapter the downloaded_chapters
-      // ledger already holds is only downloaded again on an EXPLICIT
-      // redownload (the create flag, or the redownload action on a done
-      // row) — never by a double-submit, a key replay or a bulk path.
-      if (input.redownload !== true && this.isDownloaded(payload.moduleId, payload.mangaUrl, payload.chapterLink)) {
+      // NORTHSTAR §3 "no re-downloads": a FINISHED chapter (a retained
+      // done row, or its library file on record) is only downloaded again
+      // on an EXPLICIT redownload (the create flag, or the redownload
+      // action on a done row) — never by a double-submit, a key replay or
+      // a bulk path. A ledger-only chapter (requested, never finished) is
+      // enqueued like any other.
+      if (input.redownload !== true && this.isFinished(payload)) {
         return { job: toJobRecord(this.alreadyDownloaded(payload, idempotencyKey)), replayed: true };
       }
       const result = this.queue.enqueue(payload, {
@@ -329,9 +343,24 @@ export class RuntimeJobService implements JobService {
   }
 
   /**
+   * Whether `payload`'s chapter is finished — a retained `done` row or a
+   * recorded library file. With `after` (retry/resume of that row) only
+   * a finish LATER than `after` counts (NEW-1: a later job already
+   * downloaded it); the row's own never-completed chapter — or the older
+   * file a failed redownload was replacing — is the user's explicit ask.
+   */
+  private isFinished(payload: DownloadChapterJob, after?: QueueJob): boolean {
+    const latest = this.queue.latestForChapter(payload.moduleId, payload.chapterLink);
+    if (latest !== undefined && latest.state === 'done' && (after === undefined || Number(latest.id) > Number(after.id))) {
+      return true;
+    }
+    return this.hasLibraryFile(payload.moduleId, payload.mangaUrl, payload.chapterLink, after?.createdAt);
+  }
+
+  /**
    * The row standing for an already-downloaded chapter (no new job): its
    * live row (an explicit redownload in flight) or its newest done row.
-   * With no such row retained (pruned history, an imported ledger) the
+   * With no such row retained (pruned or deleted history, file on disk) the
    * typed 409 `already_downloaded` names the explicit way out. Key reuse
    * with a different payload keeps its §10 409.
    */
@@ -506,15 +535,15 @@ export class RuntimeJobService implements JobService {
 
   /** Fresh chained attempt for a terminal row (resumes from markers).
    * A LIVE row for the chapter replays (no duplicate) — `replayed: true`.
-   * Only `explicit` (the redownload action) re-fetches a chapter the
-   * ledger already holds; resume/retry of a row whose chapter a later
-   * job finished answer with that job instead (NEW-1). */
+   * Only `explicit` (the redownload action) re-fetches a finished
+   * chapter; resume/retry of a row whose chapter a LATER job finished
+   * answer with that job instead (NEW-1). */
   private reenqueue(job: QueueJob, explicit: boolean): { job: JobRecord; replayed: boolean } {
     const payload: DownloadChapterJob =
       job.payload.type === 'download'
         ? job.payload
         : { type: 'download', moduleId: '', mangaUrl: '', chapterLink: '' };
-    if (!explicit && this.isDownloaded(payload.moduleId, payload.mangaUrl, payload.chapterLink)) {
+    if (!explicit && this.isFinished(payload, job)) {
       return { job: toJobRecord(this.alreadyDownloaded(payload, undefined)), replayed: true };
     }
     const chained = this.enqueueChained(payload, job.idempotencyKey);
