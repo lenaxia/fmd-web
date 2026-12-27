@@ -23,7 +23,7 @@ import type {
   HealthStatus,
   ReadinessStatus,
 } from '@fmd/contract';
-import { CatalogFallbackError, JobStateSchema, type JobStateT } from '@fmd/contract';
+import { CatalogFallbackError, JobStateSchema, MANGAINFO_TITLE_PLACEHOLDER, type JobStateT } from '@fmd/contract';
 import type { FmdMetrics } from '../observability/metrics.js';
 import { ApiError, toErrorBody, notFound, validationError } from './errors.js';
 import {
@@ -158,6 +158,7 @@ import {
   type SettingsResponseT,
   type ModuleSummaryT,
   type ReadyzResponseT,
+  type FavoriteCreateRequestT,
 } from './schemas.js';
 import { AuthService, type AuthConfig } from './auth.js';
 import { attachWebSocketHub, type WsAttachment } from './ws/attach.js';
@@ -1589,7 +1590,14 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   });
 
   app.post('/api/favorites', async (req, reply): Promise<FavoriteResponseT> => {
-    const body = parseOr400(FavoriteCreateRequestSchema, req.body, 'favorite body');
+    const parsed = parseOr400(FavoriteCreateRequestSchema, req.body, 'favorite body');
+    // 'N/A' is GetInfo's empty-title placeholder (uData.pas:137), never
+    // a series title: it is dropped here so the row stores no title
+    // (lists fall back to the URL) and a later rename can fix it,
+    // instead of persisting the placeholder as the name.
+    const { title, ...rest } = parsed;
+    const body: FavoriteCreateRequestT =
+      title !== undefined && title.trim() !== MANGAINFO_TITLE_PLACEHOLDER ? { ...rest, title } : rest;
     const favorite = await services.favorites.create(body);
     void reply.code(201);
     return FavoriteResponseSchema.parse({ favorite });

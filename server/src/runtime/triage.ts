@@ -20,8 +20,10 @@
  *   wins).
  * - `antibot`      — anti-bot / bypass-unavailable vocabulary in the
  *   failure text. HTTP 4xx deliberately writes NO availability
- *   verdict (origin alive but blocking), so text is the only signal
- *   for this class.
+ *   verdict (origin alive but blocking), so text is the main signal
+ *   for this class; the one availability write it does get (a GetInfo
+ *   that lost its result to an anti-bot page records `unreachable`
+ *   with an anti-bot reason) routes here too, never to `site_dead`.
  * - `throttled` — HTTP 429 vocabulary in the failure text.
  * - `other`        — everything else (pack/engine faults, worker
  *   stalls, unclassified net failures).
@@ -54,6 +56,7 @@ import {
   type TriageSiteT,
 } from '../api/schemas.js';
 import type { JobRecord, JobService } from '../api/services.js';
+import { isAntiBotAvailabilityReason } from '../engine/facade.js';
 import type { SiteAvailabilityRecord, SiteAvailabilityService } from './site-availability.js';
 
 /** The availability surfaces the triage join needs (the service shape). */
@@ -76,6 +79,8 @@ export interface TriageClassificationInput {
   readonly error: string | undefined;
   /** The module's LIVE availability record status (unknown when none). */
   readonly availability: 'reachable' | 'unreachable' | 'unknown';
+  /** The record's reason (an anti-bot `unreachable` is not a dead site). */
+  readonly availabilityReason?: string | null;
 }
 
 /**
@@ -93,7 +98,7 @@ export interface TriageClassificationInput {
  */
 export function classifyFailedJob(input: TriageClassificationInput): TriageCauseT {
   if (input.availability === 'unreachable') {
-    return 'site_dead';
+    return isAntiBotAvailabilityReason(input.availabilityReason) ? 'antibot' : 'site_dead';
   }
   if (input.failureKind !== undefined && NON_SITE_FAILURE_KINDS.includes(input.failureKind)) {
     return 'other';
@@ -244,6 +249,7 @@ export class TriageService {
           failureKind: job.failureKind,
           error: job.error,
           availability: record?.status ?? 'unknown',
+          availabilityReason: record?.reason ?? null,
         });
         if (only === undefined || cause === only) {
           out.push({ job, cause });

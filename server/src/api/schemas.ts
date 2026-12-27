@@ -1153,15 +1153,17 @@ export type JobDeletedResponseT = z.infer<typeof JobDeletedResponseSchema>;
  * machine anywhere.
  *
  * - `site_dead` — the module's availability record says `unreachable`
- *   (the [site-availability] join; the record is written by the ONE
- *   shared classifier from transport-class failures and 5xx answers,
- *   so this group is exactly "the pipe already observed origin
+ *   for an origin-trouble reason (the [site-availability] join; written
+ *   by the ONE shared classifier from transport-class failures and 5xx
+ *   answers, so this group is exactly "the pipe already observed origin
  *   trouble"). Never gates anything: rows dim and explain, retry
  *   stays clickable.
- * - `antibot` — anti-bot / bypass-unavailable signals in the failure
- *   text (403 answers, challenge/bypass vocabulary). Availability
- *   deliberately stays `unknown`/`reachable` for these (4xx writes
- *   nothing), so text is the only signal.
+ * - `antibot` — the record says `unreachable` with an `anti-bot
+ *   challenge` reason (a GetInfo that lost its result to an anti-bot
+ *   page records the site that way — blocked, not dead), or anti-bot /
+ *   bypass-unavailable signals in the failure text (403 answers,
+ *   challenge/bypass vocabulary; any other 4xx writes no availability
+ *   verdict).
  * - `throttled` — HTTP 429 vocabulary in the failure text.
  * - `other` — everything else (pack/engine faults, worker stalls,
  *   unclassified net failures).

@@ -461,6 +461,12 @@ export class ApiError extends Error {
 }
 
 /**
+ * The title GetInfoFromURL substitutes for an empty one (uData.pas:137):
+ * a placeholder, never a real series title — favorites never store it.
+ */
+export const MANGAINFO_TITLE_PLACEHOLDER = 'N/A';
+
+/**
  * GetInfo + §5.8 normalization result (the domain shape the module-info
  * service returns and POST /api/info serves — moved to the contract by
  * the engine-boundary story; the engine produces it, the API serializes

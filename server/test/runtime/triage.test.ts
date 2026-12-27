@@ -38,6 +38,25 @@ describe('classifyFailedJob', (): void => {
     ).toBe('site_dead');
   });
 
+  it('an anti-bot unreachable record (GetInfo lost to a challenge page) → antibot, not site_dead', (): void => {
+    expect(
+      classifyFailedJob({
+        failureKind: 'net',
+        error: 'GetPageNumber failed',
+        availability: 'unreachable',
+        availabilityReason: 'anti-bot challenge (HTTP 403, Server: cloudflare)',
+      }),
+    ).toBe('antibot');
+    expect(
+      classifyFailedJob({
+        failureKind: 'net',
+        error: 'GetPageNumber failed',
+        availability: 'unreachable',
+        availabilityReason: 'timeout after 15000ms',
+      }),
+    ).toBe('site_dead');
+  });
+
   it('typed non-site kinds are other BEFORE any text is read (a pack error mentioning 403 is not anti-bot)', (): void => {
     expect(classifyFailedJob({ failureKind: 'pack', error: 'zip: chapter 403.zip corrupt', availability: 'unknown' })).toBe('other');
     expect(classifyFailedJob({ failureKind: 'engine_oom', error: 'heap exhausted', availability: 'unknown' })).toBe('other');

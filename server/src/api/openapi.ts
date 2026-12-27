@@ -252,7 +252,9 @@ const OPERATIONS: readonly RouteOperation[] = [
     description:
       '[site-availability] ONE probe of the module RootURL through the module\'s own ' +
       'engine HTTP path (worker-isolated in production, module-appropriate headers). ' +
-      'Classification matches the opportunistic traffic seam exactly: ' +
+      'Classification matches the opportunistic traffic seam (except its one GetInfo-only ' +
+      'case: an anti-bot page that cost a GetInfo its result records `unreachable` with an ' +
+      '`anti-bot challenge` reason — the probe reads no headers, so it never writes that): ' +
       'transport-class failures (DNS, connect refused, timeout, TLS) and the HTTP ' +
       '5xx/523 family write `unreachable` + a short reason; 2xx/3xx answers write ' +
       '`reachable` (a later success flips an unreachable record back — self-healing, ' +
@@ -970,12 +972,15 @@ const OPERATIONS: readonly RouteOperation[] = [
       'already exists (no new state machine): the §7.1 `failed` job rows, their typed failure ' +
       'kinds + error text, joined with the [site-availability] record. Groups (fixed order, all ' +
       'four ALWAYS present so the shape is stable): `site_dead` — the module\'s availability ' +
-      'record says unreachable (the record is written by the ONE shared classifier from ' +
-      'transport-class failures and 5xx answers, so this group is exactly "the pipe already ' +
+      'record says unreachable for an origin-trouble reason (transport-class failures and 5xx ' +
+      'answers, written by the ONE shared classifier, so this group is exactly "the pipe already ' +
       'observed origin trouble"; rows dim and cross-link to the registry availability column ' +
       'but NEVER gate their own retry — hints dim and explain, an explicit user action wins); ' +
-      '`antibot` — anti-bot / bypass-unavailable vocabulary in the failure text (HTTP 4xx ' +
-      'deliberately writes no availability verdict, so text is the only signal); `throttled` ' +
+      '`antibot` — the module\'s availability record says unreachable with an `anti-bot ' +
+      'challenge` reason (a GetInfo that lost its result to an anti-bot page — 403/429/503 + ' +
+      'text/html + cloudflare/ddos-guard — records the site unreachable that way; such a site is ' +
+      'blocked, not dead), or anti-bot / bypass-unavailable vocabulary in the failure text ' +
+      '(any other HTTP 4xx writes no availability verdict); `throttled` ' +
       '— HTTP 429 vocabulary; `other` — everything else (pack/engine faults, worker stalls, ' +
       'unclassified net failures). Failed rows superseded by a LIVE retry-chain successor ' +
       '(`<key>#<n>`) drop out — they are back in the pipe, not awaiting attention. ' +

@@ -134,6 +134,14 @@ export class HttpPipeline {
   compress = true;
   readonly headers = new NameValueMap();
   readonly document = new HttpDocument();
+  /**
+   * Host-side readback of the last completed hop (status + the two
+   * headers checkantibot.lua:5-12 sniffs). Unlike `headers` it survives
+   * Reset/ResetBasic — modules routinely Reset after a "successful" GET
+   * (MangaPill.lua:64), which would otherwise erase the evidence that
+   * the body was an anti-bot page. Never visible to Lua.
+   */
+  lastResponse: { readonly resultCode: number; readonly contentType: string; readonly server: string } | undefined;
 
   private readonly transport: HttpTransportPort;
   private readonly egress: EgressPolicy;
@@ -280,6 +288,7 @@ export class HttpPipeline {
   }
 
   private run(furl: string, method: string): boolean {
+    this.lastResponse = undefined;
     const snapshot = this.cloneHeaders(this.headers);
     let redirectCounter = 0;
     let currentMethod = method;
@@ -420,6 +429,7 @@ export class HttpPipeline {
         // (the MangaPark parked-domain/slow-origin incident).
         this.resultCode = 500;
         this.resultString = result.error;
+        this.lastResponse = undefined;
         this.document.clear();
         this.headers.clear();
         return { sent: false, status: 500, denied: false };
@@ -428,6 +438,13 @@ export class HttpPipeline {
       this.resultCode = result.status;
       this.resultString = result.statusText;
       this.lastURL = url;
+      const header = (name: string): string =>
+        result.headers.find(([key]): boolean => key.toLowerCase() === name)?.[1] ?? '';
+      this.lastResponse = {
+        resultCode: result.status,
+        contentType: header('content-type'),
+        server: header('server'),
+      };
 
       // response headers replace the request headers (synapse Clear+read)
       this.headers.clear();

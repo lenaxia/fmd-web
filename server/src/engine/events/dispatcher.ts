@@ -200,7 +200,13 @@ export class ContractEventDispatcher implements EventDispatcher {
           // §5.5: the exact LuaMangaInfo field set (engine/lua/mangainfo.ts).
           // The GetInfo host flow harvests the raw module output from that
           // module's handle and runs the §5.8 pipeline (engine/normalize).
-          bridge.create('MANGAINFO', makeMangaInfoSpec(bridge).spec);
+          // The host seed lands BEFORE the handler runs (uData.pas:105).
+          const mangaInfo = makeMangaInfoSpec(bridge);
+          const seededUrl = context.mangaInfo?.url;
+          if (seededUrl !== undefined) {
+            mangaInfo.fields.URL = seededUrl;
+          }
+          bridge.create('MANGAINFO', mangaInfo.spec);
           break;
         }
         case 'NAMES': {

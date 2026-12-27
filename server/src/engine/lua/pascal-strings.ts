@@ -216,6 +216,15 @@ export function removeURLDelim(url: string): string {
   return url.slice(0, end);
 }
 
+/**
+ * uBaseUnit.pas:926-932 FillHost: the module host REPLACES whatever host
+ * the URL carries (`RemoveURLDelim(Host) + path`, the path keeping its
+ * query). GetInfoFromURL seeds `MANGAINFO.URL` with it (uData.pas:105).
+ */
+export function fillHost(host: string, url: string): string {
+  return removeURLDelim(host) + splitURL(url).path;
+}
+
 /** uBaseUnit.pas:943 MaybeFillHost: prefix the host only for host-less URLs. */
 export function maybeFillHost(host: string, url: string): string {
   const { host: h, path: p } = splitURL(url);

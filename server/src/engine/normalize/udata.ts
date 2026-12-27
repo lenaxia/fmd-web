@@ -10,6 +10,7 @@ import {
   sameText,
   trimRightCharComma,
 } from './fmdstrings.js';
+import { MANGAINFO_TITLE_PLACEHOLDER } from '@fmd/contract';
 
 /**
  * §5.8 GetInfo post-processing pipeline — TypeScript port of FMD2's
@@ -170,7 +171,7 @@ export function normalizeMangaInfo(
   if (authors[0] === '<' || authors === '-' || authors === ':') authors = '';
   if (artists[0] === '<' || artists === '-' || artists === ':') artists = '';
   if (summary === '-' || summary === ':') summary = '';
-  if (title === '') title = 'N/A';
+  if (title === '') title = MANGAINFO_TITLE_PLACEHOLDER;
   if (altTitles[0] === '<' || altTitles === '-' || altTitles === ':') altTitles = '';
 
   // uData.pas:142-152 — pad/prune chapter names to match links, then Trim
