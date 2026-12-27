@@ -13,20 +13,24 @@
 import type { NormalizedInfo } from '@fmd/contract';
 import { describe, expect, it } from 'vitest';
 import type { EngineInfoService } from '../../src/engine/services/module-info.js';
+import type { RegistrationRecord } from '../../src/engine/registry/capabilities.js';
 import type { RecordedResponse } from '../../src/engine/shims/http-shim.js';
 import {
   cloudflare403,
+  fmd2InfoService,
   MANGAPILL_ID,
   MANGAPILL_PAGE,
   MANGAPILL_URL,
   mangaPillRegistration,
   mangaPillService,
+  MANGATOWN_URL,
+  mangaTownRegistration,
 } from '../engine/services/mangapill-fixture.js';
 import { buildHarness, expectEnvelope, FakeInfoService, type Harness } from './helpers.js';
 
 class EngineBackedInfo extends FakeInfoService {
-  constructor(private readonly engine: EngineInfoService) {
-    super([MANGAPILL_ID]);
+  constructor(private readonly engine: EngineInfoService, moduleId: string = MANGAPILL_ID) {
+    super([moduleId]);
   }
 
   override async getInfo(moduleId: string, url: string): Promise<NormalizedInfo> {
@@ -38,10 +42,11 @@ class EngineBackedInfo extends FakeInfoService {
 async function withHarness(
   responses: RecordedResponse[],
   run: (h: Harness, info: EngineBackedInfo) => Promise<void>,
+  registration: RegistrationRecord = mangaPillRegistration(),
 ): Promise<void> {
-  const engine = mangaPillService(responses);
-  const info = new EngineBackedInfo(engine);
-  const h = buildHarness({ info, infoTtlMs: 60_000, extraRegistrations: [mangaPillRegistration()] });
+  const engine = registration.id === MANGAPILL_ID ? mangaPillService(responses) : fmd2InfoService(registration, responses);
+  const info = new EngineBackedInfo(engine, registration.id);
+  const h = buildHarness({ info, infoTtlMs: 60_000, extraRegistrations: [registration] });
   try {
     await run(h, info);
   } finally {
@@ -91,6 +96,31 @@ describe('anti-bot 403 through /api/info', () => {
       expect(retry.statusCode).toBe(502);
       expect(info.calls).toHaveLength(2);
     });
+  }, 60_000);
+});
+
+describe('anti-bot page with a matching title XPath (MangaTown //h1 → "Attention Required!")', () => {
+  it('is a 502 upstream_error, not cached, and leaves nothing to follow', async () => {
+    await withHarness(
+      [cloudflare403(MANGATOWN_URL)],
+      async (h, info) => {
+        const first = await h.app.inject({ method: 'POST', url: '/api/info', payload: { url: MANGATOWN_URL } });
+        expect(first.statusCode).toBe(502);
+        const err = expectEnvelope(first.body, 'upstream_error');
+        expect(err.message).toContain('anti-bot challenge (HTTP 403, Server: cloudflare)');
+        expect(first.body).not.toContain('Attention Required!');
+
+        const retry = await h.app.inject({ method: 'POST', url: '/api/info', payload: { url: MANGATOWN_URL } });
+        expect(retry.statusCode).toBe(502);
+        expect(info.calls).toHaveLength(2);
+
+        // PasteUrlAdd/MangaPage follow only from a fetched preview: no info,
+        // no favorite — the store stays empty.
+        const list = await h.app.inject({ method: 'GET', url: '/api/favorites' });
+        expect((list.json() as { favorites: unknown[] }).favorites).toEqual([]);
+      },
+      mangaTownRegistration(),
+    );
   }, 60_000);
 });
 

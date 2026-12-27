@@ -39,6 +39,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from 'cn';
 import { hasInAppHistory, navigate, type Route } from '../router';
 import { pushRecentManga } from '../state/recents';
+import { MANGAINFO_TITLE_PLACEHOLDER } from '@fmd/contract';
 
 /**
  * The title a follow stores: the site's, unless GetInfo only produced its
@@ -46,7 +47,7 @@ import { pushRecentManga } from '../state/recents';
  * was opened with is the real one.
  */
 export function knownTitle(infoTitle: string | undefined, routeTitle: string): string {
-  if (infoTitle !== undefined && infoTitle !== 'N/A') {
+  if (infoTitle !== undefined && infoTitle !== MANGAINFO_TITLE_PLACEHOLDER) {
     return infoTitle;
   }
   return routeTitle;

@@ -308,11 +308,18 @@ export class EngineInfoService implements ModuleInfoPort {
    * module's parser, every XPath swallows, and GetInfoFromURL turns the
    * empty title into 'N/A' (uData.pas:137) — the desktop shows an empty
    * series the user immediately sees is broken. Unattended (favorites
-   * checks, paste-URL follow) that silent result is the failure, so a
-   * GetInfo with NO title AND NO chapters whose last hop was an HTTP
-   * failure (≥400, incl. the transport's synthetic 500) or an anti-bot
-   * page is treated exactly like FMD2's net_problem branch (the
-   * "cannot get info" outcome, uGetMangaInfosThread.pas:93-96,135).
+   * checks, paste-URL follow) that silent result is the failure, and it
+   * is treated exactly like FMD2's net_problem branch (the "cannot get
+   * info" outcome, uGetMangaInfosThread.pas:93-96,135) when the result
+   * has NO chapters and:
+   * - the last hop was an anti-bot page (checkantibot.lua:5-12) —
+   *   WHATEVER the title: 56 FMD2 modules take Title from //h1 or
+   *   //title, which on the Cloudflare block page reads "Attention
+   *   Required!", so the title proves nothing once the signature fired;
+   * - or the title is the 'N/A' placeholder and the last hop was a plain
+   *   HTTP failure (≥400, incl. the transport's synthetic 500). A titled
+   *   0-chapter page behind a plain 4xx/5xx keeps succeeding (a real
+   *   series with no chapters yet must stay followable).
    * A clean 2xx that parses to nothing keeps the FMD2 'N/A' parity.
    */
   private blockedPageFailure(
@@ -321,18 +328,19 @@ export class EngineInfoService implements ModuleInfoPort {
     pipeline: HttpPipeline | undefined,
     antiBot: string | undefined,
   ): ApiError | undefined {
-    if (info.title !== MANGAINFO_TITLE_PLACEHOLDER || info.chapterLinks.length > 0 || pipeline === undefined) {
+    if (info.chapterLinks.length > 0 || pipeline === undefined) {
       return undefined;
     }
+    const untitled = info.title === MANGAINFO_TITLE_PLACEHOLDER;
     const code = Math.trunc(pipeline.resultCode);
-    if (antiBot === undefined && code < 400) {
+    if (antiBot === undefined && (!untitled || code < 400)) {
       return undefined;
     }
     const status = `HTTP ${String(code)}${pipeline.resultString !== '' ? `: ${pipeline.resultString.slice(0, 200)}` : ''}`;
     return new ApiError(
       502,
       'upstream_error',
-      `GetInfo found no title and no chapters for ${url} (${status})${
+      `GetInfo found ${untitled ? 'no title and no chapters' : 'no chapters'} for ${url} (${status})${
         antiBot !== undefined ? ` — blocked by ${antiBot}` : ''}`,
     );
   }

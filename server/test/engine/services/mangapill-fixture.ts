@@ -49,11 +49,12 @@ export function cloudflare403(url: string): RecordedResponse {
   };
 }
 
-export function mangaPillRegistration(): RegistrationRecord {
+/** A registration row for one REAL FMD2 module file (GetInfo-capable). */
+export function fmd2Registration(id: string, name: string, rootURL: string): RegistrationRecord {
   return {
-    id: MANGAPILL_ID,
-    name: 'MangaPill',
-    rootURL: 'https://mangapill.com',
+    id,
+    name,
+    rootURL,
     category: 'English',
     accountSupport: false,
     options: [],
@@ -63,32 +64,64 @@ export function mangaPillRegistration(): RegistrationRecord {
       bypass_python_gated: false,
       requires_imagepuzzle: false,
       requires_mangafoxwatermark: false,
-      events: ['GetNameAndLink', 'GetInfo', 'GetPageNumber', 'BeforeDownloadImage'],
+      events: ['GetNameAndLink', 'GetInfo', 'GetPageNumber'],
       known_broken_flags: [],
       live_scrape_fallback: false,
     },
-    file: 'MangaPill.lua',
+    file: `${name}.lua`,
   };
 }
 
-export function mangaPillService(
+export function mangaPillRegistration(): RegistrationRecord {
+  return fmd2Registration(MANGAPILL_ID, 'MangaPill', 'https://mangapill.com');
+}
+
+/**
+ * MangaTown.lua (GetInfo :38-63) takes Title from `//h1` — on the
+ * Cloudflare block page that is "Attention Required!" (one of 56 FMD2
+ * modules whose title XPath matches challenge markup).
+ */
+export const MANGATOWN_ID = '4b5f8afd9a174af7b386a6de8ed83a2f';
+export const MANGATOWN_URL = 'https://www.mangatown.com/manga/one_piece/';
+
+export function mangaTownRegistration(): RegistrationRecord {
+  return fmd2Registration(MANGATOWN_ID, 'MangaTown', 'https://www.mangatown.com');
+}
+
+/** MangaHome.lua:37 assigns MANGAINFO.URL itself (MaybeFillHost). */
+export const MANGAHOME_ID = 'ef797713f63b4032a23bd049019cd350';
+
+export function mangaHomeRegistration(): RegistrationRecord {
+  return fmd2Registration(MANGAHOME_ID, 'MangaHome', 'http://www.mangahome.com');
+}
+
+/** EngineInfoService over the real FMD2 tree + recorded responses. */
+export function fmd2InfoService(
+  registration: RegistrationRecord,
   responses: RecordedResponse[],
   outcomes?: SiteAvailabilityOutcome[],
 ): EngineInfoService {
   const resolver = new RecordedResponseResolver(responses);
   return new EngineInfoService({
     luaRoot: FMD2_LUA_ROOT,
-    modules: () => [mangaPillRegistration()],
+    modules: () => [registration],
     transport: new RecordedHttpTransport((m, u, b, mt, h) => resolver.resolve(m, u, b, mt, h)),
     egress: new EgressPolicy({ allow: ['*'] }),
     ...(outcomes !== undefined
       ? {
           availabilitySink: (moduleId: string, outcome: SiteAvailabilityOutcome): void => {
-            expect(moduleId).toBe(MANGAPILL_ID);
+            expect(moduleId).toBe(registration.id);
             outcomes.push(outcome);
           },
         }
       : {}),
     hostFactory: createLuaHostFactory(),
   });
+}
+
+export function mangaPillService(
+  responses: RecordedResponse[],
+  outcomes?: SiteAvailabilityOutcome[],
+): EngineInfoService {
+  return fmd2InfoService(mangaPillRegistration(), responses, outcomes);
 }
