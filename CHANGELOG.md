@@ -185,28 +185,157 @@ semver (0.x = pre-1.0 development line).
   is GPLv2 (fmd-web re-hosts FMD2's GPLv2 Lua modules, 53622ba); all now
   say `GPL-2.0-only`.
 
+- **Fixed: one library folder per series, no shared staging, no residue,
+  no guessed relinks (`tsk-dual-column-verifies`)** — TLA+ LibraryLayout
+  / LayoutMigration findings. The series folder is now the WHOLE
+  sanitized title like FMD2 (`frmMain.pas:2812-2821`,
+  `uBaseUnit.pas:1804-1813`): it used to keep only the last `/`-segment
+  and drop everything after `?` or `#`, so "Fate/stay night" and "Ranma
+  1/2" landed in the wrong folder and DanMachi and Sword Oratoria shared
+  one. Each series' folder is computed once and persisted
+  (`library_series_folder`); a suffix (`[<module>]`, then `(2)`, `(3)`
+  …) appears only on a real collision, and existing series keep the
+  folder they already use — nothing is moved. Download work dirs moved
+  to `<data>/staging/work/<hash>` (two series can no longer share cached
+  images) and are removed once the chapter is recorded; the finalizer
+  stages outside the library, so no `.tmp-` folders appear in it, and
+  the boot sweep removes leftovers from older versions. A download never
+  overwrites a file the ledger does not record for that series (the job
+  fails naming the path), the file-state relink only looks inside the
+  row's own series folder, and the layout migration is journaled
+  (crash-safe) and only prunes the folders it emptied.
+
+- **Fixed: deleting a job never crashes the server, cancel always wins,
+  and a chapter has at most one live job (`tsk-fabled-myriad-hauls`)** —
+  TLA+ JobLifecycle F1–F7. Deleting an in-flight job could crash the
+  server; a vanished row is now a lost race, with a process-level safety
+  net. A cancel, pause or delete is honored in every window of a
+  download — pacer wait, hook setup, after the page fetch, packing — and
+  the chapter is then abandoned with no library file and no ledger
+  entry. There is at most one live job per chapter: a second request
+  replays the live one. A FINISHED chapter (a done job or a library file
+  on record) is not downloaded again unless asked (`redownload: true` or
+  the redownload action; otherwise a 409 `already_downloaded`, and
+  download-all lists it under `skipped`); the downloaded-chapters ledger
+  alone does not block, because FMD2 writes it at enqueue
+  (`frmMain.pas:2782`, `uSilentThread.pas:393`). A SIGTERM drain
+  mid-download leaves the job resumable (`retry`, attempt refunded,
+  markers kept) instead of "failed: hub is closed". A file finalized but
+  not recorded (database full or busy) is rolled back and retried rather
+  than left untracked. "Retry all" in Attention counts one entry per
+  chapter and never creates duplicate jobs.
+
+- **Fixed: browsing, login and cookies on the engine thread
+  (`tsk-wrinkled-sequoia-endures`, tla/EngineState F1–F5, F9)** — (a)
+  The live-scrape directory walk (a browse of any site without an
+  installed catalog — 412 of 418 modules) and account login ran their
+  module HTTP on the server's main thread, so a slow site froze the API,
+  live updates, downloads and health checks for the whole walk
+  (measured: 3 s for 4 pages). Both now run on the engine worker with
+  info and downloads; the main loop stays free. (b) Cookie updates were
+  lost: an operation sent the cookies the server had when it was queued,
+  and wrote its whole cookie copy back afterwards. A rotated session
+  could be reverted to the dead value, and cookies a module deleted (a
+  logout) came back. An operation now reads the module's cookies when it
+  starts (a download re-reads them before every page step) and writes
+  back only what it changed, deletions included, in completion order.
+  Cookies the SITE deletes (`Max-Age=0`, an `Expires` in the past, an
+  empty value, PHP's `name=deleted`) are now removed instead of being
+  kept and sent back (FMD2 drops them,
+  `httpcookiemanager.pas:146-155,273-274`, `synapse/httpsend.pas:793`).
+  (c) Account login reported success but its session cookies never
+  reached later requests. They now land in the module's cookies, are
+  sealed into the account row, and are restored at startup (FMD2
+  restores module cookies at startup, `WebsiteModules.pas:614-621`). A
+  worker that exits with code 0 now fails its pending requests instead
+  of leaving them hanging. A long browse no longer holds up anything
+  else — see the next entry.
+
+- **Fixed: live updates converge — a stale refetch never reverts a newer
+  update, a restart forces a resync, replays never toast
+  (`tsk-usable-moonlight-reviews`)** — TLA+ WsBackfill findings. A list
+  fetch served before a job changed but delivered after its WebSocket
+  update put the old row back (a cancelled job showed as queued again,
+  in the list and the nav badge, until a reload); both write paths now
+  keep the newer row, and `updatedAt` is a strict per-row version (every
+  queue write bumps it, including the shutdown requeue). After a server
+  restart the WebSocket cursor was replayed against the new instance's
+  event ids; every hub now has an epoch, and a cursor from another
+  epoch, or no cursor at all, gets a full resync. Replayed events no
+  longer fire completion toasts or the nav dot on every reload. Deletes
+  and retention prunes force one resync (no ghost rows after a reload),
+  a failed resync refetch retries with backoff, and running rows in REST
+  reads carry the same live progress as the WebSocket. Wire changes are
+  additive (`epoch`, `replay` on WebSocket frames).
+
+- **Fixed: catalog/module install integrity — validate before replace,
+  self-repair broken catalogs, honor pin bumps
+  (`tsk-ebony-steeple-loses`)**. A zero-byte or garbage catalog from
+  upstream no longer replaces the installed good copy: every extracted
+  db is probed (SQLite header, read-only open, `quick_check`, the
+  `masterlist` columns) before the atomic rename, and a refusal is a
+  typed `invalid-catalog:` failure. A deleted or corrupted installed
+  catalog repairs itself on the next sync (its stored ETag is dropped
+  instead of answering 304 forever), and the bootstrap no longer trusts
+  a receipt without a valid db. Bumping `FMD2_LUA_SHA` on an existing
+  data dir now runs module sync at boot (a refused sync keeps the
+  installed tree, loudly); a `lua/` lost mid-swap is restored from its
+  backup at boot, and crash leftovers are swept. Concurrent syncs of one
+  catalog / of modules join the one in flight; the registry sweep and
+  tree swap are serialized; "Sync all catalogs" covers user-installed
+  catalogs; SIGTERM during the catalog stage no longer reports ready.
+
 - **Fixed: favorites checks are race-free, a restart never burns the
   download queue, and a favorite's save-to applies to its auto-downloads
-  (`tsk-skilled-geyser-feels`, merged with
-  `tsk-valiant-lobster-restricts`, which builds on it).** One check per
-  favorite at a time (scheduler, check-now and batch join it); a check
-  never resurrects a deleted favorite or reverts a mid-check edit. The
-  download lane holds its claims until the module registry is booted (it
-  logs "waiting for the module registry" while held); rows an earlier
-  version failed with "unknown module" on a restart are re-enqueued once
-  on upgrade. **Changed: save-to is always RELATIVE to the library
-  root.** Every write path (favorite edit, download and batch-download
-  create) rejects an absolute or escaping (`..`) save-to with a 400, and
-  the finalizer realpath-clamps the folder (symlinks included). A job
-  whose stored save-to escapes the library fails with a clear reason
-  (shown in triage); the stored value is not rewritten — edit the
-  favorite's save-to, then re-run the chapter. **Note (one-time, on
-  upgrade):** each favorite now remembers which chapters it already
-  announced to the Home inbox, so an acknowledged chapter no longer
-  comes back after the 30-day inbox purge. Favorites carried over from
-  an earlier version start with an empty memory: a not-downloaded
-  chapter whose inbox row was already purged may appear in the inbox
-  once more on the first check after the upgrade, then never again.
+  (`tsk-skilled-geyser-feels`).** One check per favorite at a time
+  (scheduler, check-now and batch join it); a check never resurrects a
+  deleted favorite or reverts a mid-check edit. The download lane holds
+  its claims until the module registry is booted (it logs "waiting for
+  the module registry" while held); rows an earlier version failed with
+  "unknown module" on a restart are re-enqueued once on upgrade.
+  **Changed: save-to is always RELATIVE to the library root.** Every
+  write path (favorite edit, download and batch-download create) rejects
+  an absolute or escaping (`..`) save-to with a 400, and the finalizer
+  realpath-clamps the folder (symlinks included). A job whose stored
+  save-to escapes the library fails with a clear reason (shown in
+  triage); the stored value is not rewritten — edit the favorite's
+  save-to, then re-run the chapter. **Note (one-time, on upgrade):**
+  each favorite now remembers which chapters it already announced to the
+  Home inbox, so an acknowledged chapter no longer comes back after the
+  30-day inbox purge. Favorites carried over from an earlier version
+  start with an empty memory: a not-downloaded chapter whose inbox row
+  was already purged may appear in the inbox once more on the first
+  check after the upgrade, then never again.
+
+- **Fixed: the test battery tells the truth
+  (`tsk-daring-hurdle-kicks`)** — one product bug: the cover cache prune
+  could delete the cover it had just stored when two files shared a
+  millisecond mtime. The rest is test infrastructure: every DOM test
+  file unmounts its trees (the install-progress "Unhandled Error" after
+  teardown is gone), the checkpoint-stall and drain drills are
+  deterministic under load, the Playwright smoke projects run with
+  `retries: 0`, the virtualization perf specs assert settled DOM facts
+  instead of frame timing (so the release gate's "Settings site list"
+  exemption is retired), and the vitest leg of `scripts/ci.sh` writes a
+  Node diagnostic report on a V8 fatal error.
+
+- **Fixed: a long live-scrape browse never stalls info, logins or
+  downloads; leaving the page stops it (`tsk-ebony-henna-strolls`)** —
+  the live-scrape directory walk now runs on its own engine thread, so a
+  site info request, a login or a download's next page step no longer
+  waits behind a walk page (up to the 15 s request budget, or a 65 s
+  anti-bot solve). Measured: during a 24-page walk at 500 ms/page, info
+  for another site took 37–64 ms (alone: 40–156 ms) and a chapter-image
+  step 16–23 ms (alone: 15–27 ms); on one shared thread they took
+  750–1060 ms and 520–540 ms. Both threads share one cookie jar on the
+  main thread; changes from either apply in completion order. At most
+  `FMD_CATALOG_LIVE_CONCURRENCY` walks run at once (default 2, now
+  capped at 4), one per site. A walk stops when every browser waiting on
+  it disconnects: the page request in flight finishes, then no further
+  request is sent and nothing is cached. The walk thread starts on the
+  first browse and shuts down after 60 s idle. Memory: about +115 MB RSS
+  while both threads are warm, about +80 MB after the walk thread shuts
+  down.
 
 ## [0.4.4] — 2026-12-05
 
