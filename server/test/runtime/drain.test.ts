@@ -122,7 +122,10 @@ describe('SIGTERM graceful drain (§4, process-mode twin of the compose assertio
     try {
       await waitForReady(port);
 
-      // Enqueue a job pre-drain so the flush has state to report.
+      // Enqueue a job pre-drain so the flush has state to report. Held
+      // (add-as-stopped) so it is deterministically still `queued` at the
+      // SIGTERM: an unheld row raced the lane's 250 ms claim poll and the
+      // assertion below flaked under CPU load (reproduced on the base).
       await fetch(`http://127.0.0.1:${String(port)}/api/jobs/download`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -132,6 +135,7 @@ describe('SIGTERM graceful drain (§4, process-mode twin of the compose assertio
           mangaTitle: 'Alpha Quest',
           chapterLink: '/manga/alpha-quest/ch/1',
           chapterName: 'Chapter 1: The Beginning',
+          paused: true,
         }),
       }).then(async (res): Promise<void> => {
         expect(res.status).toBe(201);
