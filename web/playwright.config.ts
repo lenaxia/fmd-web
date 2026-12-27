@@ -55,28 +55,24 @@ export default defineConfig({
   projects: [
     {
       name: 'desktop',
-      // One retry for ambient runner load: the search-scope union specs
-      // read the mock registry right as vite settles — a loaded machine
-      // (CI release gate, 2-core runner) can fail the FIRST attempt and
-      // pass the retried one on a settled machine. Same class and same
-      // remedy as the mobile project below (RELEASE-NOTES 0.3.2
-      // dispositioned search-scope.spec.ts as a load flake: 2× isolated
-      // re-run PASS — the attempt-2/3 precedent). Reported as flaky by
-      // the list reporter, never silently green.
-      retries: 2,
+      // retries: 0 — a red is a red. The retry budget (1 → 2 at
+      // cff2e21) existed for the search-scope union flake, which
+      // 41f0d77 root-caused to a PRODUCT write race in SearchHomePage
+      // (a stale writeQ closure wiping a fresh pick) and fixed; the
+      // Settings perf pair's jank timing (the other retry consumer) is
+      // now a settle-then-count assertion (perf-helpers.ts). With no
+      // known flake class left, a retry could only hide a new one
+      // (tsk-daring-hurdle-kicks: 3 consecutive full smoke runs green
+      // at retries 0 before this landed).
+      retries: 0,
       use: { ...devices['Desktop Chrome'] },
       testMatch:
         /(smoke|a11y|perf|search|search-home|search-ranked|search-scope|manga-parity|browse-list-polish|settings-parity|favorites-parity|downloads-parity|parity-sweep|arrival-experience|fmd2-import|cover-proxy|library-file-state|site-availability|paste-url-add|site-install-handoff|onboarding|install-progress-parity)\.spec\.ts/,
     },
     {
       name: 'mobile',
-      // One retry for the touch/frame-budget surface: the mobile specs
-      // measure interaction timing (tap activation, scroll jank) — a
-      // single ambient hiccup on a loaded runner (desktop project
-      // finishing, vite settling) fails the FIRST attempt and passes
-      // the retried one on a settled machine. Reported as flaky, never
-      // silently green.
-      retries: 2,
+      // retries: 0 — same reasoning as the desktop project above.
+      retries: 0,
       // R3 'mobile' project (tsk-verdant-manger-hovers): the iPhone-13
       // PATTERN (390×844 @ deviceScaleFactor 3, isMobile, touch) on the
       // Chromium engine (the gate stays single-engine — the Webkit
