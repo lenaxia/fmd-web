@@ -76,6 +76,10 @@ import type {
  * superseded by a chained re-enqueue (`<key>#<n>`, first free slot) —
  * FMD2's re-download semantic: enqueueing a cancelled/failed chapter
  * again starts a fresh job that resumes from the persisted markers.
+ * Two invariants bound that (TLA+ JobLifecycle F3/F4/NEW-1): at most ONE
+ * live job per chapter (the queue's insert guard replays it), and a
+ * chapter the downloaded_chapters ledger holds is fetched again only on
+ * an explicit redownload.
  */
 
 /**
@@ -868,9 +872,9 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
       // attempt (ahead of the module session), not per image: the
       // §7.1 image-level cadence is the runner's own retry/threads
       // business. Awaiting before any engine state is built keeps the
-      // wait cancellable-cheap (cancel lands on the claim race above
-      // or through the active registry below, and the pacer's FIFO
-      // hands the token to the next waiter — the slot is never lost).
+      // wait cancellable-cheap (the handler-wide registry hook above
+      // releases it, and the pacer's FIFO hands the token to the next
+      // waiter — the slot is never lost).
       if (deps.pacer !== undefined) {
         // A cancel stops the wait (the pacer still hands the abandoned
         // token on in FIFO order — spacing only ever errs slower).

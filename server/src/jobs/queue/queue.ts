@@ -178,7 +178,13 @@ export interface JobQueue {
    * `running` rows (no live claim in THIS instance) → `retry`,
    * progress preserved. Returns rows recovered. */
   recoverOrphans(now?: number): number;
-  /** §4 watchdog input: `running` rows whose claim went quiet. */
+  /**
+   * §4 watchdog input: `running` rows whose claim went quiet.
+   * Deliberately NOT wired to any requeue (TLA+ JobLifecycle F6): a naive
+   * running → retry watchdog double-claims a hung-but-alive handler
+   * (MC_mutant_watchdog breaks S1 NoDoubleClaim). Wiring one needs
+   * claim-epoch fencing (abort the old handler, fence its outcome) first.
+   */
   staleRunningJobs(olderThanMs: number, now?: number): QueueJob[];
   /** Flush buffered progress, then close THIS thread's connection. */
   close(): void;
