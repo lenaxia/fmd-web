@@ -88,15 +88,16 @@ describe('F1/F7: a queued op never sends or reverts a cookie rotated before it r
     expect(jar.get('sid')).toBe('v2');
   }, 30_000);
 
-  it('a failing op still lands the cookies the site really set, and never a stale echo', async (): Promise<void> => {
+  it('a failing op still lands the cookie the site set before it failed, and never a stale echo', async (): Promise<void> => {
     const { info, jar } = await freshJar({ sid: 'v1', other: 'keep' });
     await origin.reset();
-    const a = info.getInfo(PROBE_ID, `${origin.base}/manga/rot-fail`);
-    // B fails (connection refused) after A rotated the session.
+    // A: the site answers with Set-Cookie sid=v3, then the module fails.
+    const a = info.getInfo(PROBE_ID, `${origin.base}/manga/fail-after-a`);
+    // B (queued behind A) fails too: connection refused, no cookie.
     const b = info.getInfo(PROBE_ID, 'http://127.0.0.1:9/manga/dead');
-    await a;
+    await expect(a).rejects.toMatchObject({ status: 502 });
     await expect(b).rejects.toMatchObject({ status: 502 });
-    expect(jar.get('sid')).toBe('v2');
+    expect(jar.get('sid')).toBe('v3');
     expect(jar.get('other')).toBe('keep');
   }, 30_000);
 });
@@ -136,16 +137,22 @@ describe('F2: deleted cookies stay deleted', (): void => {
     expect(jar.size).toBe(0);
   }, 30_000);
 
-  it('a site-expired cookie (Set-Cookie Max-Age=0) is never reverted to the dead value', async (): Promise<void> => {
-    const { info, jar } = await freshJar({ sid: 'v1' });
+  // FMD2: the cookie manager parses Max-Age/Expires (httpcookiemanager.pas:146-155) and drops an
+  // expired cookie before building a request (:273-274); synapse stores a response cookie with
+  // `Values[sn] := sv` (synapse/httpsend.pas:793), which deletes the entry for an empty value.
+  it.each([
+    ['Set-Cookie: sid=; Max-Age=0', 'expire'],
+    ['PHP: sid=deleted; expires=1970; Max-Age=0', 'phpdel'],
+    ['sid=gone; Expires in the past', 'pastdate'],
+  ])('a site-deleted cookie (%s) is deleted, never sent again, never resurrected', async (_label, kind): Promise<void> => {
+    const { info, jar } = await freshJar({ sid: 'v1', other: 'keep' });
     await origin.reset();
-    const a = info.getInfo(PROBE_ID, `${origin.base}/manga/expire-a`);
-    const b = info.getInfo(PROBE_ID, `${origin.base}/manga/plain-after-expire`);
+    const a = info.getInfo(PROBE_ID, `${origin.base}/manga/${kind}-a`);
+    const b = info.getInfo(PROBE_ID, `${origin.base}/manga/plain-after-${kind}`);
     await Promise.all([a, b]);
-    // FMD2 parity: an expired Set-Cookie is stored as the empty value
-    // (http-cookies.ts firstCookiePair) — the point is v1 never returns.
-    expect(await cookieSentTo('/manga/plain-after-expire')).toBe('sid=');
-    expect(jar.get('sid')).toBe('');
+    expect(await cookieSentTo(`/manga/${kind}-a`)).toBe('sid=v1; other=keep');
+    expect(await cookieSentTo(`/manga/plain-after-${kind}`)).toBe('other=keep');
+    expect(jar.snapshotSync().entries).toEqual({ other: 'keep' });
   }, 30_000);
 });
 
@@ -160,6 +167,20 @@ describe('DeltaCookieJar + SharedCookieJar.applyDelta (the merge unit)', (): voi
     expect(jar.takeDelta()).toEqual({ set: [['cf_clearance', 'c2']], removed: ['sid', 'lang'] });
     jar.reseed([['a', '1']]);
     expect(jar.takeDelta()).toEqual({ set: [], removed: [] });
+    jar.addServerCookie('a=deleted; Max-Age=0');
+    jar.addServerCookie('b=');
+    expect(jar.takeDelta()).toEqual({ set: [], removed: ['a', 'b'] });
+    expect(jar.size).toBe(0);
+  });
+
+  it('the shared jar applies Set-Cookie deletions too (main-side writers)', async (): Promise<void> => {
+    const states = new ModuleStateService();
+    const jar = (await states.forModule(PROBE_ID)).cookies;
+    jar.set('sid', 'v1');
+    jar.set('keep', 'k');
+    jar.addServerCookie('sid=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0');
+    jar.addServerCookie('keep=k2; Max-Age=3600; Expires=Fri, 01 Jan 2100 00:00:00 GMT');
+    expect(jar.snapshotSync().entries).toEqual({ keep: 'k2' });
   });
 
   it('applying a stale op\'s delta never touches names it did not write', async (): Promise<void> => {

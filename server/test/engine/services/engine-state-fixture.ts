@@ -37,13 +37,22 @@ const server = http.createServer((req, res) => {
   if (path.startsWith('/dir/') || path.startsWith('/login')) {
     delay = Number(process.env.SLOW_MS);
   }
-  if (path.startsWith('/manga/rot') || path.startsWith('/manga/logout') || path.startsWith('/manga/expire')) {
+  if (['rot', 'logout', 'expire', 'phpdel', 'pastdate', 'fail-after'].some((p) => path.startsWith('/manga/' + p))) {
     delay = 300;
   }
   if (path.startsWith('/manga/rot')) headers['set-cookie'] = 'sid=v2; Path=/';
+  if (path.startsWith('/manga/quickrot')) headers['set-cookie'] = 'sid=v2; Path=/';
+  if (path.startsWith('/manga/fail-after')) headers['set-cookie'] = 'sid=v3; Path=/';
   if (path.startsWith('/manga/expire')) headers['set-cookie'] = 'sid=; Max-Age=0; Path=/';
+  // PHP setcookie() deletion shape
+  if (path.startsWith('/manga/phpdel')) {
+    headers['set-cookie'] = 'sid=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0; path=/';
+  }
+  if (path.startsWith('/manga/pastdate')) headers['set-cookie'] = 'sid=gone; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/';
   if (path.startsWith('/login')) headers['set-cookie'] = 'sid=login-session; Path=/; HttpOnly';
-  const body = path.includes('/c001')
+  const body = path === '/dir/count'
+    ? String(process.env.PAGES)
+    : path.includes('/c001')
     ? '<html><body><div id="pages"><a href="/page/1"></a></div></body></html>'
     : '<html><body><h1 id="manga-title">Probe Title</h1>'
       + '<ul id="chapters"><li><a href="/manga/probe/c001">Ch.001</a></li></ul></body></html>';
@@ -77,6 +86,11 @@ function GetInfo()
   MANGAINFO.URL = URL
   -- a module-side logout (FMD2 Madokami.lua:40 / SoftKomik.lua:135 shape)
   if string.find(URL, '/logout', 1, true) then MODULE.ClearCookies() end
+  -- the site answers (and sets a cookie), then the module gives up
+  if string.find(URL, '/fail-after', 1, true) then
+    HTTP.GET(URL)
+    return net_problem
+  end
   if HTTP.GET(URL) then
     local x = CreateTXQuery(HTTP.Document)
     MANGAINFO.Title = x.XPathString('//*[@id="manga-title"]')
@@ -96,7 +110,7 @@ end
 
 function GetDirectoryPageNumber()
   if not HTTP.GET(MODULE.RootURL .. '/dir/count') then return net_problem end
-  PAGENUMBER = 3
+  PAGENUMBER = tonumber(HTTP.Document.ToString())
   return no_error
 end
 
@@ -151,11 +165,12 @@ export interface ProbeOrigin {
   stop(): void;
 }
 
-/** Start the out-of-process origin (`slowMs` = /dir/* and /login delay)
+/** Start the out-of-process origin (`slowMs` = /dir/* and /login delay;
+ * `pages` = the directory page count /dir/count reports)
  * and write the probe module into a fresh lua tree. */
-export async function startProbeOrigin(slowMs: number): Promise<ProbeOrigin> {
+export async function startProbeOrigin(slowMs: number, pages = 3): Promise<ProbeOrigin> {
   const child: ChildProcess = spawn(process.execPath, ['-e', ORIGIN_SCRIPT], {
-    env: { ...process.env, SLOW_MS: String(slowMs) },
+    env: { ...process.env, SLOW_MS: String(slowMs), PAGES: String(pages) },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   const port = await new Promise<string>((resolve, reject): void => {

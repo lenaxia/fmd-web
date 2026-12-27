@@ -133,9 +133,13 @@ describe('EngineState F4: a module login reaches later requests and survives a r
     }
   }, 60_000);
 
-  it('a disabled account is not restored', async (): Promise<void> => {
+  it('a disabled account is not restored (its jar is sealed, but not merged back)', async (): Promise<void> => {
     const runtime = bootRuntime();
     try {
+      runtime.accounts.upsert({ moduleId: PROBE_ID, username: 'alice', password: 'pw', enabled: true });
+      await runtime.accounts.login(PROBE_ID);
+      expect(runtime.store.get(PROBE_ID)?.jarEnc).not.toBe('');
+      expect(await runtime.accounts.restoreSessions()).toEqual([PROBE_ID]);
       runtime.accounts.upsert({ moduleId: PROBE_ID, username: 'alice', enabled: false });
       expect(await runtime.accounts.restoreSessions()).toEqual([]);
     } finally {

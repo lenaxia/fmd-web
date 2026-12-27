@@ -247,7 +247,8 @@ export class SqliteAccountService implements AccountService {
     }
     const restored: string[] = [];
     for (const row of this.options.store.list()) {
-      if (!row.enabled || row.jarEnc === '') {
+      // asInvalid (3): the last login was refused — nothing worth restoring.
+      if (!row.enabled || row.status === 3 || row.jarEnc === '') {
         continue;
       }
       let text: string;

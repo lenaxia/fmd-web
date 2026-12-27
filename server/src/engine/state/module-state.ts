@@ -7,6 +7,7 @@ import {
   hostOf,
 } from './locks.js';
 import type { ModuleStatePersistence, PersistedModuleState } from './persistence.js';
+import { parseServerCookie } from '../shims/http-cookies.js';
 
 /**
  * Per-module shared state service (DESIGN.md §5.3): ONE host-side instance
@@ -101,14 +102,18 @@ export class SharedCookieJar {
     this.jar.clear();
   }
 
-  /** One Set-Cookie header's first name=value pair (`ParseServerCookies`). */
+  /** One Set-Cookie header (`ParseServerCookies`): its first pair, or a
+   * deletion when the site expired/emptied it (see parseServerCookie). */
   addServerCookie(setCookie: string): void {
-    const pair = setCookie.split(';')[0] ?? '';
-    const eq = pair.indexOf('=');
-    if (eq <= 0) {
+    const parsed = parseServerCookie(setCookie);
+    if (parsed === undefined) {
       return;
     }
-    this.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
+    if (parsed.deleted) {
+      this.remove(parsed.name);
+    } else {
+      this.set(parsed.name, parsed.value);
+    }
   }
 
   /** Merge a cookie snapshot or pairs under one write lock. */
