@@ -246,8 +246,7 @@ triggers `.github/workflows/release.yml`:
    `scripts/ci.sh` (the single gate definition: contract, lint, tsc,
    engine-boundary + mutation, full vitest, design /
    no-chapter-number / no-channel-adapters gates, smoke + visual e2e
-   with the documented Settings-perf-pair exemption, corpus, e2e
-   phases 2 + 3). Red gates = nothing publishes.
+   with no exempted specs, corpus, e2e phases 2 + 3). Red gates = nothing publishes.
 2. **image** — `docker/Dockerfile` (digest-pinned base) is built from
    the same commit and pushed to `ghcr.io/lenaxia/fmd-web` as
    `<tag>` + the `vX.Y` alias, plus `latest` only when the tag is the

@@ -65,12 +65,9 @@ jobs:
     # resolved 2026-12-02).
     container:
       image: node:24-bookworm@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f
-    env:
-      # The release lane's documented exemption (RELEASE-NOTES 0.3.2):
-      # the Settings-perf smoke pair is known-flaky on loaded shared
-      # runners. Unanchored on purpose — playwright's grep matches
-      # file+title; the phrase hits exactly the two exempt specs.
-      FMD_E2E_GREP_INVERT: 'Settings site list'
+    # No smoke-spec exemptions (the 'Settings site list' perf-pair
+    # FMD_E2E_GREP_INVERT skip was retired by tsk-daring-hurdle-kicks:
+    # the pair now asserts settled DOM facts, not frame timing).
     steps:
       - uses: actions/checkout@v4
         with:

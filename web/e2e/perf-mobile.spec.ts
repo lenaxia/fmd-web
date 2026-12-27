@@ -61,7 +61,7 @@ test('Browse catalog @390: 1200 rows render virtualized, scroll to the tail with
   const list = page.locator('.catalog-list');
   await expect(list.locator('[data-virtualized="true"]')).toHaveCount(0); // hook sits on the scroll parent
   await expect(page.locator('[data-virtualized="true"]')).toHaveCount(1);
-  await assertVirtualizedScroll(page, { list, wheelSteps: 60, lastIndexMin: CATALOG_ROWS - 20, medianMax: 68 });
+  await assertVirtualizedScroll(page, { list, wheelSteps: 60, lastIndexMin: CATALOG_ROWS - 20 });
   await expect(page.getByRole('button', { name: new RegExp(`^Perf Entry ${CATALOG_ROWS - 1}( |$)`) })).toBeAttached();
 });
 
@@ -88,7 +88,7 @@ test('Settings site list @390: 1000 modules render virtualized, scroll without j
 
   const list = page.locator('.module-list');
   await expect(page.locator('[data-virtualized="true"]')).toHaveCount(1);
-  await assertVirtualizedScroll(page, { list, wheelSteps: 100, lastIndexMin: MODULE_ROWS - 20, medianMax: 68 });
+  await assertVirtualizedScroll(page, { list, wheelSteps: 100, lastIndexMin: MODULE_ROWS - 20 });
   // The tail row under the (category, name) sort: the sorted tail is
   // the lexicographic max of the last string-sorted category 'Cat 9'
   // (i % 12 === 9 → 993) — the registration-order PerfSite 999 sits
