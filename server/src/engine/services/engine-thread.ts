@@ -54,6 +54,7 @@ import type { ModuleRuntime } from './module-runtime.js';
 import type { ModuleSharedState } from '../state/module-state.js';
 import type { SerializedAvailabilityOutcome } from './availability.js';
 import type {
+  JarDeltaNotice,
   JarReadReply,
   JarReadRequest,
   SerializedError,
@@ -256,9 +257,15 @@ export class EngineThread {
         workerModule: this.options.workerModuleUrl ?? resolveWorkerModuleUrl(),
       },
     });
-    worker.on('message', (message: ThreadResponse | JarReadRequest): void => {
+    worker.on('message', (message: ThreadResponse | JarReadRequest | JarDeltaNotice): void => {
       if ('kind' in message && message.kind === 'jar.read') {
         this.serveJarRead(worker, message);
+        return;
+      }
+      if ('kind' in message && message.kind === 'jar.delta') {
+        // A walk's changes so far, shipped before it gives its turn away.
+        const scope = this.pending.get(message.opId)?.jar;
+        this.onJar((): Promise<void> => applyJarDelta(scope, message.delta));
         return;
       }
       const response = message as ThreadResponse;

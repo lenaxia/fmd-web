@@ -16,17 +16,27 @@ semver (0.x = pre-1.0 development line).
   info and downloads; the main loop stays free. (b) Cookie updates were
   lost: an operation sent the cookies the server had when it was
   queued, and wrote its whole cookie copy back afterwards. A rotated
-  session could be reverted to the dead value, and cookies a module or
-  site deleted (logout, the Cloudflare bypass clearing old clearances)
-  came back. An operation now reads the module's cookies when it
-  starts (a download re-reads them before every page step) and writes
-  back only what it changed, deletions included, in completion order.
+  session could be reverted to the dead value, and cookies a module
+  deleted (a logout) came back. An operation now reads the module's
+  cookies when it starts (a download re-reads them before every page
+  step) and writes back only what it changed, deletions included, in
+  completion order. Cookies the SITE deletes (`Max-Age=0`, an `Expires`
+  in the past, an empty value, PHP's `name=deleted`) are now removed
+  instead of being kept and sent back (FMD2 drops them,
+  `httpcookiemanager.pas:146-155,273-274`, `synapse/httpsend.pas:793`).
   (c) Account login reported success but its session cookies never
   reached later requests. They now land in the module's cookies, are
   sealed into the account row, and are restored at startup (FMD2
   restores module cookies at startup, `WebsiteModules.pas:614-621`).
   A worker that exits with code 0 now fails its pending requests
   instead of leaving them hanging.
+  **Known limitation:** one engine worker now carries walks, logins,
+  info and download steps, one at a time. A walk hands the worker back
+  between directory pages, so a queued info or download step waits
+  about one page, not the whole walk. But a single slow page (up to the
+  15 s request budget, or a 65 s anti-bot solve) still holds everything
+  behind it, and a walk has no cancel. A separate walk lane is a
+  follow-up.
 
 ## [0.4.4] — 2026-12-05
 

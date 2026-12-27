@@ -32,10 +32,14 @@
  * login run here too, nothing writes the shared jar between an op's
  * read and its delta.
  *
- * Ops are handled STRICTLY SERIALLY (a promise chain): one engine at a
- * time, mirroring the pre-thread serialization the main event loop
- * imposed anyway — while a hung hop blocks this worker, the server's
- * main loop stays free (the defect being fixed).
+ * Ops are handled STRICTLY SERIALLY (a FIFO of turns): one engine op
+ * runs at a time, mirroring the pre-thread serialization the main event
+ * loop imposed anyway — while a hung hop blocks this worker, the
+ * server's main loop stays free (the defect being fixed). A live-scrape
+ * walk (up to MAX_DIRECTORY_PAGES hops) gives its turn back between
+ * pages: it ships its cookie delta, re-queues behind every op that
+ * arrived meanwhile, and re-reads the jar when it resumes — so a queued
+ * info or download step waits about one page, not the whole walk.
  */
 import type { MessagePort } from 'node:worker_threads';
 import type { HostLogRecord } from '@fmd/contract';
@@ -100,6 +104,14 @@ export interface SerializedError {
   /** A typed §6.8 walk failure (the live-scrape store maps the kind). */
   readonly catalogFallback?: { readonly kind: CatalogFallbackErrorKind };
   readonly message: string;
+}
+
+/** Worker → main: the cookie changes an op made so far (a walk ships
+ * one before giving its turn away between pages). */
+export interface JarDeltaNotice {
+  readonly kind: 'jar.delta';
+  readonly opId: number;
+  readonly delta: CookieJarDelta;
 }
 
 /** Worker → main: read one module's shared jar for the executing op. */
@@ -418,11 +430,23 @@ async function runDirectoryWalk(
   moduleId: string,
   hostGate: HostGateConfig | undefined,
   readJar: SharedJarReader,
+  yieldTurn: () => Promise<void>,
+  shipDelta: (delta: CookieJarDelta) => void,
 ): Promise<Partial<WorkerResponse>> {
   const records: HostLogRecord[] = [];
   const availability: SerializedAvailabilityOutcome[] = [];
   const jar = new DeltaCookieJar(await readJar());
   const bypass = bypassFor(deps);
+  // Between pages: land this walk's cookie changes, let every op queued
+  // meanwhile run, then continue with the jar as those ops left it.
+  const betweenPages = async (): Promise<void> => {
+    const delta = jar.takeDelta();
+    if (delta.set.length > 0 || delta.removed.length > 0) {
+      shipDelta(delta);
+    }
+    await yieldTurn();
+    jar.reseed(await readJar());
+  };
   const gate = hostGateFor(hostGate);
   const walker = new EngineDirectoryWalker({
     luaRoot: deps.luaRoot,
@@ -439,6 +463,7 @@ async function runDirectoryWalk(
     ...(bypass !== undefined ? { bypass } : {}),
     moduleState: (): Promise<ModuleSharedState> => Promise.resolve(fakeSharedState(moduleId, jar)),
     hostFactory: workerSubstrate.createHostFactory(),
+    betweenPages,
   });
   try {
     const entries = await walker.walk(moduleId);
@@ -500,7 +525,16 @@ export function startEngineWorkerThread(parentPort: MessagePort): void {
   let nextJarReq = 1;
   const jarWaiters = new Map<number, (cookies: ReadonlyArray<readonly [string, string]>) => void>();
 
-  const handle = async (message: EngineThreadRequest): Promise<void> => {
+  /** Queue for the engine slot (FIFO, appended synchronously); resolves
+   * with the slot's release once every earlier turn has ended. */
+  const acquireTurn = (): Promise<() => void> =>
+    new Promise((granted): void => {
+      chain = chain.then((): Promise<void> => new Promise<void>((release): void => {
+        granted(release);
+      }));
+    });
+
+  const handle = async (message: EngineThreadRequest, yieldTurn: () => Promise<void>): Promise<void> => {
     const reply = (body: Partial<WorkerResponse> & { readonly ok: boolean }): void => {
       parentPort.postMessage({ id: message.id, ...body });
     };
@@ -583,7 +617,16 @@ export function startEngineWorkerThread(parentPort: MessagePort): void {
           if (message.deps === undefined || message.moduleId === undefined) {
             throw new Error('engine thread: malformed directory.walk request');
           }
-          const result = await runDirectoryWalk(message.deps, message.moduleId, message.hostGate, readJar);
+          const result = await runDirectoryWalk(
+            message.deps,
+            message.moduleId,
+            message.hostGate,
+            readJar,
+            yieldTurn,
+            (delta): void => {
+              parentPort.postMessage({ kind: 'jar.delta', opId: message.id, delta } satisfies JarDeltaNotice);
+            },
+          );
           reply({ ok: result.error === undefined, ...result });
           return;
         }
@@ -617,7 +660,21 @@ export function startEngineWorkerThread(parentPort: MessagePort): void {
     }
     const request = message as EngineThreadRequest;
     // STRICT serialization: one engine operation at a time (the same
-    // discipline the single-threaded main loop imposed before).
-    chain = chain.then((): Promise<void> => handle(request)).catch((): void => undefined);
+    // discipline the single-threaded main loop imposed before). The turn
+    // is queued NOW, in arrival order.
+    const turn = acquireTurn();
+    void (async (): Promise<void> => {
+      let release = await turn;
+      const yieldTurn = async (): Promise<void> => {
+        const next = acquireTurn();
+        release();
+        release = await next;
+      };
+      try {
+        await handle(request, yieldTurn);
+      } finally {
+        release();
+      }
+    })().catch((): void => undefined);
   });
 }
