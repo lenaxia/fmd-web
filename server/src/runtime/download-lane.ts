@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { rmdirSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type {
   JobActionTypeT,
   JobBulkActionRequestT,
@@ -734,11 +735,46 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
 
     let hooks: ModuleDownloadHooks | undefined;
     let runner: DownloadChapterRunner | undefined;
+    // Cancel wins (TLA+ JobLifecycle F1, MC_fixed): the cancel hook is
+    // registered for the WHOLE handler — not just the run() window — so
+    // a cancel/pause/delete landing while the job waits on the host
+    // pacer, builds its hooks, or packs is seen. The hook aborts what is
+    // abortable (the pacer wait, the image run); every side-effecting
+    // step is additionally gated on the ROW still being `running`, which
+    // is the durable truth the API wrote (cancel/pause → cancelled,
+    // delete → gone) and the only check that also covers a cancel
+    // landing after run() already returned.
+    let abortRequested = false;
+    let signalAbort: () => void = (): void => undefined;
+    const aborted = new Promise<void>((resolve) => {
+      signalAbort = resolve;
+    });
+    deps.active.register(job.id, (): void => {
+      abortRequested = true;
+      signalAbort();
+      runner?.cancel('cancelled by user');
+    });
+    const stillRunning = (): boolean => {
+      if (abortRequested) {
+        return false;
+      }
+      // Production rows are `running` here (claimed); "live, unheld and
+      // not terminal" is the same predicate there and lets the lane's
+      // unit drills hand the handler an unclaimed queued row.
+      const row = deps.queue.get(job.id);
+      return row !== undefined && !isTerminalJobState(row.state) && !row.paused;
+    };
+    const abandon = (where: string): LaneHandlerOutcome => {
+      const row = deps.queue.get(job.id);
+      deps.log(
+        `job ${job.id}: ${row === undefined ? 'deleted' : row.state} during ${where} — abandoned (no library file, no ledger entry)`,
+      );
+      // Applied as a lost race (the row is cancelled or gone).
+      return { type: 'failed', kind: 'net', error: `cancelled during ${where}` };
+    };
     try {
-      // Terminal-before-start race (cancel landed between claim and here).
-      const current = deps.queue.get(job.id);
-      if (current !== undefined && current.state === 'cancelled') {
-        return { type: 'failed', kind: 'net', error: 'cancelled before start' };
+      if (!stillRunning()) {
+        return abandon('start');
       }
 
       // [pipe-health] Per-host pacing (DESIGN-NORTHSTAR §2 PIPE): the
@@ -754,7 +790,12 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
       // or through the active registry below, and the pacer's FIFO
       // hands the token to the next waiter — the slot is never lost).
       if (deps.pacer !== undefined) {
-        await deps.pacer.acquire(payload.moduleId);
+        // A cancel stops the wait (the pacer still hands the abandoned
+        // token on in FIFO order — spacing only ever errs slower).
+        await Promise.race([deps.pacer.acquire(payload.moduleId), aborted]);
+        if (!stillRunning()) {
+          return abandon('the host pacer wait');
+        }
       }
 
       // Default = the wasmoon-backed hooks, loaded lazily through the
@@ -765,6 +806,9 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
         (async (moduleId: string, options: EngineDownloadOptions): Promise<ModuleDownloadHooks> =>
           (await import('../engine/index.js')).EngineDownloadHooks.create(moduleId, options));
       hooks = await createHooks(payload.moduleId, deps.engine);
+      if (!stillRunning()) {
+        return abandon('hook creation');
+      }
       const limiter = new PerHostSiteLimiter();
       const resumeMarkers = readMarkers(workDir);
       // Downloads parity: FMD2 shows the HTTP transfer rate while a
@@ -799,9 +843,7 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
           },
         },
       );
-      deps.active.register(job.id, (): void => runner?.cancel('cancelled by user'));
       const result = await runner.run();
-      deps.active.unregister(job.id);
       runner = undefined;
 
       if (result.state === 'cancelled') {
@@ -824,6 +866,11 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
           };
         }
         return { type: 'failed', kind: 'net', error: result.reason ?? 'chapter download failed' };
+      }
+      // run() reports done when the last image landed even if a cancel
+      // arrived meanwhile (it checks isFinished() first) — the row decides.
+      if (!stillRunning()) {
+        return abandon('the image run');
       }
 
       // ── pack (§7.3): savedFiles in WorkId order → archive in the work dir ──
@@ -943,6 +990,13 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
       });
 
       // ── finalize (§7.1 step 5): atomic move + ledger + listing row ──
+      // Last gate: from here to `return done` the stretch is synchronous
+      // (finalize → recordLibraryFile → completeChapter → progress), so
+      // no cancel can interleave once this check passes.
+      if (!stillRunning()) {
+        rmSync(packed.filePath, { force: true });
+        return abandon('packing');
+      }
       const finalized = deps.library.finalize({
         manga: effectiveManga,
         fileName,
@@ -950,26 +1004,52 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
         sourcePath: packed.filePath,
         ...(payload.saveTo !== undefined ? { saveTo: payload.saveTo } : {}),
       });
-      deps.library.recordLibraryFile({
-        moduleId: moduleSegment,
-        manga: effectiveManga,
-        fileName: `${fileName}.${output.format}`,
-        path: finalized.path,
-        bytes: finalized.bytes,
-        // File-state provenance (one ledger truth): the row keys onto
-        // the downloaded-chapters ledger identity (manga url + chapter
-        // link) so per-title file listings never guess by path layout.
-        mangaUrl: payload.mangaUrl,
-        chapterLink: payload.chapterLink,
-      });
-      // §7.2 ledger dual-write (global row; favorite-side when the job
-      // carries the favorites provenance key).
-      deps.library.completeChapter({
-        moduleId: payload.moduleId,
-        url: payload.mangaUrl,
-        chapterLinks: [payload.chapterLink],
-        ...(payload.mangaKey !== undefined ? { mangaKey: payload.mangaKey } : {}),
-      });
+      try {
+        deps.library.recordLibraryFile({
+          moduleId: moduleSegment,
+          manga: effectiveManga,
+          fileName: `${fileName}.${output.format}`,
+          path: finalized.path,
+          bytes: finalized.bytes,
+          // File-state provenance (one ledger truth): the row keys onto
+          // the downloaded-chapters ledger identity (manga url + chapter
+          // link) so per-title file listings never guess by path layout.
+          mangaUrl: payload.mangaUrl,
+          chapterLink: payload.chapterLink,
+        });
+        // §7.2 ledger dual-write (global row; favorite-side when the job
+        // carries the favorites provenance key).
+        deps.library.completeChapter({
+          moduleId: payload.moduleId,
+          url: payload.mangaUrl,
+          chapterLinks: [payload.chapterLink],
+          ...(payload.mangaKey !== undefined ? { mangaKey: payload.mangaKey } : {}),
+        });
+      } catch (error: unknown) {
+        // TLA+ JobLifecycle F7: the file is already at its final path
+        // but its library_files row / ledger write failed (SQLITE_FULL,
+        // BUSY past the timeout). `failed` left an untracked file that
+        // was never retried (and whose bare folder then read as a
+        // foreign claim, suffixing the next attempt's folder). Instead:
+        // roll a FRESH artifact back (unlink it, drop its folder if that
+        // leaves it empty) and return `retry` — the next attempt resumes
+        // from the markers, re-finalizes onto the same path and records
+        // it once storage recovers. A REPLACED artifact (redownload onto
+        // an existing, already-recorded file) stays where it is.
+        const message = error instanceof Error ? error.message : String(error);
+        if (!finalized.replaced) {
+          try {
+            rmSync(finalized.path, { force: true });
+            rmdirSync(dirname(finalized.path));
+          } catch {
+            // folder not empty / already gone — nothing else to undo
+          }
+        }
+        deps.log(
+          `job ${job.id}: finalized ${finalized.path} but recording it failed — ${message} (${finalized.replaced ? 'kept the replaced file' : 'rolled back'}; will retry)`,
+        );
+        return { type: 'retry', error: `library record failed after finalize: ${message}` };
+      }
       deps.log(`job ${job.id}: done — ${finalized.path} (${String(finalized.bytes)}B, ${String(pages.length)} pages)`);
       // Downloads parity: the finalized artifact path rides the durable
       // progress snapshot — delete(+data) resolves it to remove the
