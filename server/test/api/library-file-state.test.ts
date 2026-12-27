@@ -101,9 +101,9 @@ describe('POST/GET /api/library/rescan', (): void => {
     const moved = seed(r, 'mangam/ch-moved.cbz');
     seed(r, 'mangam/ch-deleted.cbz');
     rmSync(join(r.root, 'mangam', 'ch-deleted.cbz'));
-    mkdirSync(join(r.root, 'imported'), { recursive: true });
+    mkdirSync(join(r.root, 'mangam', 'imported'), { recursive: true });
     rmSync(join(r.root, 'mangam', 'ch-moved.cbz'));
-    writeFileSync(join(r.root, 'imported', 'ch-moved.cbz'), Buffer.alloc(12, 3));
+    writeFileSync(join(r.root, 'mangam', 'imported', 'ch-moved.cbz'), Buffer.alloc(12, 3));
     mkdirSync(join(r.root, 'stray'), { recursive: true });
     writeFileSync(join(r.root, 'stray', 'orphan.cbz'), Buffer.alloc(4, 1));
 
@@ -121,7 +121,7 @@ describe('POST/GET /api/library/rescan', (): void => {
     expect(report.scope).toBe('library');
     expect(report.counts.relinked).toBe(1);
     expect(report.relinked[0]?.id).toBe(String(moved));
-    expect(report.relinked[0]?.toPath).toBe('imported/ch-moved.cbz');
+    expect(report.relinked[0]?.toPath).toBe('mangam/imported/ch-moved.cbz');
     expect(report.missing[0]?.path).toBe('mangam/ch-deleted.cbz');
     expect(report.orphans.map((o) => o.path)).toEqual(['stray/orphan.cbz']);
 

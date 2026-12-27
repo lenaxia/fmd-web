@@ -86,6 +86,7 @@ import { EngineThread, offloadEngineSubstrate, probeOnEngineThread } from '../en
 import { SqliteLibraryStore } from '../jobs/library/store.js';
 import { ModuleHostPacer } from '../jobs/host-pacing.js';
 import { migrateLibraryLayout } from '../jobs/library/migrate.js';
+import { finalizeStagingRoot, liveWorkKeys, recoverLibraryStaging } from '../jobs/library/staging.js';
 import {
   ActiveDownloadRegistry,
   PublishingJobQueue,
@@ -747,7 +748,11 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // and the depth/state gauges snapshot the LIVE queue at scrape.
   const queue = new InstrumentedJobQueue(publishingQueue, metrics);
   const libraryRoot = join(config.dataDir, 'library');
-  const libraryStore = new SqliteLibraryStore({ db, libraryRoot });
+  const libraryStore = new SqliteLibraryStore({
+    db,
+    libraryRoot,
+    stagingRoot: finalizeStagingRoot(config.dataDir),
+  });
   // [fuzzy-javelin-pearls] the preferred-sites allowlist: ONE global
   // user-ordered list persisted in the app_settings kv row
   // `search.preferredSites` (order-preserving JSON — the canonical
@@ -764,6 +769,19 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     root: libraryRoot,
     log: (message): void => {
       logger.info(message, { event: 'library_layout_migration' });
+    },
+  });
+  // [library-integrity] boot recovery BEFORE the lane starts: finalize
+  // stages a dead process left (outside the library), work dirs no job
+  // row can resume from, legacy downloads/ work dirs and the `.tmp-`
+  // litter older finalizers left inside series folders (validated
+  // F4/F5/NEW-2). Rows from every state but done keep their work dir.
+  recoverLibraryStaging({
+    dataDir: config.dataDir,
+    libraryRoot,
+    keepWorkKeys: liveWorkKeys(sqliteQueue.list({ lane: 'download', limit: Number.MAX_SAFE_INTEGER })),
+    log: (message): void => {
+      logger.info(message, { event: 'library_staging_recovery' });
     },
   });
   // [file-state] the download-route path resolver carries the realpath
