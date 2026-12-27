@@ -317,6 +317,17 @@ describe('SqliteJobQueue — updatedAt is a per-row version (TLA+ WsBackfill Gua
     }
   });
 
+  it('a shutdown requeue inside the same millisecond still increases updatedAt [v0.5 integration, 12 × 14]', () => {
+    // Story 12's drain requeue (running → retry, attempt refunded) is a
+    // queue UPDATE like the others: a WS client that saw the `running`
+    // snapshot must order the `retry` one after it (story 14's guard).
+    const { job } = harness.queue.enqueue(downloadPayload('/r'));
+    const claimed = harness.queue.claim('download');
+    const requeued = harness.queue.requeue(job.id, 'interrupted by shutdown');
+    expect(requeued.state).toBe('retry');
+    expect(requeued.updatedAt).toBeGreaterThan(claimed?.updatedAt ?? Number.POSITIVE_INFINITY);
+  });
+
   it('a real clock step still wins: updatedAt follows the wall clock when it is ahead', async () => {
     const { job } = harness.queue.enqueue(downloadPayload('/w'));
     await harness.clock.advance(5_000);

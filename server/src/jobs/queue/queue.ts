@@ -451,7 +451,7 @@ export class SqliteJobQueue implements JobQueue {
          claimed_at = NULL,
          error = @error,
          progress = COALESCE(@progress, progress),
-         updated_at = @now
+         updated_at = MAX(@now, updated_at + 1)
        WHERE id = @id AND state = 'running'`,
     );
     this.stmtResume = this.db.prepare(
