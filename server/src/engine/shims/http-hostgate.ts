@@ -17,6 +17,17 @@ export interface HostGatePort {
    * before the slot was granted (queued-but-unstarted → fail fast).
    */
   acquire(url: string, isTerminated: () => boolean): (() => void) | null;
+  /**
+   * The gate's plain configuration, so a gate can be re-created on the
+   * engine thread (gates hold per-host state and do not cross threads).
+   */
+  describe?(): HostGateConfig;
+}
+
+/** Plain, thread-portable gate configuration. */
+export interface HostGateConfig {
+  readonly limit: number;
+  readonly delayMs: number;
 }
 
 export interface HostGateOptions {
@@ -74,6 +85,10 @@ export class SyncHostGate implements HostGatePort {
       this.hosts.set(host, st);
     }
     return st;
+  }
+
+  describe(): HostGateConfig {
+    return { limit: this.limit, delayMs: this.delayMs };
   }
 
   activeFor(url: string): number {

@@ -107,6 +107,13 @@ export interface EngineDirectoryWalkerOptions {
    * hosts (test doubles) wire in here without touching the walker.
    */
   readonly hostFactory: LuaHostFactory;
+  /**
+   * Awaited before every GetNameAndLink page. The engine thread uses it
+   * to hand its serial slot to queued info/download ops between pages
+   * (a walk is up to MAX_DIRECTORY_PAGES hops long); absent = the pages
+   * run back to back.
+   */
+  readonly betweenPages?: () => Promise<void>;
 }
 
 /** no_error / net_problem (§5.2 dispatch result codes). */
@@ -197,7 +204,7 @@ export class EngineDirectoryWalker implements DirectoryWalkPort {
         // GetDirectoryPageNumber/GetNameAndLink with the transport error
         // still on the HTTP object).
         try {
-          const raw = walkDirectory(dispatcher, descriptor, runLua);
+          const raw = await walkDirectory(dispatcher, descriptor, runLua, this.options.betweenPages);
           if (sharedState !== undefined) {
             await sharedState.persist();
           }
@@ -237,14 +244,18 @@ export class EngineDirectoryWalker implements DirectoryWalkPort {
 
 /** The uUpdateThread directory loop: page count → per-page pair
  * harvest; ANY failure throws `walk_failed` (never partial). */
-function walkDirectory(
+async function walkDirectory(
   dispatcher: EventDispatcher,
   descriptor: LuaModuleDescriptor,
   runLua: (code: string) => unknown,
-): readonly RawDirectoryEntry[] {
+  betweenPages: (() => Promise<void>) | undefined,
+): Promise<readonly RawDirectoryEntry[]> {
   const pages = readDirectoryPageCount(dispatcher, descriptor);
   const raw: RawDirectoryEntry[] = [];
   for (let page = 0; page < pages; page += 1) {
+    if (betweenPages !== undefined) {
+      await betweenPages();
+    }
     const result = dispatcher.dispatch(descriptor, 'GetNameAndLink', { url: String(page) });
     if (result.kind === 'failed') {
       throw new CatalogFallbackError(

@@ -69,9 +69,14 @@ export class CookieJar implements CookieJarPort {
   }
 
   addServerCookie(setCookie: string): void {
-    const pair = firstCookiePair(setCookie);
-    if (pair !== undefined) {
-      this.set(pair[0], pair[1]);
+    const parsed = parseServerCookie(setCookie);
+    if (parsed === undefined) {
+      return;
+    }
+    if (parsed.deleted) {
+      this.remove(parsed.name);
+    } else {
+      this.set(parsed.name, parsed.value);
     }
   }
 
@@ -86,6 +91,116 @@ export class CookieJar implements CookieJarPort {
     }
     return out;
   }
+}
+
+/**
+ * What one engine-thread operation did to its module's cookie jar: the
+ * final value of every name it wrote, and every name it deleted
+ * (`RemoveCookies` / `ClearCookies` / `HTTP.ClearCookiesStorage`). The
+ * main thread applies it to the §5.3 shared jar in completion order —
+ * only names the op actually touched move, so a stale op can never
+ * revert a cookie it did not write, and deletions are never lost.
+ */
+export interface CookieJarDelta {
+  readonly set: ReadonlyArray<readonly [string, string]>;
+  readonly removed: readonly string[];
+}
+
+/**
+ * Worker-side replica of a module's shared jar that records its own
+ * writes. `reseed` loads the shared jar as read at the START of an op
+ * (so the op sends the current cookies, not a dispatch-time snapshot)
+ * and forgets earlier changes; `takeDelta` hands the op's changes home.
+ */
+export class DeltaCookieJar extends CookieJar {
+  /** lower(name) → [written name, value] (a write) | null (a deletion). */
+  private readonly changes = new Map<string, readonly [string, string] | null>();
+
+  constructor(seed: ReadonlyArray<readonly [string, string]> = []) {
+    super();
+    this.reseed(seed);
+  }
+
+  reseed(pairs: ReadonlyArray<readonly [string, string]>): void {
+    super.clear();
+    for (const [name, value] of pairs) {
+      super.set(name, value);
+    }
+    this.changes.clear();
+  }
+
+  override set(name: string, value: string): void {
+    super.set(name, value);
+    this.changes.set(name.toLowerCase(), [name, value]);
+  }
+
+  override remove(name: string): void {
+    super.remove(name);
+    this.changes.set(name.toLowerCase(), null);
+  }
+
+  override clear(): void {
+    for (const [name] of this.entries()) {
+      this.changes.set(name.toLowerCase(), null);
+    }
+    super.clear();
+  }
+
+  takeDelta(): CookieJarDelta {
+    const set: Array<readonly [string, string]> = [];
+    const removed: string[] = [];
+    for (const [key, change] of this.changes) {
+      if (change === null) {
+        removed.push(key);
+      } else {
+        set.push(change);
+      }
+    }
+    this.changes.clear();
+    return { set, removed };
+  }
+}
+
+/**
+ * One Set-Cookie line as the jar applies it. `deleted` = the site
+ * deleted (or expired) the cookie, so it must never be sent again:
+ * - `Max-Age<=0` or an `Expires` in the past — FMD2's cookie manager
+ *   parses both into Persistent+Expires (httpcookiemanager.pas:146-155)
+ *   and drops an expired cookie before building a request (:273-274);
+ * - an empty value — synapse stores a response cookie with
+ *   `FCookies.Values[sn] := sv` (synapse/httpsend.pas:793), and FPC's
+ *   TStrings.SetValue deletes the entry when the value is ''. This is
+ *   also the PHP deletion shape (`name=deleted; Max-Age=0`) plus the
+ *   bare `name=` form.
+ */
+export function parseServerCookie(
+  setCookie: string,
+  now: number = Date.now(),
+): { readonly name: string; readonly value: string; readonly deleted: boolean } | undefined {
+  const pair = firstCookiePair(setCookie);
+  if (pair === undefined) {
+    return undefined;
+  }
+  const [name, value] = pair;
+  let deleted = value === '';
+  for (const attribute of setCookie.split(';').slice(1)) {
+    const eq = attribute.indexOf('=');
+    const key = (eq === -1 ? attribute : attribute.slice(0, eq)).trim().toLowerCase();
+    const raw = eq === -1 ? '' : attribute.slice(eq + 1).trim();
+    if (key === 'max-age') {
+      const seconds = Number.parseInt(raw, 10);
+      // FMD2 StrToIntDef(v, 0): a malformed Max-Age expires the cookie.
+      if (!Number.isFinite(seconds) || seconds <= 0) {
+        deleted = true;
+      }
+    } else if (key === 'expires') {
+      const at = Date.parse(raw);
+      if (Number.isFinite(at) && at <= now) {
+        deleted = true;
+      }
+    }
+  }
+  return { name, value, deleted };
 }
 
 /**

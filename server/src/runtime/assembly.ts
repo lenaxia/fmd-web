@@ -18,6 +18,7 @@ import { CoverProxyService } from '../api/cover-proxy.js';
 import { AuthService, resolveApiTokenBootstrap } from '../api/auth.js';
 import { WsHub } from '../api/ws/hub.js';
 import { SqliteAccountService } from '../accounts/account-service.js';
+import { moduleStateSessionJar } from './account-session-jar.js';
 import { SqliteAccountStore } from '../accounts/account-store.js';
 import { BootstrapRunner } from './bootstrap.js';
 import {
@@ -859,7 +860,6 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
               ...(engineThread.options.tlsVerify !== undefined
                 ? { tlsVerify: engineThread.options.tlsVerify }
                 : {}),
-              cookies: [],
               ...(moduleProxy !== undefined ? { proxy: moduleProxy ?? null } : {}),
             },
             moduleId,
@@ -1441,13 +1441,15 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // FMD_WEB_SECRET (AES-256-GCM; an unset secret keeps accounts writes
   // failing cleanly until the deployment configures one). The engine
   // login driver runs the module's real OnLogin through the event
-  // runtime (§5.2 account-status constants). module_state cookie
-  // persistence rides the db story's ModuleStatePersistence adapter
-  // (the boundary is optional here; the account row always persists
-  // the login outcome).
+  // runtime (§5.2 account-status constants) OVER the module's shared
+  // cookie jar (tla/EngineState F4): the session the site sets reaches
+  // every later info/download request. The jar as it stands after the
+  // login is sealed into the account row and re-seeded at boot (FMD2
+  // restores module cookies at startup, WebsiteModules.pas:614-621).
   const accounts = new SqliteAccountService({
     store: new SqliteAccountStore(db),
     secret: (): string => process.env['FMD_WEB_SECRET'] ?? '',
+    sessionJar: moduleStateSessionJar(moduleState),
     loginDriver: substrate.createLoginSession({
       luaRoot,
       hostFactory: luaHostFactory,
@@ -1455,6 +1457,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       transport,
       egress,
       proxyFor,
+      moduleState,
       swallowDeduper: logger.expressionDedup,
       logSink: (record): void => {
         const scoped = logger.forModule(record.moduleId === '' ? '(host)' : record.moduleId);
@@ -1468,6 +1471,14 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       },
     }),
   });
+  try {
+    const restored = await accounts.restoreSessions();
+    if (restored.length > 0) {
+      log(`accounts: restored login cookies for ${String(restored.length)} module(s)`);
+    }
+  } catch (error: unknown) {
+    log(`accounts: login cookie restore failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
 
   const services: ApiServices = {
     modules: moduleService,

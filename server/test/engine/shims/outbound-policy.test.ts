@@ -134,7 +134,6 @@ describe('OutboundPolicy.enforce (the synchronous §5.4 transport)', (): void =>
       modules: [],
       allowedHosts: [],
       egressAllow: ['127.0.0.1', 'localhost', '::1'],
-      cookies: [],
       proxy: { type: 'SOCKS5', host: '127.0.0.1', port: String(dead), user: '', pass: '' },
     });
     const result = transport.send(request(`${origin.base}/img/1.png`));

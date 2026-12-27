@@ -14,21 +14,32 @@
  * (`EngineInfoService`, `EngineDownloadHooks`) with worker-local
  * dependencies — a fresh `LoopbackHttpTransport` (its blocking `send`
  * is exactly what a non-main thread is FOR), a worker-local
- * `EgressPolicy`, and per-run cookie-jar replicas seeded from the main
- * thread. The main-thread half (`engine-thread.ts`) marshals plain
- * payloads across and merges the jar back into the §5.3 module-state
- * service after every operation.
+ * `EgressPolicy`, and per-op cookie-jar replicas. The main-thread half
+ * (`engine-thread.ts`) marshals plain payloads across.
  *
  * Message shape (both directions JSON-cloneable):
  *   → { id, op, …payload }
  *   ← { id, ok: true, …result } | { id, ok: false, error }
- * `records` (HostLogRecord[]) and `cookies` ([name, value][]) ride every
- * response so the main thread can forward logs and persist the jar.
+ * `records` (HostLogRecord[]) and `jarDelta` ride every response so the
+ * main thread can forward logs and apply the op's cookie changes.
  *
- * Ops are handled STRICTLY SERIALLY (a promise chain): one engine at a
- * time, mirroring the pre-thread serialization the main event loop
- * imposed anyway — while a hung hop blocks this worker, the server's
- * main loop stays free (the defect being fixed).
+ * Cookie discipline (tla/EngineState F1/F2/F3/F7): an op reads its
+ * module's shared jar when it STARTS EXECUTING (`jar.read` round trip —
+ * never a snapshot taken when the op was queued), and a chapter session
+ * re-reads it before every call. The reply carries only what the op
+ * changed (writes + deletions); the main thread applies those deltas in
+ * completion order. Since ops run one at a time here and the walker and
+ * login run here too, nothing writes the shared jar between an op's
+ * read and its delta.
+ *
+ * Ops are handled STRICTLY SERIALLY (a FIFO of turns): one engine op
+ * runs at a time, mirroring the pre-thread serialization the main event
+ * loop imposed anyway — while a hung hop blocks this worker, the
+ * server's main loop stays free (the defect being fixed). A live-scrape
+ * walk (up to MAX_DIRECTORY_PAGES hops) gives its turn back between
+ * pages: it ships its cookie delta, re-queues behind every op that
+ * arrived meanwhile, and re-reads the jar when it resumes — so a queued
+ * info or download step waits about one page, not the whole walk.
  */
 import type { MessagePort } from 'node:worker_threads';
 import type { HostLogRecord } from '@fmd/contract';
@@ -37,11 +48,19 @@ import { createModuleRuntime } from './module-runtime.js';
 import { LoopbackHttpTransport, type HttpTransportPort } from '../shims/http-transport.js';
 import { OutboundPolicy } from '../shims/outbound-policy.js';
 import { EgressPolicy } from '../shims/http-egress.js';
-import { CookieJar } from '../shims/http-cookies.js';
+import { DeltaCookieJar, type CookieJarDelta } from '../shims/http-cookies.js';
+import { SyncHostGate, type HostGateConfig } from '../shims/http-hostgate.js';
 import type { ProxyConfig } from '../shims/http-proxy.js';
 import { FlareSolverrBypassExecutor } from '../sidecar/bypass-adapter.js';
 import { EngineInfoService } from './module-info.js';
 import { EngineDownloadHooks, type ModuleDownloadHooks } from './download-hooks.js';
+import { EngineDirectoryWalker } from './directory-walk.js';
+import {
+  EngineLoginSession,
+  type ModuleLoginCredentials,
+  type ModuleLoginOutcome,
+} from './account-session.js';
+import { CatalogFallbackError, type CatalogEntry, type CatalogFallbackErrorKind } from '@fmd/contract';
 import {
   runRootUrlProbe,
   serializeOutcome,
@@ -61,15 +80,13 @@ export interface EngineThreadDeps {
   readonly tlsVerify?: boolean;
   readonly egressAllow: readonly string[];
   readonly bypassUrl?: string;
-  /** §5.3 jar replica seed (main-thread snapshot). */
-  readonly cookies: ReadonlyArray<readonly [string, string]>;
   /** Settings-resolved proxy for the run (plain config; null = direct). */
   readonly proxy?: ProxyConfig | null;
 }
 
 interface ChapterSession {
   readonly hooks: ModuleDownloadHooks;
-  readonly jar: CookieJar;
+  readonly jar: DeltaCookieJar;
   readonly records: HostLogRecord[];
   /** Site-availability outcomes collected across the session's dispatches. */
   readonly availability: SerializedAvailabilityOutcome[];
@@ -85,7 +102,32 @@ function collectingSink(into: SerializedAvailabilityOutcome[]): AvailabilitySink
 /** Serialized error envelope ({@link rehydrateError} main side). */
 export interface SerializedError {
   readonly api?: { readonly status: number; readonly code: string; readonly message: string };
+  /** A typed §6.8 walk failure (the live-scrape store maps the kind). */
+  readonly catalogFallback?: { readonly kind: CatalogFallbackErrorKind };
   readonly message: string;
+}
+
+/** Worker → main: the cookie changes an op made so far (a walk ships
+ * one before giving its turn away between pages). */
+export interface JarDeltaNotice {
+  readonly kind: 'jar.delta';
+  readonly opId: number;
+  readonly delta: CookieJarDelta;
+}
+
+/** Worker → main: read one module's shared jar for the executing op. */
+export interface JarReadRequest {
+  readonly kind: 'jar.read';
+  readonly reqId: number;
+  /** The id of the op that is executing (main resolves its jar source). */
+  readonly opId: number;
+}
+
+/** Main → worker: the jar `jar.read` asked for. */
+export interface JarReadReply {
+  readonly kind: 'jar';
+  readonly reqId: number;
+  readonly cookies: ReadonlyArray<readonly [string, string]>;
 }
 
 interface WorkerResponse {
@@ -96,8 +138,13 @@ interface WorkerResponse {
   readonly sessionId?: string;
   readonly value?: unknown;
   readonly task?: TaskSnapshot;
-  readonly cookies?: ReadonlyArray<readonly [string, string]>;
+  /** What the op did to its module's cookie jar (see module doc). */
+  readonly jarDelta?: CookieJarDelta;
   readonly records?: readonly HostLogRecord[];
+  /** Live-scrape directory entries (directory.walk op only). */
+  readonly entries?: readonly CatalogEntry[];
+  /** OnLogin read-back (account.login op only). */
+  readonly login?: ModuleLoginOutcome;
   /** Site-availability outcomes (dead-site discovery) riding every op. */
   readonly availability?: readonly SerializedAvailabilityOutcome[];
   /** The raw probe outcome (availability.check op only). */
@@ -119,6 +166,9 @@ export function serializeError(cause: unknown): SerializedError {
       api: { status: cause.status, code: cause.code, message: cause.message },
       message: cause.message,
     };
+  }
+  if (cause instanceof CatalogFallbackError) {
+    return { catalogFallback: { kind: cause.kind }, message: cause.message };
   }
   return { message: cause instanceof Error ? cause.message : String(cause) };
 }
@@ -165,6 +215,7 @@ class ResourceCache<T> {
 
 const transports = new ResourceCache<LoopbackHttpTransport>();
 const bypasses = new ResourceCache<FlareSolverrBypassExecutor>();
+const hostGates = new ResourceCache<SyncHostGate>();
 const deduper = new BoundedDeduper();
 
 function depsKey(deps: EngineThreadDeps): string {
@@ -198,22 +249,23 @@ function bypassFor(deps: EngineThreadDeps): FlareSolverrBypassExecutor | undefin
     new FlareSolverrBypassExecutor({ baseUrl: deps.bypassUrl as string }), (b): void => { b.dispose(); });
 }
 
-function jarFrom(cookies: ReadonlyArray<readonly [string, string]>): CookieJar {
-  const jar = new CookieJar();
-  for (const [name, value] of cookies) {
-    jar.set(name, value);
+/** The live-scrape per-host gate (re-created here from its plain config;
+ * walks run one at a time on this thread, so it only paces). */
+function hostGateFor(config: HostGateConfig | undefined): SyncHostGate | undefined {
+  if (config === undefined) {
+    return undefined;
   }
-  return jar;
+  return hostGates.get(JSON.stringify([config.limit, config.delayMs]), (): SyncHostGate =>
+    new SyncHostGate({ limit: config.limit, delayMs: config.delayMs }));
 }
 
-function jarPairs(jar: CookieJar): Array<[string, string]> {
-  return jar.entries().map(([name, value]): [string, string] => [name, value]);
-}
+/** Reads the executing op's module jar from the main thread. */
+type SharedJarReader = () => Promise<ReadonlyArray<readonly [string, string]>>;
 
 /** Structural §5.3 stand-in: only `.cookies` + `.persist()` are consumed
- * by the info/download services; persistence is owned by the MAIN
- * thread (it merges the marshaled jar back into the real service). */
-function fakeSharedState(moduleId: string, jar: CookieJar): ModuleSharedState {
+ * by the engine services; persistence is owned by the MAIN thread (it
+ * applies the op's jar delta to the real service). */
+function fakeSharedState(moduleId: string, jar: DeltaCookieJar): ModuleSharedState {
   return {
     moduleId,
     cookies: jar,
@@ -249,10 +301,15 @@ const sessions = new Map<string, ChapterSession>();
  * in-process ones did, through `createModuleRuntime()`. */
 const workerSubstrate = createModuleRuntime();
 
-async function runInfo(deps: EngineThreadDeps, moduleId: string, url: string): Promise<Partial<WorkerResponse>> {
+async function runInfo(
+  deps: EngineThreadDeps,
+  moduleId: string,
+  url: string,
+  readJar: SharedJarReader,
+): Promise<Partial<WorkerResponse>> {
   const records: HostLogRecord[] = [];
   const availability: SerializedAvailabilityOutcome[] = [];
-  const jar = jarFrom(deps.cookies);
+  const jar = new DeltaCookieJar(await readJar());
   const transport = transportFor(deps);
   const bypass = bypassFor(deps);
   const service = new EngineInfoService({
@@ -272,20 +329,25 @@ async function runInfo(deps: EngineThreadDeps, moduleId: string, url: string): P
   });
   try {
     const info = await service.getInfo(moduleId, url);
-    return { info, cookies: jarPairs(jar), records, availability };
+    return { info, jarDelta: jar.takeDelta(), records, availability };
   } catch (cause: unknown) {
     // The availability outcome (an unreachable verdict usually lands on
-    // exactly this error path) must survive the error envelope.
-    return { error: serializeError(cause), cookies: jarPairs(jar), records, availability };
+    // exactly this error path) must survive the error envelope; the
+    // cookies the op really received before failing are still applied.
+    return { error: serializeError(cause), jarDelta: jar.takeDelta(), records, availability };
   } finally {
     await service.dispose();
   }
 }
 
-async function createChapterSession(deps: EngineThreadDeps, moduleId: string): Promise<Partial<WorkerResponse>> {
+async function createChapterSession(
+  deps: EngineThreadDeps,
+  moduleId: string,
+  readJar: SharedJarReader,
+): Promise<Partial<WorkerResponse>> {
   const records: HostLogRecord[] = [];
   const availability: SerializedAvailabilityOutcome[] = [];
-  const jar = jarFrom(deps.cookies);
+  const jar = new DeltaCookieJar(await readJar());
   const transport = transportFor(deps);
   const bypass = bypassFor(deps);
   const hooks = await EngineDownloadHooks.create(moduleId, {
@@ -306,7 +368,7 @@ async function createChapterSession(deps: EngineThreadDeps, moduleId: string): P
   const sessionId = `s${String(nextSessionId)}`;
   nextSessionId += 1;
   sessions.set(sessionId, { hooks, jar, records, availability });
-  return { sessionId, cookies: jarPairs(jar), records, availability };
+  return { sessionId, jarDelta: jar.takeDelta(), records, availability };
 }
 
 async function callChapterSession(
@@ -314,11 +376,16 @@ async function callChapterSession(
   method: 'taskStart' | 'getPageNumber' | 'getImageURL' | 'beforeDownloadImage',
   task: TaskSnapshot,
   args: { readonly url?: string; readonly workId?: number },
+  readJar: SharedJarReader,
 ): Promise<Partial<WorkerResponse>> {
   const session = sessions.get(sessionId);
   if (session === undefined) {
     throw new Error(`engine thread: unknown chapter session ${JSON.stringify(sessionId)}`);
   }
+  // A chapter session lives for the whole chapter while other ops for
+  // the module run in between: re-read the shared jar before EVERY call
+  // (F3 — never send or merge back the create-time cookies).
+  session.jar.reseed(await readJar());
   const writer = writerFrom(task);
   let value: unknown;
   try {
@@ -337,7 +404,7 @@ async function callChapterSession(
     return {
       error: serializeError(cause),
       task: snapshotOf(writer),
-      cookies: jarPairs(session.jar),
+      jarDelta: session.jar.takeDelta(),
       records: [...session.records.splice(0, session.records.length)],
       availability: [...session.availability.splice(0, session.availability.length)],
     };
@@ -345,23 +412,106 @@ async function callChapterSession(
   return {
     value,
     task: snapshotOf(writer),
-    cookies: jarPairs(session.jar),
+    jarDelta: session.jar.takeDelta(),
     records: [...session.records.splice(0, session.records.length)],
     availability: [...session.availability.splice(0, session.availability.length)],
   };
 }
 
-async function disposeChapterSession(sessionId: string): Promise<Partial<WorkerResponse>> {
+async function disposeChapterSession(sessionId: string, readJar: SharedJarReader): Promise<Partial<WorkerResponse>> {
   const session = sessions.get(sessionId);
   if (session === undefined) {
     throw new Error(`engine thread: unknown chapter session ${JSON.stringify(sessionId)}`);
   }
   sessions.delete(sessionId);
+  session.jar.reseed(await readJar());
   await session.hooks.dispose();
   return {
-    cookies: jarPairs(session.jar),
+    jarDelta: session.jar.takeDelta(),
     records: session.records.splice(0, session.records.length),
   };
+}
+
+/** §6.8 live-scrape directory walk ON this thread (F5: a walk is up to
+ * MAX_DIRECTORY_PAGES synchronous hops — never on the main loop). */
+async function runDirectoryWalk(
+  deps: EngineThreadDeps,
+  moduleId: string,
+  hostGate: HostGateConfig | undefined,
+  readJar: SharedJarReader,
+  yieldTurn: () => Promise<void>,
+  shipDelta: (delta: CookieJarDelta) => void,
+): Promise<Partial<WorkerResponse>> {
+  const records: HostLogRecord[] = [];
+  const availability: SerializedAvailabilityOutcome[] = [];
+  const jar = new DeltaCookieJar(await readJar());
+  const bypass = bypassFor(deps);
+  // Between pages: land this walk's cookie changes, let every op queued
+  // meanwhile run, then continue with the jar as those ops left it.
+  const betweenPages = async (): Promise<void> => {
+    const delta = jar.takeDelta();
+    if (delta.set.length > 0 || delta.removed.length > 0) {
+      shipDelta(delta);
+    }
+    await yieldTurn();
+    jar.reseed(await readJar());
+  };
+  const gate = hostGateFor(hostGate);
+  const walker = new EngineDirectoryWalker({
+    luaRoot: deps.luaRoot,
+    modules: (): readonly RegistrationRecord[] => deps.modules,
+    transport: transportFor(deps),
+    egress: new EgressPolicy({ allow: [...deps.egressAllow] }),
+    ...(gate !== undefined ? { hostGate: gate } : {}),
+    swallowDeduper: deduper,
+    logSink: (record): void => {
+      records.push(record);
+    },
+    availabilitySink: collectingSink(availability),
+    ...(deps.proxy !== undefined ? { proxyFor: (): ProxyConfig | undefined => deps.proxy ?? undefined } : {}),
+    ...(bypass !== undefined ? { bypass } : {}),
+    moduleState: (): Promise<ModuleSharedState> => Promise.resolve(fakeSharedState(moduleId, jar)),
+    hostFactory: workerSubstrate.createHostFactory(),
+    betweenPages,
+  });
+  try {
+    const entries = await walker.walk(moduleId);
+    return { entries, jarDelta: jar.takeDelta(), records, availability };
+  } catch (cause: unknown) {
+    return { error: serializeError(cause), jarDelta: jar.takeDelta(), records, availability };
+  }
+}
+
+/** §8.6 OnLogin ON this thread (F5), over the module's shared jar (F4:
+ * the session cookies the login receives ride the delta home). */
+async function runLogin(
+  deps: EngineThreadDeps,
+  moduleId: string,
+  credentials: ModuleLoginCredentials,
+  readJar: SharedJarReader,
+): Promise<Partial<WorkerResponse>> {
+  const records: HostLogRecord[] = [];
+  const jar = new DeltaCookieJar(await readJar());
+  const session = new EngineLoginSession({
+    luaRoot: deps.luaRoot,
+    modules: (): readonly RegistrationRecord[] => deps.modules,
+    transport: transportFor(deps),
+    egress: new EgressPolicy({ allow: [...deps.egressAllow] }),
+    swallowDeduper: deduper,
+    logSink: (record): void => {
+      records.push(record);
+    },
+    moduleState: (): Promise<ModuleSharedState> => Promise.resolve(fakeSharedState(moduleId, jar)),
+    hostFactory: workerSubstrate.createHostFactory(),
+  });
+  try {
+    const login = await session.login(moduleId, credentials);
+    return { login, jarDelta: jar.takeDelta(), records };
+  } catch (cause: unknown) {
+    return { error: serializeError(cause), jarDelta: jar.takeDelta(), records };
+  } finally {
+    await session.dispose();
+  }
 }
 
 interface EngineThreadRequest {
@@ -374,23 +524,43 @@ interface EngineThreadRequest {
   readonly method?: 'taskStart' | 'getPageNumber' | 'getImageURL' | 'beforeDownloadImage';
   readonly task?: TaskSnapshot;
   readonly args?: { readonly url?: string; readonly workId?: number };
+  readonly hostGate?: HostGateConfig;
+  readonly credentials?: ModuleLoginCredentials;
 }
 
 /** Entry point invoked by the bootstrap script (see engine-thread.ts). */
 export function startEngineWorkerThread(parentPort: MessagePort): void {
   let chain: Promise<void> = Promise.resolve();
+  let nextJarReq = 1;
+  const jarWaiters = new Map<number, (cookies: ReadonlyArray<readonly [string, string]>) => void>();
 
-  const handle = async (message: EngineThreadRequest): Promise<void> => {
+  /** Queue for the engine slot (FIFO, appended synchronously); resolves
+   * with the slot's release once every earlier turn has ended. */
+  const acquireTurn = (): Promise<() => void> =>
+    new Promise((granted): void => {
+      chain = chain.then((): Promise<void> => new Promise<void>((release): void => {
+        granted(release);
+      }));
+    });
+
+  const handle = async (message: EngineThreadRequest, yieldTurn: () => Promise<void>): Promise<void> => {
     const reply = (body: Partial<WorkerResponse> & { readonly ok: boolean }): void => {
       parentPort.postMessage({ id: message.id, ...body });
     };
+    const readJar: SharedJarReader = () =>
+      new Promise((resolve): void => {
+        const reqId = nextJarReq;
+        nextJarReq += 1;
+        jarWaiters.set(reqId, resolve);
+        parentPort.postMessage({ kind: 'jar.read', reqId, opId: message.id } satisfies JarReadRequest);
+      });
     try {
       switch (message.op) {
         case 'info.get': {
           if (message.deps === undefined || message.moduleId === undefined || message.url === undefined) {
             throw new Error('engine thread: malformed info.get request');
           }
-          const result = await runInfo(message.deps, message.moduleId, message.url);
+          const result = await runInfo(message.deps, message.moduleId, message.url, readJar);
           reply({ ok: result.error === undefined, ...result });
           return;
         }
@@ -398,7 +568,7 @@ export function startEngineWorkerThread(parentPort: MessagePort): void {
           if (message.deps === undefined || message.moduleId === undefined) {
             throw new Error('engine thread: malformed chapter.create request');
           }
-          const result = await createChapterSession(message.deps, message.moduleId);
+          const result = await createChapterSession(message.deps, message.moduleId, readJar);
           reply({ ok: result.error === undefined, ...result });
           return;
         }
@@ -420,6 +590,7 @@ export function startEngineWorkerThread(parentPort: MessagePort): void {
               link: '',
             },
             message.args ?? {},
+            readJar,
           );
           reply({ ok: result.error === undefined, ...result });
           return;
@@ -447,8 +618,33 @@ export function startEngineWorkerThread(parentPort: MessagePort): void {
           if (message.sessionId === undefined) {
             throw new Error('engine thread: malformed chapter.dispose request');
           }
-          const result = await disposeChapterSession(message.sessionId);
+          const result = await disposeChapterSession(message.sessionId, readJar);
           reply({ ok: true, ...result });
+          return;
+        }
+        case 'directory.walk': {
+          if (message.deps === undefined || message.moduleId === undefined) {
+            throw new Error('engine thread: malformed directory.walk request');
+          }
+          const result = await runDirectoryWalk(
+            message.deps,
+            message.moduleId,
+            message.hostGate,
+            readJar,
+            yieldTurn,
+            (delta): void => {
+              parentPort.postMessage({ kind: 'jar.delta', opId: message.id, delta } satisfies JarDeltaNotice);
+            },
+          );
+          reply({ ok: result.error === undefined, ...result });
+          return;
+        }
+        case 'account.login': {
+          if (message.deps === undefined || message.moduleId === undefined || message.credentials === undefined) {
+            throw new Error('engine thread: malformed account.login request');
+          }
+          const result = await runLogin(message.deps, message.moduleId, message.credentials, readJar);
+          reply({ ok: result.error === undefined, ...result });
           return;
         }
         case 'ping': {
@@ -463,9 +659,31 @@ export function startEngineWorkerThread(parentPort: MessagePort): void {
     }
   };
 
-  parentPort.on('message', (message: EngineThreadRequest): void => {
+  parentPort.on('message', (message: EngineThreadRequest | JarReadReply): void => {
+    if ('kind' in message && message.kind === 'jar') {
+      // Answers the executing op's jar.read — never queued behind it.
+      const waiter = jarWaiters.get(message.reqId);
+      jarWaiters.delete(message.reqId);
+      waiter?.(message.cookies);
+      return;
+    }
+    const request = message as EngineThreadRequest;
     // STRICT serialization: one engine operation at a time (the same
-    // discipline the single-threaded main loop imposed before).
-    chain = chain.then((): Promise<void> => handle(message)).catch((): void => undefined);
+    // discipline the single-threaded main loop imposed before). The turn
+    // is queued NOW, in arrival order.
+    const turn = acquireTurn();
+    void (async (): Promise<void> => {
+      let release = await turn;
+      const yieldTurn = async (): Promise<void> => {
+        const next = acquireTurn();
+        release();
+        release = await next;
+      };
+      try {
+        await handle(request, yieldTurn);
+      } finally {
+        release();
+      }
+    })().catch((): void => undefined);
   });
 }

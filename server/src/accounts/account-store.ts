@@ -17,6 +17,12 @@ import type Database from 'better-sqlite3';
  * `cookies_enc`). `status` is the module AccountState ordinal
  * (0 asUnknown / 1 asChecking / 2 asValid / 3 asInvalid,
  * WebsiteModules.pas:78).
+ *
+ * `jar_enc` (sealed, added in place on existing dbs) is the module's
+ * cookie jar as it stood after the last login — the durable copy the
+ * runtime re-seeds the §5.3 jar from at boot, FMD2's modules.json
+ * `Cookies` array (saved WebsiteModules.pas:675-681, restored into the
+ * module CookieManager at startup :614-621).
  */
 
 export type AccountStatusOrdinal = 0 | 1 | 2 | 3;
@@ -27,6 +33,8 @@ export interface SealedAccountRow {
   readonly usernameEnc: string;
   readonly passwordEnc: string;
   readonly cookiesEnc: string;
+  /** Sealed module jar text after the last login ('' = none). */
+  readonly jarEnc: string;
   readonly status: AccountStatusOrdinal;
   readonly enabled: boolean;
   /** Epoch ms of the last write (bookkeeping, not API surface). */
@@ -46,6 +54,10 @@ export function ensureAccountsSchema(db: Database.Database): void {
       updated_at   INTEGER NOT NULL
     );
   `);
+  const columns = db.prepare('PRAGMA table_info(account)').all() as Array<{ readonly name: string }>;
+  if (!columns.some((column) => column.name === 'jar_enc')) {
+    db.exec(`ALTER TABLE account ADD COLUMN jar_enc TEXT NOT NULL DEFAULT ''`);
+  }
 }
 
 interface AccountDbRow {
@@ -53,6 +65,7 @@ interface AccountDbRow {
   readonly username_enc: string;
   readonly password_enc: string;
   readonly cookies_enc: string;
+  readonly jar_enc: string;
   readonly status: number;
   readonly enabled: number;
   readonly updated_at: number;
@@ -64,6 +77,7 @@ function toSealed(row: AccountDbRow): SealedAccountRow {
     usernameEnc: row.username_enc,
     passwordEnc: row.password_enc,
     cookiesEnc: row.cookies_enc,
+    jarEnc: row.jar_enc,
     status: (row.status === 1 || row.status === 2 || row.status === 3 ? row.status : 0) as AccountStatusOrdinal,
     enabled: row.enabled !== 0,
     updatedAt: row.updated_at,
@@ -81,7 +95,7 @@ export class SqliteAccountStore {
   public list(): SealedAccountRow[] {
     const rows = this.db
       .prepare(
-        `SELECT module_id, username_enc, password_enc, cookies_enc, status, enabled, updated_at
+        `SELECT module_id, username_enc, password_enc, cookies_enc, jar_enc, status, enabled, updated_at
            FROM account ORDER BY id`,
       )
       .all() as AccountDbRow[];
@@ -91,7 +105,7 @@ export class SqliteAccountStore {
   public get(moduleId: string): SealedAccountRow | undefined {
     const row = this.db
       .prepare(
-        `SELECT module_id, username_enc, password_enc, cookies_enc, status, enabled, updated_at
+        `SELECT module_id, username_enc, password_enc, cookies_enc, jar_enc, status, enabled, updated_at
            FROM account WHERE module_id = ?`,
       )
       .get(moduleId) as AccountDbRow | undefined;
@@ -99,7 +113,7 @@ export class SqliteAccountStore {
   }
 
   /** Insert-or-replace (the module-scoped UNIQUE). */
-  public upsert(row: Omit<SealedAccountRow, 'updatedAt'>): SealedAccountRow {
+  public upsert(row: Omit<SealedAccountRow, 'updatedAt' | 'jarEnc'>): SealedAccountRow {
     const now = Date.now();
     this.db
       .prepare(
@@ -130,15 +144,20 @@ export class SqliteAccountStore {
     return stored;
   }
 
-  /** Patch the status/cookies after a login WITHOUT touching the
+  /** Patch the status/cookies/jar after a login WITHOUT touching the
    * credentials (the login flow's write path). */
-  public updateLoginOutcome(moduleId: string, status: AccountStatusOrdinal, cookiesEnc: string): SealedAccountRow {
+  public updateLoginOutcome(
+    moduleId: string,
+    status: AccountStatusOrdinal,
+    cookiesEnc: string,
+    jarEnc: string,
+  ): SealedAccountRow {
     const now = Date.now();
     const result = this.db
       .prepare(
-        `UPDATE account SET status = ?, cookies_enc = ?, updated_at = ? WHERE module_id = ?`,
+        `UPDATE account SET status = ?, cookies_enc = ?, jar_enc = ?, updated_at = ? WHERE module_id = ?`,
       )
-      .run(status, cookiesEnc, now, moduleId);
+      .run(status, cookiesEnc, jarEnc, now, moduleId);
     if (result.changes === 0) {
       throw new Error(`no account row to update for module: ${moduleId}`);
     }
