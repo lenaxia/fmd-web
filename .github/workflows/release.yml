@@ -237,6 +237,10 @@ jobs:
             sed "s|^|${IMAGE}:|" image-tag-list.txt
             echo "EOF"
             echo "TAG=$TAG"
+            # The image version label (docker/Dockerfile FMD_WEB_VERSION):
+            # the tag minus its leading v; the Dockerfile build stage
+            # fails unless it equals the root package.json version.
+            echo "FMD_WEB_VERSION=${TAG#v}"
           } >> "$GITHUB_ENV"
 
       - name: Log in to ghcr.io
@@ -253,6 +257,8 @@ jobs:
           file: docker/Dockerfile
           push: true
           tags: ${{ env.IMAGE_TAGS }}
+          build-args: |
+            FMD_WEB_VERSION=${{ env.FMD_WEB_VERSION }}
 
       - name: Generate SBOM (syft, SPDX-JSON)
         uses: anchore/sbom-action@v0

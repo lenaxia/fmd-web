@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "fmd-web API",
-    "version": "0.1.0",
+    "version": "0.4.4",
     "description": "fmd-web server API (DESIGN.md §10). Contract-based: every schema here is generated from the zod source of truth (server/src/api/schemas.ts); the committed snapshot (server/src/api/openapi.snapshot.json) fails CI on unintended drift. Errors use one typed envelope: { error: { code, message, details? } }."
   },
   "servers": [

@@ -257,6 +257,17 @@ triggers `.github/workflows/release.yml`:
    version's CHANGELOG.md section as the body and `sbom.json` as its
    asset. Prerelease tags are marked as prereleases.
 
+**Version = the root `package.json` `version`** — the single source of
+truth. The server reads it at runtime (`server/src/version.ts`:
+`/healthz`, Settings → About, the OpenAPI `info.version`), every
+workspace `package.json` mirrors it, and the image job passes the tag
+minus its `v` as the `FMD_WEB_VERSION` build arg: the Dockerfile stamps
+it into `org.opencontainers.image.version` and **fails the build when
+the tag disagrees with `package.json`**. So a release bumps the root +
+workspace `package.json` versions (and `npm run api:snapshot`) in the
+release commit BEFORE tagging (`scripts/test/release.test.ts` pins the
+invariants). Local builds without the arg are labelled `local`.
+
 `workflow_dispatch` re-runs the same pipeline for an existing tag
 (releases are updated, images re-pushed, idempotent). No new secrets:
 everything runs on the built-in `GITHUB_TOKEN`. The weekly
@@ -338,3 +349,11 @@ fields, require-shim table, capability flags, invariants), validated by
 `server/src/engine/events` binding tables from it and CI cross-checks it
 against a fresh parse of the Pascal dispatchers (§13.5) — the §5.2 class
 of transcription error becomes mechanically impossible to reintroduce.
+
+## License
+
+fmd-web is licensed under the **GNU General Public License v2.0 only**
+(`GPL-2.0-only`, see [`LICENSE`](LICENSE)): it is a derivative work that
+re-hosts FMD2's GPLv2 Lua site modules. The `license` field of every
+`package.json` and the image's `org.opencontainers.image.licenses`
+label carry the same SPDX id.

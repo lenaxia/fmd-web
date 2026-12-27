@@ -35,15 +35,28 @@ RUN npm run build \
     && npm run build -w @fmd/web \
     && npm prune --omit=dev --no-audit --no-fund
 
+# Version single source of truth = the ROOT package.json `version`
+# (the server reads it at runtime: server/src/version.ts). The release
+# workflow passes the pushed tag minus its `v` as FMD_WEB_VERSION; a
+# tag that disagrees with package.json FAILS the image build here, so
+# the image label, the image tag and /healthz can never diverge.
+# Local builds may omit it (label falls back to `local`).
+ARG FMD_WEB_VERSION=""
+RUN node -e "const want = process.argv[1]; const have = require('./package.json').version; if (want !== '' && want !== have) { console.error('FMD_WEB_VERSION=' + want + ' != package.json version ' + have + ' (bump package.json before tagging)'); process.exit(1); } console.log('version stamp OK:', want === '' ? 'local build (package.json ' + have + ')' : have);" "$FMD_WEB_VERSION"
+
 FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS runtime
 
-# Release stamp (0.1.0): OCI image label + the composed fmd-web:<tag>
-# name (compose.yml FMD_WEB_IMAGE_TAG, default `local`). Keep in sync
-# with package.json + CHANGELOG.md — the release gate asserts it.
+# Release stamp: OCI image label + the composed fmd-web:<tag> name
+# (compose.yml FMD_WEB_IMAGE_TAG, default `local`). The version is NOT
+# a literal here: it is the build arg the build stage above verified
+# against the root package.json (the single source of truth). License:
+# GPL-2.0-only, matching LICENSE (derivative work re-hosting FMD2's
+# GPLv2 Lua modules).
+ARG FMD_WEB_VERSION=""
 LABEL org.opencontainers.image.title="fmd-web" \
-      org.opencontainers.image.version="0.1.0" \
+      org.opencontainers.image.version="${FMD_WEB_VERSION:-local}" \
       org.opencontainers.image.description="Dockerized web rebuild of FMD2 running FMD2's Lua site-module ecosystem and FMD2-DB catalogs unchanged (DESIGN.md v5)" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="GPL-2.0-only"
 
 ENV NODE_ENV=production \
     PORT=3000 \

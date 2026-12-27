@@ -1,7 +1,8 @@
 {
   "name": "@fmd/contract",
-  "version": "0.1.0",
+  "version": "0.4.4",
   "private": true,
+  "license": "GPL-2.0-only",
   "type": "module",
   "description": "Machine-readable FMD2 compatibility contract (DESIGN.md §5): source of generated code and CI drift checks.",
   "main": "./dist/types.js",
