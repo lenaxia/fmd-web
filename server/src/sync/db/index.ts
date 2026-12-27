@@ -43,3 +43,10 @@ export {
   isValidCatalogId,
 } from './catalog-store.js';
 export { CatalogSync, FMD2_DB_REPO_DEFAULT, type CatalogSyncOptions } from './sync-service.js';
+export {
+  CatalogIntegrityError,
+  INVALID_CATALOG_ERROR_PREFIX,
+  probeCatalogFile,
+  type CatalogIntegrityReason,
+  type CatalogProbe,
+} from './integrity.js';

@@ -6,6 +6,23 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Fixed: catalog/module install integrity — validate before replace,
+  self-repair broken catalogs, honor pin bumps (`tsk-ebony-steeple-loses`)**.
+  A zero-byte or garbage catalog from upstream no longer replaces the
+  installed good copy: every extracted db is probed (SQLite header,
+  read-only open, `quick_check`, the `masterlist` columns) before the
+  atomic rename, and a refusal is a typed `invalid-catalog:` failure.
+  A deleted or corrupted installed catalog repairs itself on the next
+  sync (its stored ETag is dropped instead of answering 304 forever),
+  and the bootstrap no longer trusts a receipt without a valid db.
+  Bumping `FMD2_LUA_SHA` on an existing data dir now runs module sync at
+  boot (a refused sync keeps the installed tree, loudly); a `lua/` lost
+  mid-swap is restored from its backup at boot, and crash leftovers are
+  swept. Concurrent syncs of one catalog / of modules join the one in
+  flight; the registry sweep and tree swap are serialized; "Sync all
+  catalogs" covers user-installed catalogs; SIGTERM during the catalog
+  stage no longer reports ready.
+
 ## [0.4.4] — 2026-12-05
 
 - **Fixed: the download queue renders by a deterministic state-priority

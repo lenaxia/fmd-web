@@ -55,6 +55,9 @@ import {
 import type { ModuleSummaryT, OptionValueT } from '../api/schemas.js';
 import { DEFAULT_WEBHOOK_EVENT_TOGGLES } from '../api/schemas.js';
 import { createModuleSyncService } from '../sync/modules/service.js';
+import { FileSyncStateStore } from '../sync/modules/state.js';
+import { recoverModuleTree } from '../sync/modules/swap.js';
+import { ModuleTreeGuard, singleFlight } from '../sync/modules/tree-guard.js';
 import { loadModuleSyncConfig, type ModuleSyncConfig } from '../sync/modules/config.js';
 import { CatalogSync } from '../sync/db/sync-service.js';
 import { DEFAULT_BOOTSTRAP_CATALOGS } from './catalog-defaults.js';
@@ -491,7 +494,25 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     moduleStateService.forModule(moduleId);
 
   // ── sync services ──────────────────────────────────────────────────
-  const moduleSync = createModuleSyncService(config.moduleSync, { hostFactory: luaHostFactory });
+  // Boot-time tree recovery (TLA SyncInstall F3/F5/NEW-4) — BEFORE the
+  // listener exists, so no module sync can be staging: restore a lua/
+  // lost between the swap's two renames, drop orphan backups and
+  // crashed `.sync-*` staging dirs.
+  const treeRecovery = recoverModuleTree(config.dataDir, { sweepLeftovers: true });
+  if (treeRecovery.restored !== undefined) {
+    log(`sync: lua tree missing at boot — restored the interrupted swap's backup (${treeRecovery.restored})`);
+  }
+  if (treeRecovery.removed.length > 0) {
+    log(`sync: removed ${String(treeRecovery.removed.length)} module-sync leftover(s) from a previous run`);
+  }
+  // Every whole-tree operation (module sync swap, registry sweep) is
+  // serialized (F4a), and concurrent module syncs join the in-flight
+  // one (NEW-3) — the second caller gets the same result.
+  const treeGuard = new ModuleTreeGuard();
+  const moduleSyncService = createModuleSyncService(config.moduleSync, { hostFactory: luaHostFactory });
+  const moduleSync = {
+    sync: singleFlight(() => treeGuard.exclusive(() => moduleSyncService.sync())),
+  };
   const sweep: RegistrySweep = substrate.createSweep({ luaRoot, hostFactory: luaHostFactory });
   // A fresh startup service per boot: in-memory persistence means every
   // boot sweeps (§9 SHA-gated caching resumes with the SQLite
@@ -505,8 +526,19 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     dataDir: config.dataDir,
     ...(config.dbUrl !== undefined ? { dbUrl: config.dbUrl } : {}),
     ...(config.dbApiBase !== undefined ? { apiBase: config.dbApiBase } : {}),
-    knownCatalogIds: (): readonly string[] => config.bootstrapCatalogIds,
+    // The update check re-verifies every catalog this instance holds —
+    // the bootstrap list AND user-installed ones (NEW-2).
+    knownCatalogIds: (): readonly string[] => catalogIdsToRefresh(),
   });
+  const catalogIdsToRefresh = (): readonly string[] => [
+    ...new Set([...config.bootstrapCatalogIds, ...catalogSync.installedIds()]),
+  ];
+  // NEW-4: tmp/ only holds in-flight archives — anything here now is
+  // crash residue from a previous process.
+  const tmpSwept = catalogSync.sweepTempDir();
+  if (tmpSwept > 0) {
+    log(`sync: removed ${String(tmpSwept)} catalog temp leftover(s) from a previous run`);
+  }
 
   // ── registry state (empty until bootstrap's sweep lands) ───────────
   // A substrate that vouches for its own registry rows (the stub proof;
@@ -515,8 +547,9 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   let booted = substrate.initialModules !== undefined;
   const bootRegistry = async (): Promise<{ source: string; modules: number; summary?: SweepOutcomeShape }> => {
     const { StartupRegistryService } = await import('../engine/index.js');
-    registry = new StartupRegistryService(sweep, new InMemoryModuleRegistryPersistence());
-    const result = await registry.boot();
+    const service = new StartupRegistryService(sweep, new InMemoryModuleRegistryPersistence());
+    registry = service;
+    const result = await treeGuard.exclusive(() => service.boot());
     moduleRows = result.modules;
     booted = true;
     return {
@@ -1157,7 +1190,9 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       };
     },
     syncAllCatalogs: async (): Promise<readonly CatalogSyncOutcome[]> => {
-      const results = await catalogSync.syncChanged(config.bootstrapCatalogIds);
+      // NEW-2: "Sync all" covers user-installed catalogs too, not only
+      // FMD_BOOTSTRAP_CATALOGS.
+      const results = await catalogSync.syncChanged(catalogIdsToRefresh());
       for (const result of results) {
         if (result.state === 'updated') {
           catalogFallback.invalidate(result.id);
@@ -1187,6 +1222,14 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       return { changed: check.changed, headSha: check.headSha };
     },
     catalogIds: config.bootstrapCatalogIds,
+    // F9: a receipt without a valid db is NOT installed.
+    catalogInstalled: (id: string): boolean => catalogSync.verifyInstalled(id).ok,
+    // F12: a bumped FMD2_LUA_SHA on a populated data dir re-syncs.
+    modulePin: {
+      configured: config.moduleSync.sha,
+      installed: async (): Promise<string | undefined> =>
+        (await new FileSyncStateStore(join(config.dataDir, 'sync-state.json')).get(config.moduleSync.repo))?.sha,
+    },
     log,
     ...(config.bootstrapStageDelayMs > 0 ? { stageDelayMs: config.bootstrapStageDelayMs } : {}),
     ...(config.bootstrapDisabled ? { disabled: true } : {}),

@@ -136,7 +136,14 @@ Procedure:
    diff. A pass-rate drop or a new known-broken module = stop and
    review the upstream commit.
 4. Land the PR (pin + diff report), redeploy; the runtime syncs only
-   the new pin (SHA-gated: unchanged trees skip the sweep).
+   the new pin (SHA-gated: unchanged trees skip the sweep). At boot the
+   bootstrap compares the installed tree's recorded sha
+   (`data/sync-state.json`) with `FMD2_LUA_SHA` and runs module sync on a
+   mismatch (log: `bootstrap: module pin changed (installed … → configured
+   …)`). If that sync is refused (fetch failure, staged Init-pass
+   validation / over-threshold) the installed tree is KEPT and the
+   instance boots on it with a `WARNING — module sync to the configured
+   pin failed` line; fix the cause and restart, or `POST /api/sync/modules`.
 
 ## Browser sidecar profile (§5.11, D2)
 
@@ -296,7 +303,8 @@ module's own `SetProxy` call still overrides at runtime (FMD2 parity,
 | Pack failures (`fmd_job_failures_total{kind="pack"}`) | Packer hit its 512 MB per-job budget or disk full (D16) | Check disk headroom under `library/`; retry the job — packing restarts from persisted markers; persistent failures on one chapter → inspect the page set size |
 | Sync rate-limit (403/429 in sync logs, batch stalls) | GitHub rate budget exhausted (§6.1: 10 req/s, burst 50) | The batch stops CLEANLY — pending catalog ids stay in `data/sync/catalog-batch.json`; wait for the rate window, then `POST /api/sync/catalog/all` resumes from ETags (unchanged blobs skip). Never loop-retry inside the window |
 | /readyz 503 `bootstrap: …` | D20 first-run bootstrap still running (or failed) | Watch the structured/plain bootstrap log lines; on FAILED the reason names the stage — fix upstream reachability, restart (stages skip when their artifact is installed) |
-| /readyz 503 `catalogs (…): file is not a database` | Catalog file corrupted (partial copy, bad restore) | /healthz stays 200 — do NOT restart-loop. Re-sync that catalog: `POST /api/sync/catalog/<ID>` (atomic re-install), or full restore from backup (see Backup/restore) |
+| /readyz 503 `catalogs (…): file is not a database` | Catalog file corrupted (partial copy, bad restore) | /healthz stays 200 — do NOT restart-loop. Re-sync that catalog: `POST /api/sync/catalog/<ID>` (a missing/corrupt installed copy drops its stored ETag and is fetched unconditionally, then re-installed atomically), or restart (the bootstrap re-syncs a bootstrap catalog whose db does not verify), or full restore from backup (see Backup/restore) |
+| Catalog sync `failed` with `invalid-catalog: <reason>` | The downloaded catalog failed the pre-install probe (zero-byte, not SQLite, `quick_check` failure, no `masterlist` table) | Nothing was replaced: the previous catalog (if any) keeps serving. The batch keeps the old ETag, so the next sync retries the upstream file; persistent failures = a broken FMD2-DB upload upstream |
 | Queue depth grows, nothing claims | Lane stopped / worker drain stuck | `GET /api/jobs?state=queued` for the lane; restart is safe (orphaned `running` rows re-enter as `retry` at boot, progress preserved) |
 
 ### Phase-3 e2e gate (`scripts/e2e.sh --phase3`) — failure artifacts
@@ -417,7 +425,13 @@ Flag unset = byte-identical to the pre-switch goldens.
 - Layout: `data/catalogs/<ID>.db` (read-only, rollback-journal) +
   install receipts `data/catalogs/<ID>.meta.json`; FTS sidecars
   `data/fts/<ID>.db`; batch state `data/sync/catalog-batch.json`;
-  scratch `data/tmp/` (cleaned after each install).
+  scratch `data/tmp/` (cleaned after each install, and swept at boot
+  for crash leftovers — as are orphan `.lua.previous-*` backups and
+  `.sync-*` module staging dirs; a `lua/` lost mid-swap is restored
+  from its backup at boot). Every extracted catalog is probed (SQLite
+  header, read-only open, `PRAGMA quick_check`, the `masterlist`
+  columns) BEFORE it may replace the installed copy. Syncs of one id
+  are single-flight (a second request joins the running one).
 - Extractor binary resolution: `FMD_CATALOG_7ZZ` → `7zz` → `7za` on
   PATH → the 7zip-bin binary shipped via node_modules (Dockerfile
   smoke-checks it at image build). Point `FMD_CATALOG_7ZZ` at an
