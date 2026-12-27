@@ -18,6 +18,10 @@ import {
   siteModule,
 } from './perf-helpers';
 
+// Budget for the settle-checkpointed scroll (frame-counted settles, up
+// to ~15 s on a loaded runner) — the same budget the mobile twin has.
+test.setTimeout(60_000);
+
 test.beforeEach(async ({ page }: { page: Page }): Promise<void> => {
   await installMockApi(page);
 });

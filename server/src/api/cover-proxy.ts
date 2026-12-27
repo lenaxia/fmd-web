@@ -492,15 +492,24 @@ export class CoverProxyService {
       const metaPath = path.join(this.cacheDir, `${key}.meta.json`);
       await fsp.writeFile(imgPath, bytes);
       await fsp.writeFile(metaPath, `${JSON.stringify(meta)}\n`);
-      await this.prune();
+      await this.prune(key);
     } catch {
       // unwritable data dir etc. — serve through, never fail the proxy
     }
   }
 
   /** Delete oldest `.img`/`.meta.json` pairs (by img mtime) until the
-   * directory is under maxCacheBytes. */
-  private async prune(): Promise<void> {
+   * directory is under maxCacheBytes.
+   *
+   * `justWritten` (the entry this fill just stored) is ALWAYS the
+   * newest, whatever its mtime says: the kernel stamps mtime from a
+   * coarse clock tick (≈1–4 ms on Linux, up to seconds on some
+   * overlay/network mounts), so back-to-back fills tie on mtimeMs and
+   * a wall-clock step can even invert them — an mtime-only sort then
+   * let readdir order delete the cover we are about to serve and keep
+   * the stale one. Remaining ties break on the key so the order is
+   * deterministic. */
+  private async prune(justWritten: string): Promise<void> {
     let entries: Dirent[];
     try {
       entries = await fsp.readdir(this.cacheDir, { withFileTypes: true });
@@ -526,7 +535,12 @@ export class CoverProxyService {
     if (total <= this.maxCacheBytes) {
       return;
     }
-    pairs.sort((a, b): number => a.mtimeMs - b.mtimeMs);
+    pairs.sort((a, b): number => {
+      if (a.key === justWritten || b.key === justWritten) {
+        return (a.key === justWritten ? 1 : 0) - (b.key === justWritten ? 1 : 0);
+      }
+      return a.mtimeMs - b.mtimeMs || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+    });
     for (const pair of pairs) {
       if (total <= this.maxCacheBytes) {
         break;

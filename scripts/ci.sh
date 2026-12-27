@@ -57,7 +57,24 @@ echo "==> test (unit + integration — the one offline suite, DESIGN.md §13)"
 # release workflow's gates container). Serial file execution is
 # deterministic; plain `npm test` stays available for fast local
 # iteration.
-npm test -- --no-file-parallelism
+# STILL UNROOT-CAUSED (tsk-daring-hurdle-kicks, 2026-12-27): the CI run
+# that crashed (47009455584) has its logs + artifacts behind auth (403
+# anonymously; no token in the dev sandbox), and the crash does not
+# reproduce locally — 3/3 consecutive full PARALLEL runs green on a
+# 4-CPU / 16 GiB cgroup at load 6-11, peak RSS of the whole vitest tree
+# 2.1 GiB, largest single fork 673 MiB (docs/evidence-daring-hurdle-
+# kicks.md). Memory exhaustion of a 16 GiB runner is therefore not a
+# plausible cause, and the observed "V8 fatal" signature needs the
+# dying fork's own report to name. So the NEXT occurrence is made
+# self-diagnosing: every node process of this leg (vitest, its forks,
+# test-spawned children) writes a Node diagnostic report (JS + native
+# stack, heap spaces, resource usage, the failing file's module graph)
+# on a V8 fatal error into web/test-results/node-reports, which the
+# release workflow's failure-artifacts step already uploads. Serial
+# stays until a report names the cause.
+mkdir -p web/test-results/node-reports
+NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--report-on-fatalerror --report-directory=$(pwd)/web/test-results/node-reports" \
+  npm test -- --no-file-parallelism
 
 echo "==> design-system gate (tokens-only styling; tsk-fuzzy-titanium-folds)"
 bash scripts/design-gate.sh
@@ -68,21 +85,14 @@ bash scripts/no-chapter-number-parsing-gate.sh
 echo "==> no-channel-adapters mutation tests (D1 §3: the webhook adapter ban must FIRE on planted adapters)"
 bash scripts/no-channel-adapters-mutate.sh
 
-# The release lane's documented Settings-perf-pair exemption
-# (RELEASE-NOTES 0.3.2): the two virtualization-scroll smoke specs
-# (perf.spec.ts:63 desktop, perf-mobile.spec.ts:68 mobile — "Settings
-# site list …") are pre-existing and known-flaky on loaded shared
-# machines; a battery may exempt EXACTLY this pair by exporting
-# FMD_E2E_GREP_INVERT (the release workflow passes 'Settings site
-# list' — unanchored: playwright's grep matches file+title, and that
-# phrase hits exactly the two exempt specs). Default: no exemption — every test runs.
-SMOKE_GREP_INVERT=()
-if [[ -n "${FMD_E2E_GREP_INVERT:-}" ]]; then
-  SMOKE_GREP_INVERT=(--grep-invert "${FMD_E2E_GREP_INVERT}")
-fi
-
+# No exemptions: every smoke spec gates. The former FMD_E2E_GREP_INVERT
+# knob (the release workflow skipped the 'Settings site list' perf pair
+# as "known-flaky on loaded runners") is gone — the pair's frame-time
+# budget was replaced by settle-then-count DOM assertions
+# (web/e2e/perf-helpers.ts, tsk-daring-hurdle-kicks), so a red there is
+# a real virtualization regression, never runner noise.
 echo "==> web e2e: smoke + keyboard-nav + virtualization perf (vite dev server, mock API)"
-npm run e2e -w @fmd/web -- "${SMOKE_GREP_INVERT[@]}"
+npm run e2e -w @fmd/web
 
 echo "==> web e2e: visual regression (per-page x per-theme fixtures, zero threshold)"
 npm run e2e:visual -w @fmd/web

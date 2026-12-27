@@ -407,6 +407,35 @@ describe('cover proxy contract', (): void => {
     expect(entries).toHaveLength(2); // exactly the v=2 pair
     expect(entries).toEqual(expect.arrayContaining([`${coverCacheKey(`${originUrl}/cover.png?v=2`)}.img`]));
   });
+
+  it('never prunes the entry it just wrote, even when file mtimes do not follow write order (same-tick / clock-step)', async (): Promise<void> => {
+    // The full-suite flake of the test above, made deterministic. The
+    // prune orders by img mtime, but the kernel stamps mtime from a
+    // COARSE clock (one tick ≈ 1–4 ms on Linux; 1–2 s on some
+    // overlay/FAT/NFS mounts), so two back-to-back cache writes under
+    // load carry the SAME mtimeMs and the sort cannot tell which is
+    // newer — readdir (hash) order decided, and the cover just fetched
+    // was deleted while the stale one survived. A wall-clock step back
+    // inverts the order outright. Model the worst case: the older
+    // entry's mtime is AHEAD of the new write.
+    const { app, cacheDir } = harness(rootUrl, { maxCacheBytes: PNG_BYTES.byteLength + 1 });
+    const first = await app.inject({
+      method: 'GET',
+      url: coverUrl(originUrl, MODULE_ID, `${originUrl}/cover.png?v=1`),
+    });
+    expect(first.statusCode).toBe(200);
+    const oldKey = coverCacheKey(`${originUrl}/cover.png?v=1`);
+    const future = new Date(Date.now() + 86_400_000);
+    fs.utimesSync(path.join(cacheDir, `${oldKey}.img`), future, future);
+
+    const second = await app.inject({
+      method: 'GET',
+      url: coverUrl(originUrl, MODULE_ID, `${originUrl}/cover.png?v=2`),
+    });
+    expect(second.statusCode).toBe(200);
+    const newKey = coverCacheKey(`${originUrl}/cover.png?v=2`);
+    expect(fs.readdirSync(cacheDir).sort()).toEqual([`${newKey}.img`, `${newKey}.meta.json`].sort());
+  });
 });
 
 describe('cover proxy unit seams', (): void => {

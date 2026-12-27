@@ -110,6 +110,16 @@ describe('§4 WAL discipline — auto-checkpoint sizing (default 1000 pages, tun
   });
 });
 
+/** A fake monotonic clock: every read advances by `stepMs`. */
+function steppingClock(stepMs: number): () => number {
+  let t = 0;
+  return (): number => {
+    const now = t;
+    t += stepMs;
+    return now;
+  };
+}
+
 describe('§4 checkpoint-stall drill — readers pin the WAL, writers never fail', () => {
   let dir: string;
   let writer: Database.Database;
@@ -124,7 +134,15 @@ describe('§4 checkpoint-stall drill — readers pin the WAL, writers never fail
     writer = openQueueDb(file);
     reader = new Database(file);
     reader.pragma('busy_timeout = 5000');
-    monitor = new CheckpointMonitor(250);
+    // The drill asserts READER-PIN semantics, not disk speed: the
+    // clock is injected (1 ms per checkpoint) so a real TRUNCATE fsync
+    // that takes > 250 ms on a loaded runner cannot classify the
+    // clean/drained runs as stalls. (Root cause of the full-suite
+    // failures recorded in docs/evidence-cozy-piano-verifies.md:92 —
+    // the drained TRUNCATE and the clean PASSIVE run were wall-clock
+    // timed against a 250 ms threshold.) The duration leg has its own
+    // deterministic test below.
+    monitor = new CheckpointMonitor(250, { now: steppingClock(1) });
     writer.exec('CREATE TABLE scratch (id INTEGER PRIMARY KEY, blob TEXT NOT NULL)');
   });
 
@@ -200,6 +218,20 @@ describe('§4 checkpoint-stall drill — readers pin the WAL, writers never fail
     expect(monitor.stats().stalls).toBe(0);
     expect(monitor.stats().runs).toBe(1);
     expect(monitor.stats().lastDurationMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it('a checkpoint SLOWER than the threshold is a stall even when it moved every frame (the duration leg)', () => {
+    for (let i = 0; i < 8; i += 1) {
+      writeOne();
+    }
+    // 300 ms between the two clock reads > the 250 ms threshold.
+    const slow = new CheckpointMonitor(250, { now: steppingClock(300) });
+    const outcome = slow.run(writer, 'PASSIVE');
+    expect(outcome.busy).toBe(false);
+    expect(outcome.checkpointed).toBe(outcome.log); // nothing pinned
+    expect(outcome.durationMs).toBe(300);
+    expect(outcome.stalled).toBe(true);
+    expect(slow.stats()).toEqual({ runs: 1, stalls: 1, lastDurationMs: 300, maxDurationMs: 300 });
   });
 
   it('rejects a non-positive stall threshold', () => {

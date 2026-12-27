@@ -155,12 +155,23 @@ export class CheckpointMonitor {
   private lastDurationMs = 0;
   private maxDurationMs = 0;
   private readonly stallThresholdMs: number;
+  private readonly now: () => number;
 
-  public constructor(stallThresholdMs: number = 500) {
+  /**
+   * @param options.now monotonic ms clock (default `performance.now`).
+   *   Injectable so the duration leg of the stall classification is
+   *   testable without real I/O timing: the WAL drills assert the
+   *   reader-pin semantics (`checkpointed < log`), and a real fsync
+   *   on a loaded shared runner can take longer than any fixed
+   *   threshold — which would turn a correctness drill into a
+   *   load-timing lottery.
+   */
+  public constructor(stallThresholdMs: number = 500, options: { readonly now?: () => number } = {}) {
     if (!Number.isFinite(stallThresholdMs) || stallThresholdMs <= 0) {
       throw new Error('stallThresholdMs must be > 0');
     }
     this.stallThresholdMs = stallThresholdMs;
+    this.now = options.now ?? ((): number => performance.now());
   }
 
   /**
@@ -175,7 +186,7 @@ export class CheckpointMonitor {
    * count as stalls too.
    */
   public run(db: Database.Database, mode: CheckpointMode = 'PASSIVE'): CheckpointOutcome {
-    const started: number = performance.now();
+    const started: number = this.now();
     // better-sqlite3 surfaces the (busy, log, checkpointed) triple as
     // `unknown` from pragma() — cast at the boundary, then guard.
     const rows = db.pragma(`wal_checkpoint(${mode})`) as Array<{
@@ -183,7 +194,7 @@ export class CheckpointMonitor {
       log: number;
       checkpointed: number;
     }>;
-    const durationMs: number = performance.now() - started;
+    const durationMs: number = this.now() - started;
     const first: { busy: number; log: number; checkpointed: number } | undefined = rows[0];
     const busy: boolean = (first?.busy ?? 0) !== 0;
     const log: number = first?.log ?? 0;
