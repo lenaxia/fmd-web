@@ -44,10 +44,28 @@ interface Frame {
   id?: string;
   fromId?: string;
   toId?: string;
+  epoch?: string;
+  replay?: boolean;
 }
 
 function frames(sock: FakeSocket): Frame[] {
   return sock.sent.map((f) => JSON.parse(f) as Frame);
+}
+
+/**
+ * The resync answer: `resync` first, then (only) the full buffered tail
+ * as replay-flagged events, re-seeding the client's cursor. Returns the
+ * tail's ids.
+ */
+function resyncTail(sock: FakeSocket): string[] {
+  const all = frames(sock);
+  expect(all[0]?.type).toBe('resync');
+  const rest = all.slice(1);
+  for (const f of rest) {
+    expect(f.type).toBe('event');
+    expect(f.replay).toBe(true);
+  }
+  return rest.map((f) => f.id as string);
 }
 
 function eventIds(sock: FakeSocket): string[] {
@@ -60,7 +78,9 @@ function connect(hub: WsHub, socket: HubSocket, lastEventId?: string): WsSubscri
   const sub = hub.connect(socket);
   const hello: Record<string, unknown> = { type: 'hello' };
   if (lastEventId !== undefined) {
+    // A reconnecting client echoes the epoch its cursor was issued in.
     hello['lastEventId'] = lastEventId;
+    hello['epoch'] = hub.epoch;
   }
   hub.onMessage(sub, JSON.stringify(hello));
   return sub;
@@ -117,14 +137,16 @@ describe('WsHub — live fanout', (): void => {
 });
 
 describe('WsHub — D19 reconnect decisions', (): void => {
-  it('hello WITHOUT lastEventId replays the full buffered tail, then streams live', (): void => {
+  it('hello WITHOUT lastEventId answers resync + the full buffered tail, then streams live', (): void => {
     const hub = new WsHub({ tickIntervalMs: 0 });
     publish(hub, { state: 'running' }); // id 1 pre-dates the client
     const sock = new FakeSocket();
     connect(hub, sock);
-    expect(eventIds(sock)).toEqual(['1']); // full tail (buffers absorb pre-hello publishes)
+    expect(resyncTail(sock)).toEqual(['1']); // full tail (buffers absorb pre-hello publishes)
     publish(hub, { state: 'done' }); // id 2 — live
     expect(eventIds(sock)).toEqual(['1', '2']);
+    expect(frames(sock).at(-1)?.replay).toBeUndefined();
+    expect(frames(sock).at(-1)?.epoch).toBe(hub.epoch);
     hub.close();
   });
 
@@ -159,7 +181,7 @@ describe('WsHub — D19 reconnect decisions', (): void => {
     const hub = new WsHub({ tickIntervalMs: 0 });
     const sock = new FakeSocket();
     connect(hub, sock, '50');
-    expect(frames(sock).map((f) => f.type)).toEqual(['resync']);
+    expect(resyncTail(sock)).toEqual([]);
     hub.close();
   });
 
@@ -168,7 +190,7 @@ describe('WsHub — D19 reconnect decisions', (): void => {
     publish(hub, { state: 'running' }); // 1
     const sock = new FakeSocket();
     connect(hub, sock, '50');
-    expect(frames(sock).map((f) => f.type)).toEqual(['resync']);
+    expect(resyncTail(sock)).toEqual(['1']);
     hub.close();
   });
 
@@ -181,7 +203,7 @@ describe('WsHub — D19 reconnect decisions', (): void => {
     publish(hub, { id: 'a', state: 'failed' }); // 5 → evicts id 2 (watermark 2)
     const behind = new FakeSocket();
     connect(hub, behind, '1');
-    expect(frames(behind).map((f) => f.type)).toEqual(['resync']);
+    expect(resyncTail(behind)).toEqual(['3', '4', '5']);
     // The boundary case: the cursor AT the watermark is exactly reconstructable.
     const exact = new FakeSocket();
     connect(hub, exact, '2');
@@ -203,7 +225,7 @@ describe('WsHub — D19 reconnect decisions', (): void => {
     now = MAX_AGE_MS;
     const aged = new FakeSocket();
     connect(hub, aged, '1');
-    expect(frames(aged).map((f) => f.type)).toEqual(['resync']);
+    expect(resyncTail(aged)).toEqual([]);
     hub.close();
   });
 
@@ -212,15 +234,15 @@ describe('WsHub — D19 reconnect decisions', (): void => {
     publish(hub, { state: 'running' });
     const garbage = new FakeSocket();
     hub.onMessage(hub.connect(garbage), '{not json');
-    expect(frames(garbage).map((f) => f.type)).toEqual(['resync']);
+    expect(resyncTail(garbage)).toEqual(['1']);
     const wrong = new FakeSocket();
     hub.onMessage(hub.connect(wrong), JSON.stringify({ type: 'hello', lastEventId: 'not-a-number' }));
-    expect(frames(wrong).map((f) => f.type)).toEqual(['resync']);
+    expect(resyncTail(wrong)).toEqual(['1']);
     // A valid-JSON frame that is NOT a hello is a handshake protocol
     // violation → same safe fallback: resync, then live.
     const ping = new FakeSocket();
     hub.onMessage(hub.connect(ping), JSON.stringify({ type: 'ping' }));
-    expect(frames(ping).map((f) => f.type)).toEqual(['resync']);
+    expect(resyncTail(ping)).toEqual(['1']);
     // After the handshake, later frames are ignored (no re-hello, no
     // resync for chatter on a live connection).
     const live = new FakeSocket();
@@ -255,7 +277,7 @@ describe('WsHub — D19 reconnect decisions', (): void => {
     // Cursor BELOW the watermark → not reconstructable → resync.
     const behind = new FakeSocket();
     connect(hub, behind, '0');
-    expect(frames(behind).map((f) => f.type)).toEqual(['resync']);
+    expect(resyncTail(behind)).toHaveLength(1000);
     // The watermark itself and everything above it are exact replays.
     const atWatermark = new FakeSocket();
     connect(hub, atWatermark, '1');
@@ -327,7 +349,7 @@ describe('WsHub — D21 slow-consumer policy (drop-oldest + gap marker)', (): vo
     expect(hub.stats.droppedEvents + kept.length).toBe(41);
   });
 
-  it('a resync hint survives queue overflow (re-emitted at the tail)', (): void => {
+  it('a resync hint survives queue overflow (re-emitted at the HEAD, ahead of newer events)', (): void => {
     const hub = new WsHub({ tickIntervalMs: 0, queueLimit: 4, bufferedLimitBytes: 1 });
     const sock = new StalledSocket();
     // Hub has no events → the hello answers resync into the (unbounded) queue.
@@ -337,7 +359,8 @@ describe('WsHub — D21 slow-consumer policy (drop-oldest + gap marker)', (): vo
     }
     sock.stalled = false;
     publish(hub, { state: 'running' }); // flush trigger
-    expect(frames(sock).some((f) => f.type === 'resync')).toBe(true);
+    expect(frames(sock)[0]?.type).toBe('resync');
+    expect(frames(sock).filter((f) => f.type === 'resync')).toHaveLength(1);
   });
 
   it('a full-tail backfill is delivered complete with zero drops (unbounded hello phase)', (): void => {
@@ -361,10 +384,10 @@ describe('WsHub — D21 slow-consumer policy (drop-oldest + gap marker)', (): vo
     const hub = new WsHub({ tickIntervalMs: 0, bufferedLimitBytes: 1 });
     const sock = new FakeSocket();
     sock.buffered = Number.MAX_SAFE_INTEGER; // stalled
-    connect(hub, sock);
+    connect(hub, sock); // cursor-less hello → resync, parked
     publish(hub, { state: 'running' }); // 1 → queued, parked
     expect(sock.sent).toHaveLength(0);
-    expect(hub.stats.queuedMessages).toBe(1);
+    expect(hub.stats.queuedMessages).toBe(2);
     sock.buffered = 0; // stall ends
     publish(hub, { state: 'done' }); // 2 → enqueue pumps both
     expect(eventIds(sock)).toEqual(['1', '2']);
@@ -379,7 +402,7 @@ describe('WsHub — D21 slow-consumer policy (drop-oldest + gap marker)', (): vo
     hub.onClose(sub);
     expect(hub.stats.subscribers).toBe(0);
     publish(hub, { state: 'running' }); // no subscribers → buffered only
-    expect(sock.sent).toHaveLength(0);
+    expect(eventIds(sock)).toEqual([]);
     hub.close();
   });
 

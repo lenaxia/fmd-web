@@ -14,7 +14,7 @@ import {
   ActiveDownloadRegistry,
   toJobWire,
 } from '../../src/runtime/download-lane.js';
-import type { SqliteJobQueue } from '../../src/jobs/queue/queue.js';
+import { RETENTION_MS, type SqliteJobQueue } from '../../src/jobs/queue/queue.js';
 import { downloadPayload, mkTmpDir, openHarness, rmDir } from '../jobs/helpers.js';
 import type { JobT } from '@fmd/contract';
 
@@ -25,6 +25,10 @@ function makeService(): {
   queue: PublishingJobQueue;
   active: ActiveDownloadRegistry;
   published: JobT[];
+  /** How often the queue asked the hub to resync every client (F8). */
+  invalidations: () => number;
+  /** The deleted job ids each invalidation carried. */
+  invalidated: string[][];
   /** The harness FakeClock — advance() it to stagger row timestamps. */
   clock: ReturnType<typeof openHarness>['clock'];
   dir: string;
@@ -34,9 +38,16 @@ function makeService(): {
   const harness = openHarness(dir);
   const sqlite: SqliteJobQueue = harness.queue;
   const published: JobT[] = [];
-  const queue = new PublishingJobQueue(sqlite, (job): void => {
-    published.push(toJobWire(job));
-  });
+  const invalidated: string[][] = [];
+  const queue = new PublishingJobQueue(
+    sqlite,
+    (job): void => {
+      published.push(toJobWire(job));
+    },
+    (removedJobIds): void => {
+      invalidated.push([...removedJobIds]);
+    },
+  );
   const active = new ActiveDownloadRegistry();
   const service = new RuntimeJobService(queue, (jobId): boolean => active.cancel(jobId));
   return {
@@ -44,6 +55,8 @@ function makeService(): {
     queue,
     active,
     published,
+    invalidations: (): number => invalidated.length,
+    invalidated,
     clock: harness.clock,
     dir,
     close(): void {
@@ -313,6 +326,59 @@ describe('PublishingJobQueue (WS mirror)', (): void => {
       queue.cancel(job.id);
       expect(published.at(-1)?.state).toBe('cancelled');
       expect(published.length).toBeGreaterThanOrEqual(4);
+    } finally {
+      close();
+    }
+  });
+
+  it('a delete and a retention prune invalidate the hub (other clients resync — TLA+ WsBackfill F8)', (): void => {
+    const { service, queue, published, invalidations, invalidated, close } = makeService();
+    try {
+      const { job } = service.createDownload({
+        moduleId: DOWNLOAD_PAYLOAD.moduleId,
+        mangaUrl: DOWNLOAD_PAYLOAD.mangaUrl,
+        chapterLink: DOWNLOAD_PAYLOAD.chapterLink,
+      });
+      const before = published.length;
+      service.remove(job.id);
+      // No ghost snapshot is broadcast, but every client is told to refetch.
+      expect(published).toHaveLength(before);
+      expect(invalidated).toEqual([[job.id]]); // its WS ring is dropped too
+
+      const { job: other } = service.createDownload({
+        moduleId: DOWNLOAD_PAYLOAD.moduleId,
+        mangaUrl: DOWNLOAD_PAYLOAD.mangaUrl,
+        chapterLink: '/other-chapter',
+      });
+      queue.cancel(other.id);
+      expect(queue.pruneRetention()).toBe(0);
+      expect(invalidations()).toBe(1); // nothing pruned: no resync storm
+      expect(queue.pruneRetention(RETENTION_MS * 2)).toBe(1);
+      expect(invalidations()).toBe(2);
+      expect(invalidated[1]).toEqual([]);
+    } finally {
+      close();
+    }
+  });
+
+  it('REST reads serve the live coalesced progress the WS events carry (TLA+ WsBackfill F9)', (): void => {
+    const { service, queue, published, close } = makeService();
+    try {
+      const { job } = service.createDownload({
+        moduleId: DOWNLOAD_PAYLOAD.moduleId,
+        mangaUrl: DOWNLOAD_PAYLOAD.mangaUrl,
+        chapterLink: DOWNLOAD_PAYLOAD.chapterLink,
+      });
+      queue.claim('download', { workerId: 'test' });
+      // Several ticks inside one coalescing window: the persisted row
+      // lags, the published snapshots do not.
+      queue.updateProgress(job.id, { done: 1, total: 3 });
+      queue.updateProgress(job.id, { done: 2, total: 3 });
+      queue.updateProgress(job.id, { done: 3, total: 3 });
+      expect(published.at(-1)?.progress).toEqual({ done: 3, total: 3 });
+      expect(service.get(job.id)?.progress).toEqual({ done: 3, total: 3 });
+      const listed = service.list({ limit: 20 }).jobs.find((j) => j.id === job.id);
+      expect(listed?.progress).toEqual({ done: 3, total: 3 });
     } finally {
       close();
     }

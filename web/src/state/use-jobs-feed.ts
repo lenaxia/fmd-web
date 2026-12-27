@@ -1,15 +1,17 @@
 /**
  * Downloads-page live feed (D19/D21): bind the WS backfill controller
  * to the React Query jobs caches. Events patch every `['jobs', …]`
- * cache in place; a `resync` hint or a `gap` marker (D21) invalidates
- * the jobs queries (full refetch) and the connection status is exposed
- * for the UI badge.
+ * cache in place, version-guarded (jobs-convergence.ts: an older
+ * snapshot never replaces a newer row, whichever path wrote it); a
+ * `resync` hint or a `gap` marker (D21) invalidates the jobs queries
+ * (full refetch, retried with backoff while it fails) and the
+ * connection status is exposed for the UI badge.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { QueryClient, InfiniteData } from '@tanstack/react-query';
 import { useQueryClient } from '@tanstack/react-query';
 import type { components } from '../api/openapi';
-import type { JobT, JobsPageT } from '../api/hooks';
+import type { JobsPageT } from '../api/hooks';
 import { wsEndpointUrl } from '../api/client';
 import {
   WsBackfillController,
@@ -17,18 +19,13 @@ import {
   type WebSocketFactory,
 } from './ws-backfill';
 import { eventJobToWire } from './ws-protocol';
+import { knownJobs, patchJobsData } from './jobs-convergence';
 
-/** Apply one job snapshot to a cached jobs page (replace or prepend). */
-export function patchJobsPage(page: JobsPageT, job: JobT): JobsPageT {
-  const index = page.jobs.findIndex((j): boolean => j.id === job.id);
-  if (index === -1) {
-    // New job (queued) — prepend; cursor drift is healed by resync.
-    return { ...page, jobs: [job, ...page.jobs] };
-  }
-  const jobs = [...page.jobs];
-  jobs[index] = job;
-  return { ...page, jobs };
-}
+export { patchJobsPage } from './jobs-convergence';
+
+/** Backoff for re-running a resync refetch that failed (F6). */
+export const RESYNC_RETRY_BASE_MS = 2_000;
+export const RESYNC_RETRY_MAX_MS = 30_000;
 
 export interface JobsFeed {
   readonly status: WsStatus;
@@ -45,9 +42,10 @@ export function useJobsFeed(options: {
   webSocketFactory?: WebSocketFactory;
   /**
    * R5 arrival: per-event tap (post-cache-patch) with the phase —
-   * 'backfill' marks replayed events after a reconnect (consumers
-   * suppress transient reactions like completion toasts for them;
-   * the away summary covers offline gaps instead).
+   * 'backfill' marks frames the hub flagged as replays (a reconnect
+   * backfill, or the buffered tail on page load); consumers suppress
+   * transient reactions like completion toasts for them; the away
+   * summary covers offline gaps instead.
    */
   onJobEvent?: (job: components['schemas']['Job'], phase: JobsEventPhase) => void;
 }): JobsFeed {
@@ -65,20 +63,48 @@ export function useJobsFeed(options: {
 
   useEffect((): (() => void) => {
     if (!enabled) return (): void => {};
+    const known = knownJobs(queryClient);
+    let disposed = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryAttempt = 0;
+    // A resync/gap refetch that fails (a brief 503) would otherwise
+    // leave the missed window unrecovered until some unrelated trigger:
+    // retry it with capped backoff until the active jobs queries load.
+    const refetchJobs = (): void => {
+      if (retryTimer !== undefined) {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+      }
+      void queryClient.invalidateQueries({ queryKey: ['jobs'] }).then((): void => {
+        if (disposed) return;
+        const failed = queryClient
+          .getQueryCache()
+          .findAll({ queryKey: ['jobs'], type: 'active' })
+          .some((query): boolean => query.state.status === 'error');
+        if (!failed) {
+          retryAttempt = 0;
+          return;
+        }
+        const delay = Math.min(RESYNC_RETRY_BASE_MS * 2 ** Math.min(retryAttempt, 8), RESYNC_RETRY_MAX_MS);
+        retryAttempt += 1;
+        retryTimer = setTimeout(refetchJobs, delay);
+      });
+    };
     const controller = new WsBackfillController({
       url: wsEndpointUrl(),
       ...(factoryRef.current !== undefined ? { webSocketFactory: factoryRef.current } : {}),
       onEvent: (event): void => {
         // Infinite-query caches hold InfiniteData — patch every page.
+        // A query still loading its first page has no data to patch:
+        // the remembered snapshot is merged into that page on arrival.
         const wire = eventJobToWire(event);
+        known.observe(wire);
         queryClient.setQueriesData<InfiniteData<JobsPageT>>({ queryKey: ['jobs'] }, (data) =>
-          data === undefined
-            ? data
-            : { ...data, pages: data.pages.map((page): JobsPageT => patchJobsPage(page, wire)) },
+          data === undefined ? data : patchJobsData(data, wire),
         );
-        // 'backfilling' status = replayed events after a reconnect
-        // (D19): everything else is live.
-        onJobEventRef.current?.(wire, controller.status === 'backfilling' ? 'backfill' : 'live');
+        // The hub flags replays (hello backfill, and the tail after a
+        // resync — every page load): only unflagged frames are live.
+        onJobEventRef.current?.(wire, event.replay === true ? 'backfill' : 'live');
         setFeed((prev) => ({
           ...prev,
           status: controller.status,
@@ -87,7 +113,8 @@ export function useJobsFeed(options: {
         }));
       },
       onResync: (): void => {
-        void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+        retryAttempt = 0;
+        refetchJobs();
         setFeed((prev) => ({
           ...prev,
           resyncCount: prev.resyncCount + 1,
@@ -114,6 +141,8 @@ export function useJobsFeed(options: {
       });
     }, 500);
     return (): void => {
+      disposed = true;
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
       clearInterval(poll);
       controller.stop();
     };

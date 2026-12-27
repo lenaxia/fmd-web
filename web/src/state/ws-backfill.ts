@@ -6,12 +6,15 @@
  *
  * Protocol (documented §10 client contract — mirrored by the shared
  * zod schemas in @fmd/contract, which the server hub validates with):
- *   client → `{type:'hello', lastEventId?}` on every open; the id is the
- *            last seen event, so the server backfills what was missed.
- *   server → `{type:'event', id, job}` snapshots (live or backfill)
- *   server → `{type:'resync'}` when the requested window is outside the
- *            ring buffer (last 1000 events/job, 15 min max age): the
- *            client must refetch full state and reset its cursor.
+ *   client → `{type:'hello', lastEventId?, epoch?}` on every open; the
+ *            id is the last seen event and the epoch the hub instance
+ *            that issued it, so the server backfills what was missed.
+ *   server → `{type:'event', id, job, epoch, replay?}` snapshots (live,
+ *            or `replay: true` for backfill)
+ *   server → `{type:'resync'}` when the requested window cannot be
+ *            replayed exactly (no cursor, another hub epoch, outside the
+ *            ring buffer): the client must refetch full state and reset
+ *            its cursor.
  *   server → `{type:'gap', fromId, toId}` when the connection's
  *            outbound queue dropped events (D21 slow-consumer policy):
  *            same obligation — refetch full state and reset the cursor.
@@ -51,6 +54,8 @@ export interface WsBackfillOptions {
   readonly onResync: () => void;
   readonly webSocketFactory?: WebSocketFactory;
   readonly initialLastEventId?: string;
+  /** The hub epoch `initialLastEventId` was issued in. */
+  readonly initialEpoch?: string;
   readonly backoffBaseMs?: number;
   readonly backoffMaxMs?: number;
   /** Timer injection for tests; default setTimeout/clearTimeout. */
@@ -77,6 +82,8 @@ export class WsBackfillController {
   private statusValue: WsStatus = 'idle';
   private attemptValue = 0;
   private lastEventIdValue: string | undefined;
+  /** Hub epoch of the cursor (from the same frame — never mixed). */
+  private epochValue: string | undefined;
   private stopped = true;
   private resyncPending = false;
 
@@ -86,7 +93,9 @@ export class WsBackfillController {
     this.backoffBaseMs = options.backoffBaseMs ?? DEFAULT_BACKOFF_BASE_MS;
     this.backoffMaxMs = options.backoffMaxMs ?? DEFAULT_BACKOFF_MAX_MS;
     this.schedule = options.scheduleTimer ?? ((fn, ms) => setTimeout(fn, ms));
-    this.cancel = options.cancelTimer ?? ((h) => clearTimeout(h));    this.lastEventIdValue = options.initialLastEventId;
+    this.cancel = options.cancelTimer ?? ((h) => clearTimeout(h));
+    this.lastEventIdValue = options.initialLastEventId;
+    this.epochValue = options.initialEpoch;
   }
 
   get status(): WsStatus {
@@ -95,6 +104,10 @@ export class WsBackfillController {
 
   get lastEventId(): string | undefined {
     return this.lastEventIdValue;
+  }
+
+  get epoch(): string | undefined {
+    return this.epochValue;
   }
 
   get reconnectAttempt(): number {
@@ -170,7 +183,11 @@ export class WsBackfillController {
     if (socket === null) return;
     const hello: HelloMessage =
       this.lastEventIdValue !== undefined
-        ? { type: 'hello', lastEventId: this.lastEventIdValue }
+        ? {
+            type: 'hello',
+            lastEventId: this.lastEventIdValue,
+            ...(this.epochValue !== undefined ? { epoch: this.epochValue } : {}),
+          }
         : { type: 'hello' };
     socket.send(JSON.stringify(hello));
   }
@@ -193,6 +210,7 @@ export class WsBackfillController {
       case 'event': {
         if (this.statusValue === 'backfilling') this.setStatus('open');
         this.lastEventIdValue = message.id;
+        this.epochValue = message.epoch;
         this.opts.onEvent?.(message);
         break;
       }
@@ -201,6 +219,7 @@ export class WsBackfillController {
         // cursor applies); only sync-progress subscribers care.
         if (this.statusValue === 'backfilling') this.setStatus('open');
         this.lastEventIdValue = message.id;
+        this.epochValue = message.epoch;
         this.opts.onSyncEvent?.(message);
         break;
       }
@@ -213,6 +232,7 @@ export class WsBackfillController {
         if (!this.resyncPending) {
           this.resyncPending = true;
           this.lastEventIdValue = undefined;
+          this.epochValue = undefined;
           try {
             this.opts.onResync();
           } finally {
@@ -260,7 +280,12 @@ export function parseServerMessage(data: unknown): WsServerMessage | null {
     return { type: 'gap', fromId: record['fromId'], toId: record['toId'] };
   }
   if (record['type'] === 'event' && typeof record['id'] === 'string' && typeof record['job'] === 'object' && record['job'] !== null) {
-    return { type: 'event', id: record['id'], job: record['job'] as components['schemas']['Job'] };
+    return {
+      type: 'event',
+      id: record['id'],
+      job: record['job'] as components['schemas']['Job'],
+      ...streamMeta(record),
+    };
   }
   if (
     record['type'] === 'sync' &&
@@ -271,9 +296,19 @@ export function parseServerMessage(data: unknown): WsServerMessage | null {
     (record['sync'] as Record<string, unknown>)['jobId'] !== '' &&
     typeof (record['sync'] as Record<string, unknown>)['phase'] === 'string'
   ) {
-    return { type: 'sync', id: record['id'], sync: record['sync'] as CatalogSyncProgressT };
+    return { type: 'sync', id: record['id'], sync: record['sync'] as CatalogSyncProgressT, ...streamMeta(record) };
   }
   return null;
+}
+
+/** The optional stream envelope fields: hub epoch + replay flag. */
+function streamMeta(record: Record<string, unknown>): { epoch?: string; replay?: boolean } {
+  const epoch = record['epoch'];
+  const replay = record['replay'];
+  return {
+    ...(typeof epoch === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(epoch) ? { epoch } : {}),
+    ...(typeof replay === 'boolean' ? { replay } : {}),
+  };
 }
 
 /** Contract event ids are decimal digit strings (`WsEventIdSchema`). */

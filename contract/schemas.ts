@@ -61,6 +61,11 @@ export const JobSchema = z.object({
    */
   failureKind: JobFailureKindSchema.optional(),
   createdAt: TimestampSchema,
+  /**
+   * Strictly increasing per job (every write advances it by at least
+   * 1 ms): the row's version. Clients merging WS snapshots and REST
+   * pages keep whichever is newer by it.
+   */
   updatedAt: TimestampSchema,
 });
 export type JobT = z.infer<typeof JobSchema>;
@@ -255,6 +260,17 @@ export const WsEventIdSchema = z.string().regex(/^\d+$/, 'expected a decimal eve
 export type WsEventIdT = z.infer<typeof WsEventIdSchema>;
 
 /**
+ * Hub epoch: an opaque token that is fresh for every hub instance (every
+ * server start). Event ids restart at 1 with each epoch, so a cursor is
+ * only meaningful together with the epoch it was issued in. Every
+ * event/sync frame carries the epoch, and a reconnect hello echoes the
+ * epoch of its cursor. A cursor without an epoch, or with any other
+ * epoch than the hub's own, is never replayed: the hub answers `resync`.
+ */
+export const WsEpochSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'expected an opaque epoch token');
+export type WsEpochT = z.infer<typeof WsEpochSchema>;
+
+/**
  * D19 ring-buffer bounds, published here so server and clients agree
  * on the numbers the `resync` hint is derived from: the hub keeps the
  * LAST `WS_RING_CAPACITY` events per job and drops buffered events
@@ -267,8 +283,14 @@ export const WS_RING_MAX_AGE_MS = 15 * 60 * 1000;
 /** Client → hub, sent on EVERY open (D19 backfill cursor). */
 export const WsHelloMessageSchema = z.object({
   type: z.literal('hello'),
-  /** Last seen event id; omit on a first connect (live tail only). */
+  /**
+   * Last seen event id; omit on a first connect. A hello without a
+   * cursor is answered with `resync` followed by the full buffered tail
+   * (the client cannot know what it missed, so it refetches).
+   */
   lastEventId: WsEventIdSchema.optional(),
+  /** The epoch `lastEventId` was issued in (from that event's frame). */
+  epoch: WsEpochSchema.optional(),
 });
 export type WsHelloMessageT = z.infer<typeof WsHelloMessageSchema>;
 
@@ -279,6 +301,14 @@ export const WsJobEventMessageSchema = z.object({
   id: WsEventIdSchema,
   /** Current snapshot of the affected job (same schema as REST). */
   job: JobSchema,
+  /** The hub epoch the id belongs to (echo it in the next hello). */
+  epoch: WsEpochSchema.optional(),
+  /**
+   * true when the frame is a backfill replay of an already-published
+   * event (answering a hello), absent on live frames. Clients keep
+   * transient reactions (completion toasts, nav dot) to live frames.
+   */
+  replay: z.boolean().optional(),
 });
 export type WsJobEventMessageT = z.infer<typeof WsJobEventMessageSchema>;
 
@@ -297,10 +327,14 @@ export const WsGapMessageSchema = z.object({
 export type WsGapMessageT = z.infer<typeof WsGapMessageSchema>;
 
 /**
- * Hub → client (D19): the requested replay window is outside the ring
- * buffer (last 1000 events per job, 15 min max age, or a cursor from a
- * previous hub epoch). The client must refetch full state and reset its
- * cursor; live events keep flowing.
+ * Hub → client (D19): the hello's cursor cannot be replayed exactly —
+ * no cursor at all, a cursor without an epoch or from another hub epoch
+ * (a server restart), a cursor ahead of the newest id, or a window
+ * outside the ring buffer (last 1000 events per job, 15 min max age).
+ * The client must refetch full state; the hub follows the resync with
+ * the full buffered tail (`replay: true` frames), which re-seeds the
+ * cursor, then live events flow. Also pushed to live connections when a
+ * job row is deleted or pruned (no snapshot expresses a delete).
  */
 export const WsResyncMessageSchema = z.object({ type: z.literal('resync') });
 export type WsResyncMessageT = z.infer<typeof WsResyncMessageSchema>;
@@ -360,6 +394,10 @@ export const WsSyncEventMessageSchema = z.object({
   /** Monotonic event id — the client's backfill cursor (D19). */
   id: WsEventIdSchema,
   sync: CatalogSyncProgressSchema,
+  /** The hub epoch the id belongs to (see the job event frame). */
+  epoch: WsEpochSchema.optional(),
+  /** true on backfill replays (see the job event frame). */
+  replay: z.boolean().optional(),
 });
 export type WsSyncEventMessageT = z.infer<typeof WsSyncEventMessageSchema>;
 

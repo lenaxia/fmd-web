@@ -680,9 +680,15 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     // [parity-sweep] M2: live retention window (0 days = keep forever).
     retentionMs: (): number => settings.retentionSettings().days * 86_400_000,
   });
-  const publishingQueue = new PublishingJobQueue(sqliteQueue, (job): void => {
-    wsHub.publish(toJobWire(job));
-  });
+  const publishingQueue = new PublishingJobQueue(
+    sqliteQueue,
+    (job): void => {
+      wsHub.publish(toJobWire(job));
+    },
+    (removedJobIds): void => {
+      wsHub.invalidate(removedJobIds);
+    },
+  );
   // §4 job counters: the instrumented wrapper sits OUTSIDE the WS
   // publisher so every mutation (WS-mirrored or not) feeds the series,
   // and the depth/state gauges snapshot the LIVE queue at scrape.

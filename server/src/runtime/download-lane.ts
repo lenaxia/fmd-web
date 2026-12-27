@@ -129,6 +129,12 @@ export class PublishingJobQueue implements JobQueue {
   constructor(
     private readonly inner: JobQueue,
     private readonly publish: (job: QueueJob) => void,
+    /**
+     * A state change no snapshot can express (delete, retention prune):
+     * live clients must refetch (`WsHub.invalidate` → resync). Carries
+     * the deleted job ids when known (a prune does not report them).
+     */
+    private readonly invalidate: (removedJobIds: readonly string[]) => void = (): void => {},
   ) {}
 
   enqueue(
@@ -173,13 +179,15 @@ export class PublishingJobQueue implements JobQueue {
   }
 
   /**
-   * Delete the row. NOT published: the D19 WS protocol carries job
-   * snapshots only (no deletion frame), so re-broadcasting the
-   * pre-delete snapshot would resurrect a ghost in live caches —
-   * deleting clients refetch the list instead.
+   * Delete the row. No snapshot is published (re-broadcasting the
+   * pre-delete snapshot would resurrect a ghost in live caches); every
+   * OTHER client still has to drop the row, so the hub is invalidated:
+   * live subscribers get a `resync` and refetch (TLA+ WsBackfill F8).
    */
   remove(jobId: string): QueueJob {
-    return this.inner.remove(jobId);
+    const job = this.inner.remove(jobId);
+    this.invalidate([job.id]);
+    return job;
   }
 
   byIdempotencyKey(key: string): QueueJob | undefined {
@@ -215,7 +223,13 @@ export class PublishingJobQueue implements JobQueue {
   }
 
   pruneRetention(now?: number): number {
-    return this.inner.pruneRetention(now);
+    const removed = this.inner.pruneRetention(now);
+    if (removed > 0) {
+      // Silent deletes, same obligation as `remove` (F8). Pruned rows are
+      // terminal for at least a day: their ring events aged out long ago.
+      this.invalidate([]);
+    }
+    return removed;
   }
 
   recoverOrphans(now?: number): number {
@@ -322,7 +336,22 @@ export class RuntimeJobService implements JobService {
 
   get(id: string): JobRecord | undefined {
     const job = this.queue.get(id);
-    return job === undefined || job.lane !== 'download' ? undefined : toJobRecord(job);
+    return job === undefined || job.lane !== 'download' ? undefined : toJobRecord(this.withLiveProgress(job));
+  }
+
+  /**
+   * REST reads serve the LIVE coalesced progress of a running row, the
+   * same value its WS progress events carry (TLA+ WsBackfill F9): the
+   * persisted row lags by up to the ≤1 s flush, so a resync refetch
+   * would otherwise show older progress than the stream already did.
+   * Terminal rows need no overlay (the transition flushes atomically).
+   */
+  private withLiveProgress(job: QueueJob): QueueJob {
+    if (job.state !== 'running') {
+      return job;
+    }
+    const live = this.queue.progressOf(job.id);
+    return live !== undefined ? { ...job, progress: live } : job;
   }
 
   list(opts: JobsListOptions): JobsPage {
@@ -374,11 +403,11 @@ export class RuntimeJobService implements JobService {
     const last = page.at(-1);
     if (page.length < all.length && last !== undefined) {
       return {
-        jobs: page.map((job): JobRecord => toJobRecord(job)),
+        jobs: page.map((job): JobRecord => toJobRecord(this.withLiveProgress(job))),
         nextCursor: encodeCursor(jobsDisplayCursorRecord(jobDisplayKey(last))),
       };
     }
-    return { jobs: page.map((job): JobRecord => toJobRecord(job)) };
+    return { jobs: page.map((job): JobRecord => toJobRecord(this.withLiveProgress(job))) };
   }
 
   cancel(id: string): JobRecord {

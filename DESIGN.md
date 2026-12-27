@@ -670,12 +670,15 @@ POST  /api/jobs/download {…, idempotencyKey}
       → identical-key replay: original job, 200
       → key reuse with different payload: 409
 GET   /api/jobs?state=&cursor=
-WS    /ws          reconnect: client sends lastEventId → server backfills
-                   missed events (ring buffer: last 1000 events per job,
-                   max age 15 min — older replays get a "resync" hint),
-                   then streams live; a hello without a cursor gets the
-                   full buffered tail; slow consumers get drop-oldest +
-                   a contiguous "gap" marker (D21) instead of silent loss
+WS    /ws          reconnect: client sends lastEventId + its hub epoch →
+                   server backfills missed events (ring buffer: last 1000
+                   events per job, max age 15 min — older replays get a
+                   "resync" hint), then streams live; a hello without a
+                   cursor, or with a cursor from another epoch (restart),
+                   gets "resync" + the full buffered tail (replay-flagged);
+                   a delete or retention prune resyncs every client;
+                   slow consumers get drop-oldest + a contiguous "gap"
+                   marker (D21) instead of silent loss
 GET   /healthz /readyz
 
 First-run bootstrap: on startup with an empty data dir, module sync and
@@ -801,7 +804,7 @@ fmd-web/
 | D18 | zstd add-on trigger | concrete: nightly live-smoke auto-detects undecoded bodies (content-type/body mismatch); **≥2 affected modules in one week** flips the decoder on and `Accept-Encoding` gains zstd |
 | D19 | WS backfill bound | ring buffer: last 1000 events per job, 15 min max age; older → "resync" hint (§10) |
 | D20 | First-run bootstrap | auto-trigger module+catalog sync on empty data dir (default; disable via env — **implemented**: `FMD_BOOTSTRAP_DISABLE=1` short-circuits the first-run sync entirely — zero sync jobs enqueued, zero upstream traffic, `/readyz` stays green with the lua-tree readiness check dropped); explicit empty-state UI |
-| D21 | WS slow consumers | per-subscriber bounded outbound queue; overflow → **drop-oldest + one contiguous `gap` marker** (client refetches and resets its cursor — same obligation as `resync`); the hello/replay step enqueues unbounded (ring-capped), so a backfill is never truncated by the connection's own queue; pump gate = `socket.bufferedAmount` soft cap, overridable per deployment (`canSend`) since kernels absorb writes for paused readers; dropped `resync` hints are re-emitted at the tail |
+| D21 | WS slow consumers | per-subscriber bounded outbound queue; overflow → **drop-oldest + one contiguous `gap` marker** (client refetches and resets its cursor — same obligation as `resync`); the hello/replay step enqueues unbounded (ring-capped), so a backfill is never truncated by the connection's own queue; pump gate = `socket.bufferedAmount` soft cap, overridable per deployment (`canSend`) since kernels absorb writes for paused readers; dropped `resync` hints are re-emitted at the head |
 
 ---
 
