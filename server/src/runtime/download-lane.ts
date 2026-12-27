@@ -36,6 +36,7 @@ import {
   type QueueJob,
 } from '../jobs/queue/queue.js';
 import { DownloadChapterRunner } from '../jobs/download/download-runner.js';
+import type { OutboundPolicy } from '../engine/facade.js';
 import { ConcurrentImageWorkerPool } from '../jobs/download/image-worker-pool.js';
 import { PerHostSiteLimiter } from '../jobs/download/site-limiter.js';
 import type { HostPacerPort } from '../jobs/host-pacing.js';
@@ -663,6 +664,12 @@ export interface DownloadLaneDeps {
    * lane tests).
    */
   readonly onChapterDownloaded?: (data: ChapterDownloadedData) => void;
+  /**
+   * Page-image outbound policy per module (allow-list + effective proxy,
+   * outbound-policy.ts), resolved per job so a proxy change applies to
+   * the next job. Absent = loopback-only, direct (hermetic lane tests).
+   */
+  readonly outbound?: (moduleId: string) => OutboundPolicy;
 }
 
 /** Deterministic work-dir segment for a URL's tail (path-safe) — the
@@ -780,6 +787,7 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
           maxThreadPerTaskLimit: deps.performance?.().threadsPerChapter ?? 1,
           ...(resumeMarkers !== undefined ? { resumeMarkers } : {}),
           imageRetryBudget: deps.performance?.().retryCount ?? deps.imageRetryBudget ?? 2,
+          ...(deps.outbound !== undefined ? { outbound: deps.outbound(payload.moduleId) } : {}),
           persistMarkers: (pageLinks): void => {
             writeMarkers(workDir, pageLinks);
             const done = pageLinks.filter((marker): boolean => marker === 'D').length;

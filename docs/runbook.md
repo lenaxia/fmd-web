@@ -253,10 +253,25 @@ runbook* and docs/evidence-api-scripting.md § 14.
 Settings → Proxy (and `GET/PUT /api/settings`, `PUT
 /api/settings/proxy`) expose the GLOBAL proxy: exactly the FMD2
 `SetProxy` five strings — `type` HTTP|SOCKS4|SOCKS5 (empty type = no
-proxy), host, port (string), user, pass. The engine seeds every module
-HTTP object with the effective config before its first request; a
-module's own `SetProxy` call still overrides at runtime (FMD2 parity,
-`httpsendthread.pas:838-874`).
+proxy), host, port (string), user, pass. The effective config is
+applied to EVERY site hop and fails closed: module HTTP (info,
+favorites checks, chapter hooks, the live-scrape walker, account
+login, the registry Check probe), page images and covers. A
+configured proxy that is down fails the request (`proxy connect
+failed: …` / `proxy request failed via SOCKS5 proxy …`); nothing ever
+falls back to a direct connection. The operator's proxy is pinned on
+the transport, so a module's own `SetProxy` call cannot bypass it (no
+bundled module calls it; FMD2 `httpsendthread.pas:838-874`).
+Not proxied (operator infrastructure, not site traffic): the lua-tree
+and catalog sync from GitHub, the webhook receiver and the FlareSolverr
+sidecar (the sidecar fetches the site itself, with its own network).
+
+- Page images and covers obey the same `FMD_HTTP_ALLOW_HOSTS` list as
+  module HTTP (loopback always allowed; exact host or `*`; private /
+  link-local IP literals refused even under `*`), re-checked on every
+  redirect hop (at most 5, FMD2 `FMaxRedirect`). Narrowing the list to
+  a site's own host therefore also blocks its off-domain image CDN —
+  add the CDN host too.
 
 - Per-module overrides: Settings → Modules → Configure → "Module proxy
   override" (or `PUT /api/modules/:id` with `proxy`). Explicit `null`

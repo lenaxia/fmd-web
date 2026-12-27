@@ -15,6 +15,7 @@ import {
   type RecordedResponseResolver,
 } from './http-shim.js';
 import type { ProxyConfig } from './http-proxy.js';
+import { withEnforcedProxy } from './outbound-policy.js';
 import type { BypassExecutorPort } from '../sidecar/bypass-adapter.js';
 import { installRequireShim } from './lua-require.js';
 // The ONE sanctioned src-side import of the migration module (D4): it
@@ -61,7 +62,7 @@ export interface InstallShimsOptions {
    * override, else the global config — §9/§10 settings): exact SetProxy
    * field semantics; a module's own SetProxy call overrides at runtime.
    */
-  readonly initialProxy?: ProxyConfig;
+  readonly initialProxy?: ProxyConfig | null;
   /**
    * §5.11 browser sidecar adapter: when present the `fmd.subprocess`
    * stub routes RunCommandHide to it (bounded concurrency 2, 60 s
@@ -153,6 +154,13 @@ export function installShims(
     ...(options.bypass !== undefined ? { bypass: options.bypass } : {}),
   });
 
+  // The settings proxy reaches every HTTP object (operator review F4:
+  // it used to be dropped here, so every module hop went direct) and is
+  // pinned on the transport, so a configured proxy can never fall back
+  // to a direct hop (outbound-policy.ts).
+  const initialProxy = options.initialProxy ?? undefined;
+  const transport =
+    options.transport !== undefined ? withEnforcedProxy(options.transport, initialProxy) : undefined;
   let lastHandle: ReturnType<typeof makeHttpShim> | undefined;
   const makeHTTP = (): LuaFacadeSpec => {
     const handle = makeHttpShim(bridge, {
@@ -162,8 +170,9 @@ export function installShims(
       ...(options.sharedCookies !== undefined ? { sharedCookies: options.sharedCookies } : {}),
       ...(options.gate !== undefined ? { gate: options.gate } : {}),
       ...(options.egress !== undefined ? { egress: options.egress } : {}),
-      ...(options.transport !== undefined ? { transport: options.transport } : {}),
+      ...(transport !== undefined ? { transport } : {}),
       ...(options.fsJail !== undefined ? { fsJail: options.fsJail } : {}),
+      ...(initialProxy !== undefined ? { initialProxy } : {}),
     });
     lastHandle = handle;
     return handle.spec;

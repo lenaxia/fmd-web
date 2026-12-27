@@ -34,7 +34,8 @@ import type { MessagePort } from 'node:worker_threads';
 import type { HostLogRecord } from '@fmd/contract';
 import { ApiError } from '@fmd/contract';
 import { createModuleRuntime } from './module-runtime.js';
-import { LoopbackHttpTransport } from '../shims/http-transport.js';
+import { LoopbackHttpTransport, type HttpTransportPort } from '../shims/http-transport.js';
+import { OutboundPolicy } from '../shims/outbound-policy.js';
 import { EgressPolicy } from '../shims/http-egress.js';
 import { CookieJar } from '../shims/http-cookies.js';
 import type { ProxyConfig } from '../shims/http-proxy.js';
@@ -62,8 +63,8 @@ export interface EngineThreadDeps {
   readonly bypassUrl?: string;
   /** §5.3 jar replica seed (main-thread snapshot). */
   readonly cookies: ReadonlyArray<readonly [string, string]>;
-  /** Settings-resolved proxy for the run (plain config). */
-  readonly proxy?: ProxyConfig;
+  /** Settings-resolved proxy for the run (plain config; null = direct). */
+  readonly proxy?: ProxyConfig | null;
 }
 
 interface ChapterSession {
@@ -170,8 +171,15 @@ function depsKey(deps: EngineThreadDeps): string {
   return JSON.stringify([deps.allowedHosts, deps.ca ?? [], deps.tlsVerify ?? null]);
 }
 
-function transportFor(deps: EngineThreadDeps): LoopbackHttpTransport {
-  return transports.get(depsKey(deps), (): LoopbackHttpTransport => {
+/**
+ * The ONE transport every worker op uses, under the outbound policy
+ * (outbound-policy.ts): the op's allow-list and its settings proxy are
+ * enforced on every hop, whether or not the service on top forwards the
+ * proxy into its HTTP objects. A configured proxy that is unreachable
+ * fails the hop; nothing falls back to a direct connection.
+ */
+export function transportFor(deps: EngineThreadDeps): HttpTransportPort {
+  const socket = transports.get(depsKey(deps), (): LoopbackHttpTransport => {
     const allowedHosts = [...deps.allowedHosts];
     return new LoopbackHttpTransport({
       allowedHosts,
@@ -179,6 +187,7 @@ function transportFor(deps: EngineThreadDeps): LoopbackHttpTransport {
       ...(deps.tlsVerify !== undefined ? { tlsVerify: deps.tlsVerify } : {}),
     });
   }, (t): void => { t.dispose(); });
+  return new OutboundPolicy({ allowedHosts: deps.allowedHosts, proxy: deps.proxy ?? null }).enforce(socket);
 }
 
 function bypassFor(deps: EngineThreadDeps): FlareSolverrBypassExecutor | undefined {
@@ -256,7 +265,7 @@ async function runInfo(deps: EngineThreadDeps, moduleId: string, url: string): P
       records.push(record);
     },
     availabilitySink: collectingSink(availability),
-    ...(deps.proxy !== undefined ? { proxyFor: (): ProxyConfig | undefined => deps.proxy } : {}),
+    ...(deps.proxy !== undefined ? { proxyFor: (): ProxyConfig | undefined => deps.proxy ?? undefined } : {}),
     ...(bypass !== undefined ? { bypass } : {}),
     moduleState: (): Promise<ModuleSharedState> => Promise.resolve(fakeSharedState(moduleId, jar)),
     hostFactory: workerSubstrate.createHostFactory(),
@@ -289,7 +298,7 @@ async function createChapterSession(deps: EngineThreadDeps, moduleId: string): P
       records.push(record);
     },
     availabilitySink: collectingSink(availability),
-    ...(deps.proxy !== undefined ? { proxyFor: (): ProxyConfig | undefined => deps.proxy } : {}),
+    ...(deps.proxy !== undefined ? { proxyFor: (): ProxyConfig | undefined => deps.proxy ?? undefined } : {}),
     ...(bypass !== undefined ? { bypass } : {}),
     moduleState: (): Promise<ModuleSharedState> => Promise.resolve(fakeSharedState(moduleId, jar)),
     hostFactory: workerSubstrate.createHostFactory(),
@@ -429,7 +438,7 @@ export function startEngineWorkerThread(parentPort: MessagePort): void {
             egress: new EgressPolicy({ allow: [...message.deps.egressAllow] }),
             modules: message.deps.modules,
             moduleId: message.moduleId,
-            ...(message.deps.proxy !== undefined ? { proxy: message.deps.proxy } : {}),
+            ...(message.deps.proxy !== undefined && message.deps.proxy !== null ? { proxy: message.deps.proxy } : {}),
           });
           reply({ ok: true, probe });
           return;

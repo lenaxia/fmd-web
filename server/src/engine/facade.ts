@@ -142,6 +142,12 @@ export type { HttpTransportPort } from './shims/http-shim.js';
 export type { ProxyConfig } from './shims/http-proxy.js';
 export { normalizeProxyConfig } from './shims/http-proxy.js';
 export { LoopbackHttpTransport } from './shims/http-transport.js';
+export {
+  OutboundPolicy,
+  OutboundPolicies,
+  OutboundRefusedError,
+  OUTBOUND_REFUSED,
+} from './shims/outbound-policy.js';
 export { SyncHostGate, type HostGatePort } from './shims/http-hostgate.js';
 export { setDefaultRequestTimeoutMs } from './shims/http-pipeline.js';
 // [inbox-bounce] app-layer constants that previously deep-imported the

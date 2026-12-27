@@ -80,6 +80,10 @@ export interface ImageFetchResult {
   readonly bytes: Uint8Array;
   /** True when the fetch was aborted by job cancellation (§4). */
   readonly cancelled: boolean;
+  /** Transport-level failure text (proxy/connect/refusal), when there was no response. */
+  readonly error?: string;
+  /** The outbound policy refused the hop (deterministic — never retried). */
+  readonly refused?: boolean;
 }
 
 /**

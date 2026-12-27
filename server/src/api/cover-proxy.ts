@@ -17,7 +17,9 @@
  * (hermetic tests), every other host requires an FMD_HTTP_ALLOW_HOSTS
  * entry (exact hostname, or `*`). The blocking Atomics.wait transport
  * itself is unusable from an async Fastify handler, so the fetch rides
- * undici — the SAME allow-list input, the SAME verdict semantics.
+ * the async half of the outbound policy (engine outbound-policy.ts) —
+ * the SAME allow-list, re-checked on every redirect hop, and the
+ * addressed module's effective proxy, fail closed.
  *
  * http:// cover urls: try https FIRST (verified live — fmcdn.mfcdn.net
  * serves https), and only when the https hop fails at the NETWORK
@@ -30,10 +32,15 @@ import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import { fetch as undiciFetch } from 'undici';
+import type { fetch as undiciFetch } from 'undici';
 import { ApiError, notFound } from './errors.js';
 import type { ModuleService } from './services.js';
-import { ACCEPT_IMAGE_VALUE, DEFAULT_TIMEOUT_MS, DEFAULT_USER_AGENT } from '../engine/facade.js';
+import {
+  ACCEPT_IMAGE_VALUE,
+  DEFAULT_TIMEOUT_MS,
+  DEFAULT_USER_AGENT,
+  OutboundPolicy,
+} from '../engine/facade.js';
 
 /**
  * Known image-CDN hosts that are NOT under any module's RootURL domain
@@ -183,8 +190,15 @@ export interface CoverProxyOptions {
   readonly timeoutMs?: number;
   /** Clock injection for deterministic ttl tests. */
   readonly now?: () => number;
-  /** Fetch injection for hermetic tests (defaults to undici fetch). */
+  /** Fetch injection for hermetic tests (defaults to the outbound policy). */
   readonly fetchImpl?: typeof undiciFetch;
+  /**
+   * The addressed module's outbound policy (allow-list + effective
+   * proxy, outbound-policy.ts): every cover hop, redirects included, is
+   * re-checked and rides the module's proxy. Default: the allow-list
+   * above, direct.
+   */
+  readonly outbound?: (moduleId: string) => OutboundPolicy;
 }
 
 export interface CoverProxyResult {
@@ -226,7 +240,8 @@ export class CoverProxyService {
   private readonly maxImageBytes: number;
   private readonly timeoutMs: number;
   private readonly now: () => number;
-  private readonly fetchImpl: typeof undiciFetch;
+  private readonly fetchImpl: typeof undiciFetch | undefined;
+  private readonly outbound: (moduleId: string) => OutboundPolicy;
   /** In-flight dedup so a grid of rows for one cover fetches once. */
   private readonly inFlight = new Map<string, Promise<{ bytes: Uint8Array; contentType: string }>>();
 
@@ -239,7 +254,9 @@ export class CoverProxyService {
     this.maxImageBytes = Math.max(1, options.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES);
     this.timeoutMs = Math.max(1000, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     this.now = options.now ?? ((): number => Date.now());
-    this.fetchImpl = options.fetchImpl ?? undiciFetch;
+    this.fetchImpl = options.fetchImpl;
+    const allowedHosts = [...this.allowedHosts];
+    this.outbound = options.outbound ?? ((): OutboundPolicy => new OutboundPolicy({ allowedHosts }));
   }
 
   /** Validate + resolve a module cover url (foreign/malformed → typed
@@ -361,11 +378,11 @@ export class CoverProxyService {
       target: URL,
       headers: Record<string, string>,
     ): Promise<{ bytes: Uint8Array; contentType: string }> => {
-      const response = await this.fetchImpl(target.toString(), {
-        headers,
-        redirect: 'follow',
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
+      const signal = AbortSignal.timeout(this.timeoutMs);
+      const response =
+        this.fetchImpl !== undefined
+          ? await this.fetchImpl(target.toString(), { headers, redirect: 'follow', signal })
+          : await this.outbound(moduleId).fetch(target.toString(), { headers, signal });
       if (!response.ok) {
         throw new UpstreamStatusError(
           response.status,

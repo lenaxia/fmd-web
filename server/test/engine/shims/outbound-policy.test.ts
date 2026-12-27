@@ -1,0 +1,213 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  OUTBOUND_REFUSED,
+  OutboundPolicies,
+  OutboundPolicy,
+  OutboundRefusedError,
+  withEnforcedProxy,
+} from '../../../src/engine/shims/outbound-policy.js';
+import type { HttpTransportPort, RawHttpRequest, RawHttpResult } from '../../../src/engine/shims/http-transport.js';
+import { ModuleImageDownloader } from '../../../src/engine/services/image-fetch.js';
+import { transportFor } from '../../../src/engine/services/engine-thread-worker.js';
+import {
+  deadPort,
+  socks5,
+  startCountingOrigin,
+  startMiniSocks5,
+  type CountingOrigin,
+  type MiniSocks5,
+} from './outbound-fixtures.js';
+
+/**
+ * Outbound fails closed (operator review F4 + NEW-3; NORTHSTAR §3
+ * "module-validated outbound"). Loopback only: the origin, the dead
+ * proxy port and the SOCKS5 proxy all bind 127.0.0.1; off-list hosts are
+ * refused before any DNS lookup or socket.
+ */
+
+let origin: CountingOrigin;
+let proxy: MiniSocks5;
+let dead: number;
+
+beforeAll(async (): Promise<void> => {
+  origin = await startCountingOrigin();
+  proxy = await startMiniSocks5();
+  dead = await deadPort();
+});
+
+afterAll(async (): Promise<void> => {
+  await proxy.close();
+  await origin.close();
+});
+
+function recording(): HttpTransportPort & { readonly seen: RawHttpRequest[] } {
+  const seen: RawHttpRequest[] = [];
+  return {
+    seen,
+    send(request: RawHttpRequest): RawHttpResult {
+      seen.push(request);
+      return { ok: true, error: '', status: 200, statusText: 'OK', headers: [], setCookie: [], body: new Uint8Array(1) };
+    },
+  };
+}
+
+function request(url: string, extra: Partial<RawHttpRequest> = {}): RawHttpRequest {
+  return { method: 'GET', url, headers: {}, body: '', timeoutMs: 5000, ...extra };
+}
+
+describe('OutboundPolicy.check (allow-list + SSRF guard)', (): void => {
+  it('loopback is always allowed; other hosts need an exact FMD_HTTP_ALLOW_HOSTS entry', (): void => {
+    const policy = new OutboundPolicy({ allowedHosts: ['mangapill.com'] });
+    expect(policy.check('http://127.0.0.1:9/x').allowed).toBe(true);
+    expect(policy.check('https://mangapill.com/manga/1').allowed).toBe(true);
+    const refused = policy.check('https://cdn.readdetectiveconan.com/file/1.jpg');
+    expect(refused.allowed).toBe(false);
+    expect(refused.reason).toContain(OUTBOUND_REFUSED);
+    expect(refused.reason).toContain('cdn.readdetectiveconan.com');
+    expect(refused.reason).toContain('FMD_HTTP_ALLOW_HOSTS');
+  });
+
+  it('`*` opens public hosts but never private/link-local literals', (): void => {
+    const policy = new OutboundPolicy({ allowedHosts: ['*'] });
+    expect(policy.check('https://any.example/x').allowed).toBe(true);
+    expect(policy.check('http://169.254.169.254/latest/meta-data').allowed).toBe(false);
+    expect(policy.check('http://10.0.0.5/x').allowed).toBe(false);
+  });
+
+  it('refuses non-http schemes and an off-list proxy host', (): void => {
+    expect(new OutboundPolicy().check('file:///etc/passwd').allowed).toBe(false);
+    const viaRemoteProxy = new OutboundPolicy({
+      allowedHosts: ['site.test'],
+      proxy: { type: 'SOCKS5', host: '203.0.113.9', port: '1080', user: '', pass: '' },
+    });
+    const verdict = viaRemoteProxy.check('https://site.test/x');
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.reason).toContain('proxy host 203.0.113.9');
+  });
+});
+
+describe('OutboundPolicy.enforce (the synchronous §5.4 transport)', (): void => {
+  it('pins the settings proxy on every hop, overriding the HTTP object state', (): void => {
+    const inner = recording();
+    const wrapped = new OutboundPolicy({ proxy: socks5(dead) }).enforce(inner);
+    wrapped.send(request('http://127.0.0.1:1/a'));
+    wrapped.send(request('http://127.0.0.1:1/b', { proxy: { type: 'HTTP', host: '127.0.0.1', port: '2', user: '', pass: '' } }));
+    expect(inner.seen.map((r) => r.proxy)).toEqual([
+      { type: 'SOCKS5', host: '127.0.0.1', port: String(dead), user: '', pass: '' },
+      { type: 'SOCKS5', host: '127.0.0.1', port: String(dead), user: '', pass: '' },
+    ]);
+  });
+
+  it('a refused hop never reaches the transport', (): void => {
+    const inner = recording();
+    const result = new OutboundPolicy({ allowedHosts: ['site.test'] }).enforce(inner).send(request('http://other.test/'));
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('other.test is outside the module HTTP allow-list');
+    expect(inner.seen).toHaveLength(0);
+  });
+
+  it('withEnforcedProxy (installShims seam): pins when set, passes through when direct', (): void => {
+    const inner = recording();
+    withEnforcedProxy(inner, socks5(dead)).send(request('http://127.0.0.1:1/'));
+    withEnforcedProxy(inner, null).send(request('http://127.0.0.1:1/'));
+    withEnforcedProxy(inner, { type: '', host: '', port: '', user: '', pass: '' }).send(request('http://127.0.0.1:1/'));
+    expect(inner.seen.map((r) => r.proxy?.port)).toEqual([String(dead), undefined, undefined]);
+  });
+
+  it('engine worker transportFor: a dead proxy fails the hop and the origin sees no connection', (): void => {
+    // Every worker op (info, chapter hooks, probe — and the walk/login
+    // ops story 13 moves onto this thread) builds its transport here.
+    const before = origin.connections();
+    const transport = transportFor({
+      luaRoot: '/nonexistent',
+      modules: [],
+      allowedHosts: [],
+      egressAllow: ['127.0.0.1', 'localhost', '::1'],
+      cookies: [],
+      proxy: { type: 'SOCKS5', host: '127.0.0.1', port: String(dead), user: '', pass: '' },
+    });
+    const result = transport.send(request(`${origin.base}/img/1.png`));
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('proxy connect failed');
+    expect(result.error).toContain(String(dead));
+    expect(origin.connections()).toBe(before);
+  });
+});
+
+describe('OutboundPolicy.fetch (async: page images, covers)', (): void => {
+  it('direct loopback fetch works (control)', async (): Promise<void> => {
+    const response = await new OutboundPolicy().fetch(`${origin.base}/img/control.png`);
+    expect(response.status).toBe(200);
+    expect(origin.paths()).toContain('/img/control.png');
+  });
+
+  it('a dead SOCKS5 proxy fails the fetch with a proxy error; nothing goes direct', async (): Promise<void> => {
+    const before = origin.connections();
+    const policy = new OutboundPolicy({ proxy: socks5(dead) });
+    await expect(policy.fetch(`${origin.base}/img/dead.png`)).rejects.toThrow(
+      new RegExp(`proxy request failed via SOCKS5 proxy 127\\.0\\.0\\.1:${String(dead)}`),
+    );
+    expect(origin.connections()).toBe(before);
+    expect(origin.paths()).not.toContain('/img/dead.png');
+    await policy.close();
+  });
+
+  it('a live SOCKS5 proxy carries the fetch', async (): Promise<void> => {
+    const policies = new OutboundPolicies({ allowedHosts: [], proxyFor: () => socks5(proxy.port) });
+    const response = await policies.forModule('m').fetch(`${origin.base}/img/via-proxy.png`);
+    expect(response.status).toBe(200);
+    expect(proxy.targets()).toContain(`127.0.0.1:${String(origin.port)}`);
+    await policies.dispose();
+  });
+
+  it('every redirect hop is re-checked: an off-list target is refused', async (): Promise<void> => {
+    const policy = new OutboundPolicy({ allowedHosts: [] });
+    const target = encodeURIComponent('http://cdn.offlist.test/img/1.png');
+    await expect(policy.fetch(`${origin.base}/redirect?to=${target}`)).rejects.toBeInstanceOf(OutboundRefusedError);
+  });
+
+  it('redirects are capped at FMD2 FMaxRedirect (5)', async (): Promise<void> => {
+    let url = `${origin.base}/img/end.png`;
+    for (let i = 0; i < 6; i += 1) {
+      url = `${origin.base}/redirect?to=${encodeURIComponent(url)}`;
+    }
+    await expect(new OutboundPolicy().fetch(url)).rejects.toThrow('too many redirects');
+  });
+});
+
+describe('ModuleImageDownloader under the policy (NEW-3)', (): void => {
+  function downloader(outbound?: OutboundPolicy): ModuleImageDownloader {
+    const controller = new AbortController();
+    return new ModuleImageDownloader({
+      limiter: { acquire: async () => () => undefined },
+      cancel: { cancelled: false, reason: undefined, signal: controller.signal, cancel: () => undefined },
+      retryCount: 1,
+      timeoutMs: 5000,
+      ...(outbound !== undefined ? { outbound } : {}),
+    });
+  }
+
+  it('dead proxy: the image fails with the proxy error and the origin is never contacted', async (): Promise<void> => {
+    const before = origin.connections();
+    const result = await downloader(new OutboundPolicy({ proxy: socks5(dead) })).download(`${origin.base}/img/p1.png`);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('proxy request failed via SOCKS5');
+    expect(origin.connections()).toBe(before);
+  });
+
+  it('allow-list excludes the image host: refused once, never retried', async (): Promise<void> => {
+    const result = await downloader(new OutboundPolicy({ allowedHosts: ['mangapill.com'] })).download(
+      'https://cdn.readdetectiveconan.com/file/mangap/1.jpeg',
+    );
+    expect(result.ok).toBe(false);
+    expect(result.refused).toBe(true);
+    expect(result.error).toContain('cdn.readdetectiveconan.com is outside the module HTTP allow-list');
+  });
+
+  it('unwired default is loopback-only: an external image host is refused', async (): Promise<void> => {
+    const result = await downloader().download('https://images.example/1.jpg');
+    expect(result.refused).toBe(true);
+    const ok = await downloader().download(`${origin.base}/img/default.png`);
+    expect(ok.ok).toBe(true);
+  });
+});

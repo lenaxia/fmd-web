@@ -6,6 +6,21 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Fixed: outbound traffic fails closed — the proxy and
+  `FMD_HTTP_ALLOW_HOSTS` hold on every site hop
+  (`tsk-swarthy-snorkel-wounds`)** — operator review F4 + NEW-3. The
+  configured proxy was dropped when module HTTP objects were built, so
+  info, favorites checks, chapter hooks and the live-scrape walker all
+  went direct (only the Check button used it); account logins never
+  had it; page images and covers used a plain fetch with no proxy, and
+  page images ignored the allow-list too (a chapter downloaded from an
+  off-list CDN). One outbound policy (`engine/shims/outbound-policy.ts`)
+  now applies allow-list + SSRF guard + the module's effective proxy:
+  pinned on the engine transport (main thread and the engine worker's
+  `transportFor`), and as an async fetch for page images and covers
+  that re-checks every redirect hop. A dead proxy fails the request; it
+  never falls back to direct.
+
 ## [0.4.4] — 2026-12-05
 
 - **Fixed: the download queue renders by a deterministic state-priority
