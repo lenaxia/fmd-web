@@ -7,10 +7,10 @@
  * `PUT /api/modules/{id}` — `collectOptionValues` performs that
  * round-trip and is unit-tested (test/options-editor.test.tsx).
  *
- * Note: the §10 read model (`ModuleSummary`) exposes descriptors +
- * `defaultValue` only; stored §9 module_state values are not part of
- * the list response, so drafts seed from `defaultValue` (the API's
- * only visible value) until a values read model exists.
+ * Note: the §10 read model (`ModuleSummary`) carries descriptors +
+ * `defaultValue` plus the STORED `optionValues` (app.db, only the names
+ * the operator set); drafts seed from the stored value when present and
+ * fall back to `defaultValue`.
  *
  * Design-system retrofit: native controls keep their exact semantics
  * (e2e selectOptions / jest-dom toBeChecked are pinned to them) but

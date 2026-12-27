@@ -1316,6 +1316,9 @@ export interface components {
             file: string;
             enabled: boolean;
             options: components["schemas"]["ModuleOptionDescriptor"][];
+            optionValues?: {
+                [key: string]: boolean | string | number;
+            };
             capabilities: components["schemas"]["ModuleCapabilities"];
             catalogInstalled: boolean;
             availability: components["schemas"]["ModuleAvailability"];

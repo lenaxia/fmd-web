@@ -120,7 +120,9 @@ function toSummary(
   catalogInstalled: (id: string) => boolean,
   availability: (id: string) => SiteAvailabilityRecord,
   preferred: (id: string) => boolean,
+  storedOptions: Readonly<Record<string, OptionValueT>> = {},
 ): ModuleSummaryT {
+  const optionValues = applicableOptionValues(row.options, storedOptions);
   return {
     id: row.id,
     name: row.name,
@@ -134,6 +136,7 @@ function toSummary(
         ? { name: o.name, kind: o.kind, defaultValue: o.defaultValue }
         : { name: o.name, kind: o.kind, defaultValue: o.defaultValue, items: [...o.items] },
     ),
+    ...(Object.keys(optionValues).length > 0 ? { optionValues } : {}),
     proxy,
     catalogInstalled: catalogInstalled(row.id),
     availability: availability(row.id),
@@ -192,13 +195,142 @@ export function validateOptionValues(
   }
 }
 
-/** In-memory module_state registry store (dev/test stand-in for app.db).
- * Runtime columns (cookies) are kept per module; reads of cookies are
- * the §5.3 state service's boundary, not the registry projection. */
+/**
+ * The stored option values that still apply to the module's CURRENT
+ * descriptors. A re-sync may drop an option or change its kind/items;
+ * such a stored value is not projected (and not handed out) but stays
+ * persisted, so a later tree that restores the option gets it back.
+ */
+export function applicableOptionValues(
+  descriptors: readonly { name: string; kind: string; items?: readonly string[] }[],
+  stored: Readonly<Record<string, OptionValueT>>,
+): Record<string, OptionValueT> {
+  const out: Record<string, OptionValueT> = {};
+  for (const [name, value] of Object.entries(stored)) {
+    try {
+      validateOptionValues(descriptors, { [name]: value });
+      out[name] = value;
+    } catch {
+      // stale against this tree — kept in storage, hidden from the projection
+    }
+  }
+  return out;
+}
+
+/**
+ * One module's persisted operator settings (app_settings
+ * `modules.settings`, keyed by module id). Absent fields = defaults:
+ * enabled, descriptor defaults, inherit the global proxy, no cookies.
+ * `cookies` is the PUT /api/modules/{id} settings-text cookie string
+ * (FMD2 `Settings.HTTP.Cookies` form) — persisted so it survives a
+ * re-sync/restart; seeding it into the §5.3 engine jar is NOT done here
+ * (that jar is the engine module state's, see assembly).
+ */
+export interface ModuleSettingsRecord {
+  enabled?: boolean;
+  options?: Record<string, OptionValueT>;
+  cookies?: string;
+  proxy?: ProxySettingsT;
+}
+
+/**
+ * The per-module settings store, held OUTSIDE the registry projection so
+ * a module re-sync (a fresh InMemoryModuleService over new rows) keeps
+ * every enable flag / option value / proxy override. Records for ids the
+ * current tree no longer registers are kept (a later sync may bring the
+ * module back). The sink receives the full snapshot after each change.
+ */
+export class ModuleSettingsState {
+  private readonly records = new Map<string, ModuleSettingsRecord>();
+  private sink: ((all: Record<string, ModuleSettingsRecord>) => void) | undefined;
+
+  /** Assembly seam: seed from app.db + bind the write-back (the seed does not fire it). */
+  bind(seed: Readonly<Record<string, ModuleSettingsRecord>>, sink?: (all: Record<string, ModuleSettingsRecord>) => void): void {
+    this.records.clear();
+    for (const [id, record] of Object.entries(seed)) {
+      this.records.set(id, cloneModuleSettingsRecord(record));
+    }
+    this.sink = sink;
+  }
+
+  enabled(id: string): boolean {
+    return this.records.get(id)?.enabled ?? true;
+  }
+
+  options(id: string): Readonly<Record<string, OptionValueT>> {
+    return this.records.get(id)?.options ?? {};
+  }
+
+  cookies(id: string): string | undefined {
+    return this.records.get(id)?.cookies;
+  }
+
+  proxy(id: string): ProxySettingsT | null {
+    const proxy = this.records.get(id)?.proxy;
+    return proxy === undefined ? null : { ...proxy };
+  }
+
+  /** Merge one patch (options merge per name; proxy null = clear) and persist. */
+  apply(
+    id: string,
+    patch: {
+      enabled?: boolean;
+      options?: Record<string, OptionValueT>;
+      cookies?: string;
+      proxy?: ProxySettingsT | null;
+    },
+  ): void {
+    if (
+      patch.enabled === undefined &&
+      patch.options === undefined &&
+      patch.cookies === undefined &&
+      patch.proxy === undefined
+    ) {
+      return;
+    }
+    const next = cloneModuleSettingsRecord(this.records.get(id) ?? {});
+    if (patch.enabled !== undefined) {
+      next.enabled = patch.enabled;
+    }
+    if (patch.options !== undefined) {
+      next.options = { ...(next.options ?? {}), ...patch.options };
+    }
+    if (patch.cookies !== undefined) {
+      next.cookies = patch.cookies;
+    }
+    if (patch.proxy !== undefined) {
+      if (patch.proxy === null) {
+        delete next.proxy;
+      } else {
+        next.proxy = { ...patch.proxy };
+      }
+    }
+    this.records.set(id, next);
+    this.sink?.(this.snapshot());
+  }
+
+  snapshot(): Record<string, ModuleSettingsRecord> {
+    const out: Record<string, ModuleSettingsRecord> = {};
+    for (const [id, record] of this.records) {
+      out[id] = cloneModuleSettingsRecord(record);
+    }
+    return out;
+  }
+}
+
+function cloneModuleSettingsRecord(record: ModuleSettingsRecord): ModuleSettingsRecord {
+  return {
+    ...(record.enabled !== undefined ? { enabled: record.enabled } : {}),
+    ...(record.options !== undefined ? { options: { ...record.options } } : {}),
+    ...(record.cookies !== undefined ? { cookies: record.cookies } : {}),
+    ...(record.proxy !== undefined ? { proxy: { ...record.proxy } } : {}),
+  };
+}
+
+/** In-memory module registry projection over the shared {@link ModuleSettingsState}.
+ * The PUT cookie string is stored in that state too; it is not part of the
+ * registry projection (reads go through {@link getCookies}). */
 export class InMemoryModuleService implements ModuleService {
-  private readonly enabled = new Map<string, boolean>();
-  private readonly cookies = new Map<string, string>();
-  private readonly proxy = new Map<string, ProxySettingsT | null>();
   /** Wrapped in the constructor: non-catalogable ids always report false. */
   private readonly catalogInstalled: (id: string) => boolean;
 
@@ -227,6 +359,12 @@ export class InMemoryModuleService implements ModuleService {
      * nothing preferred (the seam-absent posture).
      */
     preferred: (id: string) => boolean = (): boolean => false,
+    /**
+     * Per-module operator settings (enable/options/proxy override). The
+     * assembly shares ONE instance across re-syncs and binds it to
+     * app.db; the default is a private, unpersisted store (tests).
+     */
+    private readonly settings: ModuleSettingsState = new ModuleSettingsState(),
   ) {
     // Non-32-hex module ids (upstream typos exist — ColorcitoScan.lua
     // ships '5450026642ecrrd48apotd81e57f8e40') can never have an
@@ -237,26 +375,26 @@ export class InMemoryModuleService implements ModuleService {
       isValidCatalogId(id) && catalogInstalled(id);
     this.availability = availability;
     this.preferred = preferred;
-    for (const row of rows) {
-      this.enabled.set(row.id, true);
-    }
   }
 
   private readonly availability: (id: string) => SiteAvailabilityRecord;
   private readonly preferred: (id: string) => boolean;
 
-  list(): ModuleSummaryT[] {
-    return this.rows.map((row) =>
-      toSummary(
-        row,
-        this.enabled.get(row.id) ?? true,
-        this.proxy.get(row.id) ?? null,
-        this.browserProfileEnabled,
-        this.catalogInstalled,
-        this.availability,
-        this.preferred,
-      ),
+  private summaryOf(row: RegistrationRecord): ModuleSummaryT {
+    return toSummary(
+      row,
+      this.settings.enabled(row.id),
+      this.settings.proxy(row.id),
+      this.browserProfileEnabled,
+      this.catalogInstalled,
+      this.availability,
+      this.preferred,
+      this.settings.options(row.id),
     );
+  }
+
+  list(): ModuleSummaryT[] {
+    return this.rows.map((row) => this.summaryOf(row));
   }
 
   get(id: string): ModuleSummaryT | undefined {
@@ -264,15 +402,7 @@ export class InMemoryModuleService implements ModuleService {
     if (row === undefined) {
       return undefined;
     }
-    return toSummary(
-      row,
-      this.enabled.get(id) ?? true,
-      this.proxy.get(id) ?? null,
-      this.browserProfileEnabled,
-      this.catalogInstalled,
-      this.availability,
-      this.preferred,
-    );
+    return this.summaryOf(row);
   }
 
   update(
@@ -291,16 +421,13 @@ export class InMemoryModuleService implements ModuleService {
     if (patch.options !== undefined) {
       validateOptionValues(row.options, patch.options);
     }
-    if (patch.enabled !== undefined) {
-      this.enabled.set(id, patch.enabled);
-    }
-    if (patch.cookies !== undefined) {
-      this.cookies.set(id, patch.cookies);
-    }
-    if (patch.proxy !== undefined) {
-      // explicit null = clear the override (inherit the global config)
-      this.proxy.set(id, patch.proxy);
-    }
+    // explicit proxy null = clear the override (inherit the global config)
+    this.settings.apply(id, {
+      ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+      ...(patch.options !== undefined ? { options: patch.options } : {}),
+      ...(patch.cookies !== undefined ? { cookies: patch.cookies } : {}),
+      ...(patch.proxy !== undefined ? { proxy: patch.proxy } : {}),
+    });
     const current = this.get(id);
     if (current === undefined) {
       throw new ApiError(404, 'not_found', `unknown module: ${id}`);
@@ -310,12 +437,12 @@ export class InMemoryModuleService implements ModuleService {
 
   /** §5.3 cookie-jar read seam (settings-text form; tests + future adapter). */
   getCookies(id: string): string | undefined {
-    return this.cookies.get(id);
+    return this.settings.cookies(id);
   }
 
   /** The module's proxy override ('' type cleared → undefined = inherit). */
   getProxyOverride(id: string): ProxySettingsT | null {
-    return this.proxy.get(id) ?? null;
+    return this.settings.proxy(id);
   }
 }
 
@@ -422,6 +549,8 @@ export class InMemorySettingsService implements SettingsService {
   private retentionSink: ((r: RetentionSettingsT) => void) | undefined;
   private filenamePolicySink: ((p: FilenamePolicySettingsT) => void) | undefined;
   private diagnosticsSink: ((d: DiagnosticsSettingsT) => void) | undefined;
+  private proxySink: ((p: ProxySettingsT) => void) | undefined;
+  private outputSink: ((o: OutputDefaultsT) => void) | undefined;
 
   constructor(
     private readonly modules?: { getProxyOverride(id: string): ProxySettingsT | null },
@@ -462,12 +591,24 @@ export class InMemorySettingsService implements SettingsService {
 
   setProxy(proxy: ProxySettingsT): SettingsResponseT {
     this.proxy = { ...proxy };
+    this.proxySink?.(this.proxy);
     return this.get();
   }
 
   setOutput(output: OutputDefaultsT): SettingsResponseT {
     this.output = { ...output };
+    this.outputSink?.(this.output);
     return this.get();
+  }
+
+  /**
+   * Assembly seam (the webhook posture): the persisted app_settings
+   * seed (`proxy.global`) + the write-back sink. The seed does NOT fire
+   * the sink (it already reflects persisted state).
+   */
+  setProxyLive(seed: ProxySettingsT, sink?: (proxy: ProxySettingsT) => void): void {
+    this.proxy = { ...seed };
+    this.proxySink = sink;
   }
  
   setPerformance(performance: PerformanceSettingsT): SettingsResponseT {
@@ -558,6 +699,9 @@ export class InMemorySettingsService implements SettingsService {
     }
     if (sinks?.onDiagnostics !== undefined) {
       this.diagnosticsSink = sinks.onDiagnostics;
+    }
+    if (sinks?.onOutput !== undefined) {
+      this.outputSink = sinks.onOutput;
     }
   }
 

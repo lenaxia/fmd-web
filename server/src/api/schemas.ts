@@ -430,6 +430,10 @@ export type OutputDefaultsUpdateResponseT = z.infer<typeof OutputDefaultsUpdateR
 export const ModuleOptionKindSchema = z.enum(['checkbox', 'edit', 'spinedit', 'combobox']);
 export type ModuleOptionKindT = z.infer<typeof ModuleOptionKindSchema>;
 
+/** One option value write — combobox carries the INTEGER item index. */
+export const OptionValueSchema = z.union([z.boolean(), z.string(), z.number()]);
+export type OptionValueT = z.infer<typeof OptionValueSchema>;
+
 export const ModuleOptionDescriptorSchema = z.object({
   name: z.string(),
   kind: ModuleOptionKindSchema,
@@ -484,6 +488,13 @@ export const ModuleSummarySchema = z.object({
   file: z.string(),
   enabled: z.boolean(),
   options: z.array(ModuleOptionDescriptorSchema),
+  /**
+   * The STORED option values (PUT /api/modules/{id} `options`, persisted
+   * in app.db) that apply to the current descriptors, keyed by option
+   * name; combobox = the item INDEX. Absent = every option at its
+   * `defaultValue`. Additive/optional so older clients keep parsing.
+   */
+  optionValues: z.record(z.string(), OptionValueSchema).optional(),
   capabilities: ModuleCapabilitiesSchema,
   /**
    * Catalog install state joined from the CatalogStore receipts
@@ -540,10 +551,6 @@ export const ModuleListResponseSchema = z.object({
   count: z.number().int().nonnegative(),
 });
 export type ModuleListResponseT = z.infer<typeof ModuleListResponseSchema>;
-
-/** One option value write — combobox carries the INTEGER item index. */
-export const OptionValueSchema = z.union([z.boolean(), z.string(), z.number()]);
-export type OptionValueT = z.infer<typeof OptionValueSchema>;
 
 export const ModuleUpdateRequestSchema = z.object({
   enabled: z.boolean().optional(),

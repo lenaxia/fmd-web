@@ -52,8 +52,8 @@ import {
   type ModuleTreeSweepPort as RegistrySweep,
   type BootResult,
 } from '../engine/facade.js';
-import type { ModuleSummaryT, OptionValueT } from '../api/schemas.js';
-import { DEFAULT_WEBHOOK_EVENT_TOGGLES } from '../api/schemas.js';
+import type { ModuleSummaryT, OptionValueT, ProxySettingsT } from '../api/schemas.js';
+import { DEFAULT_WEBHOOK_EVENT_TOGGLES, ProxySettingsSchema } from '../api/schemas.js';
 import { createModuleSyncService } from '../sync/modules/service.js';
 import { loadModuleSyncConfig, type ModuleSyncConfig } from '../sync/modules/config.js';
 import { CatalogSync } from '../sync/db/sync-service.js';
@@ -61,7 +61,12 @@ import { DEFAULT_BOOTSTRAP_CATALOGS } from './catalog-defaults.js';
 import { DEFAULT_LIVE_SCRAPE_TTL_MS, LiveScrapeCatalogStore } from '../catalog/live-scrape-store.js';
 import { UpdateLaneScrapeGate } from '../catalog/update-lane-gate.js';
 import type { CatalogFileStore } from '../sync/db/catalog-store.js';
-import { InMemoryModuleService, InMemorySettingsService } from '../api/services.js';
+import {
+  InMemoryModuleService,
+  InMemorySettingsService,
+  ModuleSettingsState,
+  type ModuleSettingsRecord,
+} from '../api/services.js';
 import type {
   DiagnosticsSettingsT,
   FilenamePolicySettingsT,
@@ -363,9 +368,17 @@ export interface BuildRuntimeOptions {
   readonly corpusPassRates?: () => readonly CorpusPassRateEntry[];
 }
 
-/** Module registry that can be refreshed after a (re-)sync (swap-in). */
-class RefreshableModuleService implements ModuleService {
+/**
+ * Module registry that can be refreshed after a (re-)sync (swap-in).
+ * The per-module operator settings (enable/options/cookies/proxy override) live
+ * in ONE {@link ModuleSettingsState} shared by every swapped-in
+ * projection, so a re-sync rebuilds the registry rows without resetting
+ * them (operator.validated NEW-1).
+ */
+export class RefreshableModuleService implements ModuleService {
   private current: InMemoryModuleService;
+  /** Shared across refresh(); the assembly binds it to app_settings `modules.settings`. */
+  readonly settingsState = new ModuleSettingsState();
 
   constructor(
     rows: readonly RegistrationRecord[],
@@ -375,7 +388,14 @@ class RefreshableModuleService implements ModuleService {
       UNKNOWN_AVAILABILITY,
     private readonly preferred: (id: string) => boolean = (): boolean => false,
   ) {
-    this.current = new InMemoryModuleService(rows, browserProfileEnabled, catalogInstalled, availability, preferred);
+    this.current = new InMemoryModuleService(
+      rows,
+      browserProfileEnabled,
+      catalogInstalled,
+      availability,
+      preferred,
+      this.settingsState,
+    );
   }
 
   refresh(rows: readonly RegistrationRecord[]): void {
@@ -385,6 +405,7 @@ class RefreshableModuleService implements ModuleService {
       this.catalogInstalled,
       this.availability,
       this.preferred,
+      this.settingsState,
     );
   }
 
@@ -411,6 +432,11 @@ class RefreshableModuleService implements ModuleService {
   /** Settings seam: the per-module proxy override (§9/§10). */
   getProxyOverride(id: string): import('../api/schemas.js').ProxySettingsT | null {
     return this.current.getProxyOverride(id);
+  }
+
+  /** The stored PUT cookie string (settings-text form), if any. */
+  getCookies(id: string): string | undefined {
+    return this.current.getCookies(id);
   }
 }
 
@@ -838,10 +864,44 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       libraryStore.setSetting('diagnostics.log', JSON.stringify(next));
       logger.applyDiagnostics(next);
     },
+    // F3: the output defaults were seeded from this row but never
+    // written — every PUT (and the FMD2 import) now lands here.
+    onOutput: (next): void => {
+      libraryStore.setSetting('output.defaults', JSON.stringify(next));
+    },
   });
   // Boot-time apply (seeds): pipeline default timeout + log filter.
   setDefaultRequestTimeoutMs(paritySeeds.performance.requestTimeoutSeconds * 1000);
   logger.applyDiagnostics(paritySeeds.diagnostics);
+
+  // ── [settings-persistence] global proxy + per-module settings ─────
+  // operator.validated F3/NEW-1/NEW-2: the global proxy (`proxy.global`)
+  // and the per-module enable flag / option values / proxy override
+  // (`modules.settings`, one JSON map keyed by module id) persist like
+  // the webhook group: seed here, write back on every PUT. The proxy
+  // password is stored plaintext in app.db exactly like the webhook
+  // secret (the accounts secret-box needs FMD_WEB_SECRET, which is
+  // optional; a rotated secret would silently drop the proxy). The PUT
+  // module `cookies` string rides the same record (plaintext, same
+  // posture); it is NOT seeded into the §5.3 engine jar — that jar is the
+  // engine module state's and stays unpersisted (its app.db adapter is a
+  // separate story). The seeded values reach the HTTP path through
+  // the unchanged settings.effectiveProxy(moduleId) merge point
+  // (override → global → none) read by proxyFor above.
+  const proxySeedRaw = readJsonSetting(libraryStore, 'proxy.global');
+  settings.setProxyLive(
+    { ...settings.get().proxy, ...(isObject(proxySeedRaw) ? coerceProxy(proxySeedRaw) : {}) },
+    (next): void => {
+      libraryStore.setSetting('proxy.global', JSON.stringify(next));
+    },
+  );
+  const moduleSettingsSeedRaw = readJsonSetting(libraryStore, 'modules.settings');
+  moduleService.settingsState.bind(
+    isObject(moduleSettingsSeedRaw) ? coerceModuleSettings(moduleSettingsSeedRaw) : {},
+    (all): void => {
+      libraryStore.setSetting('modules.settings', JSON.stringify(all));
+    },
+  );
 
   // ── R4 single app-wide API token (env pin > settings store) ──────
   // Precedence: a non-empty FMD_WEB_API_TOKEN pin OVERRIDES the stored
@@ -1471,4 +1531,51 @@ function coerceWebhook(row: Record<string, unknown>): WebhookSettingsT {
       ...(typeof events.failureDigest === 'boolean' ? { failureDigest: events.failureDigest } : {}),
     },
   };
+}
+
+/**
+ * [settings-persistence] defensive decode of a stored proxy config
+ * (`proxy.global` and each `modules.settings` override): the whole
+ * five-string SetProxy shape or nothing (a half-decoded proxy would
+ * route traffic somewhere the operator never configured).
+ */
+function decodeProxy(value: unknown): ProxySettingsT | undefined {
+  const parsed = ProxySettingsSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
+function coerceProxy(row: Record<string, unknown>): Partial<ProxySettingsT> {
+  return decodeProxy(row) ?? {};
+}
+
+/** [settings-persistence] defensive decode of the stored `modules.settings` map. */
+function coerceModuleSettings(row: Record<string, unknown>): Record<string, ModuleSettingsRecord> {
+  const out: Record<string, ModuleSettingsRecord> = {};
+  for (const [id, raw] of Object.entries(row)) {
+    if (!isObject(raw)) {
+      continue;
+    }
+    const record: ModuleSettingsRecord = {};
+    if (typeof raw.enabled === 'boolean') {
+      record.enabled = raw.enabled;
+    }
+    if (typeof raw.cookies === 'string') {
+      record.cookies = raw.cookies;
+    }
+    if (isObject(raw.options)) {
+      const options: Record<string, OptionValueT> = {};
+      for (const [name, value] of Object.entries(raw.options)) {
+        if (typeof value === 'boolean' || typeof value === 'string' || typeof value === 'number') {
+          options[name] = value;
+        }
+      }
+      record.options = options;
+    }
+    const proxy = decodeProxy(raw.proxy);
+    if (proxy !== undefined) {
+      record.proxy = proxy;
+    }
+    out[id] = record;
+  }
+  return out;
 }

@@ -38,6 +38,16 @@ describe('seedOptionDrafts', (): void => {
       Quality: '1',
     });
   });
+
+  it('seeds from the server-stored optionValues when present (persisted options, NEW-2)', (): void => {
+    const drafts = seedOptionDrafts(DESCRIPTORS, { 'Auto-skip pages': true, Quality: 2 });
+    expect(drafts).toEqual({
+      'Auto-skip pages': true,
+      'Custom UA': '',
+      Delay: '0',
+      Quality: '2',
+    });
+  });
 });
 
 describe('collectOptionValues — index round-trip', (): void => {
