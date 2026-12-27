@@ -160,7 +160,11 @@ test.describe('search scope', () => {
 
     await page.goto('/#/browse?sites=1');
     await page.getByTestId(`prefer-toggle-${MODULE_ID}`).click();
-    await expect(page.getByText('Preferred')).toBeVisible({ timeout: 10_000 });
+    // EXACT: the Preferred group header. A substring match also hits the
+    // 'DeadPreferred' registry row, which is on screen BEFORE the star —
+    // so the old locator passed vacuously when it ran before the group
+    // rendered, and failed strict mode (2 elements) when it ran after.
+    await expect(page.getByText('Preferred', { exact: true })).toBeVisible({ timeout: 10_000 });
     await expect
       .poll((): number => puts.length, { message: 'the star fires the PUT' })
       .toBeGreaterThanOrEqual(1);

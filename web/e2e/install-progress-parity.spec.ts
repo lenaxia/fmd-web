@@ -20,7 +20,8 @@
  * Frame control is explicit (the site-picker-smoke posture): the WS
  * mock records connections; the test pushes the phase frames at the
  * right moment (after the opener is asserted) and the REST settle is
- * delayed so the phase toast is deterministically observable. Fully
+ * HELD until the phase toast has been observed (a gate the test
+ * releases — never a timer, which a loaded runner outlasts). Fully
  * offline. Runs under BOTH projects (R3 — mobile is a first-class
  * surface for the install action).
  */
@@ -84,15 +85,19 @@ function pushSyncFrame(ws: ParityWs, frame: unknown): void {
 
 /**
  * STATEFUL surface mock: the registry flips when the install POST
- * lands (delayed, so the WS phase toast is observable first).
+ * lands — HELD until `releaseInstall()`, so the WS phase toast is
+ * observed first (the former 500 ms setTimeout was the same latent
+ * race tsk-daring-hurdle-kicks hit in site-picker-smoke: under load
+ * the REST terminal could land before the phase was asserted).
  */
 async function installParitySurface(
   page: Page,
   opts?: { readonly onboardingStateful?: boolean },
-): Promise<{ installPosts: string[] }> {
+): Promise<{ installPosts: string[]; releaseInstall: () => void }> {
   await installMockApi(page);
   const installPosts: string[] = [];
   let parityInstalled = false;
+  const held: Array<() => void> = [];
 
   await page.route(/^https?:\/\/[^/]+\/api\/modules$/, (route): void => {
     void route.fulfill({
@@ -103,9 +108,9 @@ async function installParitySurface(
   });
   await page.route(new RegExp(`^https?://[^/]+/api/sync/catalog/${PARITY_ID}$`), (route): void => {
     installPosts.push(`POST ${new URL(route.request().url()).pathname}`);
-    // Delayed settle: the phase toast is deterministically visible
-    // between the pushed WS frames and the REST terminal.
-    setTimeout((): void => {
+    // Held settle: the phase toast is visible between the pushed WS
+    // frames and the REST terminal by construction.
+    held.push((): void => {
       parityInstalled = true;
       void route.fulfill({
         status: 200,
@@ -115,7 +120,7 @@ async function installParitySurface(
           result: { id: PARITY_ID, state: 'updated', dbSha: 'ab'.repeat(32), bytes: 4096 },
         }),
       });
-    }, 500);
+    });
   });
 
   if (opts?.onboardingStateful === true) {
@@ -155,7 +160,12 @@ async function installParitySurface(
     });
   }
 
-  return { installPosts };
+  return {
+    installPosts,
+    releaseInstall: (): void => {
+      for (const fulfill of held.splice(0)) fulfill();
+    },
+  };
 }
 
 /** The toast locator — the transient half of the ONE experience. */
@@ -174,6 +184,7 @@ async function expectInstallProgressParity(
   page: Page,
   ws: ParityWs,
   wsHelloedBefore: number,
+  releaseInstall: () => void,
 ): Promise<void> {
   // start — the ONE opener, everywhere.
   await expect(toastText(page, OPENER)).toBeVisible();
@@ -195,6 +206,7 @@ async function expectInstallProgressParity(
   await expect(toastText(page, PHASE)).toBeVisible();
 
   // terminal — the REST resolution settles the SAME toast.
+  releaseInstall();
   await expect(toastText(page, TERMINAL)).toBeVisible({ timeout: 10_000 });
 }
 
@@ -204,7 +216,7 @@ test.describe('install-progress parity (R6: one install action, one progress exp
   }: {
     page: Page;
   }): Promise<void> => {
-    const { installPosts } = await installParitySurface(page);
+    const { installPosts, releaseInstall } = await installParitySurface(page);
     const ws = await installParityWs(page);
 
     // The union search reports the parity site excluded (no catalog).
@@ -232,7 +244,7 @@ test.describe('install-progress parity (R6: one install action, one progress exp
     await expect(page.getByTestId(`install-catalog-${PARITY_ID}`)).toBeVisible();
     const wsHelloedBefore: number = ws.helloed.size;
     await page.getByTestId(`install-catalog-${PARITY_ID}`).click();
-    await expectInstallProgressParity(page, ws, wsHelloedBefore);
+    await expectInstallProgressParity(page, ws, wsHelloedBefore, releaseInstall);
     expect(installPosts).toHaveLength(1);
 
     // R5: the settle also returns the visit to the origin (the same
@@ -245,7 +257,7 @@ test.describe('install-progress parity (R6: one install action, one progress exp
   }: {
     page: Page;
   }): Promise<void> => {
-    const { installPosts } = await installParitySurface(page, { onboardingStateful: true });
+    const { installPosts, releaseInstall } = await installParitySurface(page, { onboardingStateful: true });
     const ws = await installParityWs(page);
 
     await page.goto('/#/inbox', { waitUntil: 'networkidle' });
@@ -263,7 +275,7 @@ test.describe('install-progress parity (R6: one install action, one progress exp
 
     const wsHelloedBefore: number = ws.helloed.size;
     await page.getByTestId(`install-catalog-${PARITY_ID}`).click();
-    await expectInstallProgressParity(page, ws, wsHelloedBefore);
+    await expectInstallProgressParity(page, ws, wsHelloedBefore, releaseInstall);
     expect(installPosts).toHaveLength(1);
   });
 });

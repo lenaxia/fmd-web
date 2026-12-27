@@ -67,6 +67,9 @@ interface PickerMock {
   ws: { current?: WebSocketRoute };
   freshInstalled(): boolean;
   syncCalls(): number;
+  /** Fulfil every held POST /api/sync/catalog/:id (the gate the
+   * transient-progress assertions need — see the sync route). */
+  releaseSync(): void;
 }
 
 async function installPickerMockApi(
@@ -77,6 +80,7 @@ async function installPickerMockApi(
 
   const state = { freshInstalled: false, syncCalls: 0 };
   const ws: { current?: WebSocketRoute } = {};
+  const held: Array<() => void> = [];
 
   await page.route(/^https?:\/\/[^/]+\/api\/modules$/, (route): void => {
     void route.fulfill({
@@ -93,10 +97,13 @@ async function installPickerMockApi(
     }
     const id = new URL(route.request().url()).pathname.split('/').at(-1) ?? '';
     if (id === NOCATALOG_ID) {
-      // A small delay keeps the (transient) preparing status
-      // deterministically observable before the 404 outcome lands and
-      // the automatic fallback opens the entries.
-      setTimeout((): void => {
+      // HELD until the test releases it: the (transient) preparing
+      // status must be observed BEFORE the 404 outcome lands and the
+      // automatic fallback opens the entries. A gate, not a timer — the
+      // former 300 ms setTimeout lost the race on a loaded runner
+      // (tsk-daring-hurdle-kicks: the entries had opened and the status
+      // had withdrawn before the copy assertion ran).
+      held.push((): void => {
         void route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -105,24 +112,24 @@ async function installPickerMockApi(
             result: { id, state: 'failed', error: 'no-catalog: FMD2-DB has no catalog archive for this site (HTTP 404)' },
           }),
         });
-      }, 300);
+      });
       return;
     }
     if (opts?.syncBody !== undefined) {
       void route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(opts.syncBody) });
       return;
     }
-    state.freshInstalled = true;
-    // A small delay (the 404 branch's posture) keeps the WS-driven
-    // phase toast deterministically observable before the REST settle
+    // HELD until the test releases it (same gate as the 404 branch):
+    // the WS-driven phase toast is observed before the REST settle
     // flips it to the terminal copy.
-    setTimeout((): void => {
+    held.push((): void => {
+      state.freshInstalled = true;
       void route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({ ok: true, result: { id, state: 'updated', dbSha: 'ff'.repeat(32), bytes: 2048 } }),
       });
-    }, 300);
+    });
   });
 
   // Catalog entries for the provisionable/404 sites (the live channel
@@ -172,6 +179,9 @@ async function installPickerMockApi(
     ws,
     freshInstalled: (): boolean => state.freshInstalled,
     syncCalls: (): number => state.syncCalls,
+    releaseSync: (): void => {
+      for (const fulfill of held.splice(0)) fulfill();
+    },
   };
 }
 
@@ -295,6 +305,7 @@ test('picker → auto-provision(mock catalog, WS progress) → entries → manga
   // Provisioning is visible (inline status + WS-driven toast phases).
   await expect(page.getByTestId('provision-status')).toBeVisible();
   await expect(page.getByText(/Downloading the site’s list/)).toBeVisible();
+  mock.releaseSync();
 
   // Terminal WS frame → entries open on completion.
   pushSyncFrame(mock.ws, {
@@ -350,6 +361,7 @@ test('catalog-less directory-capable site → automatic live fallback: ONE progr
   // point ever appears.
   await expect(page.getByTestId('provision-status')).toBeVisible();
   await expect(page.getByTestId('provision-status').getByText(/Installing the NoCatalogSite site catalog…/)).toBeVisible();
+  mock.releaseSync();
 
   // FMD2-DB 404 → the entries open AUTOMATICALLY via the live channel
   // (no button press, no mode offer) and the preparation withdraws.
