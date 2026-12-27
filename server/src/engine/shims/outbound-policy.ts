@@ -1,7 +1,13 @@
 import { fetch as undiciFetch, type Dispatcher, type Response } from 'undici';
 import { EgressPolicy } from './http-egress.js';
 import { describeProxySelection, normalizeProxyConfig, type ProxyConfig } from './http-proxy.js';
-import type { HttpTransportPort, RawHttpRequest, RawHttpResult, RawProxy } from './http-transport.js';
+import {
+  allowListRefusal,
+  type HttpTransportPort,
+  type RawHttpRequest,
+  type RawHttpResult,
+  type RawProxy,
+} from './http-transport.js';
 
 /**
  * Outbound policy (NORTHSTAR §3 "module-validated outbound"; operator
@@ -176,7 +182,7 @@ export class OutboundPolicy {
     if (!hostAllowed(host, this.allowedHosts)) {
       return {
         allowed: false,
-        reason: `${OUTBOUND_REFUSED}: host ${host} is outside the module HTTP allow-list (FMD_HTTP_ALLOW_HOSTS)`,
+        reason: allowListRefusal(host),
       };
     }
     const egress = this.egress.check(url);
@@ -187,7 +193,7 @@ export class OutboundPolicy {
     if (proxy !== undefined && !hostAllowed(proxy.host, this.allowedHosts)) {
       return {
         allowed: false,
-        reason: `${OUTBOUND_REFUSED}: proxy host ${proxy.host} is outside the module HTTP allow-list (FMD_HTTP_ALLOW_HOSTS)`,
+        reason: allowListRefusal(proxy.host, 'proxy host'),
       };
     }
     return { allowed: true, reason: '' };

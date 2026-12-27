@@ -39,7 +39,12 @@ export type AvailabilitySink = (moduleId: string, outcome: SiteAvailabilityOutco
 
 /** Engine-side policy refusals — platform, not origin (see module doc). */
 const TRANSPORT_POLICY_PREFIXES: readonly string[] = [
+  // allow-list refusals — from the transport AND from the OutboundPolicy
+  // pre-transport gate (both use allowListRefusal, http-transport.ts)
   'loopback transport refuses',
+  // the OutboundPolicy gate's other refusals (scheme, SSRF/private
+  // literal, malformed url) — OUTBOUND_REFUSED in outbound-policy.ts
+  'outbound refused',
   'transport supports http/https only',
   'response exceeds the loopback result buffer',
 ];

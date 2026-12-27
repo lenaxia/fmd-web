@@ -13,6 +13,7 @@
 import { describe, expect, it } from 'vitest';
 import { classifyHttpOutcome, readHttpOutcome } from '../../../src/engine/services/availability.js';
 import { runRootUrlProbe } from '../../../src/engine/services/availability.js';
+import { OutboundPolicy } from '../../../src/engine/shims/outbound-policy.js';
 import { ApiError } from '@fmd/contract';
 import { EgressPolicy } from '../../../src/engine/shims/http-egress.js';
 import type { HttpTransportPort, RawHttpRequest, RawHttpResult } from '../../../src/engine/shims/http-transport.js';
@@ -132,6 +133,25 @@ describe('classifyHttpOutcome (the one conservative seam)', (): void => {
     expect(classifyHttpOutcome(500, 'loopback transport refuses non-loopback host: example.org')).toBeUndefined();
     expect(classifyHttpOutcome(500, 'transport supports http/https only: ftp://x')).toBeUndefined();
     expect(classifyHttpOutcome(500, 'response exceeds the loopback result buffer')).toBeUndefined();
+  });
+
+  it('OutboundPolicy refusals (story 07 pre-transport gate) never mark a site dead either', (): void => {
+    // [v0.5 integration] the policy wrapper refuses BEFORE the transport;
+    // the http shim surfaces its reason as a synthetic 500 like any
+    // transport failure, so every policy reason must classify as platform.
+    const policy = new OutboundPolicy({ allowedHosts: [] });
+    for (const url of ['https://example.org/x', 'http://169.254.169.254/latest', 'ftp://example.org/x']) {
+      const verdict = policy.check(url);
+      expect(verdict.allowed).toBe(false);
+      expect(classifyHttpOutcome(500, verdict.reason)).toBeUndefined();
+    }
+    const proxied = new OutboundPolicy({
+      allowedHosts: ['example.org'],
+      proxy: { type: 'SOCKS5', host: 'proxy.example.net', port: '1080', user: '', pass: '' },
+    });
+    const proxyVerdict = proxied.check('https://example.org/x');
+    expect(proxyVerdict.allowed).toBe(false);
+    expect(classifyHttpOutcome(500, proxyVerdict.reason)).toBeUndefined();
   });
 });
 

@@ -290,6 +290,16 @@ describe('D20 auto-bootstrap (offline, real pipelines, real mock script)', (): v
     expect(body.error.message).toContain("set FMD_HTTP_ALLOW_HOSTS='*' (any public site)");
     // The WHOLE hint survives the 200-char net_problem detail cap.
     expect(body.error.message).toContain(`— ${ALLOW_HOSTS_FIX_HINT})`);
+    // [v0.5 integration] the refusal is platform policy, not origin
+    // state: it must never mark the site unreachable (availability.ts
+    // TRANSPORT_POLICY_PREFIXES). Story 07's OutboundPolicy refuses
+    // BEFORE the transport, so its text must carry the same prefix.
+    const modulesRes = await runtime.app.inject({ method: 'GET', url: '/api/modules' });
+    expect(modulesRes.statusCode).toBe(200);
+    const { modules: rows } = modulesRes.json() as { modules: { id: string; availability: { status: string } }[] };
+    const row = rows.find((r): boolean => r.id === e2e.catalogId);
+    expect(row).toBeDefined();
+    expect(row?.availability.status).not.toBe('unreachable');
 
     await runtime.dispose();
     fs.rmSync(dataDir, { recursive: true, force: true });

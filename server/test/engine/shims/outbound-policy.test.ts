@@ -6,7 +6,13 @@ import {
   OutboundRefusedError,
   withEnforcedProxy,
 } from '../../../src/engine/shims/outbound-policy.js';
-import type { HttpTransportPort, RawHttpRequest, RawHttpResult } from '../../../src/engine/shims/http-transport.js';
+import {
+  ALLOW_HOSTS_FIX_HINT,
+  allowListRefusal,
+  type HttpTransportPort,
+  type RawHttpRequest,
+  type RawHttpResult,
+} from '../../../src/engine/shims/http-transport.js';
 import { ModuleImageDownloader } from '../../../src/engine/services/image-fetch.js';
 import { transportFor } from '../../../src/engine/services/engine-thread-worker.js';
 import {
@@ -62,9 +68,14 @@ describe('OutboundPolicy.check (allow-list + SSRF guard)', (): void => {
     expect(policy.check('https://mangapill.com/manga/1').allowed).toBe(true);
     const refused = policy.check('https://cdn.readdetectiveconan.com/file/1.jpg');
     expect(refused.allowed).toBe(false);
-    expect(refused.reason).toContain(OUTBOUND_REFUSED);
-    expect(refused.reason).toContain('cdn.readdetectiveconan.com');
+    // [v0.5 integration] the allow-list refusal is the ONE template
+    // (allowListRefusal: names the variable AND the fix; its
+    // `loopback transport refuses` prefix keeps it a platform refusal
+    // for availability); other policy refusals keep OUTBOUND_REFUSED.
+    expect(refused.reason).toBe(allowListRefusal('cdn.readdetectiveconan.com'));
     expect(refused.reason).toContain('FMD_HTTP_ALLOW_HOSTS');
+    expect(refused.reason).toContain(ALLOW_HOSTS_FIX_HINT);
+    expect(policy.check('ftp://mangapill.com/x').reason).toContain(OUTBOUND_REFUSED);
   });
 
   it('`*` opens public hosts but never private/link-local literals', (): void => {
@@ -82,7 +93,7 @@ describe('OutboundPolicy.check (allow-list + SSRF guard)', (): void => {
     });
     const verdict = viaRemoteProxy.check('https://site.test/x');
     expect(verdict.allowed).toBe(false);
-    expect(verdict.reason).toContain('proxy host 203.0.113.9');
+    expect(verdict.reason).toBe(allowListRefusal('203.0.113.9', 'proxy host'));
   });
 });
 
@@ -102,7 +113,7 @@ describe('OutboundPolicy.enforce (the synchronous §5.4 transport)', (): void =>
     const inner = recording();
     const result = new OutboundPolicy({ allowedHosts: ['site.test'] }).enforce(inner).send(request('http://other.test/'));
     expect(result.ok).toBe(false);
-    expect(result.error).toContain('other.test is outside the module HTTP allow-list');
+    expect(result.error).toBe(allowListRefusal('other.test'));
     expect(inner.seen).toHaveLength(0);
   });
 
@@ -201,7 +212,7 @@ describe('ModuleImageDownloader under the policy (NEW-3)', (): void => {
     );
     expect(result.ok).toBe(false);
     expect(result.refused).toBe(true);
-    expect(result.error).toContain('cdn.readdetectiveconan.com is outside the module HTTP allow-list');
+    expect(result.error).toContain(allowListRefusal('cdn.readdetectiveconan.com'));
   });
 
   it('unwired default is loopback-only: an external image host is refused', async (): Promise<void> => {

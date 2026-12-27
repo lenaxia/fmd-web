@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { buildRuntime, type RuntimeConfig } from '../../src/runtime/assembly.js';
+import { allowListRefusal } from '../../src/engine/shims/http-transport.js';
 import type {
   DirectoryWalkPort,
   ModuleDownloadHooks,
@@ -240,8 +241,6 @@ describe('page images obey the outbound policy (NEW-3)', (): void => {
     imageUrl = 'https://cdn.readdetectiveconan.test/file/mangap/1/1.jpeg';
     const job = await runChapter();
     expect(job.state).not.toBe('done');
-    expect(job.error ?? '').toContain(
-      'outbound refused: host cdn.readdetectiveconan.test is outside the module HTTP allow-list (FMD_HTTP_ALLOW_HOSTS)',
-    );
+    expect(job.error ?? '').toContain(allowListRefusal('cdn.readdetectiveconan.test'));
   }, 30_000);
 });
