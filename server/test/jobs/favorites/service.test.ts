@@ -57,6 +57,16 @@ class ScriptedInfo {
     }
     return this.info;
   }
+
+  /** The site's chapter list changes upstream (after the add). */
+  setChapters(chapterLinks: string[]): void {
+    this.info = {
+      ...this.info,
+      chapterLinks,
+      chapterNames: chapterLinks.map((_, i) => `Ch. ${i + 1}`),
+      numChapter: chapterLinks.length,
+    };
+  }
 }
 
 function openService(chapterLinks: string[]): {
@@ -85,9 +95,11 @@ describe('SqliteFavoritesService (production adapter over the §7.2 engine)', ()
     expect(() => FavoriteSchema.parse(favorite)).not.toThrow();
     expect(favorite.id).toBe(downloadedChaptersKey(MODULE, MANGA_URL));
     expect(favorite.autoDownload).toBe(false);
-    // FMD2 Add parity: create does NOT live-fetch — the scheduler's
-    // first check stamps these
-    expect(favorite.currentChapter).toBeNull();
+    // [seed-known] FMD2 Add parity: create live-fetches and seeds the
+    // current chapter list as known (uSilentThread.pas:434-441) — the
+    // count/status come from that fetch; no check has run yet
+    expect(favorite.currentChapter).toBe(1);
+    expect(favorite.status).toBe('Ongoing');
     expect(favorite.lastCheck).toBeNull();
     expect(favorite.newChapterCount).toBe(0);
     expect(favorite.title).toBe('T');
@@ -103,8 +115,9 @@ describe('SqliteFavoritesService (production adapter over the §7.2 engine)', ()
   });
 
   it('check-now: immediate CurrentChapter/Status update + badge, nothing queued when off', async (): Promise<void> => {
-    const { service } = openService(['https://site.example/ch/1', 'https://site.example/ch/2']);
+    const { service, info } = openService([]);
     await service.create({ moduleId: MODULE, url: MANGA_URL });
+    info.setChapters(['https://site.example/ch/1', 'https://site.example/ch/2']);
 
     const result = await service.checkNow(downloadedChaptersKey(MODULE, MANGA_URL));
     expect(result.favorite.currentChapter).toBe(2);
@@ -118,8 +131,9 @@ describe('SqliteFavoritesService (production adapter over the §7.2 engine)', ()
   });
 
   it('toggle on → check-now enqueues through the pipeline and dual-writes the merge', async (): Promise<void> => {
-    const { service, store } = openService(['https://site.example/ch/1', 'https://site.example/ch/2']);
+    const { service, store, info } = openService([]);
     await service.create({ moduleId: MODULE, url: MANGA_URL });
+    info.setChapters(['https://site.example/ch/1', 'https://site.example/ch/2']);
     expect(service.update(downloadedChaptersKey(MODULE, MANGA_URL), { autoDownload: true }).autoDownload).toBe(true);
 
     const result = await service.checkNow(downloadedChaptersKey(MODULE, MANGA_URL));

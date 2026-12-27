@@ -78,18 +78,27 @@ export class SqliteFavoritesService implements FavoriteService {
     if (this.engine.storeView().getFavorite(id) !== undefined) {
       throw new ApiError(409, 'conflict', `favorite already exists: ${id}`);
     }
-    // FMD2 `Add` parity: the row seeds from the caller's known state
-    // (no live fetch); the scheduler checks it promptly and the first
-    // check reports every live chapter as new. Auto-download defaults
-    // off (FMD2 OptionAutoCheckFavDownload = False).
-    return toFavoriteWire(
-      this.engine.createFavorite({
+    // FMD2 `Add` parity (frmMain.pas:2829-2836, uSilentThread.pas:
+    // 434-441/500-506): a live fetch, then the row is seeded with the
+    // CURRENT chapter list as already known — the first check reports
+    // 0 new; only chapters appended upstream later are new. A failed
+    // fetch creates no row (typed 502). Auto-download defaults off
+    // (FMD2 OptionAutoCheckFavDownload = False).
+    let row: FavoriteRow;
+    try {
+      row = await this.engine.addFavorite({
         moduleId: input.moduleId,
         url: input.url,
         ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.autoDownload !== undefined ? { autoDownload: input.autoDownload } : {}),
-      }),
-    );
+      });
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        throw err;
+      }
+      throw new ApiError(502, 'upstream_error', `module GetInfo failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return toFavoriteWire(row);
   }
 
   update(id: string, patch: FavoriteUpdateRequestT): FavoriteT {

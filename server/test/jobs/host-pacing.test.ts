@@ -209,6 +209,7 @@ class MapStore implements Pick<
   | 'listFavorites'
   | 'upsertFavorite'
   | 'setDownloadedChapters'
+  | 'getDownloadedChapters'
   | 'getFavoriteDownloadedList'
   | 'deleteFavorite'
 > {
@@ -228,6 +229,10 @@ class MapStore implements Pick<
 
   setDownloadedChapters(): void {
     throw new Error('unexpected setDownloadedChapters in the pacing sweep test');
+  }
+
+  getDownloadedChapters(): string {
+    return '';
   }
 
   getFavoriteDownloadedList(): string {
