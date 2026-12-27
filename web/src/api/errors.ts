@@ -74,6 +74,31 @@ export function unreachableResponseError(status: number): ApiError {
 }
 
 /**
+ * The error codes the fmd-web server emits (the §10 `ApiErrorEnvelope`
+ * enum, compile-time pinned to the generated type both ways). At a
+ * gateway status (502/504) an envelope is trusted ONLY with one of
+ * these codes: a proxy's own envelope-shaped JSON (`{error:{code:
+ * 'bad_gateway', …}}`) stays the unreachable class.
+ */
+type AppErrorCode = ApiErrorEnvelopeT['error']['code'];
+const APP_ERROR_CODE_SET = {
+  validation_error: true,
+  not_found: true,
+  conflict: true,
+  bad_request: true,
+  upstream_error: true,
+  internal_error: true,
+  no_site_match: true,
+  ambiguous_site: true,
+} as const satisfies Record<AppErrorCode, true>;
+export const APP_ERROR_CODES: readonly AppErrorCode[] = Object.keys(APP_ERROR_CODE_SET) as AppErrorCode[];
+
+/** Is `code` one the fmd-web server itself emits? */
+export function isAppErrorCode(code: string): code is AppErrorCode {
+  return Object.hasOwn(APP_ERROR_CODE_SET, code);
+}
+
+/**
  * Flatten a wire error envelope into an ApiError (thrown). An
  * app-shaped envelope wins at EVERY status — a 502 `upstream_error`
  * means the fmd-web server answered and the SITE failed, so its
@@ -81,10 +106,12 @@ export function unreachableResponseError(status: number): ApiError {
  * Malformed bodies (empty strings, proxy HTML, non-envelope JSON — the
  * shapes that previously crashed with 'undefined is not an object')
  * fall back to the typed unreachable class instead of throwing a
- * TypeError; only those make a 502/504 read as 'server unreachable'.
+ * TypeError; only those (and, at 502/504, an envelope whose code the
+ * app never emits — see {@link APP_ERROR_CODES}) make a 502/504 read
+ * as 'server unreachable'.
  */
 export function throwEnvelope(error: unknown, status: number): never {
-  if (isApiErrorEnvelope(error)) {
+  if (isApiErrorEnvelope(error) && (!isServerUnreachableStatus(status) || isAppErrorCode(error.error.code))) {
     throw new ApiError(error.error.message, error.error.code, status);
   }
   throw unreachableResponseError(status);
@@ -98,7 +125,10 @@ export const TRANSPORT_RETRY_LIMIT = 2;
  * rejection, proxy/unreadable answers — the server may be restarting)
  * are retried. A typed envelope is the server's deliberate answer: a
  * 4xx will not change, and re-sending an `upstream_error` request
- * just hits the failing site again — those surface at once.
+ * just hits the failing site again — those surface at once. Accepted
+ * trade-off: a transient 500 `internal_error` (e.g. SQLITE_BUSY) or
+ * the 503 `upstream_error` a gracefully stopping lane answers is not
+ * auto-retried either; the user's own retry / the next refetch is.
  */
 export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
   if (failureCount >= TRANSPORT_RETRY_LIMIT) {

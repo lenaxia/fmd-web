@@ -27,7 +27,8 @@
 import { describe, expect, it } from 'vitest';
 import { createApiClient, type ApiClient } from '../src/api/client';
 import { unwrap } from '../src/api/hooks';
-import { ApiError, SERVER_UNREACHABLE_MESSAGE, TRANSPORT_RETRY_LIMIT, shouldRetryQuery } from '../src/api/errors';
+import { APP_ERROR_CODES, ApiError, SERVER_UNREACHABLE_MESSAGE, TRANSPORT_RETRY_LIMIT, isAppErrorCode, shouldRetryQuery } from '../src/api/errors';
+import { createAppQueryClient } from '../src/api/query-client';
 
 /** Build the real generated client over one canned transport behavior. */
 function clientOver(behavior: () => Promise<Response> | never): ApiClient {
@@ -204,5 +205,62 @@ describe('shouldRetryQuery: no blind retry loop for a deliberate server answer',
     expect(shouldRetryQuery(0, proxy)).toBe(true);
     expect(shouldRetryQuery(1, network)).toBe(true);
     expect(shouldRetryQuery(TRANSPORT_RETRY_LIMIT, proxy)).toBe(false);
+  });
+});
+
+describe('gateway envelope allowlist (review S1)', () => {
+  it('at 502 a proxy envelope with a code the app never emits stays server_unreachable', async (): Promise<void> => {
+    const client = clientOver((): Promise<Response> =>
+      Promise.resolve(
+        new Response(JSON.stringify({ error: { code: 'bad_gateway', message: 'upstream connect error' } }), {
+          status: 502,
+          headers: { 'content-type': 'application/json' },
+        }),
+      ),
+    );
+    await expectApiError(client, { code: 'server_unreachable', status: 502, message: /could not be reached/ });
+  });
+
+  it('the allowlist is exactly the app codes (prototype keys are not codes)', (): void => {
+    for (const code of APP_ERROR_CODES) {
+      expect(isAppErrorCode(code)).toBe(true);
+    }
+    expect(isAppErrorCode('bad_gateway')).toBe(false);
+    expect(isAppErrorCode('toString')).toBe(false);
+  });
+});
+
+describe('createAppQueryClient wiring (review S5)', () => {
+  async function callsUntilSettled(responses: ReadonlyArray<() => Response>): Promise<{ calls: number; ok: boolean }> {
+    let calls = 0;
+    const api = createApiClient((): Promise<Response> => {
+      const make = responses[Math.min(calls, responses.length - 1)];
+      calls += 1;
+      return Promise.resolve(make !== undefined ? make() : new Response('', { status: 500 }));
+    });
+    const queryClient = createAppQueryClient();
+    try {
+      await queryClient.fetchQuery({ queryKey: ['modules'], queryFn: () => unwrap(api.GET('/api/modules')), retryDelay: 0 });
+      return { calls, ok: true };
+    } catch {
+      return { calls, ok: false };
+    } finally {
+      queryClient.clear();
+    }
+  }
+
+  it('a 502 upstream_error is fetched exactly once (no retry loop against the failing site)', async (): Promise<void> => {
+    const result = await callsUntilSettled([
+      (): Response => Response.json({ error: { code: 'upstream_error', message: 'GetInfo failed' } }, { status: 502 }),
+    ]);
+    expect(result).toEqual({ calls: 1, ok: false });
+  });
+
+  it('a proxy 502 is retried and recovers', async (): Promise<void> => {
+    const result = await callsUntilSettled([
+      (): Response => new Response('<html>502</html>', { status: 502, headers: { 'content-type': 'text/html' } }),
+      (): Response => Response.json({ modules: [] }, { status: 200 }),
+    ]);
+    expect(result).toEqual({ calls: 2, ok: true });
   });
 });

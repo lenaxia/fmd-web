@@ -24,11 +24,13 @@
  *   for this class.
  * - `throttled` — HTTP 429 vocabulary in the failure text.
  * - `module_broken` — the site MODULE failed, not the site (NORTHSTAR
- *   §2 TRIAGE "module breakage"): Lua runtime errors, a missing event
- *   handler, a page list the module parsed as empty.
+ *   §2 TRIAGE "module breakage"): a missing event handler / unloadable
+ *   module (always), Lua runtime errors and a page list the module
+ *   parsed as empty (unless the site is recorded unreachable — a dead
+ *   site's empty body produces those too).
  * - `engine_fault` — fmd-web's OWN side (NORTHSTAR §2 TRIAGE "engine
  *   faults"): the typed pack / engine_oom / worker_stalled kinds and
- *   engine-thread / disk-write failure text.
+ *   engine-thread / local-filesystem failure text.
  * - `other`        — everything else (unclassified net failures).
  *
  * [error-mapping] NORTHSTAR names three families (network/anti-bot,
@@ -83,21 +85,39 @@ const ANTIBOT_PATTERN = /\b403\b|antibot|anti-bot|bypass|challenge|cloudflare|dd
 const NON_SITE_FAILURE_KINDS: readonly JobFailureKind[] = ['pack', 'engine_oom', 'worker_stalled'];
 
 /**
- * Unambiguous module-breakage signatures: a Lua runtime/syntax error
- * (the dispatcher's `errorMessage` text, `<chunk>.lua:<line>:` frames),
- * a module that does not bind the event (EventNotBoundError), a module
- * the registry cannot load. These hold whatever the site's health is.
+ * Unambiguous module-breakage signatures — the module CANNOT run,
+ * whatever the site's health: a Lua syntax/load error, a module that
+ * does not bind the event (EventNotBoundError), a module the registry
+ * cannot resolve. Decided before the availability record.
  */
 const MODULE_FAULT_PATTERN =
-  /attempt to (?:index|call|perform arithmetic|compare|concatenate)|stack traceback|\.lua:\d+:|syntax error near|does not bind a handler|event not bound|unknown module:|module (?:\S+ )?(?:is )?(?:not found|not installed|not loaded|not registered|failed to load)/i;
+  /syntax error near|does not bind a handler|event not bound|unknown module:|module (?:\S+ )?(?:is )?(?:not found|not installed|not loaded|not registered|failed to load)/i;
+
+/**
+ * Lua RUNTIME errors ('attempt to index a nil value', a traceback
+ * frame). Usually module breakage — but a dead site produces them too:
+ * FMD2 modules decode the body without checking the GET (e.g.
+ * PhiliaScans.lua:229 `json.decode(HTTP.Document.ToString()).chapter`
+ * after a 503 / empty body → "attempt to index a nil value"). The
+ * last-response signal triage has is the availability record (written
+ * by the shared classifier from the module's last HTTP outcome; job
+ * rows do not persist the response), so an `unreachable` record wins
+ * over this family — see {@link classifyFailedJob}.
+ */
+const LUA_RUNTIME_PATTERN = /attempt to (?:index|call|perform arithmetic|compare|concatenate)|stack traceback|\.lua:\d+:/i;
 
 /**
  * Engine / host-side fault vocabulary (download-lane catch-all rows
  * arrive as kind `net` with the exception text): engine-thread death,
- * wasm/heap exhaustion, local disk writes. Ours, never the origin's.
+ * wasm/heap exhaustion, LOCAL filesystem errors. Classified by origin,
+ * not by errno alone: Node reports `connect EACCES` / `connect EMFILE`
+ * when an egress firewall or the socket table refuses a connection —
+ * a network fault — so EACCES/EMFILE count only in their filesystem
+ * syscall form (`EACCES: permission denied, open '…'`). ENOSPC / EROFS
+ * are filesystem-only errnos.
  */
 const ENGINE_FAULT_PATTERN =
-  /engine thread|worker (?:thread )?(?:exited|crashed|terminated)|out of memory|heap (?:limit|exhausted)|memory access out of bounds|\bENOSPC\b|\bEACCES\b|\bEROFS\b|\bEMFILE\b|no space left/i;
+  /engine thread|worker (?:thread )?(?:exited|crashed|terminated)|out of memory|heap (?:limit|exhausted)|memory access out of bounds|\bENOSPC\b|\bEROFS\b|no space left|\b(?:EACCES|EPERM|EMFILE): [^,]*, (?:open|mkdir|rename|write|unlink|copyfile|scandir|access|rmdir|symlink|chmod|utime)\b/i;
 
 /**
  * Weak module signals: the module RAN and produced nothing usable
@@ -127,13 +147,16 @@ export interface TriageClassificationInput {
  *   `engine_fault` before anything else is read — a zip error
  *   mentioning "403" in a file name must not land in anti-bot, and an
  *   OOM on a site whose record reads unreachable is still ours);
- * 2. unambiguous fault text (Lua runtime errors → `module_broken`,
- *   engine-thread / disk faults → `engine_fault`) — also before the
- *   availability join: a module bug is never "Site down";
- * 3. the availability record (site_dead — the charter's join);
- * 4. narrow text vocabulary for the two causes availability
+ * 2. unambiguous fault text (a module that cannot load/bind →
+ *   `module_broken`, engine-thread / local-disk faults →
+ *   `engine_fault`) — also before the availability join: a module
+ *   that cannot run is never "Site down";
+ * 3. the availability record (site_dead — the charter's join; it also
+ *   beats Lua RUNTIME errors, which a dead site's empty body causes);
+ * 4. Lua runtime errors on a site not recorded dead → `module_broken`;
+ * 5. narrow text vocabulary for the two causes availability
  *   deliberately cannot express (4xx writes no verdict);
- * 5. weak module signals (an empty page list) → `module_broken`.
+ * 6. weak module signals (an empty page list) → `module_broken`.
  */
 export function classifyFailedJob(input: TriageClassificationInput): TriageCauseT {
   const error = input.error ?? '';
@@ -148,6 +171,9 @@ export function classifyFailedJob(input: TriageClassificationInput): TriageCause
   }
   if (input.availability === 'unreachable') {
     return 'site_dead';
+  }
+  if (LUA_RUNTIME_PATTERN.test(error)) {
+    return 'module_broken';
   }
   if (RATE_LIMITED_PATTERN.test(error)) {
     return 'throttled';

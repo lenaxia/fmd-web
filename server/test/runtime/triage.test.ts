@@ -61,16 +61,38 @@ describe('classifyFailedJob', (): void => {
     ).toBe('engine_fault');
   });
 
-  it('a module fault (Lua runtime error / unbound handler / unknown module) is module_broken, not site_dead', (): void => {
-    const luaErrors = [
-      "[string \"modules/MangaKatana.lua\"]:42: attempt to index a nil value (local 'x')",
+  it('a module that cannot run (unbound handler / unknown module / syntax error) is module_broken, even on an unreachable site', (): void => {
+    const cannotRun = [
       'event not bound: GetPageNumber (module 2982 does not bind a handler)',
       'unknown module: 29826228ef9e4d1bad17f4c22e8d9951',
+      "[string \"modules/X.lua\"]:3: syntax error near 'end'",
     ];
-    for (const error of luaErrors) {
+    for (const error of cannotRun) {
       expect(classifyFailedJob({ failureKind: 'net', error, availability: 'unreachable' })).toBe('module_broken');
       expect(classifyFailedJob({ failureKind: 'net', error, availability: 'reachable' })).toBe('module_broken');
     }
+  });
+
+  it('a Lua runtime error is module_broken on a live site, but site_dead when the record says unreachable (review S2)', (): void => {
+    // PhiliaScans.lua:229 decodes the body without checking the GET: a
+    // 503 / empty body raises "attempt to index a nil value" — the
+    // site's fault, which the availability record (the last-response
+    // signal) shows.
+    const luaError = "[string \"modules/PhiliaScans.lua\"]:229: attempt to index a nil value (field 'chapter')";
+    expect(classifyFailedJob({ failureKind: 'net', error: luaError, availability: 'reachable' })).toBe('module_broken');
+    expect(classifyFailedJob({ failureKind: 'net', error: luaError, availability: 'unknown' })).toBe('module_broken');
+    expect(classifyFailedJob({ failureKind: 'net', error: luaError, availability: 'unreachable' })).toBe('site_dead');
+  });
+
+  it('EACCES/EMFILE count as engine faults only in their filesystem form; `connect EACCES` is a network fault (review S3)', (): void => {
+    expect(
+      classifyFailedJob({ failureKind: 'net', error: "EACCES: permission denied, open '/data/library/x/0001.jpg'", availability: 'unknown' }),
+    ).toBe('engine_fault');
+    expect(
+      classifyFailedJob({ failureKind: 'net', error: "EMFILE: too many open files, open '/data/work/1/0002.jpg'", availability: 'unknown' }),
+    ).toBe('engine_fault');
+    expect(classifyFailedJob({ failureKind: 'net', error: 'connect EACCES 203.0.113.7:443', availability: 'unknown' })).toBe('other');
+    expect(classifyFailedJob({ failureKind: 'net', error: 'connect EACCES 203.0.113.7:443', availability: 'unreachable' })).toBe('site_dead');
   });
 
   it('weak module signals (empty page list) are module_broken on a live site, but yield to the record', (): void => {

@@ -8,7 +8,7 @@
  * action, typed 400 on an unknown cause, and the NEVER-gated posture
  * of a site_dead group).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/api/app.js';
 import { createDefaultServices, type ApiServices } from '../../src/main.js';
 import { InMemoryModuleService, InMemoryJobService, type ModuleService } from '../../src/api/services.js';
@@ -226,6 +226,10 @@ class LateRegistry implements ModuleService {
     return this.current.get(id);
   }
 
+  siteName(id: string): string | undefined {
+    return this.current.siteName(id);
+  }
+
   update(id: string, patch: Parameters<ModuleService['update']>[1]): ReturnType<ModuleService['update']> {
     return this.current.update(id, patch);
   }
@@ -276,13 +280,28 @@ describe('[error-mapping] site display names + fault groups on the wire', (): vo
     expect(rows.find((row) => row.moduleId === MODULE_B_ID)).not.toHaveProperty('siteName');
   });
 
+  it('REST job rows and triage buckets resolve names via the O(1) map, never ModuleService.get() (review R1)', async (): Promise<void> => {
+    const jobs = new InMemoryJobService();
+    const { app, registry } = lateApp(jobs, new FakeAvailability());
+    registry.populate([{ id: MODULE_A_ID, name: 'MangaKatana' }, { id: MODULE_B_ID, name: 'BetaSource' }]);
+    for (let i = 0; i < 5; i += 1) {
+      await createFailed(app, jobs, i % 2 === 0 ? MODULE_A_ID : MODULE_B_ID, { failureKind: 'net', error: 'connection reset' });
+    }
+    const get = vi.spyOn(registry, 'get');
+    const names = vi.spyOn(registry, 'siteName');
+    expect((await app.inject({ method: 'GET', url: '/api/jobs' })).statusCode).toBe(200);
+    await snapshot(app);
+    expect(get).not.toHaveBeenCalled();
+    expect(names).toHaveBeenCalled();
+  });
+
   it('a module/engine fault on an UNREACHABLE site lands in module_broken / engine_fault, never site_dead', async (): Promise<void> => {
     const jobs = new InMemoryJobService();
     const availability = new FakeAvailability();
     availability.records.set(MODULE_A_ID, { status: 'unreachable', checkedAt: '2026-01-02T00:00:00.000Z', reason: 'TLS handshake failed' });
     const { app, registry } = lateApp(jobs, availability);
     registry.populate([{ id: MODULE_A_ID, name: 'MangaKatana' }]);
-    await createFailed(app, jobs, MODULE_A_ID, { failureKind: 'net', error: '[string "x.lua"]:7: attempt to call a nil value' });
+    await createFailed(app, jobs, MODULE_A_ID, { failureKind: 'net', error: 'event not bound: GetPageNumber (module x does not bind a handler)' });
     await createFailed(app, jobs, MODULE_A_ID, { failureKind: 'pack', error: 'zip write failed' });
     await createFailed(app, jobs, MODULE_A_ID, { failureKind: 'net', error: 'connect ECONNREFUSED' });
 

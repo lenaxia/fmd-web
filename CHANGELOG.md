@@ -30,6 +30,18 @@ semver (0.x = pre-1.0 development line).
   and disk-write errors). These are decided before the availability
   record, so a module bug or local fault is never filed as "Site down".
   The `TriageCause` enum gains `module_broken` and `engine_fault`.
+  **Behavior change for API scripts:** cause `other` no longer contains
+  pack, out-of-memory or stalled-worker failures (they are now
+  `engine_fault`), so a `POST /api/triage/retry {"cause":"other"}`
+  retries fewer rows than before; clients should tolerate cause values
+  they do not know. A Lua runtime error on a site recorded unreachable
+  stays "Site down" (a dead site's empty body causes it), and
+  `connect EACCES` (an egress firewall) is a network failure, not an
+  fmd-web fault. At 502/504 only error codes the server actually emits
+  are trusted as its envelope; anything else is "server unreachable".
+  Queries no longer auto-retry typed server errors, including a
+  transient 500 `internal_error` or the 503 a stopping download lane
+  answers; transport failures still retry twice.
 
 ## [0.4.4] — 2026-12-05
 
