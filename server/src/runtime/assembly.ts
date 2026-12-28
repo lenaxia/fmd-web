@@ -52,7 +52,6 @@ import {
   LoopbackHttpTransport,
   ModuleStateService,
   OutboundPolicies,
-  ProxyDispatchers,
   SyncHostGate,
   createProxiedFetch,
   normalizeProxyConfig,
@@ -1265,17 +1264,11 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       libraryStore.setSetting('webhook.config', JSON.stringify(next));
     },
   );
-  const webhookDispatchers = new ProxyDispatchers();
   const webhookNotifier = new WebhookNotifier({
     settings: (): WebhookSettingsT => settings.getWebhookSettings(),
     // Deliveries ride the operator's GLOBAL proxy (v0.5 known issue:
     // they went direct while every site hop honoured it).
-    post: proxiedWebhookPost((): ProxyConfig | undefined => {
-      const global = settings.get().proxy;
-      return global.type === ''
-        ? undefined
-        : normalizeProxyConfig(global.type, global.host, global.port, global.user, global.pass);
-    }, webhookDispatchers),
+    post: proxiedWebhookPost(platformFetch.fetch),
     onDrop: (line): void => {
       logger.warn(
         `webhook: dropped ${line.event} after ${String(line.attempts)} attempt(s): ${line.error}`,
@@ -1847,7 +1840,6 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       transport.dispose();
       await outboundPolicies.dispose();
       await platformFetch.close();
-      await webhookDispatchers.close();
       engineThread?.dispose();
       walkThread?.dispose();
       (catalogSync.store as CatalogFileStore).closeAll();

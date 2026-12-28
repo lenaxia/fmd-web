@@ -212,7 +212,3 @@ export { pascalLowerCase as fmdLowerCase } from './normalize/fmdstrings.js';
 // ── query-engine domain types (the §5.6 expression engine surface; the
 //    implementations live engine-side, the corpus replays the same types) ──
 export type { QueryEngine, QueryEngineResult } from '@fmd/contract';
-
-// ── the proxy dispatchers non-site outbound hops share (webhook delivery
-//    rides the operator's global proxy like engine traffic) ──
-export { DispatcherCache as ProxyDispatchers } from './shims/outbound-policy.js';
