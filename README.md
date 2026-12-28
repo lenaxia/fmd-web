@@ -123,7 +123,7 @@ overrides — no file edits):
 export FMD_WEB_IMAGE=ghcr.io/lenaxia/fmd-web FMD_WEB_IMAGE_TAG=v0.3.2
 docker compose -f docker/compose.yml pull app proxy
 docker compose -f docker/compose.yml up -d --no-build          # http://localhost:8080
-# LAN/internet: DNS name + public origin + SSO are all required
+# LAN/internet: DNS name + public origin + SSO are all required (Compose ≥ 2.24.4)
 FMD_SITE_ADDRESS=fmd.example.com FMD_PUBLIC_ORIGIN=https://fmd.example.com FMD_AUTH=authelia \
   docker compose -f docker/compose.yml -f docker/compose.public.yml up -d --no-build
 ```

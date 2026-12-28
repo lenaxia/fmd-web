@@ -13,6 +13,8 @@
 # forwarding it. Run the SSO service itself (Authelia, Authentik, or
 # oauth2-proxy in front of PocketID) in this project or reach it via
 # FMD_AUTH_UPSTREAM; see docs/REVERSE-PROXY.md §Single sign-on.
+#
+# Requires Docker Compose >= 2.24.4 (`ports: !override` below).
 
 services:
   proxy:

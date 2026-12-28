@@ -47,15 +47,19 @@ shape (details: [`docs/REVERSE-PROXY.md`](REVERSE-PROXY.md)):
   `FMD_AUTH` (`authelia`, `authentik` or `oauth2-proxy`, snippets in
   `docker/caddy-auth/`). The overlay refuses to start without all
   three, and `FMD_AUTH=none` answers 403. It needs Docker Compose
-  ≥ 2.24. Optional: `FMD_BIND_ADDRESS`, `FMD_HTTP_PORT`,
+  ≥ 2.24.4, because it uses `ports: !override`. Optional: `FMD_BIND_ADDRESS`, `FMD_HTTP_PORT`,
   `FMD_HTTPS_PORT`.
 - **Behind your own proxy (Traefik, nginx, Caddy, k8s ingress).** Stop
   publishing the app port to the network, set
   `FMD_TRUSTED_PROXIES` to the proxy's address, CIDR or container name,
   and set `FMD_PUBLIC_ORIGIN` to your URL. A proxy on the Docker host
   in front of `-p 127.0.0.1:3000:3000` reaches the app from the bridge
-  gateway (usually `172.17.0.1`), not from 127.0.0.1, so trust that
-  address (`docs/REVERSE-PROXY.md` Option 2). **`FMD_PUBLIC_ORIGIN` is
+  gateway (usually `172.17.0.1` for `docker run`), not from 127.0.0.1,
+  so trust that address. If the app runs under compose, its project
+  network has its own gateway (typically `172.18.0.1` or higher), so look
+  it up with `docker network inspect <project>_default`; the repo compose names it `fmd-web_default`. A proxy
+  container on the same compose network is trusted by its service or
+  container name instead (`docs/REVERSE-PROXY.md` Option 2). **`FMD_PUBLIC_ORIGIN` is
   required whenever `FMD_TRUSTED_PROXIES` is set**: the app exits at boot
   (`FATAL: FMD_PUBLIC_ORIGIN is required …`, exit 2) without it. The
   proxy must pass the original `Host` (or overwrite `X-Forwarded-Host`)

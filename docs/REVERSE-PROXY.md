@@ -78,6 +78,8 @@ start** unless all three of these are set: `FMD_SITE_ADDRESS`,
 automatic TLS. It also mounts `refuse.caddy` over `none.caddy`, so
 `FMD_AUTH=none` makes every request get 403 instead of being forwarded.
 Exposure without single sign-on is therefore impossible by construction.
+The overlay needs Docker Compose ≥ 2.24.4 (it uses `ports: !override`,
+first shipped in Compose v2.24.4).
 Run the SSO service itself as described in §Single sign-on below.
 
 | Variable | Default | Meaning |
@@ -124,7 +126,10 @@ Remove the `proxy` service, or run the image on its own. Then:
      (`-p 127.0.0.1:3000:3000`). The app then sees the bridge gateway as
      the peer, so set `FMD_TRUSTED_PROXIES` to the bridge gateway address
      (`docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'`,
-     usually `172.17.0.1`).
+     usually `172.17.0.1`). If the app runs under compose, inspect the
+     project network instead (`docker network inspect <project>_default`; the repo compose names it `fmd-web_default`,
+     typically `172.18.0.1` or higher). A proxy container on that network
+     is trusted by its service name.
    - No container (process twin): bind is all interfaces, but only
      loopback and the trusted list are admitted. Use
      `FMD_TRUSTED_PROXIES=127.0.0.1` together with `FMD_PUBLIC_ORIGIN`
