@@ -784,6 +784,19 @@ fmd-web/
    `LuaStringsStorage.pas:143–159`, `LuaCrypto.pas:429–494`) so
    method-surface omissions of the Round-4 class (`ParseHTML`, JS
    `require`) are caught mechanically rather than by review.
+6. **Native-crash hygiene (offline suite AND production)**: a Node 24
+   x64 V8 abort in wasm dead-code freeing (nodejs/node#67556:
+   `jit_page.has_value()` or abseil `Mutex corrupt`) is reached through
+   wasm→JS wrapper tier-up (`Runtime_TierUpWasmToJSWrapper`), and
+   wasmoon triggers it. Every vitest fork starts with
+   `--wasm-wrapper-tiering-budget=2147483647` (`vitest.config.ts`
+   execArgv). The server sets the same flag with `v8.setFlagsFromString`
+   as the first import of `runtime-entry` (`server/src/runtime/v8-flags.ts`),
+   because NODE_OPTIONS rejects it. `server/test/runtime/v8-flags.test.ts`
+   proves the built entry runs without tier-up. There is no retry: a
+   native crash still fails the gate. The census, statistics, cost and
+   exit criterion are in docs/runbook.md "Known CI flake" and "V8 wasm
+   flag — production setting".
 
 ---
 

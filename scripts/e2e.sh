@@ -267,6 +267,11 @@ fi
 for needle in "SIGTERM received — beginning graceful drain" "stopped accepting connections" "queued job(s) preserved" "flush complete" "drain: complete in"; do
   grep -q "$needle" "$APP_LOG" || fail "drain log line missing: '$needle'"
 done
+# Story 40 (nodejs/node#67556): the shipped server (compose image or the
+# process twin) must boot with the V8 wasm wrapper tier-up mitigation set
+# by runtime-entry (server/src/runtime/v8-flags.ts).
+grep -q "fmd: v8: wasm-wrapper-tiering-budget=2147483647" "$APP_LOG" \
+  || fail "boot log line missing: 'fmd: v8: wasm-wrapper-tiering-budget=2147483647' (V8 wasm mitigation not applied)"
 log "drain OK: exited in ${DRAIN_MS}ms with flush logs"
 
 # ── 7. teardown + summary ───────────────────────────────────────────────

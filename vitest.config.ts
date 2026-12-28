@@ -73,6 +73,24 @@ export default defineConfig({
       'scripts/test/**/*.test.ts',
     ],
     testTimeout: 60_000,
+    // V8 crash mitigation (story 40, nodejs/node#67556): on Node 24 x64,
+    // a fork running wasmoon can abort with `Check failed:
+    // jit_page.has_value()` or abseil `Mutex corrupt: waiting writer
+    // with no waiters`. All three stack paths (symbolized against the
+    // v24.23.0 binary) enter through Runtime_TierUpWasmToJSWrapper →
+    // ~WasmCodeRefScope → WasmEngine::FreeDeadCodeLocked, then go to
+    // NativeModule::FreeCode or WasmImportWrapperCache::Free. A budget of
+    // 2^31−1 calls per import per instance (effectively never) keeps
+    // wasm→JS import wrappers, and the JS→wasm export wrappers that share
+    // the budget, generic, so that runtime function never runs. amd64 CI
+    // repro (module-cookies.e2e.test.ts, 600 runs each): no flag 8
+    // crashes, this flag 0. The value must match
+    // server/src/runtime/v8-flags.ts (server/test/runtime/v8-flags.test.ts
+    // checks it). docs/runbook.md "Known CI flake" has the numbers and
+    // when to drop the flag.
+    poolOptions: {
+      forks: { execArgv: ['--wasm-wrapper-tiering-budget=2147483647'] },
+    },
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov', 'html'],

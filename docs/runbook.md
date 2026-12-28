@@ -253,12 +253,124 @@ push to main (`.github/workflows/ci.yml`; both workflows call
 --keep-going`: every gate runs, and the job summary has a PASS/FAIL
 table.
 
-Known CI flake: the offline suite (vitest) can die with `Check failed:
-jit_page.has_value()` followed by `ERR_IPC_CHANNEL_CLOSED`. This is a
-V8 crash in Node 24 on x64 in processes that load Emscripten wasm
-(here: wasmoon), seen about once in 100–300 runs (upstream
-nodejs/node#67556, open). Re-run the job. A repeat on the same commit
-is not this flake.
+Known CI flake (mitigated in story 40): on Node 24 x64, a process that
+runs wasmoon could abort with either `Check failed: jit_page.has_value()`
+or `[mutex.cc : 1990] RAW: Check … failed: Lock: Mutex corrupt: waiting
+writer with no waiters`. In the test gate, vitest then reports
+`ERR_IPC_CHANNEL_CLOSED`, and no test assertion fails (upstream
+nodejs/node#67556, open).
+
+Census for 2026-12-28: 5 of 73 completed gates jobs (about 1 in 15). All
+five ran Node 24.23.0 in the pinned node:24-bookworm image, used the
+forks pool one file at a time, and died in
+`server/test/engine/e2e/module-cookies.e2e.test.ts`. That file opens 7
+wasmoon factories and disposes them in quick succession.
+
+| run | job | signature | stack path |
+|---|---|---|---|
+| 52203198966 | 161429545489 | jit_page | B |
+| 52309903017 | 161777600326 | jit_page | A |
+| 52314802150 | 161794187421 | jit_page | A |
+| 52322162464 | 161824282866 | Mutex corrupt | C |
+| 52324404605 | 161827046524 | jit_page | B |
+
+All three stack paths are one V8 bug, symbolized against the official
+v24.23.0 linux-x64 binary. They share the same entry:
+`Runtime_TierUpWasmToJSWrapper` → `~WasmCodeRefScope` →
+`WasmCode::DecrementRefCount` → `WasmEngine::FreeDeadCode` →
+`WasmEngine::FreeDeadCodeLocked`. From there:
+
+- A: → `NativeModule::FreeCode` → `WasmCodeAllocator::FreeCode` →
+  `ThreadIsolation::UnregisterWasmAllocation` → CHECK `jit_page`.
+- B: → `WasmImportWrapperCache::Free` → `WasmCodeAllocator::FreeCode` →
+  `ThreadIsolation::UnregisterWasmAllocation` → CHECK `jit_page`.
+- C: → `NativeModule::FreeCode` → `RecursiveMutex::Lock` → abseil
+  `Mutex corrupt`. The mutex word holds ASCII garbage, so the
+  NativeModule was already freed.
+
+The likely cause is a lifetime race between NativeModule teardown and
+dead-code freeing. Wrapper tier-up is the trigger, because its
+`WasmCodeRefScope` is the scope that drops the last reference and flushes
+dead code.
+
+Mitigation: `--wasm-wrapper-tiering-budget=2147483647`. V8 counts calls
+per import per instance and tiers a wrapper up only when the budget runs
+out, so 2^31−1 effectively means never. Wasm→JS import wrappers stay on
+the generic wrapper, and so do JS→wasm export wrappers, which use the
+same budget. `Runtime_TierUpWasmToJSWrapper` therefore never runs.
+Measured on amd64 CI (the pinned gate container) by running
+module-cookies.e2e repeatedly. Runs 52337518355 and 52342794221 did 300
+runs per flag set:
+
+- no flag: 8 crashes in 600 runs (7 jit_page, 1 mutex);
+- `--experimental-wasm-type-reflection`: 5 in 300;
+- `--no-memory-protection-keys`: 8 in 300 (5 jit_page, 3 mutex);
+- `--no-wasm-code-gc`: 0 in 300 (also works, but it turns off freeing of
+  wasm code, which is a wider change);
+- the wrapper budget: 0 in 600 (300 of them through the committed
+  `vitest.config.ts`).
+
+Fisher exact test, one-sided, for 8/600 against 0/600: with 8 crashes in
+1200 runs, the chance that all 8 fall in the no-flag group is
+C(600,8)·C(600,0)/C(1200,8) = ∏_{i=0..7} (600−i)/(1200−i) ≈ 0.0038
+(two-sided 0.0076). Pooling every non-mitigating run, 21/1500 against
+0/600, gives p ≈ 0.0008. The 95% upper bound on the per-run rate with
+the flag is 0.5%, against a baseline of 1.3%. The statistics show the
+reduction. The claim that the crash is eliminated rests on the
+mechanism: all 5 CI occurrences and all 21 repro crashes enter through
+the runtime function the flag removes.
+
+Cost: about 10% on the wasm↔JS call boundary, measured with a wasmoon
+microbenchmark (PR #21 review). Lua→JS, 300k calls: 1.33 s → 1.46 s. JS→Lua `doString`:
++8%. Pure Lua: 0%. Factory create/dispose: no change. Module calls are
+network-bound, so the cost does not show in practice
+(module-cookies.e2e runs in the same time, and the test gate time is
+unchanged).
+
+Node 24.20 to 24.24 all ship the same V8 (13.6.233.17), so a patch bump
+does not help. Isolating the file or using fewer workers does not help
+either: the suite already runs one file per fresh fork, serially, and the
+crash happens inside a single process. If the signature still shows up,
+re-run the job once and report the run. Exit criterion: drop the flag,
+in BOTH places (`vitest.config.ts` and `server/src/runtime/v8-flags.ts`),
+only when a Node 24 release with a V8 fix for #67556 lands.
+
+### V8 wasm flag — production setting (story 40)
+
+The production server runs the same pattern as the crashing test: a
+fresh LuaFactory, meaning a wasm compile and instantiate, for each
+download chapter, directory walk, module-info, account-session, module
+sync and staged validation, disposed afterwards. A busy server could
+abort on the order of daily to weekly. The process then dies with
+SIGABRT (no drain, no report), and with `restart: unless-stopped` it
+restarts in the middle of downloads.
+
+So the server applies the same flag:
+
+- How: `NODE_OPTIONS` rejects it (`--wasm-wrapper-tiering-budget=… is
+  not allowed in NODE_OPTIONS`, exit 9). Instead, `server/src/runtime/v8-flags.ts`
+  calls `v8.setFlagsFromString('--wasm-wrapper-tiering-budget=2147483647')`,
+  and it is the FIRST import of `server/src/runtime-entry.ts`, before
+  anything compiles wasm. V8 reads the budget each time an import is
+  created, so the runtime setting takes effect. Flags are process-global,
+  so engine worker threads get it too.
+- Why this route: every launcher runs the same entry, so one code site
+  covers them all. That includes the image `CMD`, compose (no `command:`
+  override), `docker run`, the process twin in `scripts/e2e.sh`, the
+  README and USER-GUIDE `node server/dist/src/runtime-entry.js`, and any
+  operator wrapper. Putting the flag in argv would need every launcher
+  to repeat it and stay in step.
+- Boot log: `fmd: v8: wasm-wrapper-tiering-budget=2147483647 (nodejs/node#67556 mitigation)`.
+  `scripts/e2e.sh` fails when this line is missing from the server log,
+  both for the process twin in PR CI and for the compose image.
+- Proof: `server/test/runtime/v8-flags.test.ts` boots the built entry
+  with a probe. After 5000 wasm→JS calls, V8's
+  `%CountUnoptimizedWasmToJSWrapper` still reports the import wrapper as
+  generic, on the main thread and in a worker thread. A control run
+  without the entry shows the probe does see tier-up.
+- Not covered: `server/src/main.ts`'s standalone mode (no engine, no
+  wasm) and the short-lived CLI tools. Neither runs the long-lived engine.
+- Exit criterion: the same as for CI (above).
 
 ## Pin bump (D9) — a deployment act, never automatic
 
