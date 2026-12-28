@@ -35,3 +35,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/gates.yml
+    with:
+      # Every gate runs and is reported (a PASS/FAIL table in the job
+      # summary), even after a red one; the job still fails if any
+      # gate is red.
+      keep-going: true

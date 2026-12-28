@@ -9,7 +9,8 @@ name: gates
 #   - ci.yml: every pull request into main, every push to main, and
 #     workflow_dispatch.
 # The job body below is the release workflow's former inline gates job,
-# moved verbatim; only the checkout ref became an input.
+# moved verbatim; only the checkout ref and the keep-going switch became
+# inputs (both default to the release behavior).
 
 on:
   workflow_call:
@@ -19,6 +20,11 @@ on:
         required: false
         type: string
         default: ''
+      keep-going:
+        description: 'Run every gate even after a red one and report them all (scripts/ci.sh --keep-going); false = fail-fast'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -150,7 +156,9 @@ jobs:
           fc-list | sed 's/:.*//' | sort -u
 
       - name: Full gate battery (scripts/ci.sh — the single gate definition)
-        run: bash scripts/ci.sh
+        # release.yml: fail-fast (input unset). ci.yml: --keep-going, so
+        # a red gate never hides the gates after it on a PR.
+        run: bash scripts/ci.sh ${{ inputs.keep-going && '--keep-going' || '' }}
 
       - name: Battery-failure diagnostics (compact, relay-safe)
         if: failure()
