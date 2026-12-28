@@ -7,9 +7,8 @@
  * the welcome flow's step 3, and its PERMANENT Settings home
  * (`?section=webhook` — reachable outside the flow; the flow's step is
  * a subset of the same surface, never a second one). The per-event
- * toggles are deliberately NOT rendered (operator mutes stay
- * API-level); the form PUTs the CURRENT toggles so a save from either
- * mount never resets them.
+ * toggles render on the Settings mount only (story 23); the onboarding
+ * step PUTs the CURRENT toggles so a save there never resets them.
  */
 import { useEffect, useState, type FormEvent, type ReactElement } from 'react';
 import { Bell, SendHorizonal } from 'lucide-react';
@@ -21,6 +20,30 @@ import { Input } from '@/components/ui/input';
 
 /** Where the form is mounted — only the heading + testid prefix move. */
 export type WebhookFormSurface = 'onboarding' | 'settings';
+
+type WebhookEventsT = WebhookSettingsT['events'];
+type WebhookEventKey = keyof WebhookEventsT;
+
+const DEFAULT_EVENTS: WebhookEventsT = {
+  chapterDownloaded: true,
+  favoritesDigest: true,
+  failureDigest: true,
+  chapterNew: true,
+  jobFailed: true,
+};
+
+/** The per-event switches (Settings mount), in delivery-pipe order. */
+const EVENT_SWITCHES: ReadonlyArray<{ readonly key: WebhookEventKey; readonly event: string; readonly label: string }> = [
+  { key: 'chapterNew', event: 'chapter.new', label: 'New chapters found by a check' },
+  { key: 'chapterDownloaded', event: 'chapter.downloaded', label: 'Each downloaded chapter' },
+  { key: 'favoritesDigest', event: 'favorites.digest', label: 'Summary after each check sweep' },
+  { key: 'failureDigest', event: 'failure.digest', label: 'Check failures, grouped per site' },
+  { key: 'jobFailed', event: 'job.failed', label: 'Download failures, grouped per site' },
+];
+
+function sameEvents(a: WebhookEventsT, b: WebhookEventsT): boolean {
+  return EVENT_SWITCHES.every(({ key }): boolean => a[key] === b[key]);
+}
 
 export function WebhookNotifyForm(props: {
   readonly surface?: WebhookFormSurface;
@@ -37,6 +60,7 @@ export function WebhookNotifyForm(props: {
   const [secret, setSecret] = useState('');
   const [clearSecret, setClearSecret] = useState(false);
   const [seeded, setSeeded] = useState(false);
+  const [events, setEvents] = useState<WebhookEventsT>(DEFAULT_EVENTS);
 
   // Seed the draft from the server snapshot once it lands; the group
   // is absent only against an older server — the form keeps the
@@ -45,13 +69,16 @@ export function WebhookNotifyForm(props: {
     const server: WebhookSettingsT | undefined = settings.data?.webhook;
     if (server !== undefined && !seeded) {
       setUrl(server.url);
+      setEvents({ ...DEFAULT_EVENTS, ...server.events });
       setSeeded(true);
     }
   }, [settings.data, seeded]);
 
   const savedUrl: string = settings.data?.webhook?.url ?? '';
   const secretSet: boolean = settings.data?.webhook?.secretSet ?? false;
-  const dirty: boolean = seeded && (url !== savedUrl || secret.trim() !== '' || clearSecret);
+  const savedEvents: WebhookEventsT = { ...DEFAULT_EVENTS, ...settings.data?.webhook?.events };
+  const eventsDirty: boolean = surface === 'settings' && !sameEvents(events, savedEvents);
+  const dirty: boolean = seeded && (url !== savedUrl || secret.trim() !== '' || clearSecret || eventsDirty);
 
   const onSave = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -60,13 +87,8 @@ export function WebhookNotifyForm(props: {
       {
         url: url.trim(),
         ...(secret.trim() !== '' ? { secret: secret.trim() } : clearSecret ? { secret: '' } : {}),
-        events: current?.events ?? {
-          chapterDownloaded: true,
-          favoritesDigest: true,
-          failureDigest: true,
-          chapterNew: true,
-          jobFailed: true,
-        },
+        // Settings edits the toggles; onboarding carries the stored ones.
+        events: surface === 'settings' ? events : { ...DEFAULT_EVENTS, ...current?.events },
       },
       {
         onSuccess: (): void => {
@@ -169,6 +191,34 @@ export function WebhookNotifyForm(props: {
           />
           Remove the stored secret (deliveries become unsigned)
         </label>
+      ) : null}
+      {surface === 'settings' ? (
+        <fieldset className="grid gap-1" data-testid={id('events')}>
+          <legend className="mb-1 text-sm font-medium">Send these events</legend>
+          {EVENT_SWITCHES.map(({ key, event, label }): ReactElement => (
+            <label
+              key={key}
+              htmlFor={id(`event-${key}`)}
+              className="flex items-center gap-2 text-sm max-md:min-h-touch-target"
+            >
+              <input
+                id={id(`event-${key}`)}
+                type="checkbox"
+                role="switch"
+                className="size-4 accent-(--primary)"
+                data-testid={id(`event-${key}`)}
+                checked={events[key]}
+                disabled={settings.isPending}
+                onChange={(change): void => {
+                  setEvents((prev): WebhookEventsT => ({ ...prev, [key]: change.target.checked }));
+                }}
+              />
+              <span>
+                {label} <code className="text-xs text-muted-foreground">{event}</code>
+              </span>
+            </label>
+          ))}
+        </fieldset>
       ) : null}
       <p className="text-xs text-muted-foreground">
         One generic JSON POST per event — new chapters, check digests, failures. Bridge it to

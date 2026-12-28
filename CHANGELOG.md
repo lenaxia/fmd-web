@@ -20,7 +20,23 @@ semver (0.x = pre-1.0 development line).
   pages: `limit` + `cursor`, with a stable keyset `nextCursor` (no
   `limit` serves the whole view, as before). docs/API.md documents both
   events with examples and a signature-verification snippet. Still one
-  webhook and no channel adapters.
+  webhook and no channel adapters. Settings → Webhook now has a switch
+  for each of the five event classes (before, the toggles could only be
+  changed through the API).
+
+  **Upgrade note:** if you already have a webhook configured, it starts
+  receiving `chapter.new` and `job.failed` right after the upgrade (a
+  stored config without these toggles reads them as on). To turn them off,
+  untick "New chapters found by a check" and/or "Download failures,
+  grouped per site" in Settings → Webhook and save. Over the API, send
+  `PUT /api/settings/webhook` with `"events": {"chapterNew": false,
+  "jobFailed": false, …}`.
+
+  **Known limitation:** a `job.failed` window that is still open when the
+  app shuts down is dropped without being sent. This is the same accepted
+  loss as `failure.digest`. The failed jobs stay in Downloads and in
+  `GET /api/jobs?state=failed`, and each one already wrote its
+  `job_failed` log line.
 
 - **Portable data dir (story 22, `tsk-quixotic-tornado-weeds`)** —
   library rows store paths relative to `<dataDir>/library`. A cold

@@ -406,6 +406,8 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" "$BASE/api/settings/webhook/te
 # {"delivered":true,"attempts":1,"status":204}
 ```
 
+Each class can also be switched on or off in Settings → Webhook.
+
 Event classes (the `event` field every envelope carries):
 
 - `chapter.downloaded` — fires **individually** per finalized chapter
@@ -419,13 +421,18 @@ Event classes (the `event` field every envelope carries):
   never 50 notifications.
 - `chapter.new` — ONE per favorites check that found new chapters
   (scheduler sweep, check-now or batch check), listing them. Fired when
-  the chapters enter the inbox, so each chapter is announced once.
-  Toggle: `chapterNew`.
+  the chapters enter the inbox, so each chapter is announced once. It is
+  grouped per series, not per sweep: a sweep that finds new chapters for
+  30 series sends 30 POSTs (plus the one `favorites.digest`). Chapters
+  found while the toggle is off are not replayed when it is turned back
+  on (the inbox still has them). Toggle: `chapterNew`.
 - `job.failed` — terminal download failures, coalesced per SITE: the
   window opens on the site's first terminal failure and closes 15
   minutes later with ONE notice (count per cause, a 5-job sample,
   first/last error). A dead site failing 40 chapters is one notice, not
-  40. Toggle: `jobFailed`.
+  40. Toggle: `jobFailed`. A window still open at shutdown is dropped
+  unsent (the same accepted loss as `failure.digest`); the failed jobs
+  and their log lines remain.
 
 `chapter.new` example:
 
