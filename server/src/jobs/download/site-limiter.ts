@@ -102,3 +102,77 @@ export class PerHostSiteLimiter implements SiteLimiter {
     return entry;
   }
 }
+
+/** The module-wide connection queue port (engine facade's ModuleConnectionGate). */
+export interface ModuleConnectionGatePort {
+  readonly limit: number;
+  active(): number;
+  acquire(isCancelled: () => boolean, signal?: AbortSignal): Promise<LimiterRelease | null>;
+}
+
+/**
+ * The per-job limiter over a module's MaxConnectionLimit queue (FMD2
+ * `ModuleContainer.ConnectionsQueue`, WebsiteModules.pas:309,358 — ONE
+ * queue per module, shared by every task and every HTTP object of the
+ * module, not one per job and not one per host). Every image fetch of
+ * every concurrent chapter of the module takes a slot of the SAME
+ * queue the engine workers' module requests take
+ * (`THTTPSendThread.HTTPRequest`, httpsendthread.pas:578-590), so the
+ * module never has more than MaxConnectionLimit connections open.
+ *
+ * Per-job like {@link PerHostSiteLimiter}: `cancelAll()` fails only
+ * THIS job's queued waiters fast (§4) and is terminal for this job;
+ * other jobs of the module keep their place in the shared queue.
+ */
+export class ModuleConnectionSiteLimiter implements SiteLimiter {
+  private cancelled = false;
+  private readonly controller = new AbortController();
+
+  constructor(private readonly gate: ModuleConnectionGatePort) {}
+
+  setHostLimit(): void {
+    // The module's declared limit governs (MaxConnectionLimit) — not per host.
+  }
+
+  limitFor(): number {
+    return this.gate.limit;
+  }
+
+  activeFor(): number {
+    return this.gate.active();
+  }
+
+  acquire(_url: string, isCancelled: () => boolean): Promise<LimiterRelease | null> {
+    return this.gate.acquire(() => this.cancelled || isCancelled(), this.controller.signal);
+  }
+
+  cancelAll(): void {
+    this.cancelled = true;
+    this.controller.abort();
+  }
+}
+
+/**
+ * The per-chapter download thread count — FMD2 `TTaskThread.GetCurrentLimit`
+ * (uDownloadsManager.pas:869-880): the module's MaxThreadPerTaskLimit
+ * replaces the option when set, never exceeding the option; the
+ * module's MaxConnectionLimit caps it again (a thread without a
+ * connection slot would only wait); at least 1.
+ */
+export function currentMaxThread(
+  optionMaxThreads: number,
+  moduleMaxThreadPerTaskLimit: number | undefined,
+  moduleMaxConnectionLimit: number | undefined,
+): number {
+  const option = Math.trunc(optionMaxThreads);
+  const perTask = Math.trunc(moduleMaxThreadPerTaskLimit ?? 0);
+  const maxConnections = Math.trunc(moduleMaxConnectionLimit ?? 0);
+  let current = perTask > 0 ? perTask : option;
+  if (current > option) {
+    current = option;
+  }
+  if (maxConnections > 0 && current > maxConnections) {
+    current = maxConnections;
+  }
+  return current < 1 ? 1 : current;
+}

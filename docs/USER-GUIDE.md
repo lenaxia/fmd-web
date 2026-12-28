@@ -578,8 +578,13 @@ manager.
     enable/disable.
   - **Last check** — each row carries a small reachability marker (hover
     for when it was checked and the failure reason); the **Last check**
-    facet chips (All / Reachable / Unreachable / Unknown, in the URL as
-    `?filter=`) filter the registry by it, and the per-row **Check**
+    facet chips (All / Reachable / Unreachable / Blocked / Unknown, in the
+    URL as `?filter=`) filter the registry by it. **Blocked** means the
+    site answered with an anti-bot challenge page (Cloudflare,
+    DDoS-Guard): it is up, but needs a bypass sidecar (FlareSolverr) to
+    serve content. Blocked and unreachable rows are dimmed and explained,
+    never hidden or locked — **Hide unavailable** in the site picker hides
+    unreachable sites only. The per-row **Check**
     button probes that one site's address through the module's own HTTP
     path and records the verdict. The record also updates itself as a
     byproduct of normal use (browsing, favorites checks, downloads), and

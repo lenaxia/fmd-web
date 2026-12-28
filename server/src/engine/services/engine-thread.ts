@@ -57,19 +57,39 @@ import type { EngineDownloadOptions } from './download-hooks.js';
 import type { TaskWriter } from './download-ports.js';
 import type { ModuleRuntime } from './module-runtime.js';
 import type { ModuleSharedState } from '../state/module-state.js';
-import type { SerializedAvailabilityOutcome } from './availability.js';
+import type { RootUrlProbeOutcome, SerializedAvailabilityOutcome } from './availability.js';
 import type {
   JarDeltaNotice,
   JarReadReply,
   JarReadRequest,
+  OpStartNotice,
   SerializedError,
   TaskSnapshot,
 } from './engine-thread-worker.js';
+import type { RegistrationRecord } from '../registry/capabilities.js';
+import { moduleConnectionQueues, ownerIdFor, type ConnectionQueueCells } from '../state/connection-queue.js';
+import { CausedError, type JobFailureCause } from './failure-cause.js';
+import { DEFAULT_EVENT_DEADLINE_MS } from '../lua/worker-pool.js';
+
+/**
+ * Default per-op deadline for chapter ops (tla/EngineState F10), armed
+ * when the op STARTS executing on the worker (never while it waits in
+ * the worker's serial queue): one §5.2 event deadline (the watchdog
+ * terminates the Lua call at 60 s, worker-pool.ts) plus the one hop
+ * that may still be in flight when it fires (the transport's 120 s
+ * `maxWaitMs` ceiling, http-transport.ts) plus a grace. Past it the
+ * main side stops waiting: the op rejects with cause `engine`, its
+ * chapter's cancel cell is flipped so the worker sends nothing more,
+ * and its late reply (and stale cookie delta) is dropped.
+ */
+export const DEFAULT_CHAPTER_OP_DEADLINE_MS = DEFAULT_EVENT_DEADLINE_MS + 120_000 + 10_000;
 
 /** Plain per-operation dependency payload (worker constructs the rest). */
 export interface EngineThreadRequestDeps {
   readonly luaRoot: string;
   readonly modules: unknown;
+  /** The module's MaxConnectionLimit queue cells (absent = no limit). */
+  readonly connectionQueue?: ConnectionQueueCells;
   readonly allowedHosts: readonly string[];
   readonly ca?: readonly string[];
   readonly tlsVerify?: boolean;
@@ -99,7 +119,20 @@ interface ThreadResponse {
   /** Site-availability outcomes marshaled home from the worker. */
   readonly availability?: readonly SerializedAvailabilityOutcome[];
   /** Raw probe outcome (availability.check op). */
-  readonly probe?: { readonly resultCode: number; readonly resultString: string };
+  readonly probe?: { readonly resultCode: number; readonly resultString: string; readonly antiBot?: string };
+  /** chapter.call: the typed cause behind the call (download-ports.ts). */
+  readonly failureCause?: JobFailureCause;
+}
+
+/** Per-call options (F10). */
+export interface EngineCallOptions {
+  /**
+   * Deadline (ms) armed when the worker STARTS the op; past it the call
+   * rejects with a `CausedError` (cause `engine`) and `onDeadline` runs.
+   */
+  readonly deadlineMs?: number;
+  /** Invoked once when the deadline fires (e.g. flip a cancel cell). */
+  readonly onDeadline?: () => void;
 }
 
 /** Worker bootstrap: resolve-shim .js→.ts (source runs), then load the
@@ -163,13 +196,15 @@ function resolveWorkerModuleUrl(): string {
 /** Rehydrate a worker-side failure into the same throwable shape the
  * in-process services raised (`ApiError` envelope preserved). */
 function rehydrateError(error: SerializedError): Error {
-  if (error.api !== undefined) {
-    return new ApiError(error.api.status, error.api.code as ApiError['code'], error.api.message);
-  }
-  if (error.catalogFallback !== undefined) {
-    return new CatalogFallbackError(error.catalogFallback.kind, error.message);
-  }
-  return new Error(error.message);
+  const rehydrated = error.api !== undefined
+    ? new ApiError(error.api.status, error.api.code as ApiError['code'], error.api.message)
+    : error.catalogFallback !== undefined
+      ? new CatalogFallbackError(error.catalogFallback.kind, error.message)
+      : new Error(error.message);
+  // The typed cause set at the source survives the thread boundary.
+  return error.failureCause !== undefined
+    ? Object.assign(rehydrated, { failureCause: error.failureCause })
+    : rehydrated;
 }
 
 /**
@@ -202,6 +237,9 @@ export class EngineThread {
     resolve: (response: ThreadResponse) => void;
     reject: (cause: Error) => void;
     readonly jar: EngineThreadJarScope | undefined;
+    readonly op: string;
+    readonly call: EngineCallOptions | undefined;
+    timer?: NodeJS.Timeout;
   }>();
   /** The serial jar chain (shared with every sibling thread). */
   private readonly ledger: EngineJarLedger;
@@ -261,18 +299,44 @@ export class EngineThread {
     op: string,
     payload: Record<string, unknown> = {},
     jar?: EngineThreadJarScope,
+    options?: EngineCallOptions,
   ): Promise<ThreadResponse> {
     if (this.disposed) {
-      return Promise.reject(new Error('engine thread disposed'));
+      return Promise.reject(new CausedError('engine thread disposed', 'engine'));
     }
     const worker = this.ensureWorker();
     this.clearIdle();
     const id = this.nextId;
     this.nextId += 1;
     return new Promise<ThreadResponse>((resolve, reject): void => {
-      this.pending.set(id, { resolve, reject, jar });
+      this.pending.set(id, { resolve, reject, jar, op, call: options });
       worker.postMessage({ id, op, ...payload });
     });
+  }
+
+  /** The worker started op `opId`: arm its deadline now (F10). */
+  private onOpStart(opId: number): void {
+    const entry = this.pending.get(opId);
+    const deadlineMs = entry?.call?.deadlineMs;
+    if (entry === undefined || deadlineMs === undefined || deadlineMs <= 0) {
+      return;
+    }
+    entry.timer = setTimeout((): void => {
+      if (this.pending.get(opId) !== entry) {
+        return;
+      }
+      this.pending.delete(opId);
+      this.armIdle();
+      try {
+        entry.call?.onDeadline?.();
+      } finally {
+        entry.reject(new CausedError(
+          `engine op ${entry.op} exceeded its ${String(deadlineMs)} ms deadline — abandoned (the worker stops at its next request boundary)`,
+          'engine',
+        ));
+      }
+    }, deadlineMs);
+    entry.timer.unref();
   }
 
   private onJar(step: () => Promise<void>): void {
@@ -324,7 +388,10 @@ export class EngineThread {
     this.disposed = true;
     this.clearIdle();
     for (const [, entry] of this.pending) {
-      entry.reject(new Error('engine thread disposed'));
+      if (entry.timer !== undefined) {
+        clearTimeout(entry.timer);
+      }
+      entry.reject(new CausedError('engine thread disposed', 'engine'));
     }
     this.pending.clear();
     if (this.worker !== null) {
@@ -345,9 +412,16 @@ export class EngineThread {
         workerModule: this.options.workerModuleUrl ?? resolveWorkerModuleUrl(),
       },
     });
-    worker.on('message', (message: ThreadResponse | JarReadRequest | JarDeltaNotice): void => {
+    // Captured NOW: `worker.threadId` reads -1 once the worker has exited,
+    // and the exit handler needs it to reclaim the worker's slots.
+    const connectionOwner = ownerIdFor(worker.threadId);
+    worker.on('message', (message: ThreadResponse | JarReadRequest | JarDeltaNotice | OpStartNotice): void => {
       if ('kind' in message && message.kind === 'jar.read') {
         this.serveJarRead(worker, message);
+        return;
+      }
+      if ('kind' in message && message.kind === 'op.start') {
+        this.onOpStart(message.opId);
         return;
       }
       if ('kind' in message && message.kind === 'jar.delta') {
@@ -362,6 +436,9 @@ export class EngineThread {
         return;
       }
       this.pending.delete(response.id);
+      if (entry.timer !== undefined) {
+        clearTimeout(entry.timer);
+      }
       this.armIdle();
       this.onJar(async (): Promise<void> => {
         try {
@@ -377,11 +454,18 @@ export class EngineThread {
       // A worker retired idle (story 18) is already forgotten and had
       // nothing pending; its late exit must not fail the ops of the
       // worker spawned since.
+      // A worker that died mid-request never released its module
+      // connection slots (MaxConnectionLimit) — reclaim them, or the
+      // module's limit shrinks for the rest of the process lifetime.
+      moduleConnectionQueues.releaseOwner(connectionOwner);
       if (this.worker !== worker) {
         return;
       }
       for (const [, entry] of this.pending) {
-        entry.reject(new Error(`engine thread died: ${why}`));
+        if (entry.timer !== undefined) {
+          clearTimeout(entry.timer);
+        }
+        entry.reject(new CausedError(`engine thread died: ${why}`, 'engine'));
       }
       this.pending.clear();
       this.worker = null;
@@ -459,7 +543,26 @@ function requestDeps(
     egressAllow: threadOptions.egressAllow,
     ...(threadOptions.bypassUrl !== undefined ? { bypassUrl: threadOptions.bypassUrl } : {}),
     ...(options.proxyFor !== undefined ? { proxy: options.proxyFor(moduleId) ?? null } : {}),
+    ...connectionQueueFor(options.modules, moduleId),
   };
+}
+
+/**
+ * The module's MaxConnectionLimit queue for this op (F11): the shared
+ * cells ride the op, so every hop the worker makes for the module takes
+ * a slot of the SAME queue the main-side image downloads use.
+ */
+function connectionQueueFor(
+  modules: () => unknown,
+  moduleId: string,
+): { readonly connectionQueue?: ConnectionQueueCells } {
+  const rows = modules();
+  if (!Array.isArray(rows)) {
+    return {};
+  }
+  const registration = (rows as readonly RegistrationRecord[]).find((m): boolean => m.id === moduleId);
+  const cells = moduleConnectionQueues.cellsFor(moduleId, registration?.maxConnectionLimit);
+  return cells !== undefined ? { connectionQueue: cells } : {};
 }
 
 function jarScope(
@@ -546,12 +649,17 @@ function applyWriter(task: TaskWriter, snapshot: TaskSnapshot | undefined): void
  * dispatcher/engine/shims live worker-side for the chapter's lifetime). */
 class OffloadedDownloadHooks implements ModuleDownloadHooks {
   private sessionId: string | undefined;
+  private lastCause: JobFailureCause | undefined;
+  private cancelledWhy: string | undefined;
 
   public constructor(
     sessionId: string | undefined,
     private readonly moduleId: string,
     private readonly options: EngineDownloadOptions,
     private readonly thread: EngineThread,
+    /** F10: shared with the worker-side session (main flips it). */
+    private readonly cancelCell: Int32Array,
+    private readonly deadlineMs: number,
   ) {
     this.sessionId = sessionId;
   }
@@ -561,11 +669,14 @@ class OffloadedDownloadHooks implements ModuleDownloadHooks {
     options: EngineDownloadOptions,
     thread: EngineThread,
     threadOptions: ThreadOptions,
+    deadlineMs: number,
   ): Promise<OffloadedDownloadHooks> {
+    const cancelCell = createWalkCancelCell();
     const response = await thread.call(
       'chapter.create',
-      { moduleId, deps: requestDeps(options, threadOptions, moduleId) },
+      { moduleId, deps: requestDeps(options, threadOptions, moduleId), cancelCell },
       jarScope(moduleId, options.moduleState),
+      { deadlineMs, onDeadline: (): void => { cancelWalkCell(cancelCell); } },
     );
     forwardRecords(options.logSink, response.records);
     forwardAvailability(options.availabilitySink, response.availability);
@@ -574,7 +685,24 @@ class OffloadedDownloadHooks implements ModuleDownloadHooks {
         response.error ?? { message: 'engine thread: chapter.create failed without an error envelope' },
       );
     }
-    return new OffloadedDownloadHooks(response.sessionId, moduleId, options, thread);
+    return new OffloadedDownloadHooks(response.sessionId, moduleId, options, thread, cancelCell, deadlineMs);
+  }
+
+  /**
+   * §4 cancel INTO the worker (tla/EngineState F10): flip the shared
+   * cell. The worker's chapter abort handle reads it at every request,
+   * retry, redirect and connection-slot wait, so the in-flight call
+   * sends nothing more once its current hop returns; calls still queued
+   * on the worker never run, and later calls are refused here without
+   * a round trip.
+   */
+  public cancel(reason?: string): void {
+    this.cancelledWhy ??= reason ?? 'cancelled';
+    cancelWalkCell(this.cancelCell);
+  }
+
+  public lastFailureCause(): JobFailureCause | undefined {
+    return this.lastCause;
   }
 
   public async taskStart(task: TaskWriter): Promise<boolean> {
@@ -625,8 +753,12 @@ class OffloadedDownloadHooks implements ModuleDownloadHooks {
     args: { readonly url?: string; readonly workId?: number },
   ): Promise<unknown> {
     if (this.sessionId === undefined) {
-      throw new Error('engine thread: chapter session already disposed');
+      throw new CausedError('engine thread: chapter session already disposed', 'engine');
     }
+    if (this.cancelledWhy !== undefined) {
+      throw new CausedError(`${method} not run: chapter ${this.cancelledWhy}`, 'engine');
+    }
+    this.lastCause = undefined;
     const response = await this.thread.call(
       'chapter.call',
       {
@@ -636,7 +768,14 @@ class OffloadedDownloadHooks implements ModuleDownloadHooks {
         args,
       },
       jarScope(this.moduleId, this.options.moduleState),
+      {
+        deadlineMs: this.deadlineMs,
+        // A call past its deadline: stop the worker at its next request
+        // boundary — the chapter is failing anyway, nothing more may go out.
+        onDeadline: (): void => { this.cancel('op deadline exceeded'); },
+      },
     );
+    this.lastCause = response.failureCause;
     if (task !== undefined) {
       applyWriter(task, response.task);
     }
@@ -759,7 +898,7 @@ export async function probeOnEngineThread(
   thread: EngineThread,
   deps: EngineThreadRequestDeps,
   moduleId: string,
-): Promise<{ readonly resultCode: number; readonly resultString: string }> {
+): Promise<RootUrlProbeOutcome> {
   const response = await thread.call('availability.check', { moduleId, deps });
   if (!response.ok) {
     throw rehydrateError(
@@ -795,7 +934,11 @@ export async function probeOnEngineThread(
 export function offloadEngineSubstrate(
   delegate: ModuleRuntime,
   thread: EngineThread,
-  topology: { readonly walkThread?: EngineThread } = {},
+  topology: {
+    readonly walkThread?: EngineThread;
+    /** F10 per-op deadline for chapter ops (default {@link DEFAULT_CHAPTER_OP_DEADLINE_MS}). */
+    readonly chapterOpDeadlineMs?: number;
+  } = {},
 ): ModuleRuntime {
   const walkThread = topology.walkThread ?? thread;
   const threadOptions = {
@@ -816,6 +959,12 @@ export function offloadEngineSubstrate(
     createInfoService: (options): ModuleInfoPort =>
       new OffloadedInfoService(options, thread, threadOptions),
     createDownloadHooks: (moduleId, options): Promise<ModuleDownloadHooks> =>
-      OffloadedDownloadHooks.create(moduleId, options, thread, threadOptions),
+      OffloadedDownloadHooks.create(
+        moduleId,
+        options,
+        thread,
+        threadOptions,
+        topology.chapterOpDeadlineMs ?? DEFAULT_CHAPTER_OP_DEADLINE_MS,
+      ),
   };
 }

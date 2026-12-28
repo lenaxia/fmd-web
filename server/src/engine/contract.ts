@@ -125,6 +125,17 @@ export interface LuaModuleDescriptor {
    * page/category count for modules without OnGetDirectoryPageNumber.
    */
   readonly totalDirectory?: number;
+  /**
+   * `MODULE.MaxConnectionLimit` (LuaWebsiteModules.pas:1003 →
+   * `ConnectionsQueue.MaxConnections`): the module-wide concurrent
+   * connection cap; 0/absent = no limit (httpsendthread.pas:419).
+   */
+  readonly maxConnectionLimit?: number;
+  /**
+   * `MODULE.MaxThreadPerTaskLimit`: the module's per-chapter download
+   * thread cap (uDownloadsManager.pas:869-880); 0/absent = the option.
+   */
+  readonly maxThreadPerTaskLimit?: number;
   readonly options: readonly ModuleOptionDescriptor[];
   /** Event name (§5.2 rows) → Lua handler global the module assigned. */
   readonly eventHandlers: Readonly<Record<string, string>>;

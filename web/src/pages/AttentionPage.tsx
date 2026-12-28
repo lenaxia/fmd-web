@@ -48,7 +48,8 @@ const CAUSE_SHAPES: Readonly<Record<TriageCauseT, {
     label: 'Anti-bot',
     icon: <ShieldAlert aria-hidden="true" />,
     blurb: 'The site is blocking automated access (anti-bot page, bypass unavailable).',
-    hint: 'The origin is alive but challenging traffic — spacing retries per host is the honest pace.',
+    hint:
+      'The origin is alive but challenging traffic (availability: blocked) — configuring a bypass sidecar is the fix; spacing retries per host is the honest pace. Never a gate: retry stays yours.',
   },
   throttled: {
     label: 'Rate limited',

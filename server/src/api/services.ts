@@ -21,6 +21,7 @@ import type {
   JobActionTypeT,
   JobBulkActionRequestT,
   JobBulkActionResponseT,
+  JobFailureCause,
   JobFailureKind,
   JobStateT,
   NormalizedInfo,
@@ -954,6 +955,12 @@ export interface JobRecord {
    * groups by cause off it. Absent on every other state.
    */
   failureKind?: JobFailureKind;
+  /**
+   * [story 25] where the failure came from, set at the source
+   * (module_error | network | antibot | engine | storage) — failed rows
+   * only; absent on rows recorded before it existed.
+   */
+  failureCause?: JobFailureCause;
   createdAt: string;
   updatedAt: string;
 }
@@ -1128,7 +1135,7 @@ export class InMemoryJobService implements JobService {
      * on the `→ failed` transition; the in-memory double has no lane
      * to fail rows, so the triage/api suites seed them here).
      */
-    failure?: { readonly failureKind: JobFailureKind; readonly error?: string },
+    failure?: { readonly failureKind: JobFailureKind; readonly error?: string; readonly failureCause?: JobFailureCause },
   ): JobRecord {
     const job = this.jobs.get(id);
     if (job === undefined) {
@@ -1140,7 +1147,11 @@ export class InMemoryJobService implements JobService {
       ...(progress !== undefined ? { progress } : {}),
       ...(createdAt !== undefined ? { createdAt } : {}),
       ...(failure !== undefined
-        ? { failureKind: failure.failureKind, ...(failure.error !== undefined ? { error: failure.error } : {}) }
+        ? {
+            failureKind: failure.failureKind,
+            ...(failure.error !== undefined ? { error: failure.error } : {}),
+            ...(failure.failureCause !== undefined ? { failureCause: failure.failureCause } : {}),
+          }
         : {}),
       updatedAt: new Date().toISOString(),
     };

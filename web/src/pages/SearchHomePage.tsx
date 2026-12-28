@@ -326,6 +326,7 @@ export function SearchHomePage(props: { route: Route }): ReactElement {
             id,
             name: module.name,
             unreachable: module.availability.status === 'unreachable',
+            blocked: module.availability.status === 'blocked',
           },
         ];
       }),

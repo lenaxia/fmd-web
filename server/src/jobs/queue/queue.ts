@@ -26,12 +26,13 @@
  * resumable across restarts (progress survives in `job.progress`,
  * orphaned `running` rows re-enter the pool as `retry` at recovery).
  */
-import type { JobFailureKind, JobId, JobState, LaneId } from '@fmd/contract';
+import type { JobFailureCause, JobFailureKind, JobId, JobState, LaneId } from '@fmd/contract';
 import type Database from 'better-sqlite3';
 import { systemClock, type SyncClock } from '../../sync/db/rate-budget.js';
 import {
   ensureJobSchema,
   openQueueDb,
+  parseFailureCause,
   parseFailureKind,
   type OpenQueueDbOptions,
 } from './connection.js';
@@ -74,6 +75,8 @@ export interface QueueJob {
   readonly priority: number;
   readonly progress: JobProgress | undefined;
   readonly failureKind: JobFailureKind | undefined;
+  /** Where a `failed` row's failure came from (undefined on old rows). */
+  readonly failureCause: JobFailureCause | undefined;
   readonly error: string | undefined;
   readonly attempts: number;
   /**
@@ -222,6 +225,7 @@ interface JobRow {
   readonly priority: number;
   readonly progress: string | null;
   readonly failure: string | null;
+  readonly failure_cause: string | null;
   readonly error: string | null;
   readonly attempts: number;
   readonly paused: number;
@@ -262,6 +266,7 @@ function toQueueJob(row: JobRow): QueueJob {
     priority: row.priority,
     progress: parseProgress(row.progress),
     failureKind: parseFailureKind(row.failure),
+    failureCause: parseFailureCause(row.failure_cause),
     error: row.error ?? undefined,
     attempts: row.attempts,
     paused: row.paused !== 0,
@@ -320,7 +325,7 @@ function validatePayloadSemantics(payload: JobPayload): void {
 }
 
 const SELECT_COLUMNS =
-  'id, type, payload, state, priority, progress, failure, error, attempts, paused, idempotency_key, created_at, updated_at, next_attempt_at';
+  'id, type, payload, state, priority, progress, failure, failure_cause, error, attempts, paused, idempotency_key, created_at, updated_at, next_attempt_at';
 
 export class SqliteJobQueue implements JobQueue {
   private readonly db: Database.Database;
@@ -472,6 +477,7 @@ export class SqliteJobQueue implements JobQueue {
       `UPDATE job SET
          state = @to,
          failure = @failure,
+         failure_cause = @failureCause,
          error = @error,
          progress = COALESCE(@progress, progress),
          next_attempt_at = @nextAttempt,
@@ -673,6 +679,7 @@ export class SqliteJobQueue implements JobQueue {
       from: current.state,
       id: Number(jobId),
       failure: to === 'failed' ? (detail?.failureKind ?? null) : null,
+      failureCause: to === 'failed' ? (detail?.failureCause ?? null) : null,
       error: detail?.error ?? null,
       progress: pendingProgressJson,
       // [pipe-health] retry rows carry the backoff due stamp; every
@@ -879,8 +886,16 @@ export type LaneHandlerOutcome =
       readonly error?: string;
       /** Failure kind if this was the last allowed attempt (default `net`). */
       readonly exhaustedKind?: JobFailureKind;
+      /** Where this attempt's failure came from (recorded if it was the last). */
+      readonly cause?: JobFailureCause;
     }
-  | { readonly type: 'failed'; readonly kind: JobFailureKind; readonly error?: string }
+  | {
+      readonly type: 'failed';
+      readonly kind: JobFailureKind;
+      readonly error?: string;
+      /** Where the failure came from, set at the source (story 25). */
+      readonly cause?: JobFailureCause;
+    }
   | {
       /**
        * The handler was stopped by a process shutdown (SIGTERM drain),
@@ -1057,6 +1072,7 @@ export class LaneRunner {
             type: 'failed',
             kind: 'worker_stalled',
             error: `unhandled handler error: ${messageOf(cause)}`,
+            cause: 'engine',
           });
         } catch (secondary: unknown) {
           this.log(`lane ${lane}: job ${job.id}: outcome not applied — ${messageOf(secondary)}`);
@@ -1092,18 +1108,17 @@ export class LaneRunner {
             this.queue.transition(job.id, 'failed', {
               failureKind: outcome.exhaustedKind ?? 'net',
               error: outcome.error ?? `retry attempts exhausted (${String(this.maxAttempts)})`,
+              ...(outcome.cause !== undefined ? { failureCause: outcome.cause } : {}),
             });
           }
           break;
         }
         case 'failed':
-          this.queue.transition(
-            job.id,
-            'failed',
-            outcome.error !== undefined
-              ? { failureKind: outcome.kind, error: outcome.error }
-              : { failureKind: outcome.kind },
-          );
+          this.queue.transition(job.id, 'failed', {
+            failureKind: outcome.kind,
+            ...(outcome.error !== undefined ? { error: outcome.error } : {}),
+            ...(outcome.cause !== undefined ? { failureCause: outcome.cause } : {}),
+          });
           break;
         case 'interrupted':
           this.queue.requeue(job.id, outcome.reason);

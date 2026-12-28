@@ -18,7 +18,7 @@
  */
 import * as fs from 'node:fs';
 import Database from 'better-sqlite3';
-import type { JobFailureKind } from '@fmd/contract';
+import type { JobFailureCause, JobFailureKind } from '@fmd/contract';
 
 /** §4: claim contention waits, it does not fail. */
 export const BUSY_TIMEOUT_MS = 5_000;
@@ -83,7 +83,8 @@ export function ensureJobSchema(db: Database.Database): void {
       created_at      INTEGER NOT NULL,
       updated_at      INTEGER NOT NULL,
       paused          INTEGER NOT NULL DEFAULT 0,
-      next_attempt_at INTEGER
+      next_attempt_at INTEGER,
+      failure_cause   TEXT    CHECK (failure_cause IS NULL OR failure_cause IN ('module_error','network','antibot','engine','storage'))
     );
     CREATE INDEX IF NOT EXISTS job_type_state ON job (type, state);
     CREATE INDEX IF NOT EXISTS job_retention  ON job (state, updated_at);
@@ -101,6 +102,15 @@ export function ensureJobSchema(db: Database.Database): void {
   // until the exponential backoff elapses.
   if (!columns.some((c): boolean => c.name === 'next_attempt_at')) {
     db.exec('ALTER TABLE job ADD COLUMN next_attempt_at INTEGER');
+  }
+  // [story 25] where a failure came from, set at the source (module_error
+  // | network | antibot | engine | storage). Additive + nullable: rows
+  // failed before this column existed keep NULL and triage falls back
+  // to their error text.
+  if (!columns.some((c): boolean => c.name === 'failure_cause')) {
+    db.exec(
+      "ALTER TABLE job ADD COLUMN failure_cause TEXT CHECK (failure_cause IS NULL OR failure_cause IN ('module_error','network','antibot','engine','storage'))",
+    );
   }
   // Job ids are NEVER reused (api-surface I3; TLA+ JobLifecycle F2
   // follow-through). `INTEGER PRIMARY KEY` without AUTOINCREMENT hands a
@@ -248,5 +258,22 @@ export function parseFailureKind(raw: string | null): JobFailureKind | undefined
       return raw;
     default:
       throw new Error(`corrupt job row: unknown failure kind ${JSON.stringify(raw)}`);
+  }
+}
+
+/** Typed guard for the failure-cause column (NULL = pre-story-25 row). */
+export function parseFailureCause(raw: string | null | undefined): JobFailureCause | undefined {
+  if (raw === null || raw === undefined) {
+    return undefined;
+  }
+  switch (raw) {
+    case 'module_error':
+    case 'network':
+    case 'antibot':
+    case 'engine':
+    case 'storage':
+      return raw;
+    default:
+      throw new Error(`corrupt job row: unknown failure cause ${JSON.stringify(raw)}`);
   }
 }

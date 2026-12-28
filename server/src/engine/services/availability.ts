@@ -14,10 +14,15 @@
  * - 2xx/3xx answers → `reachable` (a later success flips an
  *   `unreachable` record back automatically — self-healing by
  *   construction, no timers);
- * - HTTP 4xx (403/429 anti-bot, rate-limit, a parked domain's 405
- *   lander) → NO verdict: the origin is alive but possibly blocking;
- *   the record is left untouched (except an anti-bot page that cost a
- *   GetInfo its result, see {@link antiBotOutcome});
+ * - an anti-bot challenge page (checkantibot.lua:5-12: 403/429/503 +
+ *   text/html + a cloudflare/ddos-guard Server header) → `blocked`
+ *   (story 25): the origin is ALIVE, but this server cannot get content
+ *   from it without a bypass — a distinct state from `unreachable`,
+ *   which a Cloudflare 503 challenge used to be filed as. Like every
+ *   availability state it is a hint: it dims and explains, never gates;
+ * - other HTTP 4xx (rate-limit, a parked domain's 405 lander) → NO
+ *   verdict: the origin is alive but possibly blocking; the record is
+ *   left untouched;
  * - ResultCode 0 / unreadable (no HTTP use, abort, egress-policy
  *   deny — OUR policy, never site health) → NO verdict.
  *
@@ -29,8 +34,8 @@
 
 /** What a classified HTTP outcome asks the record to become. */
 export interface SiteAvailabilityOutcome {
-  readonly verdict: 'reachable' | 'unreachable';
-  /** Short human reason (unreachable only; capped). */
+  readonly verdict: 'reachable' | 'unreachable' | 'blocked';
+  /** Short human reason (unreachable / blocked only; capped). */
   readonly reason?: string;
 }
 
@@ -47,6 +52,8 @@ const TRANSPORT_POLICY_PREFIXES: readonly string[] = [
   'outbound refused',
   'transport supports http/https only',
   'response exceeds the loopback result buffer',
+  // our own cancellation (a queued hop of a cancelled chapter, F10)
+  'Terminated',
 ];
 
 const REASON_MAX_CHARS = 160;
@@ -91,21 +98,36 @@ export function classifyHttpOutcome(
 }
 
 /**
- * The one exception to "4xx → no verdict": a GetInfo that LOST its
- * result to an anti-bot page (checkantibot.lua:5-12 heuristic) records
- * `unreachable` — the origin is alive, but this server cannot get
- * content from it without a bypass, which is what the record answers
- * for the user. The reason carries the {@link ANTIBOT_REASON_PREFIX}
- * so triage files later failures under `antibot`, not `site_dead`; a
- * later 2xx flips the record back to reachable as usual.
+ * An anti-bot page (checkantibot.lua:5-12 heuristic) records `blocked`
+ * — the origin is alive, but this server cannot get content from it
+ * without a bypass, which is what the record answers for the user. A
+ * later 2xx flips the record back to reachable as usual. The reason
+ * keeps the {@link ANTIBOT_REASON_PREFIX} (and rows written before the
+ * `blocked` state existed — `unreachable` + this prefix — are migrated
+ * to `blocked`, site-availability.ts).
  */
 export const ANTIBOT_REASON_PREFIX = 'anti-bot challenge';
 
-export function antiBotOutcome(cause: string): SiteAvailabilityOutcome {
-  return { verdict: 'unreachable', reason: shortReason(cause, 0) };
+export function blockedOutcome(cause: string): SiteAvailabilityOutcome {
+  return { verdict: 'blocked', reason: shortReason(cause, 0) };
 }
 
-/** Whether an availability reason was written by {@link antiBotOutcome}. */
+/**
+ * The anti-bot verdict on a hop's response view (FMD2 `____CheckAntiBot`,
+ * checkantibot.lua:5-12), as an availability reason; undefined = not an
+ * anti-bot page.
+ */
+export function antiBotCauseOf(
+  view: { readonly resultCode: number; readonly contentType: string; readonly server: string } | undefined,
+): string | undefined {
+  if (view === undefined || !checkAntiBot(view)) {
+    return undefined;
+  }
+  return `${ANTIBOT_REASON_PREFIX} (HTTP ${String(view.resultCode)}, Server: ${view.server})`;
+}
+
+/** Whether an availability reason was written by {@link blockedOutcome}
+ * (legacy rows: `unreachable` + this reason — read as blocked). */
 export function isAntiBotAvailabilityReason(reason: string | null | undefined): boolean {
   return reason !== null && reason !== undefined && reason.startsWith(ANTIBOT_REASON_PREFIX);
 }
@@ -135,7 +157,7 @@ export function readHttpOutcome(
 /** Serialize an outcome for the engine-thread wire (plain JSON). */
 export interface SerializedAvailabilityOutcome {
   readonly moduleId: string;
-  readonly verdict: 'reachable' | 'unreachable';
+  readonly verdict: 'reachable' | 'unreachable' | 'blocked';
   readonly reason?: string;
 }
 
@@ -153,6 +175,7 @@ export function serializeOutcome(
 // ── manual Check probe (Settings registry row) ───────────────────────
 
 import { ApiError } from '@fmd/contract';
+import { checkAntiBot } from '../state/antibot.js';
 import { CookieJar, CookieStore } from '../shims/http-cookies.js';
 import { HttpPipeline } from '../shims/http-pipeline.js';
 import type { EgressPolicy, HttpTransportPort } from '../shims/http-shim.js';
@@ -180,10 +203,15 @@ export interface RootUrlProbeOptions {
  * completed probe ALWAYS returns its raw outcome (classification is
  * the caller's one seam).
  */
-export function runRootUrlProbe(options: RootUrlProbeOptions): {
+/** The raw outcome of one RootURL probe (classified by the caller). */
+export interface RootUrlProbeOutcome {
   readonly resultCode: number;
   readonly resultString: string;
-} {
+  /** Set when the answer was an anti-bot page (→ `blocked`). */
+  readonly antiBot?: string;
+}
+
+export function runRootUrlProbe(options: RootUrlProbeOptions): RootUrlProbeOutcome {
   const registration = options.modules.find((m) => m.id === options.moduleId);
   if (registration === undefined) {
     throw new ApiError(404, 'not_found', `unknown module: ${options.moduleId}`);
@@ -219,5 +247,10 @@ export function runRootUrlProbe(options: RootUrlProbeOptions): {
   // referer behavior on hotlink-checked origins.
   pipeline.headers.set('Referer', rootUrl);
   pipeline.get(rootUrl);
-  return { resultCode: pipeline.resultCode, resultString: pipeline.resultString };
+  const antiBot = antiBotCauseOf(pipeline.lastResponse);
+  return {
+    resultCode: pipeline.resultCode,
+    resultString: pipeline.resultString,
+    ...(antiBot !== undefined ? { antiBot } : {}),
+  };
 }

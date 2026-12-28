@@ -24,7 +24,7 @@ import { ApiError } from './errors.js';
 
 // Import for local composition + re-export for existing import paths:
 // ONE definition, both surfaces.
-import { JobSchema, JobStateSchema, TimestampSchema, JobFailureKindSchema } from '@fmd/contract';
+import { JobSchema, JobStateSchema, TimestampSchema, JobFailureKindSchema, JobFailureCauseSchema } from '@fmd/contract';
 import type { TimestampT, JobStateT, JobT } from '@fmd/contract';
 import { DEFAULT_CHAPTER_NAME_TEMPLATE } from '../jobs/library/filenames.js';
 import { SAVE_TO_RULE, saveToProblem } from '../jobs/library/save-to.js';
@@ -46,6 +46,7 @@ export {
   JobStateSchema,
   JobSchema,
   JobFailureKindSchema,
+  JobFailureCauseSchema,
   type TimestampT,
   type JobStateT,
   type JobT,
@@ -593,12 +594,16 @@ export type ModuleCapabilitiesT = z.infer<typeof ModuleCapabilitiesSchema>;
  * checked (seeded state, silent — no row exists yet); the record is
  * written opportunistically by existing traffic paths and by the
  * manual per-row Check probe, NEVER by background/scheduled probing.
+ * `blocked` (story 25) = the origin answered with an anti-bot
+ * challenge page (alive, but content needs a bypass) — distinct from
+ * `unreachable` (transport failure / 5xx). Every status is a hint:
+ * surfaces dim and explain, nothing hides or gates on it.
  */
 export const ModuleAvailabilitySchema = z.object({
-  status: z.enum(['reachable', 'unreachable', 'unknown']),
+  status: z.enum(['reachable', 'unreachable', 'blocked', 'unknown']),
   /** ISO timestamp of the last confident write (null while unknown). */
   checkedAt: z.string().nullable(),
-  /** Short reason carried by the last unreachable write. */
+  /** Short reason carried by the last unreachable / blocked write. */
   reason: z.string().nullable(),
 });
 export type ModuleAvailabilityT = z.infer<typeof ModuleAvailabilitySchema>;
@@ -663,7 +668,7 @@ export type ModuleSummaryT = z.infer<typeof ModuleSummarySchema>;
  */
 export const ModuleCheckResponseSchema = z.object({
   moduleId: z.string(),
-  verdict: z.enum(['reachable', 'unreachable', 'none']),
+  verdict: z.enum(['reachable', 'unreachable', 'blocked', 'none']),
   /** Human classification note for the UI toast. */
   detail: z.string(),
   availability: ModuleAvailabilitySchema,
@@ -1331,6 +1336,12 @@ export const TriageJobSchema = z.object({
   error: z.string().nullable(),
   /** The typed §4/§7.3 classification of the `→ failed` transition. */
   failureKind: JobFailureKindSchema,
+  /**
+   * [story 25] Where the failure came from, set at the source
+   * (module_error | network | antibot | engine | storage); null on rows
+   * recorded before it existed (those are grouped by their error text).
+   */
+  failureCause: JobFailureCauseSchema.nullable(),
   updatedAt: TimestampSchema,
 });
 export type TriageJobT = z.infer<typeof TriageJobSchema>;

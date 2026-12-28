@@ -3,6 +3,7 @@ import { DEFAULT_USER_AGENT } from '../shims/http-pipeline.js';
 import { massageUrl } from '../shims/http-url.js';
 import { OutboundPolicy, OutboundRefusedError } from '../shims/outbound-policy.js';
 import type { CancelToken, ImageDownloader, ImageFetchResult } from './download-ports.js';
+import { checkAntiBot } from '../state/antibot.js';
 
 /**
  * The per-image HTTP download step (DESIGN §7.1; FMD2 `DownloadImage`
@@ -125,12 +126,21 @@ export class ModuleImageDownloader implements ImageDownloader {
         signal: controller.signal,
       });
       const bytes = new Uint8Array(await response.arrayBuffer());
+      const contentType = response.headers.get('content-type') ?? '';
+      // An anti-bot challenge page instead of the image (checkantibot.lua:5-12)
+      // — typed at the source so the job failure says `antibot`, not `network`.
+      const antiBot = checkAntiBot({
+        resultCode: response.status,
+        contentType,
+        server: response.headers.get('server') ?? '',
+      });
       return {
         ok: response.ok && bytes.length > 0,
         status: response.status,
-        contentType: response.headers.get('content-type') ?? '',
+        contentType,
         bytes,
         cancelled: false,
+        ...(antiBot ? { antiBot: true } : {}),
       };
     } catch (error: unknown) {
       // transport error / abort — the aborted flag distinguishes §4 cancel

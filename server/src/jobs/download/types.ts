@@ -1,3 +1,4 @@
+import type { JobFailureCause } from '@fmd/contract';
 import type { PipelineWorkId } from '../../engine/facade.js';
 
 /**
@@ -59,6 +60,8 @@ export interface ImageWorkerPool {
 export interface PoolItemFailure {
   readonly workId: PipelineWorkId;
   readonly error: string;
+  /** The typed cause the thrown error carried (set at the source). */
+  readonly cause?: JobFailureCause;
 }
 
 // ─────────────────────────────────────────────────────────────────

@@ -94,6 +94,7 @@ import { SweepAccumulator } from '../webhook/sweep.js';
 import { openQueueDb, ensureJobSchema } from '../jobs/queue/connection.js';
 import { SqliteJobQueue } from '../jobs/queue/queue.js';
 import { EngineJarLedger, EngineThread, offloadEngineSubstrate, probeOnEngineThread } from '../engine/facade.js';
+import type { RootUrlProbeOutcome } from '../engine/facade.js';
 import { SqliteLibraryStore } from '../jobs/library/store.js';
 import { ModuleHostPacer } from '../jobs/host-pacing.js';
 import { migrateLibraryLayout } from '../jobs/library/migrate.js';
@@ -956,9 +957,9 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   } catch {
     // first purge best-effort (schema just ensured — belt and braces)
   }
-  const probeSite: (moduleId: string) => Promise<{ readonly resultCode: number; readonly resultString: string }> =
+  const probeSite: (moduleId: string) => Promise<RootUrlProbeOutcome> =
     engineThread === undefined
-      ? (moduleId: string): Promise<{ readonly resultCode: number; readonly resultString: string }> => {
+      ? (moduleId: string): Promise<RootUrlProbeOutcome> => {
           const moduleProxy = proxyFor(moduleId);
           return Promise.resolve(
             runRootUrlProbe({
@@ -970,7 +971,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
             }),
           );
         }
-      : (moduleId: string): Promise<{ readonly resultCode: number; readonly resultString: string }> => {
+      : (moduleId: string): Promise<RootUrlProbeOutcome> => {
           const moduleProxy = proxyFor(moduleId);
           return probeOnEngineThread(
             engineThread,

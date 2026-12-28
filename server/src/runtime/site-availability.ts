@@ -1,8 +1,12 @@
 /**
  * Site availability store + service (dead-site discovery,
  * tsk-amber-pivot-refrains): ONE persisted record per module —
- * `status` reachable|unreachable (absent row = unknown, seeded for
- * every never-touched site), `checked_at`, and a short `reason`.
+ * `status` reachable|unreachable|blocked (absent row = unknown, seeded
+ * for every never-touched site), `checked_at`, and a short `reason`.
+ * `blocked` (story 25) = an anti-bot challenge answered: the origin is
+ * alive but this server cannot get content without a bypass — a
+ * distinct hint from `unreachable` (dead origin). Like every status it
+ * dims and explains; nothing hides or gates on it (NORTHSTAR §2).
  *
  * Owner-scoped minimalism (deliberate): NO staleness timers, NO
  * background re-probes, NO auto-removal or gating. A later success
@@ -18,17 +22,26 @@
  * fire-and-forget from traffic-path sinks).
  */
 import type Database from 'better-sqlite3';
-import { classifyHttpOutcome, type SiteAvailabilityOutcome } from '../engine/facade.js';
+import {
+  blockedOutcome,
+  classifyHttpOutcome,
+  isAntiBotAvailabilityReason,
+  type RootUrlProbeOutcome,
+  type SiteAvailabilityOutcome,
+} from '../engine/facade.js';
 
 /** The wire/record status; `unknown` exists only as the absent-row view. */
-export type SiteAvailabilityStatus = 'reachable' | 'unreachable' | 'unknown';
+export type SiteAvailabilityStatus = 'reachable' | 'unreachable' | 'blocked' | 'unknown';
+
+/** The persisted (row) statuses. */
+export type StoredAvailabilityStatus = Exclude<SiteAvailabilityStatus, 'unknown'>;
 
 /** The per-module availability record as the API serves it. */
 export interface SiteAvailabilityRecord {
   readonly status: SiteAvailabilityStatus;
   /** ISO timestamp of the last confident write (null = never checked). */
   readonly checkedAt: string | null;
-  /** Short reason carried by the last `unreachable` write. */
+  /** Short reason carried by the last `unreachable` / `blocked` write. */
   readonly reason: string | null;
 }
 
@@ -50,7 +63,7 @@ export const UNKNOWN_AVAILABILITY: SiteAvailabilityRecord = {
  */
 export interface SiteCheckResult {
   readonly moduleId: string;
-  readonly verdict: 'reachable' | 'unreachable' | 'none';
+  readonly verdict: 'reachable' | 'unreachable' | 'blocked' | 'none';
   readonly detail: string;
   readonly availability: SiteAvailabilityRecord;
 }
@@ -69,15 +82,58 @@ export interface SiteAvailabilityService {
   check(moduleId: string): Promise<SiteCheckResult>;
 }
 
-export function ensureSiteAvailabilitySchema(db: Database.Database): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS site_availability (
+const SITE_AVAILABILITY_DDL = (table: string): string => `
+    CREATE TABLE IF NOT EXISTS ${table} (
       module_id TEXT PRIMARY KEY,
-      status TEXT NOT NULL CHECK (status IN ('reachable', 'unreachable')),
+      status TEXT NOT NULL CHECK (status IN ('reachable', 'unreachable', 'blocked')),
       reason TEXT,
       checked_at INTEGER NOT NULL
     )
-  `);
+  `;
+
+/**
+ * Create the table, or migrate a pre-story-25 one: SQLite cannot alter
+ * a CHECK constraint, so a table whose CHECK lacks 'blocked' is rebuilt
+ * in one transaction (copy → drop → rename). The same transaction moves
+ * the rows the old code wrote for anti-bot pages (`unreachable` + an
+ * `anti-bot challenge` reason) to `blocked` — their real meaning.
+ * Idempotent: a migrated table is detected by its DDL and left alone.
+ */
+export function ensureSiteAvailabilitySchema(db: Database.Database): void {
+  const existing = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'site_availability'")
+    .get() as { readonly sql: string } | undefined;
+  if (existing === undefined) {
+    db.exec(SITE_AVAILABILITY_DDL('site_availability'));
+    return;
+  }
+  if (existing.sql.includes("'blocked'")) {
+    return;
+  }
+  db.transaction((): void => {
+    db.exec(SITE_AVAILABILITY_DDL('site_availability_v2'));
+    db.exec(
+      `INSERT INTO site_availability_v2 (module_id, status, reason, checked_at)
+       SELECT module_id,
+              CASE WHEN status = 'unreachable' AND reason LIKE 'anti-bot challenge%' THEN 'blocked' ELSE status END,
+              reason,
+              checked_at
+       FROM site_availability`,
+    );
+    db.exec('DROP TABLE site_availability');
+    db.exec('ALTER TABLE site_availability_v2 RENAME TO site_availability');
+  })();
+}
+
+function parseStoredStatus(raw: string, reason: string | null): StoredAvailabilityStatus {
+  if (raw === 'blocked') {
+    return 'blocked';
+  }
+  if (raw === 'unreachable') {
+    // belt and braces: a legacy anti-bot row the migration did not see
+    return isAntiBotAvailabilityReason(reason) ? 'blocked' : 'unreachable';
+  }
+  return 'reachable';
 }
 
 interface RowShape {
@@ -92,7 +148,7 @@ function toRecord(row: RowShape | undefined): SiteAvailabilityRecord {
     return UNKNOWN_AVAILABILITY;
   }
   return {
-    status: row.status === 'unreachable' ? 'unreachable' : 'reachable',
+    status: parseStoredStatus(row.status, row.reason),
     checkedAt: new Date(row.checked_at).toISOString(),
     reason: row.reason ?? null,
   };
@@ -117,7 +173,7 @@ export class SqliteSiteAvailabilityStore {
     this.listRows = db.prepare('SELECT module_id, status, reason, checked_at FROM site_availability ORDER BY module_id');
   }
 
-  write(moduleId: string, status: 'reachable' | 'unreachable', reason: string | null, checkedAt: number): void {
+  write(moduleId: string, status: StoredAvailabilityStatus, reason: string | null, checkedAt: number): void {
     this.upsertRow.run(moduleId, status, reason, checkedAt);
   }
 
@@ -145,7 +201,7 @@ export class SqliteSiteAvailabilityStore {
 export class SqliteSiteAvailabilityService implements SiteAvailabilityService {
   public constructor(
     private readonly store: SqliteSiteAvailabilityStore,
-    private readonly probe: (moduleId: string) => Promise<{ readonly resultCode: number; readonly resultString: string }>,
+    private readonly probe: (moduleId: string) => Promise<RootUrlProbeOutcome>,
     private readonly now: () => number = (): number => Date.now(),
   ) {}
 
@@ -168,7 +224,10 @@ export class SqliteSiteAvailabilityService implements SiteAvailabilityService {
 
   async check(moduleId: string): Promise<SiteCheckResult> {
     const raw = await this.probe(moduleId);
-    const outcome = classifyHttpOutcome(raw.resultCode, raw.resultString);
+    // An anti-bot challenge page answered the probe → `blocked`.
+    const outcome = raw.antiBot !== undefined
+      ? blockedOutcome(raw.antiBot)
+      : classifyHttpOutcome(raw.resultCode, raw.resultString);
     if (outcome === undefined) {
       return {
         moduleId,
@@ -184,7 +243,9 @@ export class SqliteSiteAvailabilityService implements SiteAvailabilityService {
       detail:
         outcome.verdict === 'reachable'
           ? `Reachable (HTTP ${String(raw.resultCode)})`
-          : `Unreachable — ${outcome.reason ?? 'no reason'}`,
+          : outcome.verdict === 'blocked'
+            ? `Blocked — ${outcome.reason ?? 'anti-bot challenge'} (the site is up, but needs a bypass to serve content)`
+            : `Unreachable — ${outcome.reason ?? 'no reason'}`,
       availability: this.store.read(moduleId),
     };
   }

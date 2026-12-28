@@ -50,6 +50,8 @@ export interface PreferredRow {
   readonly id: string;
   readonly name: string;
   readonly unreachable: boolean;
+  /** Story 25: anti-bot blocked at last check — dims + explains, still searched. */
+  readonly blocked?: boolean;
 }
 
 export function ScopeSelector(props: {
@@ -137,16 +139,18 @@ export function ScopeSelector(props: {
           >
             {props.preferred.map(
               (row): ReactElement => (
-                <li key={row.id} className={row.unreachable ? 'opacity-70' : ''}>
+                <li key={row.id} className={row.unreachable || row.blocked === true ? 'opacity-70' : ''}>
                   <Badge
                     variant="secondary"
                     className="preferred-chip h-6 gap-1 rounded-full px-2 text-xs"
                     data-testid={`preferred-chip-${row.id}`}
-                    data-unavailable={row.unreachable ? 'true' : undefined}
+                    data-unavailable={row.unreachable || row.blocked === true ? 'true' : undefined}
                     title={
                       row.unreachable
                         ? `${row.name}: last check failed — the site may be back (still searched)`
-                        : row.name
+                        : row.blocked === true
+                          ? `${row.name}: blocked by an anti-bot challenge at last check — needs a bypass (still searched)`
+                          : row.name
                     }
                   >
                     {row.name}

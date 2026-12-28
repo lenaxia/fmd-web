@@ -106,6 +106,35 @@ semver (0.x = pre-1.0 development line).
   `library/<site>/<manga>` placeholder named a layout the server does
   not use.
 
+- **Engine fidelity: MaxConnectionLimit, typed failure causes, `blocked`
+  availability, chapter cancel + deadlines (story 25,
+  `tsk-basic-sitar-hauls`)** — (1) A module's `MaxConnectionLimit` is
+  now applied the way FMD2 applies it: one connection queue per module
+  (`THTTPQueue`, httpsendthread.pas:413-437; WebsiteModules.pas:309,358)
+  that every request of the module takes a slot of — the engine
+  workers' module requests and every running chapter's image downloads
+  alike — so a module that declares N never has more than N requests
+  open (17 FMD2 modules declare one; it used to be parsed and ignored,
+  tla/EngineState F11). The per-chapter thread count follows
+  `TTaskThread.GetCurrentLimit` (uDownloadsManager.pas:869-880). (2)
+  Failed jobs carry a typed `failureCause` (`module_error` | `network` |
+  `antibot` | `engine` | `storage`), set where the failure happens (the
+  module's last HTTP hop, the image fetch, the engine thread, the disk);
+  triage groups by it and falls back to the error text only for rows
+  recorded before the new `job.failure_cause` column. (3) Site
+  availability gains `blocked`: an anti-bot challenge page (403/429/503 +
+  text/html + cloudflare/ddos-guard) records the site as alive-but-
+  blocked instead of `unreachable` — on downloads, GetInfo and the manual
+  Check. The `site_availability` table is migrated in place (old
+  anti-bot rows become `blocked`). The UI dims blocked sites and explains
+  them; it never hides them (Hide unavailable hides dead sites only) and
+  never gates on them. (4) Cancelling a chapter now reaches the engine
+  worker: no further module request is sent once the in-flight one
+  returns, queued calls never run, and every chapter op has a deadline
+  (armed when the worker starts it), after which it is abandoned with
+  cause `engine` (tla/EngineState F10). A worker that dies holding
+  connection slots has them reclaimed.
+
 - **Pull-request CI (story 19, `tsk-copper-rudder-squeals`)** —
   `.github/workflows/ci.yml` runs the full gate battery on every PR
   into main and every push to main. It calls the same

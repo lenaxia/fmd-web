@@ -36,6 +36,23 @@ export type JobState = 'queued' | 'running' | 'retry' | JobTerminalState;
 /** Failure kinds carried by `state = failed` (DESIGN.md §4, §7.3). */
 export type JobFailureKind = 'worker_stalled' | 'engine_oom' | 'net' | 'pack';
 
+/**
+ * WHERE a job failure came from — set at the source (the engine hook,
+ * the image fetch, the packer) on the `→ failed` transition, so triage
+ * groups by it instead of re-deriving the cause from error text:
+ * - `module_error` — the site module itself failed (missing handler,
+ *   unloadable module, Lua error, an empty page list after a clean hop);
+ * - `network`      — the origin: transport failure, 5xx, an error status;
+ * - `antibot`      — an anti-bot challenge page answered (checkantibot.lua);
+ * - `engine`       — fmd-web's own engine side (engine thread death, an
+ *   op deadline, OOM, a stalled worker);
+ * - `storage`      — the local filesystem / packer (disk full, write
+ *   errors, a save-to outside the library root).
+ * Orthogonal to {@link JobFailureKind} (the §4 lifecycle kind). Rows
+ * written before the column existed carry none (text fallback).
+ */
+export type JobFailureCause = 'module_error' | 'network' | 'antibot' | 'engine' | 'storage';
+
 /** FMD2 net-status constants bound for code-returning events (§5.2). */
 export type NetStatusCode = 0 | 1 | 2;
 

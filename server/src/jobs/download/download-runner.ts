@@ -5,6 +5,8 @@ import type { PipelineWorkId } from '../../engine/facade.js';
 import { composeFileName } from './filenames.js';
 import { findImageFile, saveImageStreamToFile } from './image-files.js';
 import { ModuleImageDownloader, type OutboundPolicy } from '../../engine/facade.js';
+import { failureCauseOf, isStorageError } from '../../engine/facade.js';
+import type { JobFailureCause } from '@fmd/contract';
 import type {
   CancelToken,
   ChapterModuleHooks,
@@ -51,6 +53,8 @@ export type DownloadChapterState = 'done' | 'cancelled' | 'failed';
 export interface DownloadChapterFailure {
   readonly workId: number;
   readonly reason: string;
+  /** Where this image's failure came from (set at the source). */
+  readonly cause: JobFailureCause;
 }
 
 export interface DownloadChapterResult {
@@ -62,6 +66,11 @@ export interface DownloadChapterResult {
   readonly savedFiles: readonly string[];
   readonly failures: readonly DownloadChapterFailure[];
   readonly reason?: string;
+  /**
+   * Where a `failed` chapter's failure came from (set at the source):
+   * the chapter-level reason's cause, else the first image failure's.
+   */
+  readonly cause?: JobFailureCause;
 }
 
 export interface DownloadChapterOptions {
@@ -156,10 +165,18 @@ export class DownloadChapterRunner {
       });
   }
 
-  /** §4 cancellation: job flag → in-flight aborts + queued fail fast. */
+  /** §4 cancellation: job flag → in-flight aborts + queued fail fast,
+   * and (F10) INTO the engine: the module hooks stop issuing requests. */
   cancel(reason?: string): void {
     this.cancelToken.cancel(reason);
     this.deps.limiter.cancelAll();
+    this.deps.module.cancel?.(reason);
+  }
+
+  /** The cause of a hook that returned false (module_error unless the
+   * engine says its last hop was the origin's fault). */
+  private hookFalseCause(): JobFailureCause {
+    return this.deps.module.lastFailureCause?.() ?? 'module_error';
   }
 
   async run(): Promise<DownloadChapterResult> {
@@ -185,7 +202,7 @@ export class DownloadChapterRunner {
     if (this.deps.module.taskStart !== undefined) {
       const started = await this.deps.module.taskStart(writer);
       if (!started) {
-        return this.result(pipeline, savedFiles, failures, 'failed', 'TaskStart returned false');
+        return this.result(pipeline, savedFiles, failures, 'failed', 'TaskStart returned false', this.hookFalseCause());
       }
       if (this.cancelToken.cancelled) {
         return cancelledResult(this.cancelToken.reason ?? 'cancelled');
@@ -196,10 +213,20 @@ export class DownloadChapterRunner {
     const chapterUrl = resolveUrl(this.options.chapterLink, this.options.mangaUrl);
     const gotPages = await this.deps.module.getPageNumber(writer, chapterUrl);
     if (!gotPages) {
-      return this.result(pipeline, savedFiles, failures, 'failed', 'GetPageNumber failed');
+      return this.result(pipeline, savedFiles, failures, 'failed', 'GetPageNumber failed', this.hookFalseCause());
     }
     if (!pipeline.prepareFromPageNumber(writer.pageLinks, writer.pageNumber)) {
-      return this.result(pipeline, savedFiles, failures, 'failed', 'GetPageNumber produced no pages');
+      // GetPageNumber returned true over a clean hop and listed nothing:
+      // the module's parser found no pages (module_error) — unless the
+      // engine saw the hop fail.
+      return this.result(
+        pipeline,
+        savedFiles,
+        failures,
+        'failed',
+        'GetPageNumber produced no pages',
+        this.deps.module.lastFailureCause?.() ?? 'module_error',
+      );
     }
     // PageNumber := PageLinks.Count (:1196-1198) + container-link adoption
     pipeline.pageNumber = pipeline.pageLinks.length;
@@ -244,7 +271,9 @@ export class DownloadChapterRunner {
 
     // 4. CS_GETPAGELINK phase (:1230-1250) — resolve waiting slots
     pipeline.beginPhase();
+    let unresolvedCause: JobFailureCause | undefined;
     if (!this.options.dynamicPageLink && pipeline.needsPagelinkPhase()) {
+      const pagelinkCauses = new Map<number, JobFailureCause>();
       const pagelinkIds = this.drain(() => pipeline.nextPagelinkWork());
       const poolFailures = await this.deps.pool.run(
         pagelinkIds,
@@ -260,12 +289,22 @@ export class DownloadChapterRunner {
           );
           if (resolved) {
             pipeline.applyPagelink(workId, writer.pageLinks[workId] ?? '');
+          } else {
+            pagelinkCauses.set(workId, this.hookFalseCause());
           }
           persist();
         },
         () => this.cancelToken.cancelled,
       );
-      failures.push(...poolFailures.map((f) => ({ workId: f.workId, reason: `getImageURL: ${f.error}` })));
+      failures.push(...poolFailures.map((f) => ({
+        workId: f.workId,
+        reason: `getImageURL: ${f.error}`,
+        cause: f.cause ?? 'module_error',
+      })));
+      // A slot GetImageURL could not resolve (returned false) stays 'W'
+      // (resume contract, not an image failure); its typed cause is the
+      // chapter's cause if nothing else fails.
+      unresolvedCause = pagelinkCauses.values().next().value;
       if (this.cancelToken.cancelled) {
         return cancelledResult(this.cancelToken.reason ?? 'cancelled');
       }
@@ -283,7 +322,7 @@ export class DownloadChapterRunner {
       (workId) => this.processImage(pipeline, fileNameFor(workId), savedFiles, failures, workId, chapterUrl),
       () => this.cancelToken.cancelled,
     );
-    failures.push(...poolFailures.map((f) => ({ workId: f.workId, reason: f.error })));
+    failures.push(...poolFailures.map((f) => ({ workId: f.workId, reason: f.error, cause: f.cause ?? 'engine' })));
     persist();
 
     // 6. verdict (CheckForFinish :1067-1111)
@@ -293,7 +332,16 @@ export class DownloadChapterRunner {
     if (this.cancelToken.cancelled) {
       return cancelledResult(this.cancelToken.reason ?? 'cancelled');
     }
-    return this.result(pipeline, savedFiles, failures, 'failed', 'not all images downloaded');
+    return this.result(
+      pipeline,
+      savedFiles,
+      failures,
+      'failed',
+      'not all images downloaded',
+      // no image failed, yet slots stayed unresolved ('W'): the module
+      // never produced their URLs
+      failures.length === 0 ? (unresolvedCause ?? 'module_error') : undefined,
+    );
   }
 
   /** One DownloadImage attempt (uDownloadsManager.pas:334-412, async). */
@@ -305,8 +353,8 @@ export class DownloadChapterRunner {
     workId: number,
     chapterUrl: string,
   ): Promise<void> {
-    const fail = (reason: string): void => {
-      failures.push({ workId, reason });
+    const fail = (reason: string, cause: JobFailureCause): void => {
+      failures.push({ workId, reason, cause });
     };
 
     // :351-359 — the marker short-circuits
@@ -355,6 +403,9 @@ export class DownloadChapterRunner {
           fetched.error !== undefined && fetched.error !== ''
             ? `download failed (${fetched.status}: ${fetched.error})`
             : `download failed (${fetched.status})`,
+          // set at the source: an anti-bot page, our own outbound policy
+          // refusing the hop, or the origin (transport / status / empty body)
+          fetched.antiBot === true ? 'antibot' : fetched.refused === true ? 'engine' : 'network',
         );
         return;
       }
@@ -366,12 +417,12 @@ export class DownloadChapterRunner {
           contentType: fetched.contentType,
         })) ?? saveImageStreamToFile(this.options.workDir, fileName, fetched.bytes, fetched.contentType);
       if (savedPath === '') {
-        fail('save failed');
+        fail('save failed', 'storage');
         return;
       }
       // :403-404 — FileExists(savedFilename) re-check
       if (!existsSync(savedPath)) {
-        fail('saved file missing');
+        fail('saved file missing', 'storage');
         return;
       }
 
@@ -385,10 +436,13 @@ export class DownloadChapterRunner {
       this.options.onImageSaved?.(workId, fetched.bytes.length);
       const after = await this.deps.module.afterImageSaved?.(savedPath);
       if (after === false) {
-        fail('afterImageSaved returned false');
+        fail('afterImageSaved returned false', 'module_error');
       }
     } catch (error) {
-      fail(error instanceof Error ? error.message : String(error));
+      fail(
+        error instanceof Error ? error.message : String(error),
+        failureCauseOf(error) ?? (isStorageError(error) ? 'storage' : 'engine'),
+      );
     }
   }
 
@@ -409,6 +463,7 @@ export class DownloadChapterRunner {
     failures: DownloadChapterFailure[],
     state: DownloadChapterState,
     reason: string | undefined,
+    cause?: JobFailureCause,
   ): DownloadChapterResult {
     const done = pipeline.pageLinks.filter((marker) => isDoneMarker(marker)).length;
     for (let i = 0; i < pipeline.pageLinks.length; i += 1) {
@@ -424,6 +479,12 @@ export class DownloadChapterRunner {
       savedFiles,
       failures,
       ...(reason !== undefined ? { reason } : {}),
+      ...(state === 'failed'
+        ? ((): { cause?: JobFailureCause } => {
+            const typed = cause ?? failures[0]?.cause;
+            return typed !== undefined ? { cause: typed } : {};
+          })()
+        : {}),
     };
   }
 }

@@ -15,7 +15,7 @@
  * typed {@link JobFailureKind} (§4: worker_stalled | engine_oom |
  * net | pack) — an unclassified failure is a programming error.
  */
-import type { JobFailureKind, JobState } from '@fmd/contract';
+import type { JobFailureCause, JobFailureKind, JobState } from '@fmd/contract';
 import { canTransition, TRANSITIONS } from '../lanes.js';
 
 /** All failure kinds, runtime-checkable for non-TS callers. */
@@ -36,7 +36,22 @@ export function isJobFailureKind(value: unknown): value is JobFailureKind {
 export interface JobFailureDetail {
   readonly failureKind: JobFailureKind;
   readonly error?: string;
+  /**
+   * Where the failure came from, set at the source (story 25; optional
+   * — the §4 kind stays the required classification). Persisted as
+   * `failure_cause` on `→ failed` only.
+   */
+  readonly failureCause?: JobFailureCause;
 }
+
+/** All failure causes, runtime-checkable (the contract vocabulary). */
+export const JOB_FAILURE_CAUSES: readonly JobFailureCause[] = [
+  'module_error',
+  'network',
+  'antibot',
+  'engine',
+  'storage',
+];
 
 /** Extra context accepted on any transition (error text, worker id). */
 export type JobTransitionDetail = Partial<JobFailureDetail> & {

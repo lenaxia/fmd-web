@@ -242,6 +242,14 @@ export interface RegistrationRecord {
   readonly capabilities: ModuleCapabilities;
   /** Module file the registration came from (module_state.file). */
   readonly file: string;
+  /**
+   * `MODULE.MaxConnectionLimit` set in Init (FMD2 `THTTPQueue`
+   * MaxConnections — every HTTP request of the module counts,
+   * httpsendthread.pas:578-590); 0/absent = no limit.
+   */
+  readonly maxConnectionLimit?: number;
+  /** `MODULE.MaxThreadPerTaskLimit` set in Init; 0/absent = the option. */
+  readonly maxThreadPerTaskLimit?: number;
 }
 
 export function toRegistration(
@@ -258,5 +266,11 @@ export function toRegistration(
     options: descriptor.options,
     capabilities: detectCapabilities(descriptor, moduleSource, options).capabilities,
     file: descriptor.sourceFile,
+    ...(descriptor.maxConnectionLimit !== undefined && descriptor.maxConnectionLimit > 0
+      ? { maxConnectionLimit: descriptor.maxConnectionLimit }
+      : {}),
+    ...(descriptor.maxThreadPerTaskLimit !== undefined && descriptor.maxThreadPerTaskLimit > 0
+      ? { maxThreadPerTaskLimit: descriptor.maxThreadPerTaskLimit }
+      : {}),
   };
 }

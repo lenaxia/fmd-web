@@ -426,13 +426,15 @@ describe('job lifecycle (HTTP): Enqueue twice, Retry all, download-all, key on r
       getPageNumber: async (): Promise<boolean> => false,
     } as ModuleDownloadHooks;
     hooks = async (): Promise<ModuleDownloadHooks> => failing;
+    // story 25: GetPageNumber returning false over a clean hop is typed
+    // `module_error` at the source → the module_broken group.
     const ids = [(await post(1)).job.id, (await post(2)).job.id, (await post(3)).job.id];
     await until(async () => (await jobs()).filter((job) => job.state === 'failed').length === 3, 8000);
 
     const hold = gate(); // the retried attempts stay live
     hooks = async (): Promise<ModuleDownloadHooks> => pageHooks(base, { beforePages: () => hold.wait });
     const retry = async (): Promise<number> => {
-      const res = await boot!.runtime.app.inject({ method: 'POST', url: '/api/triage/retry', payload: { cause: 'other' } });
+      const res = await boot!.runtime.app.inject({ method: 'POST', url: '/api/triage/retry', payload: { cause: 'module_broken' } });
       expect(res.statusCode).toBe(200);
       return (res.json() as { affected: number }).affected;
     };
@@ -510,7 +512,7 @@ describe('job lifecycle (HTTP): Enqueue twice, Retry all, download-all, key on r
     const single = await boot!.runtime.app.inject({ method: 'POST', url: `/api/jobs/${a}/action`, payload: { type: 'retry' } });
     expect(single.statusCode).toBe(200);
     expect((single.json().job as { id: string }).id).not.toBe(a);
-    const all = await boot!.runtime.app.inject({ method: 'POST', url: '/api/triage/retry', payload: { cause: 'other' } });
+    const all = await boot!.runtime.app.inject({ method: 'POST', url: '/api/triage/retry', payload: { cause: 'module_broken' } });
     expect(all.statusCode).toBe(200);
     expect((all.json() as { affected: number }).affected).toBe(1); // b (a already live)
     const live = await livePerChapter();
