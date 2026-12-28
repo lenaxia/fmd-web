@@ -367,21 +367,104 @@ FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191 \
   - or give the sidecar a proxy as its only exit (set a module/global
     proxy; with the sidecar on an `internal: true` network shared only
     with the app and the proxy container, it has no direct route out);
-  - or drop its private-range traffic on the host. Example for the
-    default compose bridge (find the subnet with
-    `docker network inspect <project>_default`):
+  - or drop its private-range traffic on the host with a firewall.
+    **Example only, not a supported feature:** fmd-web does not install,
+    test or maintain these rules. Adapt them to your firewall (hosts
+    managed by firewalld, ufw or native nftables need the equivalent
+    there) and test them before you rely on them.
+
+    Assumptions:
+    - Docker's iptables integration is on (the default), so the
+      `DOCKER-USER` chain exists. Run the commands as root on the
+      Docker host. They do not survive a reboot: persist them with your
+      distribution's tool (`netfilter-persistent save`,
+      `iptables-save > /etc/iptables/rules.v4`, …).
+    - `SRC` is the sidecar ONLY. Either pin its address (a compose
+      network with an `ipam` subnet and `ipv4_address` on the
+      flaresolverr service) or give it a network of its own shared only
+      with `app`, and use that network's subnet. If you use the default
+      compose network's subnet instead, the rules also cut every other
+      container on it (including `app`) off from LAN sites.
+    - `BRIDGE` is that network's Linux bridge (`br-<network id prefix>`).
+      Find it with `docker network inspect <project>_<network> -f
+      '{{.Id}}'` and `ip -br link | grep br-`.
+    - `DNS` is the upstream resolver Docker's embedded DNS forwards to.
+      Inside the container the resolver is 127.0.0.11 and never leaves
+      the container, but Docker forwards the query from the container's
+      network namespace to the host's upstream resolvers, so that path
+      crosses these rules. Take the addresses from the host's
+      `/etc/resolv.conf` (with systemd-resolved: `resolvectl status`,
+      not 127.0.0.53). On cloud VMs it is often link-local, for example
+      AWS `169.254.169.253` or GCP `169.254.169.254`. Without this
+      exception every container on the network loses name resolution.
 
     ```sh
-    SUBNET=172.18.0.0/16   # the compose network
-    for dst in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10; do
-      iptables -I DOCKER-USER -s "$SUBNET" -d "$dst" -j DROP
+    SRC=172.30.0.10/32          # the sidecar (or its sidecar-only network's subnet)
+    NET=172.30.0.0/24           # the compose network it shares with app
+    BRIDGE=br-0123456789ab      # that network's bridge interface
+    DNS="192.168.1.1"           # host upstream resolver(s); AWS: 169.254.169.253
+
+    # 1) routed traffic (container -> LAN, other hosts, metadata): DOCKER-USER (FORWARD)
+    iptables -N FMD-SIDECAR-FWD 2>/dev/null || iptables -F FMD-SIDECAR-FWD
+    # replies to connections opened TO the network (LAN / Tailscale users) keep working
+    iptables -A FMD-SIDECAR-FWD -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+    iptables -A FMD-SIDECAR-FWD -d "$NET" -j RETURN            # app <-> sidecar
+    for r in $DNS; do                                           # DNS to the upstream resolver
+      iptables -A FMD-SIDECAR-FWD -d "$r" -p udp --dport 53 -j RETURN
+      iptables -A FMD-SIDECAR-FWD -d "$r" -p tcp --dport 53 -j RETURN
     done
-    # keep the compose network itself reachable (app <-> sidecar)
-    iptables -I DOCKER-USER -s "$SUBNET" -d "$SUBNET" -j ACCEPT
+    for dst in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 \
+               192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4; do
+      iptables -A FMD-SIDECAR-FWD -d "$dst" -j DROP
+    done
+    iptables -C DOCKER-USER -s "$SRC" -j FMD-SIDECAR-FWD 2>/dev/null \
+      || iptables -I DOCKER-USER -s "$SRC" -j FMD-SIDECAR-FWD
+
+    # 2) the Docker host itself (its LAN IP, the bridge gateway, published
+    #    ports): this traffic is delivered locally, so it goes through INPUT,
+    #    not DOCKER-USER, and step 1 does not stop it
+    iptables -N FMD-SIDECAR-IN 2>/dev/null || iptables -F FMD-SIDECAR-IN
+    iptables -A FMD-SIDECAR-IN -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+    # only if the upstream resolver runs ON the host (dnsmasq, a local unbound):
+    # iptables -A FMD-SIDECAR-IN -p udp --dport 53 -j RETURN
+    # iptables -A FMD-SIDECAR-IN -p tcp --dport 53 -j RETURN
+    iptables -A FMD-SIDECAR-IN -j DROP
+    iptables -C INPUT -i "$BRIDGE" -s "$SRC" -j FMD-SIDECAR-IN 2>/dev/null \
+      || iptables -I INPUT -i "$BRIDGE" -s "$SRC" -j FMD-SIDECAR-IN
     ```
 
-    (this applies to every container on that network; put the sidecar
-    on its own network if the app must reach a LAN site).
+    If Docker IPv6 is enabled for that network (`enable_ipv6`), repeat
+    the rules with `ip6tables`. Use the sidecar's IPv6 address or
+    subnet as `SRC`, any IPv6 resolvers in `DNS`, and these
+    destinations:
+
+    ```sh
+    SRC6=fd00:30::10/128; NET6=fd00:30::/64; DNS6=""   # e.g. the router's ULA resolver
+    ip6tables -N FMD-SIDECAR-FWD 2>/dev/null || ip6tables -F FMD-SIDECAR-FWD
+    ip6tables -A FMD-SIDECAR-FWD -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+    ip6tables -A FMD-SIDECAR-FWD -d "$NET6" -j RETURN
+    for r in $DNS6; do
+      ip6tables -A FMD-SIDECAR-FWD -d "$r" -p udp --dport 53 -j RETURN
+      ip6tables -A FMD-SIDECAR-FWD -d "$r" -p tcp --dport 53 -j RETURN
+    done
+    for dst in fc00::/7 fe80::/10 fec0::/10 ff00::/8 ::ffff:0:0/96 ::/96 64:ff9b::/96; do
+      ip6tables -A FMD-SIDECAR-FWD -d "$dst" -j DROP
+    done
+    ip6tables -C DOCKER-USER -s "$SRC6" -j FMD-SIDECAR-FWD 2>/dev/null \
+      || ip6tables -I DOCKER-USER -s "$SRC6" -j FMD-SIDECAR-FWD
+    ip6tables -N FMD-SIDECAR-IN 2>/dev/null || ip6tables -F FMD-SIDECAR-IN
+    ip6tables -A FMD-SIDECAR-IN -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+    ip6tables -A FMD-SIDECAR-IN -j DROP
+    ip6tables -C INPUT -i "$BRIDGE" -s "$SRC6" -j FMD-SIDECAR-IN 2>/dev/null \
+      || ip6tables -I INPUT -i "$BRIDGE" -s "$SRC6" -j FMD-SIDECAR-IN
+    ```
+
+    (The IPv6 `DOCKER-USER` chain exists only when the daemon manages
+    ip6tables, which is the default since Docker 27. Otherwise insert
+    the jumps into `FORWARD`.) Then check that the sidecar still solves
+    a public challenge, and that a LAN address now times out from
+    inside it:
+    `docker compose exec flaresolverr python3 -c "import urllib.request; urllib.request.urlopen('http://192.168.1.1/', timeout=3)"`
 - The flaresolverr image is digest-pinned (`docs/docker-pinning.md`);
   `scripts/compose-check.sh` validates the profile render (service
   present only with `--profile browser`, pin, healthcheck) on hosts

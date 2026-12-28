@@ -222,9 +222,10 @@ const PUMP_SCRIPT = `
     if (u.protocol !== 'http:' && u.protocol !== 'https:') {
       return 'outbound refused: scheme ' + u.protocol + ' is not http(s)';
     }
-    // the WHATWG-normalized host (http://2130706433/ is 127.0.0.1); a
-    // trailing root dot (LOCALHOST.) names the same host
-    const host = bareIp(u.hostname).toLowerCase().replace(/\\.$/, '');
+    // the WHATWG-normalized host (http://2130706433/ is 127.0.0.1);
+    // trailing root dots (LOCALHOST., x.localhost..) name the same host
+    // for this check — every one is stripped
+    const host = bareIp(u.hostname).toLowerCase().replace(/\\.+$/, '');
     const literal = net.isIP(host) !== 0;
     // Chromium sends localhost / *.localhost / loopback literals DIRECT
     // even with --proxy-server: on this path they are always the
