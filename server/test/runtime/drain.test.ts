@@ -19,9 +19,13 @@ import { buildUpstreamTree, startMock, e2eConstants, type MockUpstream, type Ups
 
 const ENTRY = path.resolve(import.meta.dirname, '../../../server/dist/src/runtime-entry.js');
 const DRAIN_BOUND_MS = 30_000;
-// rc1 postaudit P3: docker's default stop grace is 10 s, so SIGTERM →
-// process exit (the parent's waitpid, not `ps`) must stay well inside it.
-const EXIT_PROMPT_MS = 3_000;
+// What this pins (rc1 postaudit P3, PR #18 review): a READY process —
+// bootstrap done, one held queued job, no download in flight, the e2e
+// fixture module tree — exits < 3 s after SIGTERM, measured by the
+// parent's waitpid (not `ps`). It does not cover SIGTERM during the boot
+// registry sweep (sweep-yields.test.ts) or a drain with in-flight
+// downloads; the stop-grace budget is compose-stop-grace.test.ts.
+const READY_EXIT_MS = 3_000;
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject): void => {
@@ -117,7 +121,7 @@ async function waitForReady(port: number, timeoutMs = 90_000): Promise<void> {
 }
 
 describe('SIGTERM graceful drain (§4, process-mode twin of the compose assertion)', (): void => {
-  it('boots with auto-bootstrap, serves the SPA, and exits ≤30s with flush logs on SIGTERM', async (): Promise<void> => {
+  it('boots with auto-bootstrap, serves the SPA; SIGTERM once ready flushes and exits 0 in < 3 s (bound 30 s)', async (): Promise<void> => {
     const e2e = e2eConstants();
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fmd-drain-data-'));
     const port = await freePort();
@@ -163,7 +167,7 @@ describe('SIGTERM graceful drain (§4, process-mode twin of the compose assertio
 
       expect(result.code).toBe(0);
       expect(result.elapsedMs).toBeLessThan(DRAIN_BOUND_MS);
-      expect(result.elapsedMs).toBeLessThan(EXIT_PROMPT_MS);
+      expect(result.elapsedMs).toBeLessThan(READY_EXIT_MS);
       expect(log).toContain('SIGTERM received — beginning graceful drain');
       expect(log).toContain('stopped accepting connections');
       expect(log).toContain('1 queued job(s) preserved');

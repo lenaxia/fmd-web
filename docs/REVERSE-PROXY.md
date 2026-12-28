@@ -115,7 +115,7 @@ The same default with plain `docker run` (no compose):
 
 ```sh
 docker network create fmd-web
-docker run -d --name fmd-web --network fmd-web --init \
+docker run -d --name fmd-web --network fmd-web --init --stop-timeout 30 \
   -v fmd-web-data:/app/data --restart unless-stopped \
   -e FMD_HTTP_ALLOW_HOSTS='*' -e FMD_TRUSTED_PROXIES=fmd-web-proxy \
   -e FMD_PUBLIC_ORIGIN=http://localhost:8080 \

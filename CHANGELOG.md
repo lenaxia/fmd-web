@@ -34,9 +34,20 @@ semver (0.x = pre-1.0 development line).
     `workflow_dispatch` re-run of a tag older than
     `scripts/release/version-check.ts` fails at preflight, and how to
     re-release such a tag.
-  - **Shutdown:** a test now checks that SIGTERM exits in under 3 s. The
-    ~9 s the rc1 audit saw was the sandbox init reaping an orphaned
-    zombie, not the app (runbook note).
+  - **Shutdown fits docker's stop grace.** `docker/compose.yml` now sets
+    `stop_grace_period: 30s` on `app`. Docker's default is 10 s, and the
+    SIGTERM drain is bounded at 25 s, so a long drain was SIGKILLed. With
+    plain `docker run`, pass `--stop-timeout 30` (README).
+  - **SIGTERM during boot is handled promptly.** The startup module
+    registry sweep blocked the event loop for its whole run (~3.6 s for
+    454 modules on a 4-vCPU arm64 host), so `/healthz` stalled and a
+    SIGTERM during boot took ~3 s to act. The sweep now yields between
+    module files: SIGTERM during the sweep exits in ~30-50 ms, and the
+    slowest `/healthz` during boot is ~350 ms. The ~9 s the rc1 audit saw
+    after `exiting 0` was the sandbox init reaping an orphaned zombie,
+    not the app.
+  - **Upgrade note (webhook):** with a global proxy set, a LAN webhook
+    receiver must now be reachable from that proxy.
 
 - **Fixed: cross-PR integration follow-ups — outbound refusals typed
   as `policy`, `failureCause` on `job.failed` (story 41,

@@ -42,8 +42,10 @@ needed to pull). Run it:
 ```sh
 docker pull ghcr.io/lenaxia/fmd-web:latest   # or pin an exact release: v0.5.0
 docker network create fmd-web
-# the app: NO published port — only the proxy container may reach it
-docker run -d --name fmd-web --network fmd-web --init \
+# the app: NO published port — only the proxy container may reach it.
+# --stop-timeout 30: the SIGTERM drain is bounded at 25 s; docker's
+# default 10 s would SIGKILL a drain that needs longer.
+docker run -d --name fmd-web --network fmd-web --init --stop-timeout 30 \
   -v fmd-web-data:/app/data --restart unless-stopped \
   -e FMD_HTTP_ALLOW_HOSTS='*' -e FMD_TRUSTED_PROXIES=fmd-web-proxy \
   -e FMD_PUBLIC_ORIGIN=http://localhost:8080 \

@@ -68,6 +68,10 @@ services:
     # (then `up -d --no-build`).
     image: ${FMD_WEB_IMAGE:-fmd-web}:${FMD_WEB_IMAGE_TAG:-local}
     init: true
+    # SIGTERM drain bound = 25 s (server/src/runtime-entry.ts
+    # DRAIN_TIMEOUT_MS); docker's default grace is 10 s, after which it
+    # SIGKILLs. `docker run` equivalent: --stop-timeout 30.
+    stop_grace_period: 30s
     # NO `ports:` — the app is reachable only through `proxy`. Publishing
     # 3000 here would be refused anyway (403: the peer is not a trusted
     # proxy) unless FMD_ALLOW_DIRECT=1 — testing only, never production.

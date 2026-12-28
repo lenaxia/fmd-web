@@ -20,7 +20,12 @@ import { installProcessSafetyNet } from './runtime/process-safety.js';
  * lines in `compose logs`.
  */
 
-const DRAIN_TIMEOUT_MS = 25_000;
+/**
+ * The SIGTERM drain bound. docker/compose.yml's `stop_grace_period` must
+ * exceed it (server/test/docker/compose-stop-grace.test.ts), or docker
+ * SIGKILLs a drain that uses its bound.
+ */
+export const DRAIN_TIMEOUT_MS = 25_000;
 
 function log(message: string): void {
   // One line per event — compose/docker log assertions key on the `fmd:`

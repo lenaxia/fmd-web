@@ -247,9 +247,11 @@ nothing. `workflow_dispatch` re-runs an existing tag. It checks out the
 tag and runs the workflow file of the branch it was dispatched from, so
 a tag cut before `scripts/release/version-check.ts` existed (v0.4.x,
 v0.5.0-rc1) fails at the preflight step (`Cannot find module …
-version-check.ts`) and publishes nothing. To re-release such a tag,
+version-check.ts`) and publishes nothing. To re-release a v0.4.x tag,
 dispatch the tag's own workflow file (`gh workflow run release.yml
---ref v0.4.4 -f tag=v0.4.4`), or cut a new tag. The image
+--ref v0.4.4 -f tag=v0.4.4`). That does not work for v0.5.0-rc1: its own
+Dockerfile check refuses `0.5.0-rc1 != 0.5.0` (run 52269399575), so the
+only path there is a new tag. The image
 job refuses an empty `FMD_WEB_VERSION` / `FMD_WEB_REVISION` build arg
 before the build (the Dockerfile alone would label it `local`). Installing /
 upgrading a deployment = repull + recreate the container (see the
@@ -891,15 +893,32 @@ A green run leaves no trace artifacts (retained on failure only).
   (demo/e2e stage pacing; leave 0 in production),
   `FMD_NORMALIZE_PATHS` / `--normalize-paths` (D5 filename opt-out,
   below).
-- SIGTERM drain: bounded 25 s (well inside the 30 s stop budget) —
+- SIGTERM drain: bounded 25 s (`DRAIN_TIMEOUT_MS`, server/src/runtime-entry.ts) —
   stops accepting, logs the queued-job summary, closes catalog stores,
-  disposes engines, exits 0. Log-asserted by scripts/e2e.sh.
-  The process leaves within ~0.1 s of `drain: complete … exiting 0`
-  (`server/test/runtime/drain.test.ts` pins SIGTERM → exit < 3 s, far
-  inside docker's 10 s stop grace). Outside a container, a backgrounded
-  process whose parent shell has exited is reaped by the host's init: a
-  `ps` loop can then list it as a zombie (`Z`) for several seconds after
-  it exited — that is the init's reap cadence, not the drain.
+  disposes engines, exits 0. Log-asserted by scripts/e2e.sh. A normal
+  drain takes milliseconds; the 25 s is the bound, after which the
+  process exits anyway.
+  - Stop grace: docker's default is 10 s, then SIGKILL — shorter than
+    the bound. docker/compose.yml therefore sets `stop_grace_period:
+    30s` on `app` (pinned ≥ bound + 3 s by
+    server/test/docker/compose-stop-grace.test.ts); with plain `docker
+    run` pass `--stop-timeout 30` (README). docker/compose.e2e.yml has
+    used 30 s all along; before 0.6 the shipped compose did not.
+  - PID 1: compose and the README `docker run` use `init: true` /
+    `--init`, so PID 1 in the container is docker-init (tini) and node
+    is its child; tini forwards SIGTERM and reaps node at once. Without
+    `--init`, node itself is PID 1.
+  - Measured (4-vCPU arm64, populated data dir, 454 modules): SIGTERM
+    after ready → exit in ~50 ms; SIGTERM during the boot registry
+    sweep → ~30-50 ms (the sweep yields to the event loop between
+    module files). `server/test/runtime/drain.test.ts` pins SIGTERM →
+    exit < 3 s for a READY process with a queued job on the e2e fixture
+    tree; it does not cover a drain with downloads in flight, which can
+    take longer (in-flight downloads are interrupted and requeued).
+  - Outside a container, a backgrounded process whose parent shell has
+    exited is reaped by the host's init: a `ps` loop can list it as a
+    zombie (`Z`) for several seconds after it exited — that is the init's
+    reap cadence, not the drain.
 - One-command verification: `bash scripts/e2e.sh` (compose stack when
   docker is available, process-mode twin otherwise) — see README. The
   compose leg is validated with the real compose implementation in both
