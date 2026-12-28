@@ -200,18 +200,22 @@ semver (0.x = pre-1.0 development line).
     a chapter's file was finalized and recorded but before its job was
     marked done, the recovered job downloaded the chapter again. The
     lane now checks, before any traffic, for a library file recorded
-    after the job was created. If it finds one, it marks the job done
-    without downloading, re-applies the idempotent ledger write and
-    records the file path on the job. The check never uses the ledger,
-    because the engine writes it at enqueue time (F16). An explicit
-    redownload is unaffected: the file it replaces is older than its job.
+    after the job was created that is still on disk. If it finds one,
+    it marks the job done without downloading, re-applies the idempotent
+    ledger write, and records the file path and the real page count on
+    the job. A file that was lost in the crash is downloaded again. The
+    check never uses the ledger, because the engine writes it at enqueue
+    time (F16). An explicit redownload is unaffected: the file it
+    replaces is older than its job.
   - **F13, the digest no longer starves.** `favorites.digest` was sent
     only when the scheduler went idle. With more favorites than one
     interval can check (for example 1,000 favorites at the 1 h default),
-    it was never sent. A sweep now also ends after one pass over the
-    favorites that were due when it started. A scheduler that stays busy
-    sends one digest per full round of checks, never one per check.
-    Short sweeps behave as before.
+    it was never sent. A sweep still ends when the scheduler goes idle,
+    and now it also ends when a favorite already checked in this sweep
+    is due again. A scheduler that stays busy sends a digest about once
+    per interval, at least once per full round of checks, and never one
+    per check. Sweeps that end in idle send exactly the digests they
+    sent before.
   - **F17, a truncated first check no longer floods.** On a favorite
     from before 0.5, the first check after the upgrade seeds the
     known-chapter list. If that check got a truncated but parseable
@@ -221,16 +225,21 @@ semver (0.x = pre-1.0 development line).
     so the next check seeds again. Each check stores its count, so a
     series that really lost chapters clears the marker on the next
     listing that agrees. An empty list leaves the stored count alone.
-    The log says when a seed is still pending.
+    The log says when a seed is still pending. Known cost: a chapter
+    released while a seed is pending is absorbed into the seed, so it
+    is not announced in the inbox and not auto-downloaded.
   - **Flake: hover-card timer after teardown.** A row click is a
     pointer-enter plus a focus. Radix HoverCard scheduled two open
     timers but kept only the second one's id, so the first was never
     cleared. In the app, the card could open after the pointer had left.
     In CI, the timer fired after `web/test/all-sites-search.test.tsx`
-    had torn down jsdom (`window is not defined`). The metadata popover
-    now lets only one open request through until the pointer leaves or
-    focus moves away. That file also gained a guard that fails any test
-    leaving a hover-card timer pending.
+    had torn down jsdom (`window is not defined`). The shared
+    `ui/hover-card.tsx` wrapper now lets one open request through per
+    approach (this is PR #19's approach). The request ends when the
+    pointer leaves, focus moves away, or the card opens or closes, so a
+    card dismissed with Escape still reopens on hover. That test file
+    also gained a guard that fails any test leaving a hover-card timer
+    pending.
 
 ## [0.5.0] — 2026-12-28
 
