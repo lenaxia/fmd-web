@@ -480,3 +480,220 @@ and fail on the 0.4.4 code.
 
 `python3 trace.py results/<name>.out [var …]` condenses a counterexample (one line per state,
 the variables that changed).
+
+## 10. Re-verification on the 0.5.0 code (story 31)
+
+Story 31 (`tsk-secluded-orange-pearls`) ran every deferred config on a model whose FIXED
+flags were first reconciled with the merged code (main `7415dd7`). TLC 2026.12, one worker
+(`nice 15`, `-Xmx4g`), one TLC process at a time, through `run_all.sh`. Raw output:
+`results/<name>.out` (untracked); one line per config: `results/SUMMARY.txt`.
+
+### 10.1 FIXED flags vs. the merged code
+
+`ALLFIX` in `gen_cfgs.py` is now the fix set **as shipped**. Where the code differs from the
+§8 design, the model follows the code:
+
+| Flag | Shipped by | What the code does (0.5.0) | Model change |
+|---|---|---|---|
+| `FixStartAfterBoot` | 03 (`d3f7a90`) | the scheduler always runs; `start({ immediate: checkAtStartup })` runs from the `afterRegistryBoot` hook (`assembly.ts:1467`). Before `start()`, `setDefaultIntervalMs` only changes the cadence (`scheduler.ts:178-188`) | as designed, plus: `SetInterval(TRUE)` while stopped leaves the stamps alone |
+| `FixPoke` | 03 | `poke()` = rescan + dispatch (`scheduler.ts:163`), called by `SqliteFavoritesService.onChanged` after create, every update, remove, transfer and import (`favorites-service.ts:107,124,133,267,291`; wired at `assembly.ts:1438`). The rescan stamps a favorite it has not seen **one interval (+jitter) out**, not due now (`scheduler.ts:291`, FMD2's next timer tick) | the rescan stamps such a favorite `wait` (appended to `waitQ`); `RemoveA`, `SetAuto` and both `SetEnabled` directions poke too |
+| `FixSingleFlight` | 16 (`a20f4e2`) | per-favorite promise join in `checkFavorite` (`engine.ts:127-157`). `checkMissing` (`engine.ts:311`) is **not** joined | `InFlight`/`StartPc` look at `kind = "check"` only; a missing check neither joins nor is joined. New invariant `SingleFlightDetect` (detecting checks only); `SingleFlight` is kept and fails (F14) |
+| `FixFreshRow` | 16 | re-read after the awaits, column-only `recordFavoriteCheck`, in-place `mergeFavoriteDownloadedList` | none |
+| `FixAnnounce` | 16 | `favorite.announced_chapter_list` column (`store.ts:367`), read at `engine.ts:231` | the list belongs to the row: `RemoveA` clears it (`DELETE FROM favorite`, `store.ts:564`) |
+| `FixLaneBootGate` | 16 | `BootGatedLaneRunner` spawns no slot before `booted` (`download-lane.ts:1359`) | none (the one-time pre-boot requeue repair of legacy rows is not modelled) |
+| `FixReAddSeed` | 02 | §8 asked for "seed from the ledger". Shipped: (a) `addFavorite` fetches live first and seeds the known list with the current live chapter list (FMD2 `Add` parity); (b) the diff also skips every link in the `downloaded_chapters` ledger, read after the fetch (`engine.ts:187`, `diff.ts:62`) | `Known` = stored list ∪ ledger; `Add` seeds `li` with the site list and needs `booted` (before boot the fetch is a 503 and no row is created) |
+| `FixLiveJobGuard` (new) | 12 + `RuntimeJobService` | `enqueueTx` replays the chapter's live row (queued/running/retry; a held row is queued) instead of inserting (`queue.ts:527-543`); `createDownload` does not enqueue a finished chapter (done row or library file, `download-lane.ts:351`, `:384`). The engine counts both as queued and dual-writes | `C2` inserts a row only for an admitted chapter, `engN` counts insertions; a triage retry replays while a live job exists. This, not `FixAtomicEnqueue`, is what covers F11 |
+| `FixFinalizeIdem` | **not shipped** | F9 is open: the lane re-runs a recovered job without consulting the library | FALSE in `ALLFIX`; `F9FIX` = `ALLFIX` + this flag, with the corrected condition of F16 |
+| `FixAtomicEnqueue` | **not shipped** | the enqueue loop and the dual-write are still separate statements | FALSE in `ALLFIX` |
+
+Not modelled: the completion's merge into the favorite's own list (story 26, `mangaKey` on the
+payload). The diff already consults the ledger, so it cannot change a detection.
+
+Changes to properties and fairness (no code counterpart):
+* `L_Delivered` now means "an artifact was finalized" (`finN > 0`). It used to read "in the
+  ledger", which the dual-write satisfies at enqueue time, so F10 could not violate it.
+* Boot, the pacer refill and (in `SpecLane`, used by the `L_Delivered` configs) the lane steps
+  are strongly fair (F15).
+* `AssumeSweepFits` (default FALSE): no interval elapses while a scheduled check runs. Only the
+  `*_digest` configs set it (F13).
+
+### 10.2 Results
+
+Every config, newest run (`faithful_holds` excepted, see below). "trace" is the
+counterexample length in states.
+
+| Config | Result | Distinct states | Trace | Time |
+|---|---|---:|---:|---:|
+| boot_faithful | violated: FirstSweepNotWasted | 5 | 4 | 1s |
+| control_inbox | PASS | 65 | – | 0s |
+| crash_finalize | violated: NoReDownload | 619 | 23 | 1s |
+| crash_preboot_job | violated: NoPreBootJobFail | 108 | 15 | 1s |
+| f9fix_crash_finalize | PASS | 554 | – | 1s |
+| f9fix_crash_preboot_job | PASS | 554 | – | 1s |
+| f9fix_hardcrash_enqueue | PASS | 645 | – | 1s |
+| faithful_holds_rename | PASS | 185,712 | – | 13s |
+| fix_boot | PASS | 31 | – | 0s |
+| fix_crash_finalize | violated: NoReDownload | 335 | 23 | 1s |
+| fix_crash_preboot_job | violated: NoReDownload | 335 | 23 | 1s |
+| fix_hardcrash_enqueue | violated: NoReDownload | 449 | 24 | 1s |
+| fix_inbox_purge | PASS | 79 | – | 1s |
+| fix_missing_singleflight | violated: SingleFlight | 12 | 5 | 0s |
+| fix_partial_race | PASS | 19,344 | – | 3s |
+| fix_race_dupjob | PASS | 1,043 | – | 1s |
+| fix_race_dupjob_batch | PASS | 2,743 | – | 1s |
+| fix_race_lostupdate | PASS | 374 | – | 1s |
+| fix_race_missing_resurrect | PASS | 168 | – | 0s |
+| fix_race_redownload | PASS | 1,043 | – | 1s |
+| fix_race_resurrect | PASS | 374 | – | 1s |
+| fix_race_singleflight | PASS | 135 | – | 1s |
+| fix_readd_redownload | PASS | 3,613 | – | 1s |
+| fix_strand | PASS | 54 | – | 1s |
+| fix_strand_disable | PASS | 1,773 | – | 1s |
+| fixed_safety_combo | violated: NoReDownload | 90,418 | 23 | 6s |
+| fixed_safety_combo_f9fix | PASS | 539,144 | – | 33s |
+| happy_live | PASS | 2,039 | – | 4s |
+| hardcrash_enqueue | violated: NoDupEngineJob | 209 | 16 | 1s |
+| inbox_purge | violated: NoDupInbox | 75 | 16 | 1s |
+| live_delivered_f9fix | PASS | 12,954 | – | 18s |
+| live_delivered_faithful | violated: L_Delivered | 1,739 | 29 | 2s |
+| live_delivered_fixed | PASS | 16,618 | – | 22s |
+| live_digest_starve | violated: L_Digest | 411 | 41 | 2s |
+| live_faithful | violated: L_Checked | 7,139 | 4 | 3s |
+| live_faithful_startup | PASS | 10,741 | – | 4s |
+| live_faithful_startup_digest | PASS | 6,411 | – | 3s |
+| live_fixed | PASS | 962,398 | – | 496s |
+| live_fixed_1fav | PASS | 64,576 | – | 24s |
+| live_fixed_digest | PASS | 677,010 | – | 379s |
+| live_fixed_nopoke | violated: L_Checked | 389 | 5 | 2s |
+| live_orphan_faithful | violated: L_Checked | 8 | 6 | 1s |
+| mutant_inbox_x | violated: NoDupInbox | 35 | 14 | 1s |
+| mutant_label | PASS | 466 | – | 1s |
+| mutant_label_noguard | violated: NoDupEngineJob | 166 | 18 | 1s |
+| mutant_nodual | PASS | 189 | – | 1s |
+| mutant_nodual_noguard | violated: NoDupEngineJob | 55 | 17 | 1s |
+| mutant_pacer | violated: PacedSpacing | 20 | 8 | 1s |
+| mutant_restartfast | violated: PacedSpacing | 122 | 12 | 1s |
+| mutant_singleflight_off | PASS | 1,768 | – | 1s |
+| mutant_singleflight_off_bare | violated: NoDupEngineJob | 205 | 15 | 1s |
+| mutant_singleflight_off_noguard | PASS | 1,768 | – | 2s |
+| mutant_slotcap | violated: SlotCap | 4 | 4 | 1s |
+| partial_race | violated: NoReDownload | 37,242 | 28 | 4s |
+| race_dupjob | violated: NoDupEngineJob | 288 | 15 | 1s |
+| race_dupjob_batch | violated: NoDupEngineJob | 650 | 16 | 1s |
+| race_lostupdate | violated: NoLostUserUpdate | 49 | 8 | 1s |
+| race_missing_resurrect | violated: NoResurrect | 85 | 9 | 1s |
+| race_redownload | violated: NoReDownload | 3,154 | 28 | 1s |
+| race_resurrect | violated: NoResurrect | 48 | 8 | 1s |
+| race_singleflight | violated: SingleFlight | 6 | 4 | 1s |
+| readd_redownload | violated: NoReDownload | 9,576 | 32 | 3s |
+| strand_disable_faithful | violated: NoStrandedFavorite | 67 | 7 | 1s |
+| strand_faithful | violated: NoStrandedFavorite | 5 | 4 | 1s |
+| witness_batchdone | violated: W_BatchDone | 40 | 7 | 1s |
+| witness_bothchecked | violated: W_BothChecked | 132 | 12 | 1s |
+| witness_digest | violated: W_Digest | 12 | 7 | 0s |
+| witness_downloaded | violated: W_Downloaded | 318 | 17 | 2s |
+| witness_fixed_downloaded | violated: W_Downloaded | 247 | 18 | 1s |
+| witness_inboxed | violated: W_Inboxed | 12 | 7 | 0s |
+| witness_parallel | violated: W_Parallel | 3 | 3 | 1s |
+| witness_purged | violated: W_Purged | 26 | 10 | 1s |
+| witness_recovery | violated: W_Recovery | 37 | 11 | 1s |
+| witness_renamenoop | violated: W_RenameNoop | 180 | 17 | 1s |
+| witness_restartok | violated: W_RestartOk | 41 | 10 | 1s |
+| witness_retrydone | violated: W_RetryDone | 216 | 21 | 1s |
+
+`faithful_holds` (faithful 0.4.4 code, 2 favorites, `SlotCap`/`PacedSpacing`) was not re-run:
+it is a faithful-model config outside this story's deferred list, it exceeded 8.9 M states in
+25 min before, and `SlotCap`/`PacedSpacing` hold in every shipped config above
+(`fixed_safety_combo_f9fix`, `fix_*`).
+
+### 10.3 What the runs show
+
+**Shipped safety.** All 16 `fix_*` configs check all 12 safety invariants
+(`SingleFlightDetect` instead of `SingleFlight`). 13 pass. The three that fail, fail on
+`NoReDownload` through F9 (next item), and `fix_missing_singleflight` is F14.
+`fixed_safety_combo` (all fixes, crash, NetFail, user edit, manual and missing check, inbox
+ack and purge, both auto-download settings) fails the same way. With the F9 fix added,
+`fixed_safety_combo_f9fix` and the three `f9fix_*` configs pass, so F9 is the only safety gap
+left in these bounds.
+
+**F9 is open, as expected (REAL).** `fix_crash_finalize` (trace 23), `fix_crash_preboot_job`
+(23), `fix_hardcrash_enqueue` (24) and `fixed_safety_combo` (23) are the same scenario:
+1. The lane finalizes: the file is at its final path, `recordLibraryFile` and
+   `completeChapter` have run (`download-lane.ts:1198-1222`).
+2. The process dies before `applyOutcome(done)` (`queue.ts:1041`). The handler still awaits
+   `hooks.dispose()` in its `finally` (`download-lane.ts:1309`), and the SIGTERM drain is
+   bounded. In `fix_hardcrash_enqueue` it is a kill -9 during a scheduler dispatch.
+3. `recoverOrphans` turns the row into `retry` (`queue.ts:832`), and the lane claims and
+   downloads it again (`finN = 2`). The claim path does not call `isFinished`.
+
+**F13. The favorites digest starves when a sweep outlasts the interval. REAL (scale-dependent,
+low severity).** `live_fixed` first failed `L_Digest`; `live_digest_starve` isolates it
+(trace 41). With 2 favorites and 1 slot, each check completes while the other favorite is
+already due again. `onSweepIdle` fires only when nothing is running *and* nothing is due
+(`scheduler.ts:334-336`), so the busy period never ends and `favorites.digest` is never sent.
+* In production this needs N favorites × per-check time ≥ the interval. Example: 1,000
+  favorites at about 4 s each (3 s host pacing plus the fetch) against the 1 h default.
+* The tally only holds counters (`webhook/sweep.ts`), so nothing grows.
+* The inbox and `failure.digest` are unaffected; the digest is advisory and lossy by design.
+* Under `AssumeSweepFits`, `L_Digest` holds: `live_fixed_digest` and
+  `live_faithful_startup_digest` pass.
+* Possible fix (not done here; product code is out of scope): close the sweep after one pass
+  over the favorites that were due when it started, not on idleness.
+
+**F14. `checkMissing` is not single-flighted. REAL, benign.** `fix_missing_singleflight`
+(trace 5): a scheduled check and a manual check-missing of the same favorite fetch at the
+same time (`engine.ts:311` bypasses `checksInFlight`). The only cost is a second paced fetch:
+the missing check is report-only and writes only the check columns of the fresh row, so
+`NoResurrect`/`NoLostUserUpdate` hold (`fixed_safety_combo_f9fix` includes check-missing).
+
+**F15. Weak fairness starved the bootstrap and the lane. MODEL ARTIFACT.** Under the old
+all-WF fairness, `happy_live` and `live_faithful_startup` "violated" `L_Checked`: the D20
+bootstrap never finished while the pre-boot 503 loop (Acq → Fin → Dispatch → Tick) kept
+taking `lockK`. `live_delivered_fixed` "violated" `L_Delivered`: a queued job was never
+claimed while the scheduled-check loop held the lock at every other step. A step that is
+enabled infinitely often is run by the event loop (FIFO task queues). Strong fairness on
+those steps models that, and with it `happy_live`, `live_faithful_startup` and
+`live_delivered_fixed` pass.
+
+**F16. The proposed F9 fix, keyed on the ledger, would skip every auto-download. DESIGN
+ERROR (corrected).** §8 item 10 said "the lane skips a job whose chapter is already in the
+ledger". The engine dual-writes a chapter into the ledger when it **queues** it (FMD2
+timing), so that rule marks every auto-download `done` without downloading it.
+`live_delivered_f9fix` failed `L_Delivered` with the old condition, and the `f9fix_*` passes
+were vacuous. The condition is now "the chapter is finished" (library file on record), which
+is what `RuntimeJobService.isFinished(payload, job)` already computes for retry
+(`download-lane.ts:384`). With it, `live_delivered_f9fix` and every `f9fix_*` config pass.
+**Recommended F9 fix: at claim, a job whose chapter has a library file recorded after the
+job was created is marked done without a download.**
+
+**Mutants on the shipped base.** `mutant_pacer`, `mutant_slotcap`, `mutant_restartfast` and
+`mutant_inbox_x` are caught as before. Three mutants are masked on the shipped base by
+defence in depth, and caught once the extra layer is removed:
+
+| Mutant | Shipped base | Masked by | Caught when |
+|---|---|---|---|
+| `mutant_label` (diff keyed on link + label) | holds | the ledger-aware diff and the queue guard (both keyed on the link) | `mutant_label_noguard`: guard off and the plain diff (trace 18) |
+| `mutant_nodual` (no dual-write) | holds | the queue guard replays the live job | `mutant_nodual_noguard` (trace 17) |
+| `mutant_singleflight_off` (no join, no fresh row) | holds | the ledger read after the fetch (story 02) plus the guard; `_noguard` still holds through the ledger alone | `mutant_singleflight_off_bare`: guard off and the plain diff (trace 15) |
+
+So in 0.5.0 no single one of single-flight, the dual-write or the queue guard is the only
+protection against a duplicate job.
+
+**Liveness, shipped variant.** `live_fixed` (2 favorites, one added later, checkAtStartup
+∈ {T, F}, crash, NetFail, 2 user edits, an interval change) and `live_fixed_1fav` (fresh
+install, 3 user edits, 2 settings changes) pass `L_Checked` with `FirstSweepNotWasted`,
+`NoStrandedFavorite` and `SlotCap`. `live_fixed_digest` passes `L_Digest`.
+`live_delivered_fixed` passes `L_Delivered`, `L_Inboxed` and `L_Checked` with a crash, a new
+chapter and NetFail (`NoReDownload` is left out there because of F9, and
+`live_delivered_f9fix` keeps it).
+
+**Faithful liveness.** The configs expected to fail do, with the expected traces:
+* `live_faithful`: F1, checkAtStartup = false, the scheduler never starts (trace 4).
+* `live_orphan_faithful`: F2, the first favorite of a fresh install is never checked (6).
+* `live_fixed_nopoke`: F2 again; start-after-boot alone is not enough (5).
+* `live_delivered_faithful`: F10, a restart before boot burns the queued job (29).
+
+`live_faithful_startup` and `happy_live` pass.
+
+**Witnesses** are all still hit (faithful, and `witness_fixed_downloaded` on the shipped
+variant), so the passes above are not vacuous.
