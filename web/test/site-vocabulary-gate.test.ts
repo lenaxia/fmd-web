@@ -99,9 +99,72 @@ function isUrlVocabulary(text: string): boolean {
   );
 }
 
-/** AST walk: string literals / template spans / JSX text in VISIBLE positions only. */
-function visibleTexts(file: string, rawCategories = false): VisibleText[] {
-  const source: string = readFileSync(file, 'utf8');
+/**
+ * What a walk collects:
+ *   - 'site'       — the original I1 site-word scan: string literals,
+ *                    template SPANS and JSX text in visible positions;
+ *   - 'pairs'      — the story-29 pair scan: the same, but a template
+ *                    literal is matched as ONE text (every `${}` is a
+ *                    `${…}` placeholder, so `Added ${t} to favorites`
+ *                    cannot hide behind the split), and object-literal
+ *                    values count as copy under every key except the
+ *                    narrow machine set below (a `{ name: 'Add to
+ *                    favorites' }` label rendered elsewhere is still a
+ *                    label);
+ *   - 'categories' — raw FMD2 category reads that reach the screen.
+ */
+type WalkMode = 'site' | 'pairs' | 'categories';
+
+/** Object keys that are machine values even for the pair scan. */
+const PAIR_MACHINE_PROPERTY_KEYS: ReadonlySet<string> = new Set([
+  'className', 'class', 'cursor', 'file', 'href', 'htmlFor', 'icon', 'id', 'ids', 'key', 'kind',
+  'listId', 'path', 'query', 'queryKey', 'ref', 'testId', 'testid', 'to', 'type', 'url',
+]);
+
+/** Calls that turn a raw category into its display word. */
+const CATEGORY_DISPLAY_CALLS: ReadonlySet<string> = new Set(['categoryLabel', 'languageOf']);
+
+/**
+ * Does a RENDERED expression carry a raw category? A `.category` /
+ * `['category']` read or a bare `category` identifier (a destructured
+ * prop) anywhere in it — `String(m.category)`, `a ?? m.category` — except
+ * under categoryLabel(…)/languageOf(…), and never inside a nested
+ * function (an onClick body is behavior, not text).
+ */
+function carriesRawCategory(expr: ts.Node | undefined): boolean {
+  if (expr === undefined) {
+    return false;
+  }
+  if (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) {
+    return false;
+  }
+  if (ts.isCallExpression(expr) && ts.isIdentifier(expr.expression) && CATEGORY_DISPLAY_CALLS.has(expr.expression.text)) {
+    return false;
+  }
+  if (ts.isPropertyAccessExpression(expr) && expr.name.text === 'category') {
+    return true;
+  }
+  if (
+    ts.isElementAccessExpression(expr) &&
+    ts.isStringLiteralLike(expr.argumentExpression) &&
+    expr.argumentExpression.text === 'category'
+  ) {
+    return true;
+  }
+  if (ts.isIdentifier(expr) && expr.text === 'category') {
+    return true;
+  }
+  let found = false;
+  expr.forEachChild((child): void => {
+    if (!found && !(ts.isPropertyAccessExpression(expr) && child === expr.name)) {
+      found = carriesRawCategory(child);
+    }
+  });
+  return found;
+}
+
+/** AST walk over one source text (the gate's files AND its planted fixtures). */
+function visibleTextsOfSource(file: string, source: string, mode: WalkMode): VisibleText[] {
   const sf: ts.SourceFile = ts.createSourceFile(
     file,
     source,
@@ -110,20 +173,15 @@ function visibleTexts(file: string, rawCategories = false): VisibleText[] {
     file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
   const found: VisibleText[] = [];
-  const isCategoryRead = (node: ts.Node | undefined): boolean =>
-    node !== undefined && ts.isPropertyAccessExpression(node) && node.name.text === 'category';
+  const lineOf = (node: ts.Node): number => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
   const record = (node: ts.Node, text: string): void => {
-    if (rawCategories) {
+    if (mode === 'categories') {
       return;
     }
     if (isUrlVocabulary(text)) {
       return;
     }
-    found.push({
-      file,
-      line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1,
-      text,
-    });
+    found.push({ file, line: lineOf(node), text });
   };
   const visit = (node: ts.Node, invisible: boolean): void => {
     if (ts.isImportDeclaration(node)) {
@@ -143,13 +201,16 @@ function visibleTexts(file: string, rawCategories = false): VisibleText[] {
     }
     if (ts.isPropertyAssignment(node)) {
       const key: string = node.name.getText(sf).replace(/^['"]|['"]$/g, '');
-      const childInvisible: boolean = invisible
-        ? true
-        : INVISIBLE_PROPERTY_KEYS.has(key)
-          ? true
-          : VISIBLE_PROPERTY_KEYS.has(key)
-            ? false
-            : invisible;
+      const childInvisible: boolean =
+        mode === 'pairs'
+          ? PAIR_MACHINE_PROPERTY_KEYS.has(key)
+          : invisible
+            ? true
+            : INVISIBLE_PROPERTY_KEYS.has(key)
+              ? true
+              : VISIBLE_PROPERTY_KEYS.has(key)
+                ? false
+                : invisible;
       node.forEachChild((child): void => {
         // the NAME is not prose; only the initializer subtree matters
         if (child !== node.name) {
@@ -186,6 +247,14 @@ function visibleTexts(file: string, rawCategories = false): VisibleText[] {
       }
       return;
     }
+    if (mode === 'pairs' && ts.isTemplateExpression(node)) {
+      // the WHOLE template, substitutions as placeholders
+      record(node, node.head.text + node.templateSpans.map((span): string => `\${…}${span.literal.text}`).join(''));
+      for (const span of node.templateSpans) {
+        visit(span.expression, false);
+      }
+      return;
+    }
     if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
       record(node, node.text);
       return;
@@ -194,14 +263,12 @@ function visibleTexts(file: string, rawCategories = false): VisibleText[] {
       record(node, node.getText(sf));
       return;
     }
-    if (
-      rawCategories &&
-      ((ts.isJsxExpression(node) &&
-        (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent)) &&
-        isCategoryRead(node.expression)) ||
-        (ts.isTemplateSpan(node) && isCategoryRead(node.expression)))
-    ) {
-      found.push({ file, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, text: node.getText(sf) });
+    if (mode === 'categories' && (ts.isJsxExpression(node) || ts.isTemplateSpan(node)) && carriesRawCategory(node.expression)) {
+      // a JSX child, a VISIBLE attribute value (title / aria-label / a
+      // label prop — machine attributes never reach this branch) or a
+      // copy template span
+      found.push({ file, line: lineOf(node), text: node.getText(sf) });
+      return;
     }
     node.forEachChild((child): void => {
       visit(child, false);
@@ -209,6 +276,11 @@ function visibleTexts(file: string, rawCategories = false): VisibleText[] {
   };
   visit(sf, false);
   return found;
+}
+
+/** The site-word scan of one web/src file (the original gate). */
+function visibleTexts(file: string): VisibleText[] {
+  return visibleTextsOfSource(file, readFileSync(file, 'utf8'), 'site');
 }
 
 /**
@@ -275,32 +347,31 @@ const PAIR_RULES: readonly { readonly word: string; readonly re: RegExp }[] = [
   { word: 'Adult', re: /\bH-Sites\b|\bH \/ adult\b/i },
 ];
 
-/**
- * Raw FMD2 category ids rendered verbatim: a `.category` property read
- * placed straight into JSX children or a copy template span, in a
- * VISIBLE position (the same context rules as the literal scan — keys,
- * testids and URL params stay raw). The ADULT pair is data-driven (the
- * registry says 'H-Sites'), so the literal scan alone cannot hold it —
- * every rendered category goes through the one display mapping
- * (state/module-facets.ts categoryLabel).
- */
+/** Raw-category renders of one web/src file. */
 function rawCategoryRenders(file: string): VisibleText[] {
-  return visibleTexts(file, true);
+  return visibleTextsOfSource(file, readFileSync(file, 'utf8'), 'categories');
+}
+
+/** The pair scan of one source text. */
+function pairViolations(file: string, source: string): string[] {
+  const out: string[] = [];
+  for (const visible of visibleTextsOfSource(file, source, 'pairs')) {
+    for (const rule of PAIR_RULES) {
+      if (rule.re.test(visible.text)) {
+        out.push(
+          `${visible.file.replace(srcRoot, 'src')}:${String(visible.line)}: ${JSON.stringify(visible.text.trim().slice(0, 90))} — say '${rule.word}' (I1: one concept one word).`,
+        );
+      }
+    }
+  }
+  return out;
 }
 
 describe('workflow-vocabulary gate (I1 pairs: follow · download · adult)', (): void => {
   it('no user-visible string uses the drifted spelling of a canonical word', (): void => {
     const violations: string[] = [];
     for (const file of sourceFiles(srcRoot)) {
-      for (const visible of visibleTexts(file)) {
-        for (const rule of PAIR_RULES) {
-          if (rule.re.test(visible.text)) {
-            violations.push(
-              `${visible.file.replace(srcRoot, 'src')}:${String(visible.line)}: ${JSON.stringify(visible.text.trim().slice(0, 90))} — say '${rule.word}' (I1: one concept one word).`,
-            );
-          }
-        }
-      }
+      violations.push(...pairViolations(file, readFileSync(file, 'utf8')));
     }
     expect(violations, `drifted vocabulary in user-visible copy:\n${violations.join('\n')}`).toEqual([]);
   });
@@ -334,6 +405,68 @@ describe('workflow-vocabulary gate (I1 pairs: follow · download · adult)', ():
     const canonical: readonly string[] = ['Follow', 'Following', 'Unfollow', 'Favorites', 'Go to Favorites', 'Download 2 chapters', 'Adult', 'Queue'];
     for (const word of canonical) {
       expect(PAIR_RULES.some((rule): boolean => rule.re.test(word)), word).toBe(false);
+    }
+  });
+
+  /**
+   * PLANTED bypasses (PR #14 review, blocking 2): each fixture is a
+   * source text the old gate let through. Every one must now be caught,
+   * and the clean twin of each must stay clean, so the gate neither
+   * misses nor over-reaches.
+   */
+  const PLANTED_PAIRS: readonly { readonly name: string; readonly bad: string; readonly good: string }[] = [
+    {
+      name: 'a toast template split by ${}',
+      bad: 'toast.success(`Added ${t} to favorites`);',
+      good: 'toast.success(`Following ${t}`);',
+    },
+    {
+      name: 'an aria-label template split by ${}',
+      bad: 'export const X = (): JSX.Element => <button aria-label={`Add ${t} to favorites`} />;',
+      good: 'export const X = (): JSX.Element => <button aria-label={`Follow ${t}`} />;',
+    },
+    {
+      name: 'a label carried under an object `name:` key',
+      bad: "const ACTIONS = [{ name: 'Add to favorites', run }];",
+      good: "const ACTIONS = [{ name: 'Follow', run }];",
+    },
+    {
+      name: 'a template middle (two substitutions)',
+      bad: 'const s = `${n} chapters — enqueued for ${t}`;',
+      good: 'const s = `${n} chapters — downloading for ${t}`;',
+    },
+  ];
+  for (const fixture of PLANTED_PAIRS) {
+    it(`the pair scan catches ${fixture.name}`, (): void => {
+      expect(pairViolations('planted.tsx', fixture.bad)).not.toEqual([]);
+      expect(pairViolations('planted.tsx', fixture.good)).toEqual([]);
+    });
+  }
+
+  const PLANTED_CATEGORIES: readonly { readonly name: string; readonly bad: string; readonly good: string }[] = [
+    { name: 'a title attribute', bad: '<span title={m.category} />', good: '<span title={categoryLabel(m.category)} />' },
+    { name: 'an aria-label attribute', bad: '<span aria-label={m.category} />', good: '<span aria-label={categoryLabel(m.category)} />' },
+    { name: 'a destructured category child', bad: 'const R = ({ category }) => <b>{category}</b>;', good: 'const R = ({ category }) => <b>{categoryLabel(category)}</b>;' },
+    { name: 'a String(…) wrapper', bad: '<b>{String(m.category)}</b>', good: '<b>{String(categoryLabel(m.category))}</b>' },
+    { name: "an m['category'] read", bad: "<b>{m['category']}</b>", good: "<b>{categoryLabel(m['category'])}</b>" },
+    { name: 'a label-ish prop', bad: '<Chip label={m.category} />', good: '<Chip label={categoryLabel(m.category)} />' },
+    { name: 'a template span', bad: 'const s = `in ${m.category}`;', good: 'const s = `in ${categoryLabel(m.category)}`;' },
+  ];
+  for (const fixture of PLANTED_CATEGORIES) {
+    it(`the raw-category scan catches ${fixture.name}`, (): void => {
+      expect(visibleTextsOfSource('planted.tsx', fixture.bad, 'categories')).not.toEqual([]);
+      expect(visibleTextsOfSource('planted.tsx', fixture.good, 'categories')).toEqual([]);
+    });
+  }
+
+  it('the raw-category scan leaves behavior and machine channels alone', (): void => {
+    const machine: readonly string[] = [
+      '<b key={m.category} data-cat={m.category} aria-pressed={sel.includes(m.category)} />',
+      '<button onClick={(): void => toggle(m.category)}>x</button>',
+      'const params = { cats: m.category };',
+    ];
+    for (const source of machine) {
+      expect(visibleTextsOfSource('planted.tsx', source, 'categories'), source).toEqual([]);
     }
   });
 });
