@@ -126,6 +126,12 @@ export class SqliteLibraryService implements LibraryService {
     if (row === undefined) {
       return false;
     }
-    return this.store.deleteLibraryFileByPath(row.path);
+    const outcome = this.store.deleteLibraryFileByPath(row.path);
+    if (!outcome.deleted && outcome.reason === 'outside_library_root') {
+      // The realpath clamp refused (nothing touched): the same typed 403
+      // the download route answers for an out-of-root recorded path.
+      throw new ApiError(403, 'path_outside_library_root', 'library file path resolves outside the downloads root — not deleted');
+    }
+    return outcome.deleted;
   }
 }

@@ -21,6 +21,7 @@ import {
   removeJobArtifact,
 } from '../api/services.js';
 import type {
+  ArtifactDeleteOutcome,
   JobCreateInput,
   JobRecord,
   JobRemoveResult,
@@ -307,7 +308,10 @@ export class RuntimeJobService implements JobService {
      * `progress.libraryPath` by a finished job. Returns whether an
      * artifact existed and was removed.
      */
-    private readonly deleteArtifact: (path: string) => boolean = (): boolean => false,
+    private readonly deleteArtifact: (path: string) => ArtifactDeleteOutcome = (): ArtifactDeleteOutcome => ({
+      deleted: false,
+      reason: 'not_in_library',
+    }),
     /**
      * The finished-artifact probe (module, manga url, chapter link,
      * recorded-at-or-after ms): whether a finalized library file for the

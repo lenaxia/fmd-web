@@ -25,6 +25,7 @@ import {
   useJobAction,
   useJobBulkAction,
   useJobsList,
+  type JobDeletedResponseT,
   type JobT,
 } from '../api/hooks';
 import { useJobsActivity } from '../state/jobs-activity';
@@ -138,6 +139,9 @@ export function DownloadsPage(): ReactElement {
 
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  // "Delete job + file" removed the row but no file: say why (the API's
+  // dataNotDeletedReason — never a silent false).
+  const [dataNotice, setDataNotice] = useState<string | null>(null);
 
   // v0.4.3 ordering fix: the assembled rows render by the shared display
   // ladder (the server pages by the same order), deduped by id — a WS
@@ -192,6 +196,11 @@ export function DownloadsPage(): ReactElement {
       {jobs.isError ? <ErrorBanner error={jobs.error} /> : null}
       {action.isError ? <ErrorBanner error={action.error} /> : null}
       {removeJob.isError ? <ErrorBanner error={removeJob.error} /> : null}
+      {dataNotice !== null ? (
+        <p role="status" data-testid="delete-data-notice" className="mb-3 rounded-md border px-3 py-2 text-sm">
+          {dataNotice}
+        </p>
+      ) : null}
       {bulk.isError ? <ErrorBanner error={bulk.error} /> : null}
       {jobs.isPending ? <p role="status" className="text-sm text-muted-foreground">Loading jobs…</p> : null}
 
@@ -282,10 +291,16 @@ export function DownloadsPage(): ReactElement {
                 }
                 const target = deleteTarget;
                 setDeleteTarget(null);
+                setDataNotice(null);
                 void removeJob
                   .mutateAsync({
                     jobId: target.job.id,
                     ...(target.data === true ? { data: true } : {}),
+                  })
+                  .then((result): void => {
+                    if (target.data === true && !result.dataDeleted) {
+                      setDataNotice(dataNotDeletedMessage(result.dataNotDeletedReason));
+                    }
                   })
                   .catch((): void => undefined)
                   .finally(invalidateJobs);
@@ -298,4 +313,20 @@ export function DownloadsPage(): ReactElement {
       </Dialog>
     </section>
   );
+}
+
+/** The Downloads notice for a "Delete job + file" that removed no file. */
+export function dataNotDeletedMessage(reason: JobDeletedResponseT['dataNotDeletedReason']): string {
+  switch (reason) {
+    case 'no_artifact':
+      return 'Job deleted. It had no downloaded file, so nothing else was removed.';
+    case 'outside_library_root':
+      return (
+        'Job deleted, but its file was NOT deleted: it is outside this library folder ' +
+        '(for example, the original of a copied data folder still exists). Nothing outside the library is touched.'
+      );
+    case 'not_in_library':
+    case undefined:
+      return 'Job deleted, but its file is no longer in the library (already deleted, or not found after the data folder moved).';
+  }
 }

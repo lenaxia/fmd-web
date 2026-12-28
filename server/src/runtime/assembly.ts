@@ -898,14 +898,13 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     (pathMigration.converted > 0 ||
       pathMigration.journalConverted > 0 ||
       pathMigration.unconfirmed > 0 ||
-      pathMigration.ambiguousRoots !== undefined)
+      pathMigration.ambiguous > 0)
   ) {
     logger.info(
       `[library-paths] converted=${String(pathMigration.converted)} journal=${String(pathMigration.journalConverted)} ` +
         `leftAbsolute=${String(pathMigration.leftAbsolute)} unconfirmed=${String(pathMigration.unconfirmed)} ` +
-        `conflicts=${String(pathMigration.conflicts)}` +
-        (pathMigration.inferredRoot !== undefined ? ` previousRoot=${pathMigration.inferredRoot}` : '') +
-        (pathMigration.ambiguousRoots !== undefined ? ` ambiguousRoots=${pathMigration.ambiguousRoots.join(',')}` : ''),
+        `ambiguous=${String(pathMigration.ambiguous)} conflicts=${String(pathMigration.conflicts)}` +
+        (pathMigration.relocatedFrom !== undefined ? ` relocatedFrom=${pathMigration.relocatedFrom.join(',')}` : ''),
       { event: 'library_path_migration' },
     );
   }
@@ -1021,7 +1020,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   const jobs: JobService = new RuntimeJobService(
     queue,
     (jobId): boolean => active.cancel(jobId),
-    (path): boolean => libraryStore.deleteLibraryFileByPath(path),
+    (path) => libraryStore.deleteLibraryFileByPath(path),
     // NORTHSTAR §3 "no re-downloads": a FINISHED chapter (its library
     // file on record; the service adds the retained done row) gates every
     // non-explicit enqueue. Not the downloaded_chapters ledger — FMD2

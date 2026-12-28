@@ -29,7 +29,7 @@ import type Database from 'better-sqlite3';
 import { downloadedChaptersKey, linesToText, mergeCaseInsensitive } from './merge.js';
 import { sanitizeFileName } from './filenames.js';
 import { legacySeriesSegment, seriesFolderCandidates } from './layout.js';
-import { lexicalRelFromRoot } from '../../fs-walk.js';
+import { isUnderRoot, lexicalRelFromRoot, rootAnchor } from '../../fs-walk.js';
 import type { LibraryLedgerRow } from './reconcile.js';
 import type { FinalizeRequest, FinalizeResult } from './finalize.js';
 import { LibraryFinalizer } from './finalize.js';
@@ -273,16 +273,26 @@ export interface LibraryStore extends DownloadedChaptersAccess {
   /**
    * Downloads parity (delete task + data): remove the artifact recorded
    * at `path` — the file on disk (when present) plus its `library_files`
-   * row. Returns whether a recorded row existed and was removed. A path
+   * row — only inside the CURRENT library root (realpath clamp);
+   * otherwise nothing is touched and the outcome says why. A path
    * recorded before a restore to a new location resolves through the
    * confirmed previous root (portable-paths.ts).
    */
-  deleteLibraryFileByPath(path: string): boolean;
+  deleteLibraryFileByPath(path: string): LibraryDeleteOutcome;
   /** app_settings kv read (undefined when the key is absent). */
   getSetting(key: string): string | undefined;
   /** app_settings kv write (insert-or-replace). */
   setSetting(key: string, value: string): void;
 }
+
+/**
+ * A library delete's verdict: removed, or why nothing was touched —
+ * `not_in_library` (no ledger row matches) / `outside_library_root`
+ * (the row's file is not inside the current library root).
+ */
+export type LibraryDeleteOutcome =
+  | { readonly deleted: true }
+  | { readonly deleted: false; readonly reason: 'not_in_library' | 'outside_library_root' };
 
 /** One §7.1 finalized artifact as the listing API projects it. */
 export interface LibraryFileRow {
@@ -1243,10 +1253,18 @@ export class SqliteLibraryStore implements LibraryStore {
     return undefined;
   }
 
-  public deleteLibraryFileByPath(path: string): boolean {
+  public deleteLibraryFileByPath(path: string): LibraryDeleteOutcome {
     const row = this.findLibraryFileByRecordedPath(path);
     if (row === undefined) {
-      return false;
+      return { deleted: false, reason: 'not_in_library' };
+    }
+    // NORTHSTAR §3 realpath clamp: a delete only ever touches the CURRENT
+    // library root. A row still recording another location (an
+    // unconverted path of the ORIGINAL data dir a copy booted beside, an
+    // outside-root saveTo) or resolving out through a symlink is refused
+    // whole — no unlink, the row stays.
+    if (!this.insideCurrentRoot(row.path)) {
+      return { deleted: false, reason: 'outside_library_root' };
     }
     // Remove the artifact when it is still on disk (a re-download may
     // have replaced it; a wiped dir is not an error). Regular files
@@ -1260,7 +1278,27 @@ export class SqliteLibraryStore implements LibraryStore {
       // Missing file (or unreachable) — the row removal still stands.
     }
     this.options.db.prepare('DELETE FROM library_files WHERE id = ?').run(row.id);
-    return true;
+    return { deleted: true };
+  }
+
+  /**
+   * Lexically under the current root AND — when it exists on disk —
+   * realpath-under the root's realpath (no symlink escape). No root
+   * configured = nothing is inside.
+   */
+  private insideCurrentRoot(absPath: string): boolean {
+    const root = this.options.libraryRoot;
+    if (root === undefined || lexicalRelFromRoot(root, absPath) === undefined) {
+      return false;
+    }
+    if (!existsSync(absPath)) {
+      return true;
+    }
+    try {
+      return isUnderRoot(rootAnchor(root), absPath);
+    } catch {
+      return false;
+    }
   }
 
   public getSetting(key: string): string | undefined {

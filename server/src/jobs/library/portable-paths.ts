@@ -18,23 +18,25 @@
  * Two ways a row converts, and nothing else ever does:
  *   1. its absolute path is under the CURRENT root — plain
  *      relativization (same file, same location);
- *   2. it is a RELOCATED row: its path is under a previous root and the
- *      disk confirms the move for THIS row — the recorded absolute path
- *      is gone, the re-anchored file exists under the current root, and
- *      its size equals the recorded bytes. A previous root is one an
- *      earlier open confirmed (persisted in `library.previousRoots`), the
- *      root this db was last opened on (`library.root`, written by every
- *      open), or inferred now from the rows: a default-layout row's path is
- *      exactly `<old root>/<manga>/<file>` (pre-relayout
- *      `<old root>/<module>/<manga>/<file>`) against its own recorded
- *      components, with the current root's basename (both are
- *      `<dataDir>/library` in production — assembly.ts). An inferred
- *      root is used only when it is the ONE candidate with confirmed
- *      rows; two confirmed candidates are ambiguous and convert nothing.
- * Every other row keeps its absolute path — ambiguity resolves to the
+ *   2. it is a RELOCATED row, decided PER ROW: exactly ONE candidate
+ *      location of THIS row is proven on disk — the recorded absolute
+ *      path is gone, and a regular file with the recorded size AND
+ *      mtime (± 5 s; v0.5 recorded the record time until a verify) sits
+ *      at the re-anchored location under the current root. Candidate
+ *      previous roots: those an earlier open proved (persisted in
+ *      `library.previousRoots`), the root this db was last opened on
+ *      (`library.root`, written by every open), and every root the rows'
+ *      own components imply: a default-layout row's path is exactly
+ *      `<old root>/<manga>/<file>` (pre-relayout
+ *      `<old root>/<module>/<manga>/<file>`), with the current root's
+ *      basename (both are `<dataDir>/library` in production —
+ *      assembly.ts). A dir moved twice under v0.5 holds rows of BOTH
+ *      earlier roots; each row proves against its own.
+ * Every other row — no proof, or proofs at two locations (nested
+ * candidate roots) — keeps its absolute path: ambiguity resolves to the
  * rescan's missing/outside-root truth, never a guess (NORTHSTAR §3
- * conservative reconcile). mtime is not part of the evidence: v0.5
- * recorded the record time, not the file's mtime, until a verify ran.
+ * conservative reconcile). Deletes never follow such a row outside the
+ * current root (store.ts realpath clamp).
  */
 import { statSync } from 'node:fs';
 import { posix } from 'node:path';
@@ -94,14 +96,14 @@ export interface LibraryPathMigrationSummary {
   readonly journalConverted: number;
   /** Absolute rows left as recorded (outside every root, or unconfirmed). */
   readonly leftAbsolute: number;
-  /** Of those: rows under a previous-root candidate the disk did not confirm. */
+  /** Of those: rows under a previous-root candidate the disk did not prove. */
   readonly unconfirmed: number;
+  /** Of those: rows proven at MORE than one candidate location (nested roots). */
+  readonly ambiguous: number;
   /** Rows whose relative form another row already holds (left as recorded). */
   readonly conflicts: number;
-  /** The previous root rows were relocated from this open (confirmed by disk). */
-  readonly inferredRoot?: string;
-  /** Two or more candidates each confirmed by disk — nothing relocated. */
-  readonly ambiguousRoots?: readonly string[];
+  /** The previous roots rows were relocated from this open (each row proven on disk). */
+  readonly relocatedFrom?: readonly string[];
 }
 
 interface AbsoluteRow {
@@ -111,6 +113,8 @@ interface AbsoluteRow {
   readonly manga: string;
   readonly file: string;
   readonly bytes: number;
+  /** Recorded mtime, else the record time (v0.5 rows before a verify). */
+  readonly mtime: number;
 }
 
 /** The old root a row's own recorded components imply (undefined = none). */
@@ -161,34 +165,55 @@ function exists(path: string): boolean {
   }
 }
 
-/** Regular-file size at `path` (undefined = absent / not a file). */
-function fileSize(path: string): number | undefined {
+/** Regular-file stat at `path` (undefined = absent / not a file). */
+function fileStat(path: string): { readonly size: number; readonly mtimeMs: number } | undefined {
   try {
     const st = statSync(path);
-    return st.isFile() ? st.size : undefined;
+    return st.isFile() ? { size: st.size, mtimeMs: st.mtimeMs } : undefined;
   } catch {
     return undefined;
   }
 }
 
 /**
- * The disk proof that `absPath` (recorded under `previousRoot`) moved
- * with the data dir: the old location is gone and the same-size file
- * sits at the re-anchored location. Returns the relative form, or
- * undefined when not proven.
+ * mtime tolerance of the relocation proof: v0.5 recorded the RECORD
+ * time (milliseconds after the commit) until a verify stamped the real
+ * mtime; `cp -a`/tar keep the mtime (tar and FAT/SMB to 1-2 s).
  */
-function confirmedRelocation(
+export const RELOCATION_MTIME_TOLERANCE_MS = 5_000;
+
+/** What a relocated row's proof checks: recorded size + mtime (record time before a verify). */
+export interface RelocationEvidence {
+  readonly bytes: number;
+  readonly mtimeMs: number;
+}
+
+/**
+ * The disk proof that `absPath` (recorded under `previousRoot`) moved
+ * with the data dir: the old location is gone and a regular file with
+ * the recorded size AND mtime (± {@link RELOCATION_MTIME_TOLERANCE_MS})
+ * sits at the re-anchored location under `current`. Without evidence
+ * (a journal intent) only presence is checked. Returns the relative
+ * form, or undefined when not proven.
+ */
+function provenRelocation(
   current: string,
   previousRoot: string,
   absPath: string,
-  bytes: number | undefined,
+  evidence: RelocationEvidence | undefined,
 ): string | undefined {
   const rel = lexicalRelFromRoot(previousRoot, absPath);
   if (rel === undefined || exists(absPath)) {
     return undefined;
   }
-  const size = fileSize(posix.join(current, rel));
-  if (size === undefined || (bytes !== undefined && size !== bytes)) {
+  const st = fileStat(posix.join(current, rel));
+  if (st === undefined) {
+    return undefined;
+  }
+  if (
+    evidence !== undefined &&
+    (st.size !== evidence.bytes || Math.abs(st.mtimeMs - evidence.mtimeMs) > RELOCATION_MTIME_TOLERANCE_MS)
+  ) {
     return undefined;
   }
   return rel;
@@ -206,7 +231,8 @@ export function migrateLibraryPathsToRelative(db: Database.Database, root: strin
       db.prepare('SELECT 1 FROM app_settings WHERE key = ?').get(LIBRARY_PATHS_MARKER_KEY) !== undefined;
     const rows = db
       .prepare(
-        "SELECT id, path, module_id, manga, file, bytes FROM library_files WHERE substr(path, 1, 1) = '/' ORDER BY id ASC",
+        `SELECT id, path, module_id, manga, file, bytes, COALESCE(mtime, created_at) AS mtime
+           FROM library_files WHERE substr(path, 1, 1) = '/' ORDER BY id ASC`,
       )
       .all() as AbsoluteRow[];
     const taken = db.prepare('SELECT 1 FROM library_files WHERE path = ? LIMIT 1');
@@ -235,60 +261,49 @@ export function migrateLibraryPathsToRelative(db: Database.Database, root: strin
       }
     }
 
-    // Rule 2 — relocated rows, each proven by the disk. Known previous
-    // roots: those an earlier open confirmed, plus the root this db was
-    // last opened on when it differs (the data dir itself moved — the
-    // job rows' recorded artifact paths resolve through it).
+    // Rule 2 — relocated rows, decided PER ROW. The candidate previous
+    // roots: those an earlier open confirmed, the root this db was last
+    // opened on (the data dir itself moved), and every root the rows'
+    // own components imply (a dir moved twice under v0.5 holds rows of
+    // BOTH earlier roots). A row converts iff exactly ONE candidate
+    // location of THAT row is proven on disk; zero or several (nested
+    // candidate roots both proving) leave it absolute.
     const lastRoot = (
       db.prepare('SELECT value FROM app_settings WHERE key = ?').get(LIBRARY_ROOT_KEY) as { value: string } | undefined
     )?.value;
     const known = [
       ...new Set([...readPreviousLibraryRoots(db), ...(lastRoot !== undefined ? [lastRoot] : [])]),
     ].filter((prev): boolean => prev !== current);
-    const proofs = new Map<string, string>(); // row id:root → rel
-    const confirmedBy = new Map<string, number>();
-    for (const candidate of previousRootCandidates(rest, current)) {
-      if (known.includes(candidate)) {
-        continue;
-      }
-      for (const row of rest) {
-        const rel = confirmedRelocation(current, candidate, row.path, row.bytes);
-        if (rel !== undefined) {
-          proofs.set(`${String(row.id)}:${candidate}`, rel);
-          confirmedBy.set(candidate, (confirmedBy.get(candidate) ?? 0) + 1);
-        }
-      }
-    }
-    const confirmedCandidates = [...confirmedBy.keys()].sort();
-    const inferredRoot = confirmedCandidates.length === 1 ? confirmedCandidates[0] : undefined;
-    const ambiguousRoots = confirmedCandidates.length > 1 ? confirmedCandidates : undefined;
-    const roots = [...known, ...(inferredRoot !== undefined ? [inferredRoot] : [])];
+    const candidates = [...new Set([...known, ...previousRootCandidates(rest, current)])];
 
     let leftAbsolute = 0;
     let unconfirmed = 0;
-    let relocated = false;
+    let ambiguous = 0;
+    const relocatedFrom = new Set<string>();
     for (const row of rest) {
-      let rel: string | undefined;
-      let underPrevious = false;
-      for (const prev of roots) {
-        if (lexicalRelFromRoot(prev, row.path) === undefined) {
+      const under = candidates.filter((prev): boolean => lexicalRelFromRoot(prev, row.path) !== undefined);
+      const proven = new Map<string, string>(); // rel → root
+      for (const prev of under) {
+        const rel = provenRelocation(current, prev, row.path, { bytes: row.bytes, mtimeMs: row.mtime });
+        if (rel !== undefined && !proven.has(rel)) {
+          proven.set(rel, prev);
+        }
+      }
+      if (proven.size === 1) {
+        const [[rel, prev]] = [...proven] as [[string, string]];
+        if (convert(row, rel)) {
+          relocatedFrom.add(prev);
           continue;
         }
-        underPrevious = true;
-        rel = proofs.get(`${String(row.id)}:${prev}`) ?? confirmedRelocation(current, prev, row.path, row.bytes);
-        if (rel !== undefined) {
-          break;
-        }
-      }
-      if (rel !== undefined && convert(row, rel)) {
-        relocated = true;
-        continue;
       }
       leftAbsolute += 1;
-      if (underPrevious || previousRootCandidates([row], current).length > 0) {
+      if (proven.size > 1) {
+        ambiguous += 1;
+      } else if (under.length > 0) {
         unconfirmed += 1;
       }
     }
+    const roots = [...new Set([...known, ...relocatedFrom])];
 
     // The journals: same two rules (a relocated intent needs the file at
     // its re-anchored location and none at the recorded one).
@@ -298,7 +313,7 @@ export function migrateLibraryPathsToRelative(db: Database.Database, root: strin
         return rel;
       }
       for (const prev of roots) {
-        const proven = confirmedRelocation(current, prev, absPath, undefined);
+        const proven = provenRelocation(current, prev, absPath, undefined);
         if (proven !== undefined) {
           return proven;
         }
@@ -338,7 +353,7 @@ export function migrateLibraryPathsToRelative(db: Database.Database, root: strin
     const upsert = db.prepare(
       'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     );
-    const previousRoots = [...known, ...(inferredRoot !== undefined && relocated ? [inferredRoot] : [])];
+    const previousRoots = roots;
     if (previousRoots.length > 0) {
       upsert.run(LIBRARY_PREVIOUS_ROOTS_KEY, JSON.stringify(previousRoots));
     }
@@ -355,9 +370,9 @@ export function migrateLibraryPathsToRelative(db: Database.Database, root: strin
       journalConverted,
       leftAbsolute,
       unconfirmed,
+      ambiguous,
       conflicts,
-      ...(inferredRoot !== undefined ? { inferredRoot } : {}),
-      ...(ambiguousRoots !== undefined ? { ambiguousRoots } : {}),
+      ...(relocatedFrom.size > 0 ? { relocatedFrom: [...relocatedFrom].sort() } : {}),
     };
   });
   return run.immediate();

@@ -1017,6 +1017,11 @@ export interface JobsListOptions {
   readonly limit: number;
 }
 
+/** The delete-with-data seam's verdict (the library store's realpath-clamped delete). */
+export type ArtifactDeleteOutcome =
+  | { readonly deleted: true }
+  | { readonly deleted: false; readonly reason: Exclude<JobDataNotDeletedReasonT, 'no_artifact'> };
+
 /** DELETE /api/jobs/:id outcome: the removed row + the artifact verdict. */
 export interface JobRemoveResult {
   readonly job: JobRecord;
@@ -1034,13 +1039,14 @@ export interface JobRemoveResult {
  */
 export function removeJobArtifact(
   progress: Readonly<Record<string, unknown>> | undefined,
-  deleter: (path: string) => boolean,
+  deleter: (path: string) => ArtifactDeleteOutcome,
 ): { readonly dataDeleted: boolean; readonly dataNotDeletedReason?: JobDataNotDeletedReasonT } {
   const path = progress !== undefined && typeof progress['libraryPath'] === 'string' ? progress['libraryPath'] : '';
   if (path === '') {
     return { dataDeleted: false, dataNotDeletedReason: 'no_artifact' };
   }
-  return deleter(path) ? { dataDeleted: true } : { dataDeleted: false, dataNotDeletedReason: 'not_in_library' };
+  const outcome = deleter(path);
+  return outcome.deleted ? { dataDeleted: true } : { dataDeleted: false, dataNotDeletedReason: outcome.reason };
 }
 
 export interface JobService {
@@ -1138,7 +1144,10 @@ export class InMemoryJobService implements JobService {
 
   constructor(
     /** Delete(+data) seam — the harness wires a fake artifact remover. */
-    private readonly artifactDeleter: (path: string) => boolean = (): boolean => false,
+    private readonly artifactDeleter: (path: string) => ArtifactDeleteOutcome = (): ArtifactDeleteOutcome => ({
+      deleted: false,
+      reason: 'not_in_library',
+    }),
   ) {}
 
   /** Register the in-flight cancel hook for one running job id. */

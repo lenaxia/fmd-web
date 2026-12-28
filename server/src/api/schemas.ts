@@ -1279,9 +1279,12 @@ export {
  * Why `?data=true` removed no artifact: `no_artifact` — the job never
  * recorded one (it did not finish); `not_in_library` — no library row
  * matches the job's recorded file (already deleted, or the data dir
- * moved and the file could not be resolved to a library row).
+ * moved and the file could not be resolved to a library row);
+ * `outside_library_root` — the row's file is not inside the CURRENT
+ * library root (e.g. an unconverted row still naming the original data
+ * dir a copy booted beside) and was not touched.
  */
-export const JobDataNotDeletedReasonSchema = z.enum(['no_artifact', 'not_in_library']);
+export const JobDataNotDeletedReasonSchema = z.enum(['no_artifact', 'not_in_library', 'outside_library_root']);
 export type JobDataNotDeletedReasonT = z.infer<typeof JobDataNotDeletedReasonSchema>;
 
 export const JobDeletedResponseSchema = z.object({
