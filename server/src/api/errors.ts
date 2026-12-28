@@ -50,8 +50,39 @@ export function notFound(kind: string, id: string): ApiError {
   return new ApiError(404, 'not_found', `unknown ${kind}: ${id}`);
 }
 
+/**
+ * A request the HTTP framework refused before any handler ran: Fastify's
+ * body parsing (malformed JSON, an empty JSON body, an unsupported
+ * Content-Type, a body over the limit) and the multipart plugin throw
+ * errors carrying a 4xx `statusCode` and an `FST_*` code. Those are
+ * CLIENT errors — never `internal_error`.
+ */
+function frameworkClientError(err: unknown): { status: number; reason: string; message: string } | undefined {
+  if (!(err instanceof Error)) {
+    return undefined;
+  }
+  const { statusCode, code } = err as Error & { statusCode?: unknown; code?: unknown };
+  if (typeof statusCode !== 'number' || statusCode < 400 || statusCode > 499) {
+    return undefined;
+  }
+  if (typeof code !== 'string' || !code.startsWith('FST_')) {
+    return undefined;
+  }
+  // 413 keeps its own status (the remedy differs: send less); every
+  // other refused request — bad JSON, wrong or missing content type —
+  // is a plain 400 so scripts key on one status class.
+  return { status: statusCode === 413 ? 413 : 400, reason: code, message: err.message };
+}
+
 /** Render any thrown value into the envelope (error handler input). */
 export function toErrorBody(err: unknown): { status: number; body: ApiErrorBody } {
+  const refused = frameworkClientError(err);
+  if (refused !== undefined) {
+    return {
+      status: refused.status,
+      body: { error: { code: 'bad_request', message: refused.message, details: { reason: refused.reason } } },
+    };
+  }
   if (err instanceof ApiError) {
     const details = err.details;
     return {

@@ -22,7 +22,7 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 import type { components, operations } from './openapi';
-import { ApiError, throwEnvelope, throwNetwork, unreachableResponseError } from './errors';
+import { ApiError, isApiErrorEnvelope, throwEnvelope, throwNetwork, unreachableResponseError } from './errors';
 import { useApiClient } from './context';
 import { jobsStructuralSharing } from '../state/jobs-convergence';
 
@@ -595,14 +595,46 @@ export interface ProvisionCatalogInput {
 export function useProvisionCatalog(): UseMutationResult<CatalogSyncOneT, ApiError, ProvisionCatalogInput> {
   const client = useApiClient();
   return useMutation<CatalogSyncOneT, ApiError, ProvisionCatalogInput>({
-    mutationFn: (input): Promise<CatalogSyncOneT> =>
+    mutationFn: async (input): Promise<CatalogSyncOneT> =>
       unwrap(
-        client.POST('/api/sync/catalog/{id}', {
-          params: { path: { id: input.moduleId } },
-          body: {},
-        }),
+        client
+          .POST('/api/sync/catalog/{id}', {
+            params: { path: { id: input.moduleId } },
+            body: {},
+          })
+          .then(failedSyncAsOutcome),
       ),
   });
+}
+
+/**
+ * A failed catalog sync is a non-2xx answer (404 no-catalog / 502
+ * upstream) whose envelope carries the outcome in `details.result`.
+ * The provision views key their taxonomy on that outcome, so it is
+ * lifted back into the result shape; any other error passes through.
+ */
+export function failedSyncAsOutcome(result: FetchResult<CatalogSyncOneT>): FetchResult<CatalogSyncOneT> {
+  const outcome = failedSyncOutcome(result.error);
+  return outcome === undefined ? result : { data: { ok: true, result: outcome }, response: result.response };
+}
+
+function failedSyncOutcome(error: unknown): CatalogSyncOneT['result'] | undefined {
+  if (!isApiErrorEnvelope(error)) {
+    return undefined;
+  }
+  const details: unknown = error.error.details;
+  if (typeof details !== 'object' || details === null) {
+    return undefined;
+  }
+  const outcome: unknown = (details as { result?: unknown }).result;
+  if (typeof outcome !== 'object' || outcome === null) {
+    return undefined;
+  }
+  const { id, state, error: message } = outcome as { id?: unknown; state?: unknown; error?: unknown };
+  if (typeof id !== 'string' || state !== 'failed') {
+    return undefined;
+  }
+  return { id, state, ...(typeof message === 'string' ? { error: message } : {}) };
 }
 
 // ── catalog browse/search (§6.6, cursor pagination) ─────────────────

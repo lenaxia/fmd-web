@@ -394,12 +394,22 @@ describe('OnboardingFlow — step 1 renders the SHARED row + row-level install (
     const noCatalog: MockRoute = {
       method: 'POST',
       match: (url): boolean => /^\/api\/sync\/catalog\/[^/]+$/.test(url.pathname),
-      respond: (): { body: object } => ({
+      respond: (): { body: object; status: number } => ({
+        // The server's wire (story 27): no-catalog is a 404 envelope
+        // carrying the outcome in details.result.
+        status: 404,
         body: {
-          result: {
-            state: 'failed',
-            id: 'x',
-            error: 'no-catalog: FMD2-DB has no catalog archive for this site (HTTP 404)',
+          error: {
+            code: 'not_found',
+            message: 'catalog sync of x failed: no-catalog: FMD2-DB has no catalog archive for this site (HTTP 404)',
+            details: {
+              reason: 'no_catalog',
+              result: {
+                state: 'failed',
+                id: 'x',
+                error: 'no-catalog: FMD2-DB has no catalog archive for this site (HTTP 404)',
+              },
+            },
           },
         },
       }),

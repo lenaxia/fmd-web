@@ -7,6 +7,7 @@
  */
 import { expect } from 'vitest';
 import type {
+  CatalogBrowseQuery,
   CatalogEntry,
   CatalogMeta,
   CatalogPage,
@@ -137,24 +138,27 @@ export class InMemoryCatalogStore implements CatalogStore {
     return this.metas.get(catalogId);
   }
 
-  private static paginate(ordered: readonly CatalogEntry[], query: { page?: number; limit?: number }): CatalogPage {
+  /** Real-store parity: `{o}` offset cursor on every non-last page;
+   * a decoded cursor (`offset`) wins over `page`. */
+  private static paginate(ordered: readonly CatalogEntry[], query: CatalogBrowseQuery): CatalogPage {
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 200);
-    const offset = (Math.max(query.page ?? 1, 1) - 1) * limit;
+    const offset = query.offset ?? (Math.max(query.page ?? 1, 1) - 1) * limit;
     const slice = ordered.slice(offset, offset + limit + 1);
     const hasMore = slice.length > limit;
-    return {
+    const page: CatalogPage = {
       entries: hasMore ? slice.slice(0, limit) : slice,
       total: ordered.length,
     };
+    return hasMore ? { ...page, nextCursor: encodeCursor({ o: offset + limit }) } : page;
   }
 
-  latest(catalogId: ModuleId, query: { page?: number; limit?: number } = {}): CatalogPage {
+  latest(catalogId: ModuleId, query: CatalogBrowseQuery = {}): CatalogPage {
     const entries = this.entries.get(catalogId) ?? [];
     const ordered = [...entries].sort((a, b): number => b.jdn - a.jdn || (a.link < b.link ? -1 : 1));
     return InMemoryCatalogStore.paginate(ordered, query);
   }
 
-  byTitle(catalogId: ModuleId, query: { page?: number; limit?: number } = {}): CatalogPage {
+  byTitle(catalogId: ModuleId, query: CatalogBrowseQuery = {}): CatalogPage {
     const entries = this.entries.get(catalogId) ?? [];
     const ordered = [...entries].sort((a, b): number => (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
     return InMemoryCatalogStore.paginate(ordered, query);

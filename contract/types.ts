@@ -778,6 +778,12 @@ export interface CatalogBrowseQuery {
   readonly page?: number;
   /** Page size (default 20, clamped to a bounded maximum). */
   readonly limit?: number;
+  /**
+   * Absolute row offset — the decoded `nextCursor` of a previous page.
+   * When set it wins over `page` (a cursor walk keeps its position even
+   * when the caller changes `limit` between pages).
+   */
+  readonly offset?: number;
 }
 
 /** FTS5 search query (§10 `GET /api/catalog/:id/search`). */

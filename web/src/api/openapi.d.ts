@@ -379,7 +379,7 @@ export interface paths {
         put?: never;
         /**
          * Sync the pinned FMD2 lua/ tree (SHA pin + D9 diff report)
-         * @description Runs the §2/§6 module syncer: fetch at the pinned commit, validate via the Init pass, atomically swap the tree, record sync_state, and return the deterministic sweep summary.
+         * @description Runs the §2/§6 module syncer: fetch at the pinned commit, validate via the Init pass, atomically swap the tree, record sync_state, and return the deterministic sweep summary. Blocks until the sync settles (progress streams over /ws). Per-file failures are tolerated and listed in the summary; a failed fetch/validate is 502 `upstream_error`, never a 200.
          */
         post: operations["syncModules"];
         delete?: never;
@@ -399,7 +399,7 @@ export interface paths {
         put?: never;
         /**
          * Sync one FMD2-DB catalog (§6.1–§6.3)
-         * @description Conditional fetch with the ETag budget, 7z extract, atomic install; 404 for unknown ids.
+         * @description Conditional fetch with the ETag budget, 7z extract, atomic install. Blocks until the sync settles (progress streams over /ws as `sync` frames). 200 only for `updated` / `unchanged`; a `failed` outcome is never a 200: 404 `not_found` (details.reason `no_catalog`) when FMD2-DB has no catalog for the id, 502 `upstream_error` for any other failure — both carry the outcome in `details.result`.
          */
         post: operations["syncCatalog"];
         delete?: never;
@@ -419,7 +419,7 @@ export interface paths {
         put?: never;
         /**
          * Sync all known FMD2-DB catalogs (§6.1–§6.3)
-         * @description Resumable batch: per-catalog outcomes (unchanged/updated/failed); failures stay pending.
+         * @description Resumable batch: per-catalog outcomes (unchanged/updated). Blocks until every catalog settles. When ANY catalog fails the response is 502 `upstream_error` whose `details.results` lists every outcome (the successful ones stay installed; failures stay pending).
          */
         post: operations["syncAllCatalogs"];
         delete?: never;
@@ -437,7 +437,7 @@ export interface paths {
         };
         /**
          * Catalog rows ordered by jdn DESC (§6.6)
-         * @description Page-number browse over the read-only attached catalog. No popularity ordering exists (D14). §6.8 fallback: with no catalog installed, modules declaring both directory events are served LIVE from their §5.8-normalized directory walk (TTL-cached, update-lane isolated) — every response carries `source: "catalog" | "live"` so the UI can badge it.
+         * @description Page-number browse over the read-only attached catalog. No popularity ordering exists (D14). Every non-last page carries `nextCursor`; send it back as `?cursor=` (it wins over `page`) to walk to the end — the last page has none. §6.8 fallback: with no catalog installed, modules declaring both directory events are served LIVE from their §5.8-normalized directory walk (TTL-cached, update-lane isolated) — every response carries `source: "catalog" | "live"` so the UI can badge it.
          */
         get: operations["catalogLatest"];
         put?: never;
@@ -457,7 +457,7 @@ export interface paths {
         };
         /**
          * Catalog rows ordered by title (§6.6)
-         * @description Page-number browse over the read-only attached catalog. §6.8 fallback: catalog-less modules serve their §5.8-normalized directory walk live (title-ordered NOCASE); `source` discriminates.
+         * @description Page-number browse over the read-only attached catalog; `nextCursor` → `?cursor=` walks to the end exactly like /latest. §6.8 fallback: catalog-less modules serve their §5.8-normalized directory walk live (title-ordered NOCASE); `source` discriminates.
          */
         get: operations["catalogByTitle"];
         put?: never;
@@ -845,7 +845,7 @@ export interface paths {
         };
         /**
          * Finalized chapter artifacts (§7.1 library listing)
-         * @description Newest-first page over the library rows (one per packed chapter file, `library/<manga>/<file>` — the flat series layout; duplicates live under `<manga> [<module>]`). `cursor` is the keyset boundary like /api/jobs. [file-state] Rows carry additive stat-verified fields (`state` downloaded|missing, `verifiedAt`, root-relative `path` + `absolutePath`, `mtime`) and the Library page chips ride `filter`: `all` (default), `missing` (stat-verified missing rows, keyset-paginated) or `orphans` (serves the LAST RESCAN's persisted orphan list — orphan truth is rescan truth, never a live walk per listing).
+         * @description Newest-first page over the library rows (one per packed chapter file, `library/<manga>/<file>` — the flat series layout; duplicates live under `<manga> [<module>]`). `cursor` is the keyset boundary like /api/jobs: every non-last page carries `nextCursor` (for every `filter` except `orphans`, which is one unpaged list) and the last page has none. [file-state] Rows carry additive stat-verified fields (`state` downloaded|missing, `verifiedAt`, root-relative `path` + `absolutePath`, `mtime`) and the Library page chips ride `filter`: `all` (default), `missing` (stat-verified missing rows, keyset-paginated) or `orphans` (serves the LAST RESCAN's persisted orphan list — orphan truth is rescan truth, never a live walk per listing).
          */
         get: operations["listLibrary"];
         put?: never;
@@ -1206,6 +1206,26 @@ export interface paths {
          * @description Generates a new 32-byte-hex value and replaces the old one IMMEDIATELY — the old key is rejected on the next request, so update your scripts right after rotating (docs/API.md key-rotation runbook). Audit-logged as a settings change (the log never carries the value). 409 when FMD_WEB_API_TOKEN pins the token (rotate the env instead). Reachable unauthenticated (*arr semantics: the token is a script key on an open deployment — runbook §API token).
          */
         post: operations["regenerateApiToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/openapi.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This OpenAPI document
+         * @description The OpenAPI 3.1 document for the running server, generated from the same zod sources as the committed snapshot (server/src/api/openapi.snapshot.json); `info.version` is the server version.
+         */
+        get: operations["getOpenApiDocument"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1724,7 +1744,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1749,7 +1769,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Module id (32 lowercase hex, §5) */
                 id: string;
             };
             cookie?: never;
@@ -1776,7 +1796,7 @@ export interface operations {
                     "application/json": components["schemas"]["ModuleSummary"];
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1834,7 +1854,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1859,7 +1879,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Module id (32 lowercase hex, §5) */
                 id: string;
             };
             cookie?: never;
@@ -1881,7 +1901,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1947,7 +1967,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module id (32-hex, §5) */
+                /** @description Module id (32 lowercase hex, §5) */
                 moduleId: string;
             };
             cookie?: never;
@@ -1974,7 +1994,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1999,7 +2019,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module id (32-hex, §5) */
+                /** @description Module id (32 lowercase hex, §5) */
                 moduleId: string;
             };
             cookie?: never;
@@ -2018,7 +2038,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2052,7 +2072,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module id (32-hex, §5) */
+                /** @description Module id (32 lowercase hex, §5) */
                 moduleId: string;
             };
             cookie?: never;
@@ -2071,7 +2091,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2169,7 +2189,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2211,7 +2231,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2258,7 +2278,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2302,7 +2322,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2346,7 +2366,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2392,7 +2412,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2437,7 +2457,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2483,7 +2503,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2575,7 +2595,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2637,7 +2657,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2671,7 +2691,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Catalog id = its module id (32 lowercase hex, §5) */
                 id: string;
             };
             cookie?: never;
@@ -2682,7 +2702,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Catalog sync outcome */
+            /** @description Catalog sync outcome (updated or unchanged) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2702,7 +2722,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2711,7 +2731,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorEnvelope"];
                 };
             };
-            /** @description Catalog not found */
+            /** @description FMD2-DB has no catalog for this id (details.reason no_catalog, details.result) */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2729,7 +2749,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorEnvelope"];
                 };
             };
-            /** @description Sync failed */
+            /** @description Sync failed (details.result carries the failed outcome) */
             502: {
                 headers: {
                     [name: string]: unknown;
@@ -2753,7 +2773,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Per-catalog outcomes */
+            /** @description Per-catalog outcomes (none failed) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2773,7 +2793,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2791,7 +2811,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorEnvelope"];
                 };
             };
-            /** @description Sync failed */
+            /** @description One or more catalogs failed (details.results carries every outcome) */
             502: {
                 headers: {
                     [name: string]: unknown;
@@ -2807,10 +2827,11 @@ export interface operations {
             query?: {
                 page?: number;
                 limit?: number;
+                cursor?: string;
             };
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Catalog id = its module id (32 lowercase hex, §5) */
                 id: string;
             };
             cookie?: never;
@@ -2832,7 +2853,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2884,10 +2905,11 @@ export interface operations {
             query?: {
                 page?: number;
                 limit?: number;
+                cursor?: string;
             };
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Catalog id = its module id (32 lowercase hex, §5) */
                 id: string;
             };
             cookie?: never;
@@ -2909,7 +2931,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2974,7 +2996,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Catalog id = its module id (32 lowercase hex, §5) */
                 id: string;
             };
             cookie?: never;
@@ -3204,7 +3226,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3255,7 +3277,7 @@ export interface operations {
                     "application/json": components["schemas"]["InfoResponse"];
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3314,7 +3336,7 @@ export interface operations {
                     "application/json": Record<string, never>;
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3399,7 +3421,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3476,7 +3498,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3578,7 +3600,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Job id (the queue row id, a decimal integer string such as "12") */
                 id: string;
             };
             cookie?: never;
@@ -3596,7 +3618,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3632,7 +3654,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Job id (the queue row id, a decimal integer string such as "12") */
                 id: string;
             };
             cookie?: never;
@@ -3653,7 +3675,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3687,7 +3709,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Job id (the queue row id, a decimal integer string such as "12") */
                 id: string;
             };
             cookie?: never;
@@ -3709,7 +3731,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3752,7 +3774,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Job id (the queue row id, a decimal integer string such as "12") */
                 id: string;
             };
             cookie?: never;
@@ -3774,7 +3796,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3817,7 +3839,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Job id (the queue row id, a decimal integer string such as "12") */
                 id: string;
             };
             cookie?: never;
@@ -3842,7 +3864,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4000,7 +4022,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4048,7 +4070,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4094,7 +4116,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4220,7 +4242,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4295,7 +4317,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4320,7 +4342,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Library file id (the library row id, a decimal integer string such as "7") */
                 id: string;
             };
             cookie?: never;
@@ -4336,7 +4358,7 @@ export interface operations {
                     "application/json": Record<string, never>;
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4379,7 +4401,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Library file id (the library row id, a decimal integer string such as "7") */
                 id: string;
             };
             cookie?: never;
@@ -4398,7 +4420,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4458,7 +4480,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4507,7 +4529,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4574,7 +4596,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4617,7 +4639,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Favorite id = LowerCase(ModuleID + Link): the 32-hex module id followed by the ASCII-lowercased manga link, e.g. `0123…cdefhttps://example.org/manga/x`. Percent-encode the WHOLE id as one path segment (`/` → `%2F`); an unknown id is 404. */
                 id: string;
             };
             cookie?: never;
@@ -4635,7 +4657,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4669,7 +4691,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Favorite id = LowerCase(ModuleID + Link): the 32-hex module id followed by the ASCII-lowercased manga link, e.g. `0123…cdefhttps://example.org/manga/x`. Percent-encode the WHOLE id as one path segment (`/` → `%2F`); an unknown id is 404. */
                 id: string;
             };
             cookie?: never;
@@ -4697,7 +4719,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4731,7 +4753,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Favorite id = LowerCase(ModuleID + Link): the 32-hex module id followed by the ASCII-lowercased manga link, e.g. `0123…cdefhttps://example.org/manga/x`. Percent-encode the WHOLE id as one path segment (`/` → `%2F`); an unknown id is 404. */
                 id: string;
             };
             cookie?: never;
@@ -4750,7 +4772,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4784,7 +4806,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Favorite id = LowerCase(ModuleID + Link): the 32-hex module id followed by the ASCII-lowercased manga link, e.g. `0123…cdefhttps://example.org/manga/x`. Percent-encode the WHOLE id as one path segment (`/` → `%2F`); an unknown id is 404. */
                 id: string;
             };
             cookie?: never;
@@ -4808,7 +4830,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4851,7 +4873,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Favorite id = LowerCase(ModuleID + Link): the 32-hex module id followed by the ASCII-lowercased manga link, e.g. `0123…cdefhttps://example.org/manga/x`. Percent-encode the WHOLE id as one path segment (`/` → `%2F`); an unknown id is 404. */
                 id: string;
             };
             cookie?: never;
@@ -4872,7 +4894,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4957,7 +4979,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5022,7 +5044,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Favorite id = LowerCase(ModuleID + Link): the 32-hex module id followed by the ASCII-lowercased manga link, e.g. `0123…cdefhttps://example.org/manga/x`. Percent-encode the WHOLE id as one path segment (`/` → `%2F`); an unknown id is 404. */
                 id: string;
             };
             cookie?: never;
@@ -5050,7 +5072,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5084,7 +5106,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Module/catalog id (32-hex, §5) */
+                /** @description Favorite id = LowerCase(ModuleID + Link): the 32-hex module id followed by the ASCII-lowercased manga link, e.g. `0123…cdefhttps://example.org/manga/x`. Percent-encode the WHOLE id as one path segment (`/` → `%2F`); an unknown id is 404. */
                 id: string;
             };
             cookie?: never;
@@ -5111,7 +5133,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation (typed error envelope) */
+            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5373,6 +5395,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unhandled server failure (typed error envelope) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getOpenApiDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The OpenAPI 3.1 document */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        openapi: "3.1.0";
+                        info: {
+                            title: string;
+                            version: string;
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        paths: {
+                            [key: string]: {
+                                [key: string]: unknown;
+                            };
+                        };
+                    } & {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Unhandled server failure (typed error envelope) */

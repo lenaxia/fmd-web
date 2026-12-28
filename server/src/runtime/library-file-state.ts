@@ -49,6 +49,11 @@ export const RESCAN_REPORT_KEY = 'library.rescan.last';
  * operator libraries stay far below — documented, not silent). */
 const MISSING_SCAN_CAP = 5000;
 
+/** The library keyset cursor: base64url of the boundary row id (next page = ids below it). */
+function encodeLibraryCursor(id: number): string {
+  return Buffer.from(String(id), 'utf8').toString('base64url');
+}
+
 export type TrackedFileState = 'downloaded' | 'missing';
 
 export interface TitleFileEntry {
@@ -358,7 +363,11 @@ export class SqliteLibraryFileStateService {
     if (opts.filter === 'missing') {
       return this.listMissing(opts.limit, beforeId);
     }
-    const rows = this.store.listLibraryLedgerRows({ limit: opts.limit, ...(beforeId !== undefined ? { beforeId } : {}) });
+    // One row past the page proves a next page exists (keyset: id DESC).
+    const probe = this.store.listLibraryLedgerRows({ limit: opts.limit + 1, ...(beforeId !== undefined ? { beforeId } : {}) });
+    const rows = probe.slice(0, opts.limit);
+    const last = rows.at(-1);
+    const nextCursor = probe.length > opts.limit && last !== undefined ? encodeLibraryCursor(last.id) : undefined;
     const now = Date.now();
     // Page-bounded stat: the listing reflects verified truth; the
     // persisted stamp refresh respects the staleness window (write
@@ -377,7 +386,10 @@ export class SqliteLibraryFileStateService {
           ...(verdict.state === 'downloaded' ? { bytes: verdict.bytes, mtimeMs: verdict.mtimeMs } : {}),
         })),
     );
-    return { files: entries.map(({ row, verdict }): LibraryStateFileEntry => this.toStateEntry(row, verdict)) };
+    return {
+      files: entries.map(({ row, verdict }): LibraryStateFileEntry => this.toStateEntry(row, verdict)),
+      ...(nextCursor !== undefined ? { nextCursor } : {}),
+    };
   }
 
   private listMissing(limit: number, beforeId: number | undefined): LibraryStatePage {
@@ -386,9 +398,11 @@ export class SqliteLibraryFileStateService {
     let cursor = beforeId;
     let scanned = 0;
     let lastId: number | undefined;
+    let exhausted = false;
     while (entries.length <= limit && scanned < MISSING_SCAN_CAP) {
       const page = this.store.listLibraryLedgerRows({ limit: 100, ...(cursor !== undefined ? { beforeId: cursor } : {}) });
       if (page.length === 0) {
+        exhausted = true;
         break;
       }
       for (const row of page) {
@@ -406,6 +420,14 @@ export class SqliteLibraryFileStateService {
     }
     const hasMore = entries.length > limit;
     const page = hasMore ? entries.slice(0, limit) : entries;
+    // Resume right after the last row SERVED (the probe row past the
+    // page must come back first on the next page); a scan that hit the
+    // cap before the ledger ran out resumes after the last row scanned.
+    const resumeAfter: number | undefined = hasMore
+      ? page.at(-1)?.row.id
+      : !exhausted && scanned >= MISSING_SCAN_CAP
+        ? lastId
+        : undefined;
     this.store.applyVerification(
       page.map(({ row, verdict }): { id: number; at: number; state: TrackedFileState } => ({
         id: row.id,
@@ -415,9 +437,7 @@ export class SqliteLibraryFileStateService {
     );
     return {
       files: page.map(({ row, verdict }): LibraryStateFileEntry => this.toStateEntry(row, verdict)),
-      ...(hasMore && lastId !== undefined
-        ? { nextCursor: Buffer.from(String(lastId), 'utf8').toString('base64url') }
-        : {}),
+      ...(resumeAfter !== undefined ? { nextCursor: encodeLibraryCursor(resumeAfter) } : {}),
     };
   }
 

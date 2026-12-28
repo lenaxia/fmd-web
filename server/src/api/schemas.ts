@@ -805,6 +805,8 @@ export type CatalogPageResponseT = z.infer<typeof CatalogPageResponseSchema>;
 export const CatalogBrowseQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(200).default(20),
+  /** The previous page's opaque `nextCursor`; wins over `page` when both are sent. */
+  cursor: z.string().min(1).max(200).optional(),
 });
 export type CatalogBrowseQueryT = z.infer<typeof CatalogBrowseQuerySchema>;
 

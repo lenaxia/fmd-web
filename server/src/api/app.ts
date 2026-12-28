@@ -18,6 +18,7 @@ import type { ServerResponse } from 'node:http';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import multipart from '@fastify/multipart';
 import type {
+  CatalogBrowseQuery,
   CatalogFallbackStore,
   CatalogPage,
   CatalogSearchQuery,
@@ -27,6 +28,8 @@ import type {
 import { CatalogFallbackError, JobStateSchema, MANGAINFO_TITLE_PLACEHOLDER, type JobStateT } from '@fmd/contract';
 import type { FmdMetrics } from '../observability/metrics.js';
 import { ApiError, isAlreadyDownloaded, toErrorBody, notFound, validationError } from './errors.js';
+import { decodeCursor } from './cursor.js';
+import { generateOpenApiDocument, type OpenApiDocument } from './openapi.js';
 import { NetworkGuard, SECURITY_HEADERS, refusalBody, wsAdmission, type GuardRefusal } from './network-guard.js';
 import {
   AccountListResponseSchema,
@@ -43,6 +46,8 @@ import {
   CatalogSearchQuerySchema,
   CatalogSyncAllResponseSchema,
   CatalogSyncResponseSchema,
+  CatalogSyncResultSchema,
+  type CatalogSyncResultT,
   normalizeGenresParam,
   HealthzResponseSchema,
   InfoRequestSchema,
@@ -178,8 +183,10 @@ import { Fmd2ImportService, FMD2_IMPORT_MAX_BYTES, type UploadedPart } from '../
 import {
   InfoResponseCache,
   InMemorySettingsService,
+  NO_CATALOG_ERROR_PREFIX,
   resolveModuleByHost,
   type CatalogService,
+  type CatalogSyncOutcome,
   type FavoriteService,
   type InfoService,
   type JobRecord,
@@ -188,6 +195,7 @@ import {
   type ModuleService,
   type NormalizedInfo,
   type SettingsService,
+  type SyncModulesOutcome,
   type SyncService,
 } from './services.js';
 import { UnionSearchService, type UnionSearchInput } from './search-service.js';
@@ -480,6 +488,26 @@ function toCatalogPageWire(
   };
 }
 
+/** A CatalogSyncOutcome as its wire record (absent optionals omitted). */
+function toCatalogSyncWire(outcome: CatalogSyncOutcome): CatalogSyncResultT {
+  return {
+    id: outcome.id,
+    state: outcome.state,
+    ...(outcome.dbSha !== undefined ? { dbSha: outcome.dbSha } : {}),
+    ...(outcome.bytes !== undefined ? { bytes: outcome.bytes } : {}),
+    ...(outcome.error !== undefined ? { error: outcome.error } : {}),
+  };
+}
+
+/** A thrown sync failure: typed errors pass through, anything else is the upstream fetch/validate failing (502). */
+function syncFailure(err: unknown, what: string): ApiError {
+  if (err instanceof ApiError) {
+    return err;
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return new ApiError(502, 'upstream_error', `${what} failed: ${message}`);
+}
+
 /**
  * Build the §10 application. Deterministic and side-effect free —
  * listening is the entry point's business (`startServer` in main.ts).
@@ -596,6 +624,15 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
       void reply.code(503);
     }
     return body;
+  });
+
+  // ── the OpenAPI document (R4: the contract, served) ───────────────
+  // Generated from the same zod sources as the committed snapshot
+  // (openapi.test.ts pins them byte-equal), built once on first use.
+  let openApiDocument: OpenApiDocument | undefined;
+  app.get('/api/openapi.json', async (): Promise<OpenApiDocument> => {
+    openApiDocument ??= generateOpenApiDocument(options.version);
+    return openApiDocument;
   });
 
   // ── metrics (§4/§15; mounted only with a registry bound) ─────────
@@ -872,8 +909,19 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   });
 
   // ── sync ──────────────────────────────────────────────────────────
+  // Truthful status: a 200 means the sync worked. A thrown fetch or
+  // validate failure is 502 upstream_error; a catalog outcome of
+  // `failed` is 404 not_found when FMD2-DB has no catalog for the id
+  // (the `no-catalog:` taxonomy) and 502 upstream_error otherwise —
+  // the outcome rides `details.result` / `details.results` so the
+  // per-catalog report is never lost.
   app.post('/api/sync/modules', async (): Promise<unknown> => {
-    const outcome = await services.sync.syncModules();
+    let outcome: SyncModulesOutcome;
+    try {
+      outcome = await services.sync.syncModules();
+    } catch (err: unknown) {
+      throw syncFailure(err, 'module sync');
+    }
     return SyncModulesResponseSchema.parse({
       ok: true,
       summary: {
@@ -889,29 +937,44 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
 
   app.post('/api/sync/catalog/:id', async (req): Promise<unknown> => {
     const id = parseOr400(ModuleIdSchema, (req.params as Record<string, unknown>)['id'], 'catalog id');
-    const outcome = await services.sync.syncCatalog(id);
-    return CatalogSyncResponseSchema.parse({
-      ok: true,
-      result: {
-        ...outcome,
-        ...(outcome.dbSha !== undefined ? { dbSha: outcome.dbSha } : {}),
-        ...(outcome.bytes !== undefined ? { bytes: outcome.bytes } : {}),
-        ...(outcome.error !== undefined ? { error: outcome.error } : {}),
-      },
-    });
+    let outcome: CatalogSyncOutcome;
+    try {
+      outcome = await services.sync.syncCatalog(id);
+    } catch (err: unknown) {
+      throw syncFailure(err, `catalog sync of ${id}`);
+    }
+    const result = CatalogSyncResultSchema.parse(toCatalogSyncWire(outcome));
+    if (result.state === 'failed') {
+      const noCatalog = result.error?.startsWith(NO_CATALOG_ERROR_PREFIX) === true;
+      throw new ApiError(
+        noCatalog ? 404 : 502,
+        noCatalog ? 'not_found' : 'upstream_error',
+        `catalog sync of ${id} failed: ${result.error ?? 'unknown error'}`,
+        { ...(noCatalog ? { reason: 'no_catalog' } : {}), result },
+      );
+    }
+    return CatalogSyncResponseSchema.parse({ ok: true, result });
   });
 
   app.post('/api/sync/catalog/all', async (): Promise<unknown> => {
-    const outcomes = await services.sync.syncAllCatalogs();
-    return CatalogSyncAllResponseSchema.parse({
-      ok: true,
-      results: outcomes.map((outcome) => ({
-        ...outcome,
-        ...(outcome.dbSha !== undefined ? { dbSha: outcome.dbSha } : {}),
-        ...(outcome.bytes !== undefined ? { bytes: outcome.bytes } : {}),
-        ...(outcome.error !== undefined ? { error: outcome.error } : {}),
-      })),
-    });
+    let outcomes: readonly CatalogSyncOutcome[];
+    try {
+      outcomes = await services.sync.syncAllCatalogs();
+    } catch (err: unknown) {
+      throw syncFailure(err, 'catalog sync');
+    }
+    const results = outcomes.map((outcome) => CatalogSyncResultSchema.parse(toCatalogSyncWire(outcome)));
+    const failed = results.filter((result): boolean => result.state === 'failed');
+    if (failed.length > 0) {
+      const named = failed.map((result): string => `${result.id}: ${result.error ?? 'unknown error'}`).join('; ');
+      throw new ApiError(
+        502,
+        'upstream_error',
+        `${String(failed.length)} of ${String(results.length)} catalog(s) failed to sync — ${named}`,
+        { results },
+      );
+    }
+    return CatalogSyncAllResponseSchema.parse({ ok: true, results });
   });
 
   // ── catalog browse/search (§6.6 + §6.8 live fallback) ────────────
@@ -948,25 +1011,37 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
     }
   };
 
+  // `latest`/`title` page by offset: `nextCursor` carries `{o}` and is
+  // fed back as `?cursor=` (it wins over `?page=`).
+  const browseQuery = (raw: unknown): CatalogBrowseQuery => {
+    const query = parseOr400(CatalogBrowseQuerySchema, raw, 'browse query');
+    if (query.cursor === undefined) {
+      return { page: query.page, limit: query.limit };
+    }
+    const offset = decodeCursor(query.cursor)['o'];
+    if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0) {
+      throw new ApiError(400, 'bad_request', 'invalid cursor');
+    }
+    return { offset, limit: query.limit };
+  };
+
   app.get('/api/catalog/:id/latest', async (req, reply): Promise<CatalogPageResponseT> => {
     const id = parseOr400(ModuleIdSchema, (req.params as Record<string, unknown>)['id'], 'catalog id');
-    const query = parseOr400(CatalogBrowseQuerySchema, req.query, 'browse query');
+    const query = browseQuery(req.query);
     return resolveCatalogPage(
       id,
-      (): CatalogPage => services.catalogs.latest(id, { page: query.page, limit: query.limit }),
-      (fb): Promise<CatalogPage> =>
-        fb.latest(id, { page: query.page, limit: query.limit }, { signal: clientGoneSignal(reply.raw) }),
+      (): CatalogPage => services.catalogs.latest(id, query),
+      (fb): Promise<CatalogPage> => fb.latest(id, query, { signal: clientGoneSignal(reply.raw) }),
     );
   });
 
   app.get('/api/catalog/:id/title', async (req, reply): Promise<CatalogPageResponseT> => {
     const id = parseOr400(ModuleIdSchema, (req.params as Record<string, unknown>)['id'], 'catalog id');
-    const query = parseOr400(CatalogBrowseQuerySchema, req.query, 'browse query');
+    const query = browseQuery(req.query);
     return resolveCatalogPage(
       id,
-      (): CatalogPage => services.catalogs.byTitle(id, { page: query.page, limit: query.limit }),
-      (fb): Promise<CatalogPage> =>
-        fb.byTitle(id, { page: query.page, limit: query.limit }, { signal: clientGoneSignal(reply.raw) }),
+      (): CatalogPage => services.catalogs.byTitle(id, query),
+      (fb): Promise<CatalogPage> => fb.byTitle(id, query, { signal: clientGoneSignal(reply.raw) }),
     );
   });
 
