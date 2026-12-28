@@ -6,6 +6,54 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Fixed: favorites pipeline gaps found by the formal re-verification
+  (story 39, `tsk-pristine-snorkel-drills`)** — three real gaps the
+  TLA+ FavoritesPipe model found (story 31), plus a test flake:
+  - **F9, no re-download after a crash.** If the server stopped after
+    a chapter's file was finalized and recorded but before its job was
+    marked done, the recovered job downloaded the chapter again. The
+    lane now checks, before any traffic, for a library file recorded
+    after the job was created that is still on disk. If it finds one,
+    it marks the job done without downloading, re-applies the idempotent
+    ledger write, and records the file path and the real page count on
+    the job. A file that was lost in the crash is downloaded again. The
+    check never uses the ledger, because the engine writes it at enqueue
+    time (F16). An explicit redownload is unaffected: the file it
+    replaces is older than its job.
+  - **F13, the digest no longer starves.** `favorites.digest` was sent
+    only when the scheduler went idle. With more favorites than one
+    interval can check (for example 1,000 favorites at the 1 h default),
+    it was never sent. A sweep still ends when the scheduler goes idle,
+    and now it also ends when a favorite already checked in this sweep
+    is due again. A scheduler that stays busy sends a digest about once
+    per interval, at least once per full round of checks, and never one
+    per check. Sweeps shorter than the check interval send exactly the
+    digests they sent before.
+  - **F17, a truncated first check no longer floods.** On a favorite
+    from before 0.5, the first check after the upgrade seeds the
+    known-chapter list. If that check got a truncated but parseable
+    list, only part of the backlog was seeded, and the rest showed up
+    as new at the next check. If the list is shorter than the chapter
+    count 0.4.x stored, the links are merged and the seed stays pending,
+    so the next check seeds again. Each check stores its count, so a
+    series that really lost chapters clears the marker on the next
+    listing that agrees. An empty list leaves the stored count alone.
+    The log says when a seed is still pending. Known cost: a chapter
+    released while a seed is pending is absorbed into the seed, so it
+    is not announced in the inbox and not auto-downloaded.
+  - **Flake: hover-card timer after teardown.** A row click is a
+    pointer-enter plus a focus. Radix HoverCard scheduled two open
+    timers but kept only the second one's id, so the first was never
+    cleared. In the app, the card could open after the pointer had left.
+    In CI, the timer fired after `web/test/all-sites-search.test.tsx`
+    had torn down jsdom (`window is not defined`). The shared
+    `ui/hover-card.tsx` wrapper now lets one open request through per
+    approach (this is PR #19's approach). The request ends when the
+    pointer leaves, focus moves away, or the card opens or closes, so a
+    card dismissed with Escape still reopens on hover. That test file
+    also gained a guard that fails any test leaving a hover-card timer
+    pending.
+
 - **Fixed: API correctness — truthful OpenAPI ids, pagination to the end,
   4xx for client errors, truthful sync status, served spec (story 27,
   `tsk-weathered-tanker-upholds`)** — the running app now serves its
@@ -42,9 +90,9 @@ semver (0.x = pre-1.0 development line).
   so spec/server drift fails CI. "Sync all" toasts keep the failed count
   ("2 of 5 catalog(s) failed to sync"). Sync calls still block until they finish
   (progress streams over `/ws`). Every cursor listing now ends the same
-  way: `GET /api/inbox` (new in this release) leaves `nextCursor` out on
-  its last page like jobs, library and catalog, instead of sending
-  `null`. See `docs/API.md`.
+  way: `GET /api/inbox` (its paging is new in this release) leaves
+  `nextCursor` out on its last page like jobs, library and catalog,
+  instead of sending `null`. See `docs/API.md`.
 
 - **V8 wasm crash mitigated in the server and in the test gate (story
   40, `tsk-amber-parsley-refrains`)**. On Node 24 x64, a process running
@@ -193,53 +241,6 @@ semver (0.x = pre-1.0 development line).
   engine thread it runs on, so with a low limit other sites' info and
   search requests can wait behind it (the module's Lua HTTP calls are
   synchronous).
-- **Fixed: favorites pipeline gaps found by the formal re-verification
-  (story 39, `tsk-pristine-snorkel-drills`)** — three real gaps the
-  TLA+ FavoritesPipe model found (story 31), plus a test flake:
-  - **F9, no re-download after a crash.** If the server stopped after
-    a chapter's file was finalized and recorded but before its job was
-    marked done, the recovered job downloaded the chapter again. The
-    lane now checks, before any traffic, for a library file recorded
-    after the job was created that is still on disk. If it finds one,
-    it marks the job done without downloading, re-applies the idempotent
-    ledger write, and records the file path and the real page count on
-    the job. A file that was lost in the crash is downloaded again. The
-    check never uses the ledger, because the engine writes it at enqueue
-    time (F16). An explicit redownload is unaffected: the file it
-    replaces is older than its job.
-  - **F13, the digest no longer starves.** `favorites.digest` was sent
-    only when the scheduler went idle. With more favorites than one
-    interval can check (for example 1,000 favorites at the 1 h default),
-    it was never sent. A sweep still ends when the scheduler goes idle,
-    and now it also ends when a favorite already checked in this sweep
-    is due again. A scheduler that stays busy sends a digest about once
-    per interval, at least once per full round of checks, and never one
-    per check. Sweeps that end in idle send exactly the digests they
-    sent before.
-  - **F17, a truncated first check no longer floods.** On a favorite
-    from before 0.5, the first check after the upgrade seeds the
-    known-chapter list. If that check got a truncated but parseable
-    list, only part of the backlog was seeded, and the rest showed up
-    as new at the next check. If the list is shorter than the chapter
-    count 0.4.x stored, the links are merged and the seed stays pending,
-    so the next check seeds again. Each check stores its count, so a
-    series that really lost chapters clears the marker on the next
-    listing that agrees. An empty list leaves the stored count alone.
-    The log says when a seed is still pending. Known cost: a chapter
-    released while a seed is pending is absorbed into the seed, so it
-    is not announced in the inbox and not auto-downloaded.
-  - **Flake: hover-card timer after teardown.** A row click is a
-    pointer-enter plus a focus. Radix HoverCard scheduled two open
-    timers but kept only the second one's id, so the first was never
-    cleared. In the app, the card could open after the pointer had left.
-    In CI, the timer fired after `web/test/all-sites-search.test.tsx`
-    had torn down jsdom (`window is not defined`). The shared
-    `ui/hover-card.tsx` wrapper now lets one open request through per
-    approach (this is PR #19's approach). The request ends when the
-    pointer leaves, focus moves away, or the card opens or closes, so a
-    card dismissed with Escape still reopens on hover. That test file
-    also gained a guard that fails any test leaving a hover-card timer
-    pending.
 
 ## [0.5.0] — 2026-12-28
 
