@@ -1218,7 +1218,11 @@ export class SqliteLibraryStore implements LibraryStore {
     return this.libraryFilePathForChapter(moduleId, mangaUrl, chapterLink, sinceMs) !== undefined;
   }
 
-  /** The path of the newest library file `hasLibraryFileForChapter` would count, or undefined. */
+  /**
+   * The ABSOLUTE path (on the current root, portable-data-dir) of the
+   * newest library file `hasLibraryFileForChapter` would count, or
+   * undefined.
+   */
   public libraryFilePathForChapter(
     moduleId: string,
     mangaUrl: string,
@@ -1236,7 +1240,7 @@ export class SqliteLibraryStore implements LibraryStore {
       .get(moduleId, sanitizeFileName(moduleId), mangaUrl, chapterLink, sinceMs ?? Number.NEGATIVE_INFINITY) as
       | { path: string }
       | undefined;
-    return row?.path;
+    return row === undefined ? undefined : this.resolved(row.path);
   }
 
   /**
