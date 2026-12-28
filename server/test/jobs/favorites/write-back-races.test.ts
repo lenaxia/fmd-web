@@ -192,6 +192,31 @@ describe('tag-100 import re-ingest re-reads the favorite after its live fetch', 
     expect(list).toEqual(expect.arrayContaining(['https://site.example/ch/1', 'https://site.example/ch/2']));
   });
 
+  it('a favorite deleted during the re-ingest is not resurrected (typed 409, no row)', async (): Promise<void> => {
+    const h = open();
+    await h.service.create({ moduleId: MODULE, url: MANGA_URL, autoDownload: true });
+    h.info.park();
+    const reimport = h.service.import({ moduleId: MODULE, url: MANGA_URL });
+    await untilParked(h.info);
+    h.service.remove(KEY);
+    h.info.release();
+    await expect(reimport).rejects.toMatchObject({ status: 409, message: expect.stringContaining('removed during the import') });
+    expect(h.store.getFavorite(KEY)).toBeUndefined();
+    expect(h.store.listFavorites()).toHaveLength(0);
+  });
+
+  it('a favorite transferred away during the re-ingest stays a single favorite on the target site', async (): Promise<void> => {
+    const h = open();
+    await h.service.create({ moduleId: MODULE, url: MANGA_URL, autoDownload: true });
+    h.info.park();
+    const reimport = h.service.import({ moduleId: MODULE, url: MANGA_URL });
+    await untilParked(h.info);
+    await h.service.transfer(KEY, { ...TARGET, clearDownloadedList: false });
+    h.info.release();
+    await expect(reimport).rejects.toMatchObject({ status: 409 });
+    expect(h.store.listFavorites().map((row) => row.mangaKey)).toEqual([TARGET_KEY]);
+  });
+
   it('control: an import of a new favorite creates it from the live list', async (): Promise<void> => {
     const h = open();
     const result = await h.service.import({ moduleId: MODULE, url: MANGA_URL, title: 'New', autoDownload: true });

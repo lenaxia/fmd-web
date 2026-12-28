@@ -204,6 +204,69 @@ describe("Retry of a favorite's failed auto-download uses the favorite's CURRENT
     expect(filesUnder(path.join(dataDir, 'library', 'Boot Gate Manga'))).toHaveLength(1);
   });
 
+  it('a re-read save-to that escapes the library is still refused at use time (kind pack, nothing written)', async (): Promise<void> => {
+    const { id, failedId } = await failedOnBadSaveTo();
+    // a different stored bad value (pre-check row) — the retry takes it,
+    // and the realpath clamp refuses it before any traffic
+    const db = new Database(path.join(dataDir, 'app.db'));
+    db.prepare('UPDATE favorite SET save_to = ? WHERE manga_key = ?').run('../OTHER', id);
+    db.close();
+    const retried = rt!.services.jobs.action(failedId, 'retry');
+    expect(retried.payload['saveTo']).toBe('../OTHER');
+    await waitFor(() => settled(retried.id));
+    expect(job(retried.id)).toMatchObject({
+      state: 'failed',
+      error: 'save-to "../OTHER" refused: resolves outside the library root',
+    });
+    expect(rt!.services.jobs.get(retried.id)?.failureKind).toBe('pack');
+    expect(filesUnder(path.join(dataDir, 'OTHER'))).toEqual([]);
+    expect(filesUnder(path.join(dataDir, 'library'))).toEqual([]);
+  });
+
+  it('resume of a cancelled auto-download also takes the current save-to', async (): Promise<void> => {
+    await site.stop();
+    site = new FixtureMangaSite({ minImageMs: 1000 });
+    base = await site.start();
+    const stub = new BootGatedStub(() => base, { registryReleased: true });
+    rt = await bootStubRuntime(dataDir, stub);
+    await rt.bootstrap.run();
+    const { url } = await favoriteFixture();
+    await rt.app.inject({ method: 'PUT', url, payload: { saveTo: 'Shelf/Old' } });
+    stub.chapters = [stubChapter(1), stubChapter(2)];
+    await rt.app.inject({ method: 'POST', url: `${url}/check` });
+    const first = jobs()[0]!;
+    expect(first.payload['saveTo']).toBe('Shelf/Old');
+    await waitFor(() => job(first.id)?.state === 'running');
+    expect(rt.services.jobs.action(first.id, 'pause').state).toBe('cancelled');
+
+    await rt.app.inject({ method: 'PUT', url, payload: { saveTo: 'Shelf/New' } });
+    const resumed = rt.services.jobs.action(first.id, 'resume');
+    expect(resumed.id).not.toBe(first.id);
+    expect(resumed.payload['saveTo']).toBe('Shelf/New');
+    await waitFor(() => settled(resumed.id));
+    expect(job(resumed.id)?.state).toBe('done');
+    expect(filesUnder(path.join(dataDir, 'library', 'Shelf', 'New'))).toHaveLength(1);
+  });
+
+  it('control: redownload of a done auto-download keeps the save-to it was written under', async (): Promise<void> => {
+    const stub = new BootGatedStub(() => base, { registryReleased: true });
+    rt = await bootStubRuntime(dataDir, stub);
+    await rt.bootstrap.run();
+    const { url } = await favoriteFixture();
+    await rt.app.inject({ method: 'PUT', url, payload: { saveTo: 'Shelf/Written' } });
+    stub.chapters = [stubChapter(1), stubChapter(2)];
+    await rt.app.inject({ method: 'POST', url: `${url}/check` });
+    const done = jobs()[0]!;
+    await waitFor(() => settled(done.id));
+    expect(job(done.id)?.state).toBe('done');
+
+    await rt.app.inject({ method: 'PUT', url, payload: { saveTo: 'Shelf/Elsewhere' } });
+    const again = rt.services.jobs.action(done.id, 'redownload');
+    expect(again.payload['saveTo']).toBe('Shelf/Written');
+    await waitFor(() => settled(again.id));
+    expect(filesUnder(path.join(dataDir, 'library', 'Shelf', 'Elsewhere'))).toEqual([]);
+  });
+
   it('control: a job without a favorite key keeps its own save-to on retry', async (): Promise<void> => {
     const stub = new BootGatedStub(() => base, { registryReleased: true });
     rt = await bootStubRuntime(dataDir, stub);

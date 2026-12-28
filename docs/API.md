@@ -285,6 +285,8 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/favorites" \
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"moduleId":"'$MOD'","url":"…","title":"Alpha Quest (imported)"}' \
   "$BASE/api/favorites/import" | jq '.favorite'
+# re-importing an existing favorite that is deleted or transferred away while
+# the import fetches it → 409 conflict, nothing written (the row stays gone)
 ```
 
 ### Import from FMD2 (the desktop app's own files)

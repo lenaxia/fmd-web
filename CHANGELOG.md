@@ -17,9 +17,12 @@ semver (0.x = pre-1.0 development line).
   downloads, rows queued before this release) keep their own save-to.
   Website transfer with "clear downloaded list" and the list import
   re-read the favorite after their live fetch: a rename, save-to,
-  enable/disable or auto-download change made meanwhile is kept, a
-  favorite deleted mid-transfer stays deleted, and a chapter merged in
-  meanwhile is not dropped. The save-to inputs now say the value is
+  enable/disable or auto-download change made meanwhile is kept, and a
+  chapter merged in meanwhile is not dropped. A favorite deleted or
+  transferred away during either one stays that way: the transfer
+  answers 404 and the re-import 409 ("removed during the import —
+  skipped"), and nothing is written (before, a re-import recreated it,
+  or left the series a favorite on two sites). The save-to inputs now say the value is
   relative to the library root (`library/`); the old
   `library/<site>/<manga>` placeholder named a layout the server does
   not use.

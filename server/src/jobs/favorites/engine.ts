@@ -629,8 +629,15 @@ export class FavoritesEngine {
     // the pre-fetch snapshot. Fields edited meanwhile (save-to, enabled,
     // a rename or auto-download the import does not set) are kept, and a
     // chapter merged into the stored list meanwhile (a completion
-    // dual-write) stays in it. A row deleted meanwhile is imported fresh.
+    // dual-write) stays in it. A chapter REMOVED from the stored list
+    // meanwhile comes back: the transfer branch marks every live chapter.
     const current = this.deps.store.getFavorite(mangaKey);
+    if (before !== undefined && current === undefined) {
+      // Deleted, or transferred to another site, during the fetch: the
+      // re-import writes nothing (no resurrected row, no second favorite
+      // for a series that moved), like the transfer path above.
+      throw new ApiError(409, 'conflict', `favorite ${mangaKey} was removed during the import — skipped`);
+    }
     const concurrentLinks =
       current?.downloadedChapterList !== undefined
         ? subtractCaseInsensitive(current.downloadedChapterList, before?.downloadedChapterList ?? '')
@@ -673,13 +680,13 @@ export class FavoritesEngine {
   }
 }
 
-/** Field-wise favorite equality (import idempotency: 'unchanged' verdict). */
 /** The lines of `text` that `base` lacks (ASCII case-insensitive), as text. */
 function subtractCaseInsensitive(text: string, base: string): string {
   const known = new Set(splitTextLines(base).map(asciiLowerCase));
   return linesToText(splitTextLines(text).filter((line): boolean => line !== '' && !known.has(asciiLowerCase(line))));
 }
 
+/** Field-wise favorite equality (import idempotency: 'unchanged' verdict). */
 function favoriteRowsEqual(a: FavoriteRow, b: FavoriteRow): boolean {
   return (
     a.mangaKey === b.mangaKey &&

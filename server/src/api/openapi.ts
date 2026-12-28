@@ -1257,7 +1257,12 @@ const OPERATIONS: readonly RouteOperation[] = [
     body: FavoriteCreateRequestSchema,
     responses: {
       201: { description: 'Imported favorite', schema: FavoriteResponseSchema },
-      ...errors(validation(), errorResponse(502, 'Module GetInfo failed'), internal()),
+      ...errors(
+        validation(),
+        errorResponse(409, 'The favorite was deleted or transferred during the import — nothing was written'),
+        errorResponse(502, 'Module GetInfo failed'),
+        internal(),
+      ),
     },
   },
   {

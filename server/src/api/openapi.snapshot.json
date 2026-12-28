@@ -4983,6 +4983,16 @@
               }
             }
           },
+          "409": {
+            "description": "The favorite was deleted or transferred during the import — nothing was written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Unhandled server failure (typed error envelope)",
             "content": {
