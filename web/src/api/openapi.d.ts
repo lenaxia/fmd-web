@@ -648,7 +648,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a download job row (FMD2 delete task | delete task + data)
-         * @description Removes the job row in ANY state (a running chapter aborts first). `?data=true` (miDownloadDeleteTaskData parity) ALSO removes the finalized artifact the job recorded at done — the library file and its `library_files` row; the default (miDownloadDeleteTask) keeps the download on disk. The response echoes the removed snapshot plus `dataDeleted`.
+         * @description Removes the job row in ANY state (a running chapter aborts first). `?data=true` (miDownloadDeleteTaskData parity) ALSO removes the finalized artifact the job recorded at done — the library file and its `library_files` row; the default (miDownloadDeleteTask) keeps the download on disk. The response echoes the removed snapshot plus `dataDeleted`; when `?data=true` removed nothing, `dataNotDeletedReason` says why (`no_artifact`: the job never recorded a file; `not_in_library`: no library row matches it — already deleted, or unresolvable after the data dir moved; `outside_library_root`: the row's file is not inside the CURRENT library root and was not touched). A file recorded before a restore to a new path resolves to its library row.
          */
         delete: operations["deleteJob"];
         options?: never;
@@ -932,7 +932,7 @@ export interface paths {
         post?: never;
         /**
          * Delete one library artifact (file + row)
-         * @description Removes the packed chapter file from disk and its library row. The originating download job (if still present) is not touched; the downloaded_chapters ledger keeps its links.
+         * @description Removes the packed chapter file from disk and its library row. The originating download job (if still present) is not touched; the downloaded_chapters ledger keeps its links. Realpath-clamped to the CURRENT library root: a row whose file lies outside it (an unconverted path of the original data dir a copy booted beside, a symlink escape) is a typed 403 `path_outside_library_root` and nothing is touched — unless nothing exists at that path any more, in which case only the row is removed (no file is touched).
          */
         delete: operations["deleteLibraryFile"];
         options?: never;
@@ -3638,6 +3638,8 @@ export interface operations {
                     "application/json": {
                         job: components["schemas"]["Job"];
                         dataDeleted: boolean;
+                        /** @enum {string} */
+                        dataNotDeletedReason?: "no_artifact" | "not_in_library" | "outside_library_root";
                     };
                 };
             };
@@ -4385,6 +4387,15 @@ export interface operations {
             };
             /** @description Request failed schema validation (typed error envelope) */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Recorded file outside the library root — nothing deleted */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

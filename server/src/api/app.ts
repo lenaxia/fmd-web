@@ -1486,8 +1486,14 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   app.delete('/api/jobs/:id', async (req): Promise<JobDeletedResponseT> => {
     const id = parseOr400(JobIdSchema, (req.params as Record<string, unknown>)['id'], 'job id');
     const query = parseOr400(JobDeleteQuerySchema, req.query, 'job delete query');
-    const { job, dataDeleted } = services.jobs.remove(id, { ...(query.data === true ? { data: true } : {}) });
-    return JobDeletedResponseSchema.parse({ job: toJobWire(job, services.modules), dataDeleted });
+    const { job, dataDeleted, dataNotDeletedReason } = services.jobs.remove(id, {
+      ...(query.data === true ? { data: true } : {}),
+    });
+    return JobDeletedResponseSchema.parse({
+      job: toJobWire(job, services.modules),
+      dataDeleted,
+      ...(dataNotDeletedReason !== undefined ? { dataNotDeletedReason } : {}),
+    });
   });
 
   // Toolbar bulk ops (FMD2 tsDownload toolbar): Resume all / Pause all

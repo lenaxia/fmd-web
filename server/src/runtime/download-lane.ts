@@ -18,10 +18,13 @@ import { decodeCursor, encodeCursor } from '../api/cursor.js';
 import {
   jobsDisplayCursorRecord,
   parseJobsDisplayCursorRecord,
+  removeJobArtifact,
 } from '../api/services.js';
 import type {
+  ArtifactDeleteOutcome,
   JobCreateInput,
   JobRecord,
+  JobRemoveResult,
   JobService,
   JobsListOptions,
   JobsPage,
@@ -305,7 +308,10 @@ export class RuntimeJobService implements JobService {
      * `progress.libraryPath` by a finished job. Returns whether an
      * artifact existed and was removed.
      */
-    private readonly deleteArtifact: (path: string) => boolean = (): boolean => false,
+    private readonly deleteArtifact: (path: string) => ArtifactDeleteOutcome = (): ArtifactDeleteOutcome => ({
+      deleted: false,
+      reason: 'not_in_library',
+    }),
     /**
      * The finished-artifact probe (module, manga url, chapter link,
      * recorded-at-or-after ms): whether a finalized library file for the
@@ -665,7 +671,7 @@ export class RuntimeJobService implements JobService {
   }
 
   /** Delete the row (any state); `data: true` also removes the artifact. */
-  remove(id: string, opts: { readonly data?: boolean } = {}): { job: JobRecord; dataDeleted: boolean } {
+  remove(id: string, opts: { readonly data?: boolean } = {}): JobRemoveResult {
     const job = this.downloadRow(id);
     if (job === undefined) {
       throw new ApiError(404, 'not_found', `unknown job: ${id}`);
@@ -673,16 +679,11 @@ export class RuntimeJobService implements JobService {
     if (job.state === 'running') {
       this.cancelRunning(id);
     }
-    let dataDeleted = false;
-    if (opts.data === true) {
-      const live = this.queue.progressOf(id) ?? job.progress;
-      const path =
-        live !== undefined && typeof live['libraryPath'] === 'string' ? (live['libraryPath'] as string) : '';
-      if (path !== '') {
-        dataDeleted = this.deleteArtifact(path);
-      }
-    }
-    return { job: toJobRecord(this.queue.remove(id)), dataDeleted };
+    const data =
+      opts.data === true
+        ? removeJobArtifact(this.queue.progressOf(id) ?? job.progress, this.deleteArtifact)
+        : { dataDeleted: false };
+    return { job: toJobRecord(this.queue.remove(id)), ...data };
   }
 
   /**

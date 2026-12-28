@@ -22,6 +22,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import Database from 'better-sqlite3';
 import { RuntimeJobService } from '../../src/runtime/download-lane.js';
+import type { ArtifactDeleteOutcome } from '../../src/api/services.js';
 import { TriageService } from '../../src/runtime/triage.js';
 import type { SqliteJobQueue } from '../../src/jobs/queue/queue.js';
 import { SqliteLibraryStore } from '../../src/jobs/library/store.js';
@@ -104,7 +105,7 @@ describe('job lifecycle (service): at most one live job per chapter', (): void =
     service = new RuntimeJobService(
       queue,
       (): boolean => false,
-      (): boolean => false,
+      (): ArtifactDeleteOutcome => ({ deleted: false, reason: 'not_in_library' }),
       (m, u, l, since): boolean => store.hasLibraryFileForChapter(m, u, l, since),
     );
   });

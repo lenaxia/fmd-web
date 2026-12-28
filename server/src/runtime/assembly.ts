@@ -890,6 +890,24 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     libraryRoot,
     stagingRoot: finalizeStagingRoot(config.dataDir),
   });
+  // [portable-data-dir] the store's open converted the ledger to
+  // root-relative paths (a restored copy at a new path re-anchors).
+  const pathMigration = libraryStore.pathMigration;
+  if (
+    pathMigration !== undefined &&
+    (pathMigration.converted > 0 ||
+      pathMigration.journalConverted > 0 ||
+      pathMigration.unconfirmed > 0 ||
+      pathMigration.ambiguous > 0)
+  ) {
+    logger.info(
+      `[library-paths] converted=${String(pathMigration.converted)} journal=${String(pathMigration.journalConverted)} ` +
+        `leftAbsolute=${String(pathMigration.leftAbsolute)} unconfirmed=${String(pathMigration.unconfirmed)} ` +
+        `ambiguous=${String(pathMigration.ambiguous)} conflicts=${String(pathMigration.conflicts)}` +
+        (pathMigration.relocatedFrom !== undefined ? ` relocatedFrom=${pathMigration.relocatedFrom.join(',')}` : ''),
+      { event: 'library_path_migration' },
+    );
+  }
   // [fuzzy-javelin-pearls] the preferred-sites allowlist: ONE global
   // user-ordered list persisted in the app_settings kv row
   // `search.preferredSites` (order-preserving JSON — the canonical
@@ -1002,7 +1020,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   const jobs: JobService = new RuntimeJobService(
     queue,
     (jobId): boolean => active.cancel(jobId),
-    (path): boolean => libraryStore.deleteLibraryFileByPath(path),
+    (path) => libraryStore.deleteLibraryFileByPath(path),
     // NORTHSTAR §3 "no re-downloads": a FINISHED chapter (its library
     // file on record; the service adds the retained done row) gates every
     // non-explicit enqueue. Not the downloaded_chapters ledger — FMD2

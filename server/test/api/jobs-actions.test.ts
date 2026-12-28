@@ -15,7 +15,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { buildHarness, expectEnvelope, MODULE_A_ID, type Harness } from './helpers.js';
-import { InMemoryJobService } from '../../src/api/services.js';
+import { InMemoryJobService, type ArtifactDeleteOutcome } from '../../src/api/services.js';
 
 type JobState = 'queued' | 'running' | 'retry' | 'done' | 'failed' | 'cancelled';
 type ActionType = 'pause' | 'resume' | 'retry' | 'redownload' | 'enable' | 'disable';
@@ -221,9 +221,9 @@ describe('DELETE /api/jobs/:id — row | row + data', (): void => {
   it('default keeps the artifact; ?data=true removes the recorded library file', async (): Promise<void> => {
     const deletedPaths: string[] = [];
     const h = buildHarness({
-      jobs: new InMemoryJobService((path): boolean => {
+      jobs: new InMemoryJobService((path): ArtifactDeleteOutcome => {
         deletedPaths.push(path);
-        return true;
+        return { deleted: true };
       }),
     });
 
@@ -292,9 +292,9 @@ describe('POST /api/jobs/bulk-action — toolbar semantics (idempotent)', (): vo
   it('delete completed: removes ONLY done rows, artifacts kept; second pass affects 0', async (): Promise<void> => {
     const deletedPaths: string[] = [];
     const h = buildHarness({
-      jobs: new InMemoryJobService((path): boolean => {
+      jobs: new InMemoryJobService((path): ArtifactDeleteOutcome => {
         deletedPaths.push(path);
-        return true;
+        return { deleted: true };
       }),
     });
     const done1 = await createJob(h);

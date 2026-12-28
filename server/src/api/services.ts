@@ -45,6 +45,7 @@ import type {
   FavoriteT,
   FavoriteTransferPreviewResponseT,
   FavoriteUpdateRequestT,
+  JobDataNotDeletedReasonT,
 } from './schemas.js';
 import type {
   ModuleCapabilitiesT,
@@ -1016,6 +1017,38 @@ export interface JobsListOptions {
   readonly limit: number;
 }
 
+/** The delete-with-data seam's verdict (the library store's realpath-clamped delete). */
+export type ArtifactDeleteOutcome =
+  | { readonly deleted: true }
+  | { readonly deleted: false; readonly reason: Exclude<JobDataNotDeletedReasonT, 'no_artifact'> };
+
+/** DELETE /api/jobs/:id outcome: the removed row + the artifact verdict. */
+export interface JobRemoveResult {
+  readonly job: JobRecord;
+  readonly dataDeleted: boolean;
+  /** Set when `data: true` was asked and nothing was removed. */
+  readonly dataNotDeletedReason?: JobDataNotDeletedReasonT;
+}
+
+/**
+ * Delete-with-data over a job's durable progress: the artifact the job
+ * recorded at done (`progress.libraryPath`) goes through `deleter`
+ * (the library store resolves it to its ledger row — also a path
+ * recorded before a restore to a new location). Never a silent false:
+ * a job that recorded nothing, or a path no ledger row matches, says so.
+ */
+export function removeJobArtifact(
+  progress: Readonly<Record<string, unknown>> | undefined,
+  deleter: (path: string) => ArtifactDeleteOutcome,
+): { readonly dataDeleted: boolean; readonly dataNotDeletedReason?: JobDataNotDeletedReasonT } {
+  const path = progress !== undefined && typeof progress['libraryPath'] === 'string' ? progress['libraryPath'] : '';
+  if (path === '') {
+    return { dataDeleted: false, dataNotDeletedReason: 'no_artifact' };
+  }
+  const outcome = deleter(path);
+  return outcome.deleted ? { dataDeleted: true } : { dataDeleted: false, dataNotDeletedReason: outcome.reason };
+}
+
 export interface JobService {
   /** Create a download job; `idempotencyKey` replays per §10. */
   createDownload(input: JobCreateInput, idempotencyKey?: string): { job: JobRecord; replayed: boolean };
@@ -1036,7 +1069,7 @@ export interface JobService {
    * Delete one job row (any state); `data: true` also removes the
    * finalized artifact when the job recorded one.
    */
-  remove(id: string, opts?: { readonly data?: boolean }): { job: JobRecord; dataDeleted: boolean };
+  remove(id: string, opts?: { readonly data?: boolean }): JobRemoveResult;
   /**
    * Toolbar bulk op (FMD2 tsDownload): pause/resume over scope `all`,
    * delete over scope `completed` (STATUS_FINISH rows only). Idempotent
@@ -1111,7 +1144,10 @@ export class InMemoryJobService implements JobService {
 
   constructor(
     /** Delete(+data) seam — the harness wires a fake artifact remover. */
-    private readonly artifactDeleter: (path: string) => boolean = (): boolean => false,
+    private readonly artifactDeleter: (path: string) => ArtifactDeleteOutcome = (): ArtifactDeleteOutcome => ({
+      deleted: false,
+      reason: 'not_in_library',
+    }),
   ) {}
 
   /** Register the in-flight cancel hook for one running job id. */
@@ -1404,23 +1440,14 @@ export class InMemoryJobService implements JobService {
   /** original id → live re-enqueued row (the chain probe double). */
   private readonly resumeChain = new Map<string, string>();
 
-  remove(id: string, opts: { readonly data?: boolean } = {}): { job: JobRecord; dataDeleted: boolean } {
+  remove(id: string, opts: { readonly data?: boolean } = {}): JobRemoveResult {
     const job = this.jobs.get(id);
     if (job === undefined) {
       throw new ApiError(404, 'not_found', `unknown job: ${id}`);
     }
-    let dataDeleted = false;
-    if (opts.data === true) {
-      const path =
-        job.progress !== undefined && typeof job.progress['libraryPath'] === 'string'
-          ? (job.progress['libraryPath'] as string)
-          : '';
-      if (path !== '') {
-        dataDeleted = this.artifactDeleter(path);
-      }
-    }
+    const data = opts.data === true ? removeJobArtifact(job.progress, this.artifactDeleter) : { dataDeleted: false };
     this.jobs.delete(id);
-    return { job, dataDeleted };
+    return { job, ...data };
   }
 
   bulkAction(request: JobBulkActionRequestT): JobBulkActionResponseT {

@@ -8,7 +8,9 @@ surface first, then the procedures.
   Layout: `app.db` (queue + library, WAL), `lua/` (synced module tree),
   `catalogs/<ID>.db` + `catalogs/<ID>.meta.json` (install receipts),
   `fts/<ID>.db` (FTS sidecars), `library/` (packed chapter artifacts),
-  `sync/` (batch state), `tmp/` (scratch, self-cleaning).
+  `sync-state.json` (module pin), `covers/` (cover cache), `downloads/` +
+  `staging/` (in-flight chapters), `sync/` (batch state), `tmp/`
+  (scratch, self-cleaning). Full table: Backup / restore.
 
 ## Health: /healthz vs /readyz (§10)
 
@@ -64,44 +66,165 @@ surface first, then the procedures.
 
 ## Backup / restore (§9)
 
-Backup = SQLite online backup (`sqlite3 .backup` / better-sqlite3
-`db.backup()`) for every `*.db` + plain file copy for everything else.
-Catalogs and app.db are NEVER mutated after install/write other than by
-the queue, so a mid-run backup is consistent (the backup API folds WAL
-and journal state into the snapshot).
+The data dir IS the backup: a cold copy of `<dataDir>` restores on the
+same host, on another host, or at a different path (process mode →
+Docker, a new mount, `/app/data` → `/srv/fmd/data`). Library paths are
+stored relative to `<dataDir>/library`, so a copy booted anywhere serves
+every file, rescans clean and keeps every series in its own folder (the
+rehearsed path: `server/test/runtime/portable-data-dir.test.ts`).
 
-In-code (the rehearsed path — `server/test/observability/backup-restore.test.ts`):
+### What is in the data dir
 
-```ts
-// server/src/observability/backup.ts (re-exported by server/src/observability/index.ts)
-import { backupDataDir, restoreDataDir } from '../observability/index.js';
-const report = await backupDataDir({ dataDir: '/app/data', backupDir: '/backups/2026-11-14' });
-const restore = restoreDataDir({ backupDir: '/backups/2026-11-14', dataDir: '/app/data' });
-// restore.valid === true  ⇔ §9 restore validation (app db answers,
-// catalogs attachable, lua tree present) — the same checks /readyz runs.
-```
+| Path | What | Lose it and… |
+|---|---|---|
+| `app.db` (+ `-wal`/`-shm` while running) | job queue, library ledger, downloaded-chapters ledger, favorites, inbox, module accounts (sealed), every setting saved from the UI (API token, proxy, webhook, module settings, retention, output defaults) | everything above is gone — this is the file that matters |
+| `library/` | the packed chapters (what Komga/Kavita scan) | the files themselves |
+| `lua/` + `sync-state.json` | the synced module tree and the pin it came from | the next boot re-syncs modules (network only); without `sync-state.json` it re-syncs even if `lua/` is there |
+| `catalogs/` + `fts/` | installed catalog dbs + receipts, their search sidecars | re-downloaded by the bootstrap / `POST /api/sync/catalog/<ID>` |
+| `covers/` | cover image cache | refetched on demand |
+| `downloads/`, `staging/`, `sync/`, `tmp/` | in-flight chapter work dirs, finalize stages, sync batch state, scratch | an interrupted chapter starts over; nothing else |
 
-Manual equivalent (while the server is STOPPED — simplest safe window):
+NOT in the data dir — carry these yourself: the environment
+(`FMD_WEB_SECRET`, an env-pinned `FMD_WEB_API_TOKEN`,
+`FMD_HTTP_ALLOW_HOSTS`, `FMD2_LUA_SHA`, every other variable in the README
+table), the compose file / reverse-proxy config, and the optional
+browser sidecar (FlareSolverr — stateless, recreated from compose).
+`FMD_WEB_SECRET` seals the module accounts stored in `app.db`: restore
+with a different secret and those accounts must be re-entered.
+
+### Cold copy (recommended)
 
 ```sh
-mkdir -p /backups/2026-11-14
-sqlite3 /app/data/app.db ".backup '/backups/2026-11-14/app.db'"
-cp -a /app/data/catalogs /app/data/lua /app/data/library \
-      /app/data/sync /app/data/fts /backups/2026-11-14/
-# NEVER copy -wal/-journal/-shm sidecars: after a clean stop they are
-# folded back into the db; live, the online-backup API is the safe path.
+docker compose stop app          # blocks until the container has EXITED
+# process mode: kill -TERM <pid>, then wait until the pid is gone
+# (`while kill -0 <pid> 2>/dev/null; do sleep 1; done`)
+cp -a /app/data /backups/fmd-2026-11-14   # the WHOLE dir
+docker compose start app
 ```
 
-Restore procedure (used by the rehearsal test):
+- Copy only after the process has EXITED. A stop that has not finished
+  yet, or a process that is still running, leaves `app.db` as a small
+  shell with every write sitting in `app.db-wal`. Measured: 4096 B
+  `app.db` + 404 KB `app.db-wal`, and `app.db` copied on its own had no
+  tables at all. After a confirmed exit the WAL was checkpointed away
+  (131072 B `app.db`, no `-wal`).
+- Copy the whole directory with `cp -a`, never `app.db` on its own. If
+  `app.db-wal`/`app.db-shm` exist after the exit (a SIGKILL, a crash),
+  they are part of the database and must travel WITH `app.db`. SQLite
+  replays them at the next open.
+- Copy with `cp -a` or `rsync -a` (or `tar`, which keeps mtimes to the
+  second). They keep sizes AND modification times, and the path
+  conversion below proves each relocated file by its recorded size and
+  mtime (± 5 s). A copy that resets mtimes (`cp -r`, `rsync -r` without
+  `-t`, most drag-and-drop/file-manager copies, a re-compressing
+  archive) leaves those rows unconverted. Nothing is lost, but they
+  show up like a skipped Restore step 2: 403 on download, and the rescan
+  reports them as `outsideRoot` with the copied files as `orphans`.
+  Recovery: stop the app, re-copy the data dir from the source (or the
+  backup) with `cp -a`/`rsync -a`, and boot again. The rows are still
+  unconverted, so the next boot proves and converts them. If the source
+  is gone, the files can't be proven. They stay listed as
+  outsideRoot/orphans; nothing is re-pointed by guess. The copied files
+  stay in the library folder, so Komga/Kavita still see them. To clean
+  fmd-web's view, delete those entries in the Library. With the old file
+  gone, only the entry is removed and no file is touched. A rescan then
+  lists the copied files as orphans.
 
-1. Stop intake (compose: `docker compose stop app`); keep the volume.
-2. Copy the snapshot back over `<dataDir>` (overwrite matching paths).
-3. Validate BEFORE resuming traffic: start the container and poll
-   `/readyz` — 200 proves app db opens, catalogs attachable, lua tree
-   present. The in-code rehearsal runs the same checks without a
-   socket (`restoreDataDir(...).valid`).
-4. If /readyz reports a specific catalog file, re-sync just that
+### Restore (same path or a new one)
+
+1. Stop the app and wait for it to exit (keep or replace the volume /
+   bind mount).
+2. **Same host, new path: move the ORIGINAL data dir out of the way
+   first** — stop the app that used it, then rename it
+   (`mv /app/data /app/data.old`) or unmount it, BEFORE the first boot
+   of the copy. Why: a v0.5 db records absolute paths of the original;
+   the copy's first boot converts a row only when that original path is
+   GONE and the same file sits in the copy. While the original is still
+   there, every row keeps pointing at it — the copy answers 403 for those
+   files, the rescan reports them `outsideRoot`/`orphans`, and deletes
+   refuse (`outside_library_root`; nothing outside the copy's own
+   library is ever touched). Once the original is moved away, the next
+   boot converts them. A restore to another host, or onto the same path,
+   needs nothing here.
+3. Put the copy where the new data dir lives — overwrite or a fresh
+   path: `cp -a /backups/fmd-2026-11-14 /srv/fmd/data`, then point
+   `FMD_WEB_DATA_DIR` (or the volume) at it. Restore the environment
+   (above) with it.
+4. Start and poll `/readyz` — 200 proves app db opens, catalogs
+   attachable, lua tree present. The boot log line
+   `library_path_migration` (when present) reports `converted=…` and
+   `unconfirmed=…`; `unconfirmed > 0` after a same-host restore means
+   step 2 was skipped.
+5. Library → Rescan: expect nothing missing and no orphans. Files are
+   re-anchored on the new root, new chapters of an existing series land
+   in its existing folder, and Downloads → Delete job + data still
+   removes the files of jobs that finished before the move.
+6. If `/readyz` names a specific catalog file, re-sync just that
    catalog (`POST /api/sync/catalog/<ID>`) instead of a full restore.
+
+### Upgrading a v0.5 data dir — ONE-WAY; keep a pre-upgrade copy
+
+v0.5 recorded absolute library paths. The first boot of this version
+converts them to root-relative paths. **v0.5 cannot read the converted
+rows.** Booted on a converted dir, v0.5 answers 404 for every library
+file and its rescan reports every file as an orphan. So:
+
+1. Stop v0.5 and wait for it to exit, then take a cold copy:
+   `cp -a /app/data /backups/fmd-pre-upgrade`. **This copy is your
+   rollback.**
+2. Upgrade (same path, or restore the copy to a new path as above) and
+   boot. The log event `library_path_migration` reports `converted=…`,
+   plus `relocatedFrom=…` when the copy moved.
+3. Rollback: stop the new version, wait for it to exit, put
+   `/backups/fmd-pre-upgrade` back AT THE PATH v0.5 RAN AT (v0.5 is
+   path-bound), and start v0.5. Everything the new version did after
+   the upgrade (new chapters, new favorites) is not in that copy.
+
+What converts (nothing on disk is ever moved or renamed):
+- A row under the current library root always converts.
+- A row from a previous location converts only when the disk proves the
+  move for THAT row: the recorded path is gone, and a file with the
+  recorded size and mtime (± 5 s — `cp -a` and tar keep it) sits at the
+  same place under the new root. Rows are judged one by one, so a dir
+  that already moved more than once (rows naming several earlier roots)
+  converts fully. The log line reports `relocatedFrom=…`.
+- A row proven at two places at once (nested candidate roots) is
+  ambiguous (`ambiguous=…` in the log) and does not convert.
+- Every other row keeps its absolute path, and the rescan reports it as
+  `outsideRoot` (or missing) — a decision for you, never a guess. This
+  covers a saveTo that once escaped to `/mnt/nas/library/…`, a copy whose
+  original still exists (see Restore step 2), and a file whose size or
+  mtime changed. Deletes never follow such a row: every delete (Library
+  → delete, Downloads → Delete job + data) is realpath-clamped to the
+  CURRENT library root and refuses (`403 path_outside_library_root` /
+  `dataNotDeletedReason: outside_library_root`) while a file exists at
+  the recorded path. If nothing is there any more, the delete removes
+  only the entry and touches no file.
+- A row left unconverted because the original still existed converts at
+  a later boot, once the original is gone.
+- The last rescan report (the Library "orphans" chip) is a snapshot from
+  before the move until the next rescan.
+
+### Live backup (server running)
+
+SQLite online backup for every `*.db` + plain copy for the rest; the
+backup API folds WAL state into the snapshot, so it is consistent while
+the queue writes:
+
+```sh
+B=/backups/2026-11-14; mkdir -p "$B"
+sqlite3 /app/data/app.db ".backup '$B/app.db'"
+for d in catalogs lua sync-state.json library fts covers; do
+  if [ -e "/app/data/$d" ]; then cp -a "/app/data/$d" "$B/"; fi   # fts/ etc. may not exist yet
+done
+# Here (live) NEVER copy -wal/-journal/-shm sidecars — a live sidecar is
+# a torn read; the .backup snapshot already contains their content.
+```
+
+In-code (`server/test/observability/backup-restore.test.ts`):
+`backupDataDir({ dataDir, backupDir })` / `restoreDataDir({ backupDir,
+dataDir }).valid` in `server/src/observability/backup.ts` — the same
+online backup plus the `/readyz` checks as restore validation.
 
 ## Release (tag push)
 

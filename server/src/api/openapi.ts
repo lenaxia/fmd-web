@@ -53,6 +53,7 @@ import {
   JobActionRequestSchema,
   JobActionResponseSchema,
   JobDeleteQuerySchema,
+  JobDataNotDeletedReasonSchema,
   JobBulkActionRequestSchema,
   JobBulkActionResponseSchema,
   LibraryFileSchema,
@@ -969,11 +970,22 @@ const OPERATIONS: readonly RouteOperation[] = [
       'Removes the job row in ANY state (a running chapter aborts first). `?data=true` ' +
       '(miDownloadDeleteTaskData parity) ALSO removes the finalized artifact the job recorded ' +
       'at done — the library file and its `library_files` row; the default (miDownloadDeleteTask) ' +
-      'keeps the download on disk. The response echoes the removed snapshot plus `dataDeleted`.',
+      'keeps the download on disk. The response echoes the removed snapshot plus `dataDeleted`; when ' +
+      '`?data=true` removed nothing, `dataNotDeletedReason` says why (`no_artifact`: the job never ' +
+      'recorded a file; `not_in_library`: no library row matches it — already deleted, or unresolvable ' +
+      'after the data dir moved; `outside_library_root`: the row\'s file is not inside the CURRENT library ' +
+      'root and was not touched). A file recorded before a restore to a new path resolves to its library row.',
     tags: ['jobs'],
     query: JobDeleteQuerySchema,
     responses: {
-      200: { description: 'The removed job snapshot + artifact outcome', schema: z.object({ job: JobSchema, dataDeleted: z.boolean() }) },
+      200: {
+        description: 'The removed job snapshot + artifact outcome',
+        schema: z.object({
+          job: JobSchema,
+          dataDeleted: z.boolean(),
+          dataNotDeletedReason: JobDataNotDeletedReasonSchema.optional(),
+        }),
+      },
       ...errors(validation(), notFound('Job'), internal()),
     },
   },
@@ -1219,11 +1231,20 @@ const OPERATIONS: readonly RouteOperation[] = [
     summary: 'Delete one library artifact (file + row)',
     description:
       'Removes the packed chapter file from disk and its library row. The originating download ' +
-      'job (if still present) is not touched; the downloaded_chapters ledger keeps its links.',
+      'job (if still present) is not touched; the downloaded_chapters ledger keeps its links. ' +
+      'Realpath-clamped to the CURRENT library root: a row whose file lies outside it (an unconverted ' +
+      'path of the original data dir a copy booted beside, a symlink escape) is a typed 403 ' +
+      '`path_outside_library_root` and nothing is touched — unless nothing exists at that path any more, ' +
+      'in which case only the row is removed (no file is touched).',
     tags: ['library'],
     responses: {
       200: { description: 'Deleted', schema: z.object({ ok: z.literal(true) }) },
-      ...errors(validation(), notFound('Library file'), internal()),
+      ...errors(
+        validation(),
+        errorResponse(403, 'Recorded file outside the library root — nothing deleted'),
+        notFound('Library file'),
+        internal(),
+      ),
     },
   },
   {
