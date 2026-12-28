@@ -691,7 +691,12 @@ LaneClaim(j) ==                                    \* queue.ts:836-837 claim
 \* module' pre-boot -> catch :1006 -> failed kind 'net', TERMINAL).
 LaneAcq(j) ==
   /\ up /\ Free /\ jobs[j].st = "running" /\ jobs[j].ph = "acq"
-  /\ IF FixFinalizeIdem /\ jobs[j].c \in ledger[jobs[j].f]
+  \* FixFinalizeIdem (proposed F9 fix, not shipped): a claimed job whose
+  \* chapter is already FINISHED (library file on record) is marked done
+  \* without downloading. Story 31: the earlier condition "chapter in the
+  \* ledger" skipped every auto-download, because the engine's dual-write
+  \* puts a chapter in the ledger when it is queued (README F16).
+  /\ IF FixFinalizeIdem /\ Finished(jobs[j].f, jobs[j].c)
      THEN /\ jobs' = [jobs EXCEPT ![j].st = "done", ![j].ph = "none"]
           /\ UNCHANGED <<pq, preBootJobFail>>
      ELSE IF booted
@@ -774,20 +779,31 @@ Fairness ==
   \* task holds the lock, and a scheduled-check loop (Fetch -> Dispatch -> Tick
   \* -> Dispatch ...) takes it at every other step. Under weak fairness the
   \* bootstrap and the download lane could then wait forever (story 31: the
-  \* first liveness runs hit exactly that, README F15), so Boot, the pacer
-  \* refill and the lane steps are strongly fair. The check steps are the
-  \* ones making progress in that loop and stay weakly fair (SF on every JS
-  \* step made the temporal check of happy_live alone run for minutes).
+  \* first liveness runs hit exactly that, README F15), so Boot and the pacer
+  \* refill are strongly fair here and the lane steps in SpecLane. The check
+  \* steps are the ones making progress in that loop and stay weakly fair.
   /\ WF_vars(Dispatch) /\ WF_vars(Tick) /\ WF_vars(Restart) /\ SF_vars(Boot)
   /\ WF_vars(Grant) /\ SF_vars(Refill) /\ WF_vars(BatchNext)
   /\ \A p \in Procs : WF_vars(Acq(p)) /\ WF_vars(Fetch(p)) /\ WF_vars(C2(p)) /\ WF_vars(C3(p))
                        /\ WF_vars(JoinDone(p))
+
+LaneWF ==
+  /\ WF_vars(\E j \in 1..Len(jobs) : LaneClaim(j))
+  /\ WF_vars(\E j \in 1..Len(jobs) : LaneAcq(j))
+  /\ WF_vars(\E j \in 1..Len(jobs) : LaneRun(j))
+  /\ WF_vars(\E j \in 1..Len(jobs) : LaneDone(j))
+LaneSF ==
   /\ SF_vars(\E j \in 1..Len(jobs) : LaneClaim(j))
   /\ SF_vars(\E j \in 1..Len(jobs) : LaneAcq(j))
   /\ SF_vars(\E j \in 1..Len(jobs) : LaneRun(j))
   /\ SF_vars(\E j \in 1..Len(jobs) : LaneDone(j))
 
-Spec == Init /\ [][Next]_vars /\ Fairness
+\* Spec: configs whose properties do not depend on lane progress (safety,
+\* L_Checked, L_Digest, L_Inboxed) use the cheaper WF lane form; weaker
+\* fairness only adds behaviours, so a pass there is the stronger result.
+\* SpecLane: the L_Delivered configs (gen_cfgs.py picks the SPECIFICATION).
+Spec == Init /\ [][Next]_vars /\ Fairness /\ LaneWF
+SpecLane == Init /\ [][Next]_vars /\ Fairness /\ LaneSF
 
 -----------------------------------------------------------------------------
 (* =============================== SAFETY ================================= *)
