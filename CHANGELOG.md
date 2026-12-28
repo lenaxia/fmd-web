@@ -165,10 +165,17 @@ semver (0.x = pre-1.0 development line).
   rescans clean, and puts new chapters in the existing series folder.
   Before, files returned 403, the rescan showed them missing, and new
   chapters went to a `<title> [<moduleId>]` duplicate (validated F11,
-  NEW-4). A v0.5 db converts on first boot in one transaction and
-  infers the old root when the copy moved. No file is moved. The
-  docs/runbook.md backup/restore section lists what is and isn't in
-  the data dir.
+  NEW-4). A v0.5 db converts on first boot in one transaction. A row
+  from a previous location converts only when the disk proves the move
+  for that row; anything ambiguous keeps its absolute path and shows up
+  in the rescan. No file is moved. Delete job + data also works for
+  jobs that finished before a move, and reports why when it removes
+  nothing (`dataNotDeletedReason`). **The conversion is one-way: v0.5
+  cannot read a converted data dir. Take a cold copy before upgrading;
+  that copy is your rollback.** The docs/runbook.md backup/restore
+  section covers what is and isn't in the data dir, the cold copy (the
+  whole dir, `-wal` included, only after the process exits), and the
+  upgrade/rollback procedure.
 
 - **Security (BREAKING): a reverse proxy is now required
   (`tsk-sappy-leopard-prosper`, owner ruling 2026-12-27)** — fmd-web

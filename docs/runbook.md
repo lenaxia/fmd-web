@@ -95,20 +95,32 @@ with a different secret and those accounts must be re-entered.
 ### Cold copy (recommended)
 
 ```sh
-docker compose stop app                       # or stop the process
-cp -a /app/data /backups/fmd-2026-11-14       # the WHOLE dir, -wal/-shm included if present
+docker compose stop app          # blocks until the container has EXITED
+# process mode: kill -TERM <pid>, then wait until the pid is gone
+# (`while kill -0 <pid> 2>/dev/null; do sleep 1; done`)
+cp -a /app/data /backups/fmd-2026-11-14   # the WHOLE dir
 docker compose start app
 ```
 
-Copy the whole directory. After a clean stop the `-wal`/`-shm` sidecars
-are folded back into `app.db` (and usually gone); if they exist they
-belong to `app.db` and must travel WITH it — never copy `app.db`
-without them, and never copy any SQLite file of a RUNNING server
-(use the live path below).
+- Copy only after the process has EXITED. A stop that has not finished
+  yet, or a process that is still running, leaves `app.db` as a small
+  shell with every write sitting in `app.db-wal`. Measured: 4096 B
+  `app.db` + 404 KB `app.db-wal`, and `app.db` copied on its own had no
+  tables at all. After a confirmed exit the WAL was checkpointed away
+  (131072 B `app.db`, no `-wal`).
+- Copy the whole directory with `cp -a`, never `app.db` on its own. If
+  `app.db-wal`/`app.db-shm` exist after the exit (a SIGKILL, a crash),
+  they are part of the database and must travel WITH `app.db`. SQLite
+  replays them at the next open.
+- `cp -a` keeps sizes and timestamps. The path conversion below checks
+  each relocated file by its recorded size, so a copy tool that rewrites
+  files (re-compression, an archive that drops partial files) leaves
+  those rows unconverted.
 
 ### Restore (same path or a new one)
 
-1. Stop the app (keep or replace the volume / bind mount).
+1. Stop the app and wait for it to exit (keep or replace the volume /
+   bind mount).
 2. Put the copy where the new data dir lives — overwrite or a fresh
    path: `cp -a /backups/fmd-2026-11-14 /srv/fmd/data`, then point
    `FMD_WEB_DATA_DIR` (or the volume) at it. Restore the environment
@@ -117,20 +129,46 @@ without them, and never copy any SQLite file of a RUNNING server
    attachable, lua tree present.
 4. Library → Rescan: expect nothing missing and no orphans. A copy at
    a new path needs nothing else — files are re-anchored on the new
-   root, and new chapters of an existing series land in its existing
-   folder.
+   root, new chapters of an existing series land in its existing
+   folder, and Downloads → Delete job + data still removes the files of
+   jobs that finished before the move.
 5. If `/readyz` names a specific catalog file, re-sync just that
    catalog (`POST /api/sync/catalog/<ID>`) instead of a full restore.
 
-Upgrading a v0.5 data dir: its library rows hold absolute paths. The
-first boot of this version converts them to root-relative in one
-transaction (log event `library_path_migration`: `converted=…
-previousRoot=…`), inferring the old root from the rows when the copy
-moved. Nothing on disk is moved or renamed. Rows outside the library
-root (never written by current builds) keep their absolute path and
-the rescan reports them as `outsideRoot`. The last rescan report (Library
-"orphans" chip) is a snapshot from before the move until the next
-rescan.
+### Upgrading a v0.5 data dir — ONE-WAY; keep a pre-upgrade copy
+
+v0.5 recorded absolute library paths. The first boot of this version
+converts them to root-relative paths. **v0.5 cannot read the converted
+rows.** Booted on a converted dir, v0.5 answers 404 for every library
+file and its rescan reports every file as an orphan. So:
+
+1. Stop v0.5 and wait for it to exit, then take a cold copy:
+   `cp -a /app/data /backups/fmd-pre-upgrade`. **This copy is your
+   rollback.**
+2. Upgrade (same path, or restore the copy to a new path as above) and
+   boot. The log event `library_path_migration` reports `converted=…`,
+   plus `previousRoot=…` when the copy moved.
+3. Rollback: stop the new version, wait for it to exit, put
+   `/backups/fmd-pre-upgrade` back AT THE PATH v0.5 RAN AT (v0.5 is
+   path-bound), and start v0.5. Everything the new version did after
+   the upgrade (new chapters, new favorites) is not in that copy.
+
+What converts (nothing on disk is ever moved or renamed):
+- A row under the current library root always converts.
+- A row from a previous location converts only when the disk proves the
+  move for that row: the recorded path is gone, and a file of the
+  recorded size sits at the same place under the new root.
+- The previous location is the root this db last ran on, or the one root
+  inferred from the rows. Two candidate roots are ambiguous: nothing
+  converts (`ambiguousRoots=…` in the log).
+- Every other row keeps its absolute path, and the rescan reports it as
+  `outsideRoot` (or missing) — a decision for you, never a guess. This
+  covers a saveTo that once escaped to `/mnt/nas/library/…`, a copy whose
+  original still exists, and a file whose size changed.
+- A row left unconverted because the original still existed converts at
+  a later boot, once the original is gone.
+- The last rescan report (the Library "orphans" chip) is a snapshot from
+  before the move until the next rescan.
 
 ### Live backup (server running)
 
@@ -139,10 +177,11 @@ backup API folds WAL state into the snapshot, so it is consistent while
 the queue writes:
 
 ```sh
-mkdir -p /backups/2026-11-14
-sqlite3 /app/data/app.db ".backup '/backups/2026-11-14/app.db'"
-cp -a /app/data/catalogs /app/data/lua /app/data/sync-state.json /app/data/library \
-      /app/data/fts /backups/2026-11-14/
+B=/backups/2026-11-14; mkdir -p "$B"
+sqlite3 /app/data/app.db ".backup '$B/app.db'"
+for d in catalogs lua sync-state.json library fts covers; do
+  if [ -e "/app/data/$d" ]; then cp -a "/app/data/$d" "$B/"; fi   # fts/ etc. may not exist yet
+done
 # Here (live) NEVER copy -wal/-journal/-shm sidecars — a live sidecar is
 # a torn read; the .backup snapshot already contains their content.
 ```
