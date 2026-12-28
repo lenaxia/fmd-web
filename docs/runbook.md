@@ -898,6 +898,13 @@ A green run leaves no trace artifacts (retained on failure only).
   disposes engines, exits 0. Log-asserted by scripts/e2e.sh. A normal
   drain takes milliseconds; the 25 s is the bound, after which the
   process exits anyway.
+  - Connections first: the listener closes at once; idle keep-alive
+    sockets (a reverse proxy's pool) are closed and re-swept every
+    50 ms; requests in flight get 5 s (`CONNECTION_GRACE_MS`), then
+    every remaining socket is destroyed. `drain: stopped accepting
+    connections (…)` is logged only once the server has really closed,
+    before the stores are flushed. A socket that connected but never sent
+    a request costs the full 5 s.
   - Stop grace: docker's default is 10 s, then SIGKILL — shorter than
     the bound. docker/compose.yml therefore sets `stop_grace_period:
     30s` on `app` (pinned ≥ bound + 3 s by

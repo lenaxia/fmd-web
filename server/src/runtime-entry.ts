@@ -10,6 +10,7 @@ import { SERVER_VERSION } from './main.js';
 import { attachWebSocketHub, type WsAttachment } from './api/ws/attach.js';
 import { NetworkGuardConfigError, wsAdmission } from './api/network-guard.js';
 import { installProcessSafetyNet } from './runtime/process-safety.js';
+import { closeHttpServer } from './runtime/http-drain.js';
 
 /**
  * Production runtime entry (DESIGN §4): assemble the real services,
@@ -26,6 +27,8 @@ import { installProcessSafetyNet } from './runtime/process-safety.js';
  * SIGKILLs a drain that uses its bound.
  */
 export const DRAIN_TIMEOUT_MS = 25_000;
+/** How long in-flight HTTP requests may finish during a drain. */
+export const CONNECTION_GRACE_MS = 5_000;
 
 function log(message: string): void {
   // One line per event — compose/docker log assertions key on the `fmd:`
@@ -101,15 +104,23 @@ async function main(): Promise<void> {
     // WebSocket clients hold `server.close()` open — close them first.
     ws.dispose();
 
-    server.close((): void => {
-      log('drain: stopped accepting connections');
-    });
+    // Stop accepting, then wait (bounded) for the open connections —
+    // idle keep-alive sockets a reverse proxy pools are swept, in-flight
+    // requests get CONNECTION_GRACE_MS — so the log line is true when it
+    // is written and requests finish before the stores close.
+    const connectionsClosed = closeHttpServer(server, { graceMs: CONNECTION_GRACE_MS });
 
     // Bounded flush (§4): in-memory queue summary + close every store,
     // then exit. The durable SQLite queue story replaces the summary
     // with a real job-state flush.
     void (async (): Promise<void> => {
       try {
+        const closed = await connectionsClosed;
+        log(
+          closed.forced
+            ? `drain: stopped accepting connections (in-flight requests cut off after ${String(CONNECTION_GRACE_MS)}ms)`
+            : `drain: stopped accepting connections (${String(closed.elapsedMs)}ms)`,
+        );
         const jobStore = runtime.services.jobs;
         const queued = jobStore.list({ state: 'queued', limit: 1000 });
         log(`drain: flushing state — ${String(queued.jobs.length)} queued job(s) preserved in the run log`);
@@ -129,6 +140,7 @@ async function main(): Promise<void> {
 
     // Never hang the drain past the bound (§4).
     setTimeout((): void => {
+      server.closeAllConnections();
       log(`drain: timeout bound reached — exiting ${String(exitCode)} (forced)`);
       process.exit(exitCode);
     }, DRAIN_TIMEOUT_MS).unref();

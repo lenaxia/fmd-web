@@ -48,6 +48,13 @@ semver (0.x = pre-1.0 development line).
     not the app.
   - **Upgrade note (webhook):** with a global proxy set, a LAN webhook
     receiver must now be reachable from that proxy.
+  - **The drain closes HTTP connections before it flushes.** Behind a
+    reverse proxy the drain could exit while the proxy still held a
+    socket, so `drain: stopped accepting connections` never printed
+    (main CI run 52385075544), and requests still in flight ran against
+    closed stores. The drain now closes idle keep-alive sockets, gives
+    requests in flight 5 s, then destroys what is left, and waits for
+    the server to close before it flushes and exits.
 
 - **Fixed: cross-PR integration follow-ups — outbound refusals typed
   as `policy`, `failureCause` on `job.failed` (story 41,
