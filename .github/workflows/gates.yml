@@ -1,0 +1,180 @@
+name: gates
+
+# The full gate battery (scripts/ci.sh — the single gate definition) in
+# the digest-pinned, DejaVu-only node:24-bookworm container — as ONE
+# reusable workflow so the release gate and the pull-request gate can
+# never drift apart. Callers:
+#   - release.yml (job `gates`): the tagged commit, before anything
+#     publishes.
+#   - ci.yml: every pull request into main, every push to main, and
+#     workflow_dispatch.
+# The job body below is the release workflow's former inline gates job,
+# moved verbatim; only the checkout ref became an input.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: 'Ref to gate (empty = the triggering event default)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    # Debian 12 (bookworm) — the dev-sandbox OS the battery AND the
+    # zero-threshold visual fixtures are certified on: freetype
+    # 2.12.1 / fontconfig 2.14.1 / glibc 2.36, DejaVu-only font set.
+    # ubuntu-latest VMs (freetype 2.13 / fontconfig 2.15) rasterize
+    # text differently — runs 8/9 failed ALL 30 visual fixtures on
+    # ~1% of pixels in text regions only, and run 9 proved it is NOT a
+    # font-package gap (fonts-dejavu-core installed; diffs persisted):
+    # it is a freetype/fontconfig VERSION gap. The battery therefore
+    # runs in the pinned sandbox-family image; the e2e legs use their
+    # documented process-mode twin inside it (no docker daemon in a
+    # container — the same mode the release lane's own sandbox
+    # batteries ran), while release.yml's image job exercises the real
+    # docker build on the VM. Digest-pinned (docs/docker-pinning.md,
+    # resolved 2026-12-02).
+    container:
+      image: node:24-bookworm@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f
+    # No smoke-spec exemptions (the 'Settings site list' perf-pair
+    # FMD_E2E_GREP_INVERT skip was retired by tsk-daring-hurdle-kicks:
+    # the pair now asserts settled DOM facts, not frame timing).
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The caller decides WHAT is gated: release.yml passes the tag
+          # (tag push: refs/tags/v…; workflow_dispatch: the named
+          # existing tag). ci.yml passes nothing — empty = checkout's
+          # event default (pull_request: the PR merge commit
+          # refs/pull/N/merge; push: the pushed commit).
+          ref: ${{ inputs.ref }}
+
+      # Node 24 (image default) = the battery's certified toolchain:
+      # web/test/use-catalog-query.test.ts's realm guard relies on
+      # Node 24's undici Request rejecting cross-realm signals (Node
+      # 22's bundled undici accepts them — run 5 failed exactly there).
+      - name: npm ci
+        run: npm ci
+
+      - name: Reproduce the battery's sandbox layout + fetch the FMD2 pin
+        run: |
+          # The full battery (scripts/ci.sh) was built — and is green —
+          # in the dev sandbox, whose filesystem layout is LOAD-BEARING
+          # and not env-driven: tests and tooling resolve the repo at
+          # /workspace/fmd-web (server/test/tools/live-suite.test.ts
+          # SEED_DIR, jobs download fixtures), the FMD2 clone at
+          # /workspace/FMD2 (FMD2_LUA_ROOT in
+          # server/src/engine/shims/install.ts, the duktape shim tests)
+          # AND as a sibling of the checkout
+          # (scripts/contract-drift-check.ts + contract/test/extractor
+          # default <repo>/../FMD2/baseunits/lua), and ~16 test sites
+          # mkdtemp under /tmp/opencode. CI reproduces that layout with
+          # symlinks instead of patching paths — a release-lane story
+          # changes no product/test code.
+          #
+          # The FMD2 tree itself is a runtime-synced artifact (D9), not
+          # repo content: fetch the tarball at the SAME pin the syncer
+          # would use — DEFAULT_FMD2_PIN_SHA + FMD2_REPO read from the
+          # source constants (no drift possible), via the same
+          # codeload.github.com URL the sync machinery uses (DESIGN
+          # §6). It lives in $RUNNER_TEMP so `eslint .` (the battery's
+          # lint leg) never scans the vendored FMD2 sources.
+          PIN=$(grep -oP "DEFAULT_FMD2_PIN_SHA: string = '\K[0-9a-f]+" \
+                server/src/sync/modules/config.ts)
+          REPO=$(grep -oP "FMD2_REPO: string = '\K[^']+" server/src/sync/pin.ts)
+          echo "FMD2 pin: $REPO @ $PIN"
+          mkdir -p "$RUNNER_TEMP/fmd2-pin" /tmp/opencode
+          curl -fsSL "https://codeload.github.com/${REPO}/tar.gz/${PIN}" \
+            | tar -xz --strip-components=1 -C "$RUNNER_TEMP/fmd2-pin"
+          test -d "$RUNNER_TEMP/fmd2-pin/baseunits/lua"
+          test -d "$RUNNER_TEMP/fmd2-pin/lua"
+          # git refuses the container checkout ("dubious ownership":
+          # the container's step user differs from the checkout's file
+          # owner) — without this exception EVERY git command in the
+          # battery degrades: the corpus staleness check
+          # `git diff --exit-code -- docs/COMPAT.md
+          # docs/corpus-report.json` was the first one hit, and git
+          # silently fell back to --no-index FILE-vs-FILE mode,
+          # "diffing" COMPAT.md against corpus-report.json — an
+          # always-fails non-staleness failure (runs 11/12 forensics:
+          # the container's regenerated files were byte-identical to
+          # HEAD; the artifact capture proved it).
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git status --porcelain=v1 | head -5
+          mkdir -p /workspace "$(dirname "$GITHUB_WORKSPACE")"
+          ln -sfn "$RUNNER_TEMP/fmd2-pin" /workspace/FMD2
+          ln -sfn "$GITHUB_WORKSPACE" /workspace/fmd-web
+          ln -sfn "$RUNNER_TEMP/fmd2-pin" "$(dirname "$GITHUB_WORKSPACE")/FMD2"
+          ls -l /workspace/ "$(dirname "$GITHUB_WORKSPACE")/"
+          # NOTE: FMD2_LUA_DIR is deliberately NOT set. The variable has
+          # TWO conflicting meanings in the tree — contract/tools/
+          # drift-check.ts reads it as <FMD2>/baseunits/lua (the Pascal
+          # units the contract facts come from), while
+          # server/test/engine/lua/init-pass.test.ts,
+          # server/test/sync/modules/fixture-zipball.ts and
+          # corpus/test/harvester.test.ts read it as <FMD2>/lua (the
+          # site-module tree). Setting it to either tree breaks the
+          # other consumers; UNSET, every consumer falls back to its
+          # own walk-up default <repo>/../FMD2/…, which the sibling
+          # symlink above satisfies for BOTH trees.
+      - name: Install Playwright browsers (chromium) + the capture font set
+        run: |
+          # The visual-regression gate is ZERO-threshold (maxDiffPixels:
+          # 0) against fixtures captured in the dev sandbox, whose font
+          # INVENTORY is DejaVu-ONLY (fc-list: the six DejaVu faces,
+          # nothing else). Chromium resolves CSS generic families
+          # through fontconfig, so the job container must resolve the
+          # SAME faces: install fonts-dejavu-core, then PURGE the font
+          # packages playwright --with-deps pulls in — fontconfig's
+          # monospace alias prefers Liberation Mono when it is present,
+          # which re-rasterized every kbd/mono element (run 10: 20
+          # fixtures failed on ~96 px of header kbd hints + mono chips
+          # while the 12 fixtures without mono text passed byte-exact).
+          apt-get update
+          apt-get install -y --no-install-recommends fonts-dejavu-core
+          node_modules/.bin/playwright install --with-deps chromium
+          apt-get purge -y fonts-liberation fonts-unifont fonts-noto-color-emoji
+          fc-cache -fs >/dev/null
+          echo "sans-serif   -> $(fc-match sans-serif)"
+          echo "monospace    -> $(fc-match monospace)"
+          echo "serif        -> $(fc-match serif)"
+          fc-list | sed 's/:.*//' | sort -u
+
+      - name: Full gate battery (scripts/ci.sh — the single gate definition)
+        run: bash scripts/ci.sh
+
+      - name: Battery-failure diagnostics (compact, relay-safe)
+        if: failure()
+        run: |
+          echo "== git status (docs + repo top) =="
+          git status --porcelain=v1 | head -40
+          echo "== git diff --stat (the staleness class) =="
+          git diff --stat | head -20
+          echo "== docs/ listing =="
+          ls -la docs/COMPAT.md docs/corpus-report.json 2>&1
+          echo "== docs/COMPAT.md head =="
+          head -3 docs/COMPAT.md 2>&1
+          echo "== docs/corpus-report.json head =="
+          head -3 docs/corpus-report.json 2>&1
+
+      - name: Retain failure artifacts (Playwright traces, screenshots, visual diffs, corpus docs)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gates-failure-artifacts
+          path: |
+            web/test-results
+            e2e/.tmp/artifacts
+            docs/COMPAT.md
+            docs/corpus-report.json
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,37 @@
+name: ci
+
+# Pull-request CI: the SAME full gate battery the release pipeline runs
+# (gates.yml — scripts/ci.sh in the digest-pinned, DejaVu-only
+# node:24-bookworm container, FMD2 pin fetch + sandbox layout symlinks,
+# failure-artifact upload) on every pull request into main, on every
+# push to main, and on demand. Before this workflow the battery ran
+# only on v* tags, so a PR could merge with no automated verification —
+# and the zero-threshold visual fixtures, certified on amd64, could not
+# be verified anywhere else (the dev sandbox is arm64).
+#
+# Read-only: nothing publishes here (no packages, no releases).
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# One run per PR (or per ref for push/dispatch): a new push to a PR
+# cancels its superseded run. Pushes to main are never cancelled — each
+# merged commit keeps its own gate result.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gates:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/gates.yml
