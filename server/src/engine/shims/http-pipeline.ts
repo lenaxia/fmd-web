@@ -2,6 +2,7 @@ import * as zlib from 'node:zlib';
 import { NameValueMap, applyAcceptImage, composeReset, composeResetBasic, firstCrlfIndex, moveContentTypeToMimeType } from './http-headers.js';
 import { massageUrl, resolveRedirectLocation } from './http-url.js';
 import { CookieStore } from './http-cookies.js';
+import { isSameSite } from './http-site.js';
 import type { EgressPolicy } from './http-egress.js';
 import type { HostGatePort } from './http-hostgate.js';
 import type { HttpTransportPort, RawHttpRequest, RawProxy } from './http-transport.js';
@@ -21,6 +22,24 @@ import type { HttpTransportPort, RawHttpRequest, RawProxy } from './http-transpo
  * `redirectcounter` globals are per-request here; `ResetBasic` keeps
  * the shared cookie jar (persistent per §5.3) where FMD2 clears the
  * per-request working set that its CookieManager re-seeds.
+ *
+ * Security divergence (story 35, DESIGN-NORTHSTAR §6 "mechanisms are a
+ * strong prior, not a contract"): FMD2 re-sends the module's cookies on
+ * EVERY redirect hop, whatever the target — synapse's per-object
+ * `Cookies` list is name-only (ParseCookies, synapse/httpsend.pas:780-795
+ * `FCookies.Values[sn] := sv`), `Clear` between hops leaves it intact
+ * (:346-355), and every HTTPMethod emits all of it as `Cookie:`
+ * (:488-497); the redirect loop also re-assigns the module-written
+ * request headers, Cookie/Authorization included, to the new URL
+ * (`Headers.Assign(HTTPHeader)`, httpsendthread.pas:642-674). Only the
+ * domain-scoped CookieManager (httpcookiemanager.pas:218-283) is
+ * host-aware. Here, once a redirect chain lands on a different
+ * registrable domain than the request's own URL, that hop and every
+ * later hop of the chain go out WITHOUT the jar's cookies and without a
+ * module-written Cookie or Authorization header: a module's session for
+ * site A never reaches host B. Same-site redirects (www.a → cdn.a,
+ * http → https on a) keep FMD2's behaviour exactly. Set-Cookie from a
+ * foreign hop is still stored (FMD2 parity: the jar is per module).
  */
 
 export const DEFAULT_USER_AGENT =
@@ -300,8 +319,12 @@ export class HttpPipeline {
     let redirectCounter = 0;
     let currentMethod = method;
     let currentURL = furl;
+    // Credential scoping (see the class doc): sticky for the rest of the
+    // chain once any hop leaves the request's registrable domain — a
+    // foreign host must not bounce us back to A with A's session either.
+    let crossSite = false;
 
-    let hop = this.attemptWithRetries(currentMethod, currentURL, snapshot);
+    let hop = this.attemptWithRetries(currentMethod, currentURL, snapshot, crossSite);
     if (hop.denied) {
       return false;
     }
@@ -323,9 +346,14 @@ export class HttpPipeline {
         currentURL = resolveRedirectLocation(currentURL, location);
       }
       currentMethod = 'GET';
+      if (!crossSite && !isSameSite(furl, currentURL)) {
+        crossSite = true;
+        snapshot.remove('Cookie');
+        snapshot.remove('Authorization');
+      }
       this.document.clear();
       this.restoreHeaders(snapshot);
-      hop = this.attemptWithRetries(currentMethod, currentURL, snapshot);
+      hop = this.attemptWithRetries(currentMethod, currentURL, snapshot, crossSite);
       if (hop.denied) {
         return false;
       }
@@ -345,9 +373,10 @@ export class HttpPipeline {
     method: string,
     url: string,
     snapshot: NameValueMap,
+    crossSite: boolean,
   ): HopResult {
     let counter = 0;
-    let hop = this.attempt(method, url);
+    let hop = this.attempt(method, url, crossSite);
     while (!hop.sent || (!this.allowServerErrorResponse && hop.status > 500)) {
       if (hop.denied || this.isTerminated()) {
         return hop;
@@ -357,13 +386,13 @@ export class HttpPipeline {
       }
       counter += 1;
       this.restoreHeaders(snapshot);
-      hop = this.attempt(method, url);
+      hop = this.attempt(method, url, crossSite);
     }
     return hop;
   }
 
   /** One transport hop + response-side state (synapse HTTPMethod). */
-  private attempt(method: string, url: string): HopResult {
+  private attempt(method: string, url: string, crossSite: boolean): HopResult {
     // Wire-boundary guard (audit F-1): module-controlled header values
     // (and the cookie jar's raw names/values feeding the Cookie header)
     // are stored FMD2-verbatim, but a CR/LF reaching the wire would split
@@ -408,7 +437,7 @@ export class HttpPipeline {
       if (body !== '' && this.mimeType !== '') {
         requestHeaders['Content-Type'] = this.mimeType;
       }
-      if (this.enabledCookies) {
+      if (this.enabledCookies && !crossSite) {
         const cookieHeader = this.cookies.requestHeader();
         if (cookieHeader !== '' && requestHeaders['Cookie'] === undefined) {
           requestHeaders['Cookie'] = cookieHeader;

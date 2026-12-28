@@ -29,7 +29,7 @@ services:
       # overlay's env_file, so the base live default (`*`) would leak
       # into the hermetic leg. Pin the e2e allow-list back to the mock
       # container explicitly (same value e2e.env carries).
-      FMD_HTTP_ALLOW_HOSTS: e2e-mock
+      FMD_HTTP_ALLOW_HOSTS: e2e-mock.test
       # The trusted proxy requires the pinned public origin (the specs
       # browse http://localhost:3000 through the proxy).
       FMD_PUBLIC_ORIGIN: http://localhost:3000
@@ -73,6 +73,15 @@ services:
       - ../e2e/.tmp/fixtures/upstream:/srv/upstream:ro
       # The raw fixture lua tree the zipball was built from (provenance).
       - ../e2e/fixtures/lua:/srv/fixtures-lua:ro
+    # The app reaches the mock as `e2e-mock.test`, not the bare service
+    # name: FMD2's SplitURL (httpsendthread.pas:191-262) only sees a host
+    # when it contains a dot, so RemoveHostFromURLsPair (uData.pas:175-179)
+    # reduces every chapter link on a dotless host like `e2e-mock` to ''
+    # and drops it — the live-info scenario then shows 0 chapters.
+    networks:
+      default:
+        aliases:
+          - e2e-mock.test
     ports:
       # Host access for the e2e script's mock request-log assertion.
       - "127.0.0.1:8091:8081"

@@ -79,7 +79,9 @@ COMPOSE_CHECK_STRICT=1
 if [[ "$MODE" != "compose" ]]; then
   COMPOSE_CHECK_STRICT=0
 fi
-COMPOSE_CHECK_STRICT=$COMPOSE_CHECK_STRICT bash scripts/compose-check.sh "$ART"
+# (runs after the fixture prep below: the e2e overlay's env_file is
+# e2e/.tmp/fixtures/upstream/e2e.env, which prep.mjs writes — on a clean
+# checkout `compose config` cannot render before it exists.)
 
 # Pre-flight: the scenario owns ports 3000 (app) and 8091 (mock host
 # mapping) — a stale server from an earlier run would silently skunk the
@@ -101,13 +103,17 @@ npm run build -w @fmd/web --silent
 # module fetches those URLs verbatim (live info), so the base must be
 # the one THIS mode's app can actually reach.
 if [[ "$MODE" == "compose" ]]; then
-  MOCK_BASE="http://e2e-mock:8081"
+  # dotted network alias of the e2e-mock service: FMD2's SplitURL needs
+  # a dot to see a host (docker/compose.e2e.yml)
+  MOCK_BASE="http://e2e-mock.test:8081"
 else
   MOCK_BASE="http://127.0.0.1:8091"
 fi
 log "preparing fixture upstream tree (crafted catalog .7z + fixture zipball; mock base $MOCK_BASE)"
 node e2e/prep.mjs --out "$TMP/fixtures/upstream" --mock-base "$MOCK_BASE"
 cp "$TMP/fixtures/upstream/manifest.json" "$ART/fixture-manifest.json"
+
+COMPOSE_CHECK_STRICT=$COMPOSE_CHECK_STRICT bash scripts/compose-check.sh "$ART"
 
 MOCK_LOG="$LOGS/mock.log"
 APP_LOG="$LOGS/app.log"
@@ -119,7 +125,13 @@ if [[ "$MODE" == "compose" ]]; then
   # with other compose activity on the host. The trap registers BEFORE
   # `up` so a failed start still tears down partial state.
   COMPOSE="docker compose -p fmd-e2e -f docker/compose.yml -f docker/compose.e2e.yml --profile test"
-  down() { $COMPOSE down -v --remove-orphans >/dev/null 2>&1 || true; }
+  # Logs are captured BEFORE teardown so a failed run (CI's docker job
+  # uploads e2e/.tmp/logs) still carries every container's output.
+  down() {
+    $COMPOSE ps -a > "$LOGS/compose-ps.txt" 2>&1 || true
+    $COMPOSE logs --no-color > "$LOGS/compose-all.log" 2>&1 || true
+    $COMPOSE down -v --remove-orphans >/dev/null 2>&1 || true
+  }
   trap 'down' EXIT
   log "building the app image"
   $COMPOSE build app

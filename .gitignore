@@ -17,3 +17,7 @@ web/playwright-report/
 
 # e2e scratch (fixture prep output, logs, artifacts)
 e2e/.tmp/
+
+# SPA bundle (vite build output) — built by the Dockerfile, scripts/e2e.sh and
+# the process-mode quickstart; never committed (it went stale on main repeatedly)
+web/dist-web/

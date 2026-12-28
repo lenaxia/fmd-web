@@ -20,6 +20,10 @@ cd "$ROOT"
 
 ART="${1:-$ROOT/e2e/.tmp/artifacts}"
 STRICT="${COMPOSE_CHECK_STRICT:-0}"   # 1 = fail when no docker CLI at all
+# strict (default) = a pin that no longer matches the registry's current
+# node:24-bookworm-slim digest FAILS (the release/local gate); advisory =
+# warn only (PR CI: upstream re-publishing the tag is not the PR's fault).
+PIN_FRESHNESS="${COMPOSE_CHECK_PIN_FRESHNESS:-strict}"
 mkdir -p "$ART"
 
 log() { printf '[compose-check] %s\n' "$*"; }
@@ -100,10 +104,10 @@ if not any(v.get("target") == "/app/data" for v in vols):
 # app env: the e2e env_file landed (interpolated into the merge)
 env = app.get("environment") or {}
 required_env = {
-    "FMD2_CODELOAD_URL": "http://e2e-mock:8081/codeload",
-    "FMD_DB_URL": "http://e2e-mock:8081/FMD2-DB/master",
-    "FMD_DB_API_BASE": "http://e2e-mock:8081/api-github",
-    "FMD_HTTP_ALLOW_HOSTS": "e2e-mock",
+    "FMD2_CODELOAD_URL": "http://e2e-mock.test:8081/codeload",
+    "FMD_DB_URL": "http://e2e-mock.test:8081/FMD2-DB/master",
+    "FMD_DB_API_BASE": "http://e2e-mock.test:8081/api-github",
+    "FMD_HTTP_ALLOW_HOSTS": "e2e-mock.test",
     "FMD_STATIC_DIR": "/app/web/dist-web",
     "FMD_WEB_DATA_DIR": "/app/data",
     "PORT": "3000",
@@ -131,6 +135,11 @@ if "mock-upstream.mjs" not in cmd or "--port 8081" not in cmd:
 mock_ports = mock.get("ports") or []
 if not any(str(p.get("published")) == "8091" and str(p.get("target")) == "8081" for p in mock_ports):
     fail(f"e2e-mock must map host 8091 -> 8081, got {mock_ports}")
+# the app addresses the mock by a DOTTED alias: FMD2's SplitURL only
+# sees a host with a dot, so chapter links on `e2e-mock` would be dropped
+aliases = ((mock.get("networks") or {}).get("default") or {}).get("aliases") or []
+if "e2e-mock.test" not in aliases:
+    fail(f"e2e-mock must carry the default-network alias e2e-mock.test, got {aliases}")
 for v in mock.get("volumes") or []:
     src = v.get("source", "")
     # `compose config` renders bind sources absolute; if a relative path
@@ -156,8 +165,14 @@ CMD_FILE=$(sed -n 's/^CMD \["node", "\([^"]*\)"\]$/\1/p' docker/Dockerfile | tai
 # CMD_FILE is the dist-tree path (server/dist/src/runtime-entry.js):
 # its presence proves the runtime entry was built (npm run build).
 [[ -f "$ROOT/$CMD_FILE" ]] || fail "built runtime entry missing: $CMD_FILE (run npm run build)"
-[[ -d "$ROOT/web/dist-web" ]] || fail "SPA bundle missing (npm run build -w @fmd/web produces web/dist-web — a Dockerfile COPY source)"
-log "Dockerfile contract OK (non-root USER, HEALTHCHECK, CMD -> built runtime entry, COPY sources present)"
+# The SPA bundle is NOT a host-side prerequisite: the Dockerfile's build
+# stage runs `npm run build -w @fmd/web` itself and the runtime layer
+# copies it --from=build (web/dist-web is not committed — story 35).
+grep -q 'npm run build -w @fmd/web' docker/Dockerfile \
+  || fail "Dockerfile build stage must build the SPA (web/dist-web is not committed — the image is its only producer)"
+grep -q 'COPY --from=build .*/app/web/dist-web' docker/Dockerfile \
+  || fail "Dockerfile runtime layer must COPY the SPA bundle from the build stage"
+log "Dockerfile contract OK (non-root USER, HEALTHCHECK, CMD -> built runtime entry, SPA built in-image)"
 
 # ── digest pin freshness (registry check; advisory when offline) ───────
 PIN="sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202"
@@ -169,6 +184,12 @@ if TOKEN=$(curl -fsS --max-time 10 "https://auth.docker.io/token?service=registr
   if [[ "$RESOLVED" == "$PIN" ]]; then
     log "digest pin FRESH: node:24-bookworm-slim = $PIN"
     echo "$RESOLVED" > "$ART/mock-image-digest.txt"
+  elif [[ "$PIN_FRESHNESS" == "advisory" ]]; then
+    # PR CI (ci.yml docker job): the floating tag moving upstream is not
+    # a regression in the PR under test — annotate, do not fail. The
+    # pinned digest stays pullable, so the build itself is unaffected.
+    log "WARN: compose pin $PIN differs from the registry digest for node:24-bookworm-slim ($RESOLVED) — re-pin (docs/docker-pinning.md)"
+    echo "::warning title=stale node:24-bookworm-slim pin::compose-check: pinned $PIN, registry now $RESOLVED — re-pin per docs/docker-pinning.md"
   else
     fail "compose pin $PIN differs from the registry digest for node:24-bookworm-slim ($RESOLVED) — re-pin (docs/docker-pinning.md)"
   fi
@@ -220,7 +241,7 @@ sidecar = app_env.get("FMD_WEB_BROWSER_SIDECAR_URL")
 if sidecar is None:
     fail("app must carry the FMD_WEB_BROWSER_SIDECAR_URL env pass-through (empty default)")
 # Operator F1: the standalone (user-facing) compose renders the live
-# egress default; the e2e merge above stays pinned to e2e-mock.
+# egress default; the e2e merge above stays pinned to the mock (e2e-mock.test).
 allow = app_env.get("FMD_HTTP_ALLOW_HOSTS")
 if os.environ.get("FMD_HTTP_ALLOW_HOSTS") is None and allow != "*":
     fail(f"docker/compose.yml app must default FMD_HTTP_ALLOW_HOSTS to '*' (live site traffic), got {allow!r}")

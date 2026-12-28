@@ -40,3 +40,125 @@ jobs:
       # summary), even after a red one; the job still fails if any
       # gate is red.
       keep-going: true
+
+  # The image and the compose stack, on the VM (story 35). The `gates`
+  # job runs inside the pinned node:24-bookworm container, which has no
+  # docker daemon: there e2e.sh auto-selects the process-mode twin and
+  # compose-check SKIPs, so before this job no PR ever built the image,
+  # ran its HEALTHCHECK, rendered the compose files or booted Caddy in
+  # front of the app (the v0.5.0 audit's GAP 4). ubuntu-latest ships the
+  # docker engine + compose v2, so this job does all of it for real.
+  docker:
+    name: docker image + compose stack (VM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Toolchain
+        run: |
+          docker version --format 'docker engine {{.Server.Version}} / cli {{.Client.Version}}'
+          docker compose version
+          node --version
+
+      # The tree is built on the host too: compose-check asserts the
+      # Dockerfile CMD entry exists in the built tree, and e2e.sh's
+      # fixture prep (better-sqlite3 + 7zip-bin) runs from node_modules.
+      - name: npm ci + build
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      # web/dist-web is not committed (story 35): the image must build
+      # the SPA itself from a clean checkout. Guard against it being
+      # re-added (a stale committed bundle is what this replaced).
+      - name: web/dist-web is a build output, not repository content
+        run: |
+          tracked=$(git ls-files web/dist-web | head -5)
+          if [ -n "$tracked" ]; then
+            echo "::error::web/dist-web is tracked again — it is a build output (Dockerfile, scripts/e2e.sh and the process-mode quickstart build it): $tracked"
+            exit 1
+          fi
+
+      - name: Build the image (docker/Dockerfile, exactly as release.yml builds it)
+        run: |
+          docker build -f docker/Dockerfile \
+            --build-arg FMD_WEB_VERSION="$(node -p "require('./package.json').version")" \
+            --build-arg FMD_WEB_REVISION="${{ github.sha }}" \
+            -t fmd-web:ci .
+          docker image inspect fmd-web:ci --format 'image {{.Id}} user={{.Config.User}} health={{json .Config.Healthcheck.Test}}'
+          revision=$(docker image inspect fmd-web:ci --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+          echo "org.opencontainers.image.revision=$revision"
+          [ "$revision" = "${{ github.sha }}" ] || { echo "::error::OCI revision label $revision != ${{ github.sha }}"; exit 1; }
+
+      - name: Run the image; its own HEALTHCHECK must report healthy
+        run: |
+          docker run -d --name fmd-ci -p 127.0.0.1:3300:3000 fmd-web:ci
+          want=$(node -p "require('./package.json').version")
+          status=starting
+          # HEALTHCHECK: interval 30s, start-period 10s, retries 3 → the
+          # first probe lands ~30 s after start; cap the wait at 3 min.
+          for _ in $(seq 1 36); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' fmd-ci)
+            [ "$status" = healthy ] && break
+            [ "$(docker inspect --format '{{.State.Running}}' fmd-ci)" = true ] || break
+            sleep 5
+          done
+          docker inspect --format '{{json .State.Health}}' fmd-ci
+          [ "$status" = healthy ] || { echo "::error::image HEALTHCHECK status: $status"; docker logs fmd-ci; exit 1; }
+          body=$(curl -fsS http://127.0.0.1:3300/healthz)
+          echo "/healthz from the host: $body"
+          echo "$body" | grep -q "\"version\":\"$want\"" || { echo "::error::/healthz version != package.json $want"; exit 1; }
+          # The image serves the SPA it built (no committed bundle to fall back on).
+          docker exec fmd-ci test -f /app/web/dist-web/index.html
+          [ "$(docker exec fmd-ci id -u)" != 0 ] || { echo "::error::image runs as root"; exit 1; }
+          docker logs fmd-ci 2>&1 | grep -q 'serving SPA from /app/web/dist-web' \
+            || { echo "::error::the image did not serve its SPA bundle"; docker logs fmd-ci; exit 1; }
+
+      - name: Stop the image (SIGTERM drain)
+        if: always()
+        run: |
+          docker stop -t 30 fmd-ci >/dev/null 2>&1 || true
+          docker logs fmd-ci 2>&1 | tail -20 || true
+          docker rm -f fmd-ci >/dev/null 2>&1 || true
+
+      # compose-check with the real docker CLI, then the whole offline
+      # e2e (Phase 2 + Phase 3) in COMPOSE mode: proxy (Caddy) + app
+      # (the image) + the mock upstream, the compose healthchecks gating
+      # startup. e2e.sh runs compose-check STRICT in compose mode.
+      # Pin freshness: advisory on pull requests (the floating
+      # node:24-bookworm-slim tag moving upstream is not the PR's
+      # regression; the job annotates it), strict on main pushes and
+      # manual runs, so a stale pin surfaces before a tag.
+      - name: compose-check + compose-mode e2e (scripts/e2e.sh --mode compose --phase3)
+        env:
+          COMPOSE_CHECK_PIN_FRESHNESS: ${{ github.event_name == 'pull_request' && 'advisory' || 'strict' }}
+        run: |
+          (cd web && ../node_modules/.bin/playwright install --with-deps chromium)
+          bash scripts/e2e.sh --mode compose --phase3
+
+      - name: Compose diagnostics
+        if: failure()
+        run: |
+          # e2e.sh's teardown trap writes these before `compose down`.
+          cat e2e/.tmp/logs/compose-ps.txt 2>/dev/null || true
+          tail -n 200 e2e/.tmp/logs/compose-all.log 2>/dev/null || true
+
+      - name: Retain e2e artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-e2e-artifacts
+          path: |
+            e2e/.tmp/artifacts
+            e2e/.tmp/logs
+            web/test-results
+          if-no-files-found: ignore
+          retention-days: 7

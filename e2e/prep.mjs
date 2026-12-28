@@ -28,7 +28,7 @@ const require = createRequire(path.resolve(fileURLToPath(import.meta.url), '../.
 const Database = require('better-sqlite3');
 
 function parseArgs(argv) {
-  const args = { out: null, mockBase: 'http://e2e-mock:8081' };
+  const args = { out: null, mockBase: 'http://e2e-mock.test:8081' };
   for (let i = 2; i < argv.length; i += 2) {
     const key = argv[i]?.replace(/^--/, '');
     if (key === 'out') args.out = argv[i + 1];
@@ -404,11 +404,11 @@ function main() {
   const envVars = [
     `FMD2_REPO=${E2E.repo}`,
     `FMD2_LUA_SHA=${E2E.luaSha}`,
-    'FMD2_CODELOAD_URL=http://e2e-mock:8081/codeload',
-    'FMD_DB_URL=http://e2e-mock:8081/FMD2-DB/master',
-    'FMD_DB_API_BASE=http://e2e-mock:8081/api-github',
+    'FMD2_CODELOAD_URL=http://e2e-mock.test:8081/codeload',
+    'FMD_DB_URL=http://e2e-mock.test:8081/FMD2-DB/master',
+    'FMD_DB_API_BASE=http://e2e-mock.test:8081/api-github',
     'FMD_BOOTSTRAP_CATALOGS=' + E2E.catalogId,
-    'FMD_HTTP_ALLOW_HOSTS=e2e-mock',
+    'FMD_HTTP_ALLOW_HOSTS=e2e-mock.test',
     'FMD_STATIC_DIR=/app/web/dist-web',
     // D20 progress observability: fixture syncs finish in milliseconds;
     // stage pacing lets the compose e2e assert the banner + stage logs.

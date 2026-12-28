@@ -270,7 +270,10 @@ non-negotiables in the README.
    regenerated** in the same change — snapshot drift is a failed gate,
    not a follow-up.
 3. **Restart canon** (dev-preview restarts): find the real pid with
-   `pgrep -af 'runtime-entr[y]'`, `kill` it, then
+   `pgrep -af 'runtime-entr[y]'`, `kill` it, rebuild what the restart
+   serves — `npm run build && npm run build -w @fmd/web` (web/dist-web
+   is a build output and is not committed since story 35: a restart
+   without the second build serves no UI, or a stale one) — then
 
    ```sh
    FMD_WEB_DATA_DIR=/tmp/opencode/fmd-data PORT=3000 \

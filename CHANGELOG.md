@@ -6,6 +6,31 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **v0.5 audit follow-ups: engine redirects keep credentials on-site,
+  web/dist-web is a build output, PR CI builds the image and runs the
+  compose stack (story 35, `tsk-pristine-pamphlet-endures`)** — a module
+  request redirected to a different registrable domain now goes out
+  without the module's cookies and without a module-written `Cookie` or
+  `Authorization` header, for that hop and the rest of the chain;
+  same-site redirects (`www.a` → `img.a`, http → https) are unchanged.
+  FMD2 forwards them to any redirect target (synapse's name-only
+  `Cookies` list + `Headers.Assign(HTTPHeader)` per hop); the deviation
+  and its citations are in `docs/COMPAT.md` (HTTP shim divergences). The
+  registrable-domain helper is shared with the cover proxy (IP literals
+  are now their own site there too). `web/dist-web` is no longer
+  committed — it went stale on main repeatedly and every consumer
+  already builds it (Dockerfile build stage, `scripts/e2e.sh`, the
+  process-mode quickstart); a process-mode start without the SPA build
+  logs `WARNING: no SPA bundle at …`. `ci.yml` gains a `docker` job on
+  the VM: it builds `docker/Dockerfile`, waits for the image's own
+  HEALTHCHECK, checks `/healthz` and the in-image SPA, then runs
+  `scripts/e2e.sh --mode compose --phase3` (compose-check STRICT with the
+  real docker CLI + the full offline e2e through Caddy). The pin
+  freshness check is advisory on pull requests and strict on main
+  pushes (`COMPOSE_CHECK_PIN_FRESHNESS`). An offline test keeps the
+  FMD_AUTH value lists in the docs, the Caddyfile and the snippets in
+  agreement.
+
 - **Fixed: MangaKatana chapters download their pages (story 36,
   `tsk-subtle-reservoir-ambles`).** MangaKatana, a default starter site,
   lists a chapter's pages as a single-quoted JavaScript array with a

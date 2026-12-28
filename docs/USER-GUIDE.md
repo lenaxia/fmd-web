@@ -37,7 +37,7 @@ Without Docker, the process twin is the same app:
 
 ```sh
 npm install
-npm run build && npm run build -w @fmd/web
+npm run build && npm run build -w @fmd/web   # web/dist-web is built, not committed
 PORT=3000 FMD_STATIC_DIR=web/dist-web FMD_WEB_DATA_DIR=./data \
   node server/dist/src/runtime-entry.js
 ```
