@@ -20,7 +20,7 @@
  * AltTitles / Authors / Artists / Genres / Status / Summary each ONLY
  * when non-empty (pas:5172-5226).
  */
-import { useRef, type FocusEvent, type PointerEvent, type ReactElement, type ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { SquareArrowOutUpRight } from 'lucide-react';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
@@ -94,47 +94,6 @@ function MetadataFields(props: { readonly entry: EntryMetadata; readonly website
   );
 }
 
-/**
- * One pending open per hover/focus stretch. Radix HoverCard's onOpen
- * stores only the LATEST open-delay timer id, so a second onOpen while
- * one is pending (the pointer-enter AND the focus of the same click)
- * orphans the first timer: neither a pointer-leave nor the unmount
- * cleanup clears it, the card pops open after the pointer already left,
- * and in tests it fired after the jsdom teardown ("window is not
- * defined", web/test/all-sites-search.test.tsx). Swallowing the repeat
- * (a default-prevented trigger event skips Radix's handler) keeps
- * exactly one timer, which Radix's own close/unmount paths clear.
- */
-function useSingleOpenRequest(): {
-  readonly onPointerEnter: (event: PointerEvent) => void;
-  readonly onPointerLeave: () => void;
-  readonly onFocus: (event: FocusEvent) => void;
-  readonly onBlur: () => void;
-} {
-  const pending = useRef(false);
-  const request = (event: PointerEvent | FocusEvent): void => {
-    if (pending.current) {
-      event.preventDefault();
-      return;
-    }
-    pending.current = true;
-  };
-  const release = (): void => {
-    pending.current = false;
-  };
-  return {
-    onPointerEnter: (event: PointerEvent): void => {
-      // Radix ignores touch pointers here (excludeTouch) — so do we.
-      if (event.pointerType !== 'touch') {
-        request(event);
-      }
-    },
-    onPointerLeave: release,
-    onFocus: request,
-    onBlur: release,
-  };
-}
-
 export function EntryMetadataPopover(props: EntryMetadataPopoverProps): ReactElement {
   const { entry } = props;
   // '(hover: none)' — NOT '(hover: hover)': hover-capable pointers are
@@ -142,7 +101,6 @@ export function EntryMetadataPopover(props: EntryMetadataPopoverProps): ReactEle
   // branch-flip remount; only touch surfaces adapt after the media
   // query settles.
   const noHover: boolean = useMediaQuery('(hover: none)');
-  const openRequest = useSingleOpenRequest();
 
   if (!noHover) {
     return (
@@ -152,9 +110,7 @@ export function EntryMetadataPopover(props: EntryMetadataPopoverProps): ReactEle
         {...(props.open !== undefined ? { open: props.open } : {})}
         {...(props.onOpenChange !== undefined ? { onOpenChange: props.onOpenChange } : {})}
       >
-        <HoverCardTrigger asChild {...openRequest}>
-          {props.children}
-        </HoverCardTrigger>
+        <HoverCardTrigger asChild>{props.children}</HoverCardTrigger>
         <HoverCardContent
           data-testid="entry-metadata"
           data-entry-link={entry.link}

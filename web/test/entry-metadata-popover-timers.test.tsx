@@ -6,8 +6,10 @@
  * cleared by nothing — not by the pointer-leave, not by the unmount —
  * so the card opened after the pointer had left, and in the suite it
  * fired after web/test/all-sites-search.test.tsx's jsdom teardown
- * ("ReferenceError: window is not defined", hover-card.tsx:77). One
- * pending open per hover/focus stretch keeps exactly one timer.
+ * ("ReferenceError: window is not defined", hover-card.tsx:77). The
+ * shared web/src/components/ui/hover-card.tsx wrapper forwards one open
+ * request per approach and ends it when the card opens or closes, so a
+ * card dismissed with Escape still reopens on hover.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -77,6 +79,26 @@ describe('EntryMetadataPopover — one open-delay timer per hover/focus stretch'
     expect(screen.queryByTestId('entry-metadata')).toBeNull();
 
     fireEvent.focus(row);
+    act((): void => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(screen.getByTestId('entry-metadata')).toBeTruthy();
+  });
+
+  it('a focus-opened card dismissed with Escape reopens on hover while focus stays on the row', (): void => {
+    const row = renderRow();
+    fireEvent.focus(row);
+    act((): void => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(screen.getByTestId('entry-metadata')).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    act((): void => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(screen.queryByTestId('entry-metadata')).toBeNull();
+    // no blur in between: the pending request must not survive the close
+    fireEvent.pointerEnter(row, { pointerType: 'mouse' });
     act((): void => {
       vi.advanceTimersByTime(250);
     });
