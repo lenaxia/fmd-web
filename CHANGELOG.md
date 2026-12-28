@@ -28,6 +28,8 @@ semver (0.x = pre-1.0 development line).
   network failure separately, not together in one run. The TLC run
   scripts now keep their state under `/tmp/opencode`, refuse a disk that
   is more than 75% full, and stop a run past 1 GB of state. No product code changes.
+  F9, F13 and F17 are fixed in the code by story 39 (PR #20, merge `4354993`);
+  these model results are for the 0.5.0 code and were not re-run.
 
 - **v0.5 audit follow-ups: engine redirects keep credentials on-site,
   web/dist-web is a build output, PR CI builds the image and runs the

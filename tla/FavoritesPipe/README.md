@@ -22,6 +22,9 @@ deviations from the real code explicitly. Repro tests: `server/test/tla-repro/fa
 > * F16: the proposed F9 fix, keyed on the ledger, would skip every auto-download (corrected).
 > * F17: see above (REAL, low).
 >
+> **Update:** F9, F13 and F17 are fixed in the code by story 39 / PR #20 (merge `4354993`). The results in §10 are
+> for `a276160`, before that fix, and were not re-run.
+>
 > Sections 1–9 below are the 0.4.4 analysis and stay as written.
 
 ## 1. The protocol in plain words
@@ -513,7 +516,7 @@ then re-checked in review round 2, which added story 34's upgrade seed). TLC 202
 | `FixReAddSeed` | 02 | §8 asked for "seed from the ledger". Shipped: (a) `addFavorite` fetches live first and seeds the known list with the current live chapter list (FMD2 `Add` parity); (b) the diff also skips every link in the `downloaded_chapters` ledger, read after the fetch (`engine.ts:225`, `diff.ts:62`) | `Known` = stored list ∪ ledger; `Add` seeds `li` with the site list and needs `booted` (before boot the fetch is a 503 and no row is created) |
 | `FixLiveJobGuard` (new) | 12 + `RuntimeJobService` | `enqueueTx` replays the chapter's live row (queued/running/retry; a held row is queued) instead of inserting (`queue.ts:527-543`); `createDownload` does not enqueue a finished chapter (done row or library file, `download-lane.ts:351`, `:384`). The engine counts both as queued and dual-writes | `C2` inserts a row only for an admitted chapter, `engN` counts insertions; a triage retry replays while a live job exists. This, not `FixAtomicEnqueue`, is what covers F11 |
 | `FixUpgradeSeed` (new) | 34 (`3687e65`) | a schema step marks every favorite whose known list is empty when the `known_seed_pending` column is added, i.e. every row of a pre-0.5 data dir with an empty list (`store.ts:390-398`). Such a favorite's next successful `checkFavorite` is **seeded, not diffed** (`engine.ts:189-220`): the live list is merged into the known list and the marker is cleared, with no inbox row and no download. An empty live list keeps the marker. `checkMissing` ignores the marker | new flag (TRUE in `ALLFIX`) and constant `InitUpgraded`: the `InitFavs` rows are marked pre-0.5 rows. The marker (`sp`) and a ghost of the seeded links (`sl`) are fields of the favorite row, so a delete drops them and an add starts unmarked. `L_Inboxed`/`L_Delivered` exclude the seeded links (by design they are never fed or downloaded). New invariant `NoUpgradeFlood`: the backlog listed at upgrade time never reaches the inbox or the lane |
-| `FixFinalizeIdem` | **not shipped** | F9 is open: the lane re-runs a recovered job without consulting the library | FALSE in `ALLFIX`; `F9FIX` = `ALLFIX` + this flag, with the corrected condition of F16 |
+| `FixFinalizeIdem` | **not shipped** in `a276160`; F9 has since been fixed by story 39 / PR #20, merge `4354993` | F9 is open: the lane re-runs a recovered job without consulting the library | FALSE in `ALLFIX`; `F9FIX` = `ALLFIX` + this flag, with the corrected condition of F16 |
 | `FixAtomicEnqueue` | **not shipped** | the enqueue loop and the dual-write are still separate statements | FALSE in `ALLFIX` |
 
 The configs that existed before round 2 set `InitUpgraded = FALSE`. There the marker is never
@@ -639,6 +642,8 @@ ack and purge, both auto-download settings) fails the same way. With the F9 fix 
 `fixed_safety_combo_f9fix` and the three `f9fix_*` configs pass, so F9 is the only safety gap
 left in these bounds.
 
+*(F9 has since been fixed by story 39 / PR #20, merge `4354993`. This section records the `a276160` result.)*
+
 **F9 is open, as expected (REAL).** `fix_crash_finalize` (trace 23), `fix_crash_preboot_job`
 (23), `fix_hardcrash_enqueue` (24) and `fixed_safety_combo` (23) are the same scenario:
 1. The lane finalizes: the file is at its final path, `recordLibraryFile` and
@@ -648,6 +653,8 @@ left in these bounds.
    bounded. In `fix_hardcrash_enqueue` it is a kill -9 during a scheduler dispatch.
 3. `recoverOrphans` turns the row into `retry` (`queue.ts:832`), and the lane claims and
    downloads it again (`finN = 2`). The claim path does not call `isFinished`.
+
+*(F13 has since been fixed by story 39 / PR #20, merge `4354993`.)*
 
 **F13. The favorites digest starves when a sweep outlasts the interval. REAL (scale-dependent,
 low-medium severity).** `live_fixed` first failed `L_Digest`; `live_digest_starve` isolates it
@@ -744,6 +751,8 @@ It is modelled as `FixUpgradeSeed` (§10.1). Only the new configs were run:
 | `live_upgrade_fixed` | shipped | PASS (`L_Delivered`, `L_Inboxed`, `L_Checked`) | – | chapters published after the seed are fed and downloaded |
 | `witness_upgrade_dl` | shipped | witness hit | 23 | a seeded favorite later downloads a new chapter (not vacuous) |
 | `upgrade_seed_partial` | shipped, one truncated listing | `NoUpgradeFlood` violated | 14 | F17 |
+
+*(F17 has since been fixed by story 39 / PR #20, merge `4354993`.)*
 
 **F17. A truncated listing at the first post-upgrade check seeds only part of the backlog.
 REAL, low severity.**
