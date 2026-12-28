@@ -10,8 +10,8 @@
  *   filter=missing resumed one row too far and skipped a missing file;
  * - I5: /latest and /title returned a `nextCursor` they ignored —
  *   feeding it back served page 1 again, forever;
- * - E1: malformed JSON / an unsupported Content-Type was 500
- *   internal_error;
+ * - E1: malformed JSON / an unsupported Content-Type / an oversized
+ *   body was 500 internal_error;
  * - L1: a failed sync answered 200 `{ ok: true, result.state: failed }`.
  */
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -177,6 +177,9 @@ describe('E1: malformed requests are 400, never 500', (): void => {
     { name: 'malformed JSON', headers: { 'content-type': 'application/json' }, payload: '{"url":', reason: 'FST_ERR_CTP_INVALID_JSON_BODY' },
     { name: 'empty JSON body', headers: { 'content-type': 'application/json' }, payload: '', reason: 'FST_ERR_CTP_EMPTY_JSON_BODY' },
     { name: 'urlencoded body', headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: 'url=x', reason: 'FST_ERR_CTP_INVALID_MEDIA_TYPE' },
+    // Over Fastify's 1 MiB body limit: the same 400 class as the FMD2
+    // import's own upload cap (was 500; never a separate 413).
+    { name: 'oversized JSON body', headers: { 'content-type': 'application/json' }, payload: JSON.stringify({ url: 'x'.repeat(2 * 1024 * 1024) }), reason: 'FST_ERR_CTP_BODY_TOO_LARGE' },
   ];
   for (const c of cases) {
     it(`${c.name} → 400 bad_request (details.reason ${c.reason})`, async (): Promise<void> => {
@@ -195,7 +198,7 @@ describe('E1: malformed requests are 400, never 500', (): void => {
     expect(toErrorBody(plain).status).toBe(500);
     const tooLarge = Object.assign(new Error('Request body is too large'), { statusCode: 413, code: 'FST_ERR_CTP_BODY_TOO_LARGE' });
     expect(toErrorBody(tooLarge)).toEqual({
-      status: 413,
+      status: 400,
       body: { error: { code: 'bad_request', message: 'Request body is too large', details: { reason: 'FST_ERR_CTP_BODY_TOO_LARGE' } } },
     });
     const serverSide = Object.assign(new Error('x'), { statusCode: 500, code: 'FST_ERR_SOMETHING' });

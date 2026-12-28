@@ -385,6 +385,58 @@ describe('live responses + real ids validate against the served spec', (): void 
     expect(badJob.statusCode).toBe(400);
   });
 
+  it('every POST/PUT/DELETE declares the 400 its body parser answers (malformed or oversized body)', async (): Promise<void> => {
+    const bodies: ReadonlyArray<{ label: string; payload: string; reason: string }> = [
+      { label: 'malformed JSON', payload: '{"x":', reason: 'FST_ERR_CTP_INVALID_JSON_BODY' },
+      { label: 'oversized JSON', payload: JSON.stringify({ x: 'y'.repeat(2 * 1024 * 1024) }), reason: 'FST_ERR_CTP_BODY_TOO_LARGE' },
+    ];
+    // A syntactically valid id per declared schema: the body is refused
+    // before any handler (or id lookup) runs, so nothing is mutated.
+    const sampleId = (schema: unknown): string => {
+      const pattern = (schema as { pattern?: string }).pattern;
+      return pattern === '^\\d+$' ? '999999' : pattern === '^[0-9a-f]{32}$' ? STUB_MODULE_ID : 'zz';
+    };
+    let checked = 0;
+    for (const [template, ops] of Object.entries(doc.paths)) {
+      for (const [method, op] of Object.entries(ops)) {
+        if (method !== 'post' && method !== 'put' && method !== 'delete') {
+          continue;
+        }
+        let url = template;
+        for (const param of op.parameters ?? []) {
+          if (param.in === 'path') {
+            url = url.replace(`{${param.name}}`, encodeURIComponent(sampleId(param.schema)));
+          }
+        }
+        expect(op.responses['400'], `${method.toUpperCase()} ${template} declares 400`).toBeDefined();
+        const validate = validatorFor(
+          `/paths/${pointer(template)}/${method}/responses/400/content/${pointer('application/json')}/schema`,
+        );
+        for (const body of bodies) {
+          const res = await rt.app.inject({
+            method: method.toUpperCase() as 'POST',
+            url,
+            headers: { 'content-type': 'application/json' },
+            payload: body.payload,
+          });
+          expect(res.statusCode, `${method.toUpperCase()} ${template} ${body.label}: ${res.body.slice(0, 200)}`).toBe(400);
+          const parsed = res.json() as { error: { code: string; details?: { reason?: string } } };
+          expect(validate(parsed), `${method.toUpperCase()} ${template}: ${ajv.errorsText(validate.errors)}`).toBe(true);
+          expect(parsed.error.code).toBe('bad_request');
+          expect(parsed.error.details?.reason, `${method.toUpperCase()} ${template} ${body.label}`).toBe(body.reason);
+          checked += 1;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(80);
+    // No operation anywhere declares a 413: the size limit is one 400 class.
+    for (const ops of Object.values(doc.paths)) {
+      for (const op of Object.values(ops)) {
+        expect(op.responses['413']).toBeUndefined();
+      }
+    }
+  }, 60_000);
+
   it('the walk covered every listing and {id} resource the story names', (): void => {
     for (const key of [
       'get /api/jobs 200',

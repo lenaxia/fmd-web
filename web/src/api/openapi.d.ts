@@ -845,7 +845,7 @@ export interface paths {
         };
         /**
          * Finalized chapter artifacts (§7.1 library listing)
-         * @description Newest-first page over the library rows (one per packed chapter file, `library/<manga>/<file>` — the flat series layout; duplicates live under `<manga> [<module>]`). `cursor` is the keyset boundary like /api/jobs: every non-last page carries `nextCursor` (for every `filter` except `orphans`, which is one unpaged list) and the last page has none. [file-state] Rows carry additive stat-verified fields (`state` downloaded|missing, `verifiedAt`, root-relative `path` + `absolutePath`, `mtime`) and the Library page chips ride `filter`: `all` (default), `missing` (stat-verified missing rows, keyset-paginated) or `orphans` (serves the LAST RESCAN's persisted orphan list — orphan truth is rescan truth, never a live walk per listing).
+         * @description Newest-first page over the library rows (one per packed chapter file, `library/<manga>/<file>` — the flat series layout; duplicates live under `<manga> [<module>]`). `cursor` is the keyset boundary like /api/jobs: every non-last page carries `nextCursor` (for every `filter` except `orphans`, which is one unpaged list) and the last page has none — keep following it until a page comes back without one. `filter=missing` stats at most 5000 rows per request, so one of its pages can be short or even empty while still carrying `nextCursor`. [file-state] Rows carry additive stat-verified fields (`state` downloaded|missing, `verifiedAt`, root-relative `path` + `absolutePath`, `mtime`) and the Library page chips ride `filter`: `all` (default), `missing` (stat-verified missing rows, keyset-paginated) or `orphans` (serves the LAST RESCAN's persisted orphan list — orphan truth is rescan truth, never a live walk per listing).
          */
         get: operations["listLibrary"];
         put?: never;
@@ -1744,7 +1744,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1796,7 +1796,7 @@ export interface operations {
                     "application/json": components["schemas"]["ModuleSummary"];
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1854,7 +1854,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1901,7 +1901,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1994,7 +1994,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2038,7 +2038,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2091,7 +2091,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2189,7 +2189,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2231,7 +2231,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2278,7 +2278,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2322,7 +2322,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2366,7 +2366,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2412,7 +2412,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2457,7 +2457,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2503,7 +2503,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2548,6 +2548,15 @@ export interface operations {
                         status?: number;
                         error?: string;
                     };
+                };
+            };
+            /** @description Unreadable request: the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
                 };
             };
             /** @description No webhook url configured — set one via PUT /api/settings/webhook first */
@@ -2595,7 +2604,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingsResponse"];
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2657,7 +2666,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2722,7 +2731,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2793,7 +2802,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2853,7 +2862,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2931,7 +2940,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3226,7 +3235,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3277,7 +3286,7 @@ export interface operations {
                     "application/json": components["schemas"]["InfoResponse"];
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3336,7 +3345,7 @@ export interface operations {
                     "application/json": Record<string, never>;
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3421,7 +3430,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3498,7 +3507,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3618,7 +3627,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3675,7 +3684,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3731,7 +3740,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3796,7 +3805,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3864,7 +3873,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3939,7 +3948,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Scope does not apply to this action */
+            /** @description Scope does not apply to this action, the request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4022,7 +4031,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4070,7 +4079,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4116,7 +4125,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4154,6 +4163,15 @@ export interface operations {
                     "application/json": {
                         acknowledged: number;
                     };
+                };
+            };
+            /** @description Unreadable request: the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
                 };
             };
             /** @description Unhandled server failure (typed error envelope) */
@@ -4242,7 +4260,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4317,7 +4335,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4358,7 +4376,7 @@ export interface operations {
                     "application/json": Record<string, never>;
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4420,7 +4438,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4480,7 +4498,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4529,7 +4547,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4596,7 +4614,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4657,7 +4675,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4719,7 +4737,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4772,7 +4790,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4830,7 +4848,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4894,7 +4912,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4979,7 +4997,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5028,6 +5046,15 @@ export interface operations {
                     };
                 };
             };
+            /** @description Unreadable request: the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
             /** @description Unhandled server failure (typed error envelope) */
             500: {
                 headers: {
@@ -5072,7 +5099,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5133,7 +5160,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type (typed error envelope; framework refusals carry `details.reason` = the FST_* code) */
+            /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5229,7 +5256,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Not multipart, no recognizable FMD2 file, corrupt archive/database, or over the 100 MB cap */
+            /** @description Not multipart, no recognizable FMD2 file, corrupt archive/database, over the 100 MB per-file cap, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5312,7 +5339,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description No upload or token, oversize, or corrupt file */
+            /** @description No upload or token, over the 100 MB per-file cap, corrupt file, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5386,6 +5413,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiTokenResponse"];
+                };
+            };
+            /** @description Unreadable request: the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
                 };
             };
             /** @description Env-pinned (FMD_WEB_API_TOKEN) — rotate the secret in the deployment environment */

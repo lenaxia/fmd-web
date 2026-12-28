@@ -21,9 +21,12 @@ semver (0.x = pre-1.0 development line).
   out (it wins over `page`). Before, they served page 1 again, so a
   script following the cursor looped forever. **Behaviour changes
   (status codes only; the bodies and the 200 shapes are unchanged):**
-  malformed JSON, an empty JSON body or an unsupported `Content-Type` is
-  `400 bad_request` with `details.reason` set to the parser's `FST_*`
-  code (was `500 internal_error`). A failed sync is no longer
+  malformed JSON, an empty JSON body, an unsupported `Content-Type` or a
+  JSON body over the 1 MiB limit is `400 bad_request` with
+  `details.reason` set to the parser's `FST_*` code (was `500
+  internal_error`). An oversized body gets the same 400 as an FMD2
+  import file over its 100 MB cap; the API never answers 413. Every
+  `POST`/`PUT`/`DELETE` in the OpenAPI document now declares that 400. A failed sync is no longer
   `200 {"ok":true}`: `POST /api/sync/catalog/:id` answers 404 `not_found`
   (`details.reason: "no_catalog"`) when FMD2-DB has no catalog for the
   site, and 502 `upstream_error` for any other failure, with the outcome
@@ -34,8 +37,10 @@ semver (0.x = pre-1.0 development line).
   The new `server/test/api/openapi-contract.test.ts` runs the real
   runtime and checks real responses and real job, library, favorite and
   module ids against the served spec with ajv. It also walks every
-  listing to the end and runs a strict openapi-typescript generation, so
-  spec/server drift fails CI. Sync calls still block until they finish
+  listing to the end, sends a malformed and an oversized body to every
+  `POST`/`PUT`/`DELETE` and runs a strict openapi-typescript generation,
+  so spec/server drift fails CI. "Sync all" toasts keep the failed count
+  ("2 of 5 catalog(s) failed to sync"). Sync calls still block until they finish
   (progress streams over `/ws`). See `docs/API.md`.
 
 - **V8 wasm crash mitigated in the server and in the test gate (story

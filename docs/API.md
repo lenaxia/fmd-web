@@ -399,6 +399,10 @@ FID=<file id>
 curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/library/$FID/file" -o chapter.zip
 ```
 
+Keep following `nextCursor` until a page comes back without one; do not stop on a
+short page. `?filter=missing` checks at most 5000 rows on disk per request, so one
+of its pages can be short or even empty and still carry `nextCursor`.
+
 ### Sync triggers
 
 ```bash
@@ -423,8 +427,10 @@ A request the server cannot read is a client error: malformed JSON, an empty bod
 sent as `application/json`, or an unsupported `Content-Type` (for example a form
 post) is `400 bad_request` with `details.reason` naming the parser refusal
 (`FST_ERR_CTP_INVALID_JSON_BODY`, `FST_ERR_CTP_EMPTY_JSON_BODY`,
-`FST_ERR_CTP_INVALID_MEDIA_TYPE`); a body over the size limit is `413`. Through
-0.5.0 these were `500 internal_error`.
+`FST_ERR_CTP_INVALID_MEDIA_TYPE`). A JSON body over the 1 MiB limit is the same
+`400 bad_request` (`FST_ERR_CTP_BODY_TOO_LARGE`), like an FMD2 import file over its
+100 MB cap; the API never answers 413. Every `POST`/`PUT`/`DELETE` in the OpenAPI
+document declares this 400. Through 0.5.0 these were `500 internal_error`.
 
 ### Webhook — the ONE outbound notification surface
 

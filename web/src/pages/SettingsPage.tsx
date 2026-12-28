@@ -38,6 +38,7 @@ import {
   useCheckModule,
   useModules,
   useProvisionCatalog,
+  syncAllFailureSummary,
   useSyncAllCatalogs,
   useSyncModules,
   useUpdateModule,
@@ -617,9 +618,9 @@ export function SettingsPage(): ReactElement {
           progressToast.done(catalogToast.current, `Catalog sync complete: ${data.results.length} catalog(s)`);
         }
       },
-      onError: (): void => {
+      onError: (error): void => {
         if (catalogToast.current !== null) {
-          progressToast.fail(catalogToast.current, 'Catalog sync failed');
+          progressToast.fail(catalogToast.current, syncAllFailureSummary(error));
         }
       },
     });

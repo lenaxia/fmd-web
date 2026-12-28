@@ -570,6 +570,17 @@ export function useSyncModules(): UseMutationResult<SyncModulesT, ApiError, void
   });
 }
 
+/**
+ * Toast copy for a failed "sync all". A partial failure is a 502 whose
+ * message leads with the count ("2 of 5 catalog(s) failed to sync — …");
+ * the count is kept, the per-catalog detail stays in the error banner.
+ */
+export function syncAllFailureSummary(error: unknown): string {
+  const message = error instanceof ApiError ? error.message : '';
+  const count = /^\d+ of \d+ catalog\(s\) failed to sync/.exec(message);
+  return count === null ? 'Catalog sync failed' : `Catalog sync: ${count[0]}`;
+}
+
 export function useSyncAllCatalogs(): UseMutationResult<SyncAllT, ApiError, void> {
   const client = useApiClient();
   return useMutation<SyncAllT, ApiError, void>({

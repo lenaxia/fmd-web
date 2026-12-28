@@ -43,7 +43,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { navigate, navigateToManga, type RouteName } from '../../router';
-import { useFavoritesCheckBatch, useModules, useSyncAllCatalogs } from '../../api/hooks';
+import { syncAllFailureSummary, useFavoritesCheckBatch, useModules, useSyncAllCatalogs } from '../../api/hooks';
 import { promptInstall, useInstallAvailability } from '../../state/pwa-install';
 import { useRecentManga, type RecentManga } from '../../state/recents';
 import { useTheme } from '../../state/theme';
@@ -171,8 +171,8 @@ export function CommandPalette(props: {
         const updated = result.results.filter((row): boolean => row.state === 'updated').length;
         toast.success(`Catalog sync finished: ${String(updated)} updated`);
       },
-      onError: (): void => {
-        toast.error('Catalog sync failed');
+      onError: (error): void => {
+        toast.error(syncAllFailureSummary(error));
       },
     });
   };

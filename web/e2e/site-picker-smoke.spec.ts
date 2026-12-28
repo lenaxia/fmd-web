@@ -104,12 +104,18 @@ async function installPickerMockApi(
       // (tsk-daring-hurdle-kicks: the entries had opened and the status
       // had withdrawn before the copy assertion ran).
       held.push((): void => {
+        const error = 'no-catalog: FMD2-DB has no catalog archive for this site (HTTP 404)';
+        // The server's wire since story 27: a failed sync is never a 200 —
+        // 404 not_found (reason no_catalog), the outcome in details.result.
         void route.fulfill({
-          status: 200,
+          status: 404,
           contentType: 'application/json',
           body: JSON.stringify({
-            ok: true,
-            result: { id, state: 'failed', error: 'no-catalog: FMD2-DB has no catalog archive for this site (HTTP 404)' },
+            error: {
+              code: 'not_found',
+              message: `catalog sync of ${id} failed: ${error}`,
+              details: { reason: 'no_catalog', result: { id, state: 'failed', error } },
+            },
           }),
         });
       });

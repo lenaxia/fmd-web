@@ -190,12 +190,15 @@ const errorResponse = (status: number, description: string): [string, ResponseEn
   { description, schema: ApiErrorEnvelopeSchema },
 ];
 
+/** What every body-carrying refusal says (one 400 class, `details.reason` names it). */
+const BODY_REFUSAL =
+  'the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported ' +
+  'Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = ' +
+  'the FST_* code)';
 const validation = (): [string, ResponseEntry] =>
-  errorResponse(
-    400,
-    'Request failed schema validation, or the body was malformed JSON / sent with an unsupported Content-Type ' +
-      '(typed error envelope; framework refusals carry `details.reason` = the FST_* code)',
-  );
+  errorResponse(400, `Request failed schema validation, or ${BODY_REFUSAL}`);
+/** Methods whose requests Fastify parses a body for (and so can refuse). */
+const BODY_METHODS: ReadonlySet<RouteOperation['method']> = new Set(['post', 'put', 'delete']);
 const notFound = (what: string): [string, ResponseEntry] => errorResponse(404, `${what} not found`);
 const upstream = (why: string): [string, ResponseEntry] => errorResponse(502, why);
 const malformedCursor = (): [string, ResponseEntry] => errorResponse(400, 'Malformed cursor');
@@ -1042,7 +1045,7 @@ const OPERATIONS: readonly RouteOperation[] = [
     body: JobBulkActionRequestSchema,
     responses: {
       200: { description: 'Bulk outcome: count + touched snapshots', schema: JobBulkActionResponseSchema },
-      ...errors(validation(), errorResponse(400, 'Scope does not apply to this action'), internal()),
+      ...errors(validation(), errorResponse(400, `Scope does not apply to this action, the request failed schema validation, or ${BODY_REFUSAL}`), internal()),
     },
   },
   {
@@ -1180,7 +1183,9 @@ const OPERATIONS: readonly RouteOperation[] = [
     description:
       'Newest-first page over the library rows (one per packed chapter file, `library/<manga>/<file>` — the flat series layout; duplicates live under `<manga> [<module>]`). ' +
       '`cursor` is the keyset boundary like /api/jobs: every non-last page carries `nextCursor` (for every ' +
-      '`filter` except `orphans`, which is one unpaged list) and the last page has none. [file-state] Rows carry additive stat-verified fields ' +
+      '`filter` except `orphans`, which is one unpaged list) and the last page has none — keep following it ' +
+      'until a page comes back without one. `filter=missing` stats at most 5000 rows per request, so one of ' +
+      'its pages can be short or even empty while still carrying `nextCursor`. [file-state] Rows carry additive stat-verified fields ' +
       "(`state` downloaded|missing, `verifiedAt`, root-relative `path` + `absolutePath`, `mtime`) and the Library " +
       'page chips ride `filter`: `all` (default), `missing` (stat-verified missing rows, keyset-paginated) or ' +
       '`orphans` (serves the LAST RESCAN\'s persisted orphan list — orphan truth is rescan truth, never a live ' +
@@ -1510,7 +1515,7 @@ const OPERATIONS: readonly RouteOperation[] = [
       200: { description: 'The import preview (nothing written)', schema: Fmd2ImportPreviewSchema },
       ...errors(
         validation(),
-        errorResponse(400, 'Not multipart, no recognizable FMD2 file, corrupt archive/database, or over the 100 MB cap'),
+        errorResponse(400, `Not multipart, no recognizable FMD2 file, corrupt archive/database, over the 100 MB per-file cap, or ${BODY_REFUSAL}`),
         internal(),
       ),
     },
@@ -1538,7 +1543,7 @@ const OPERATIONS: readonly RouteOperation[] = [
       ...errors(
         validation(),
         notFound('Analyze token'),
-        errorResponse(400, 'No upload or token, oversize, or corrupt file'),
+        errorResponse(400, `No upload or token, over the 100 MB per-file cap, corrupt file, or ${BODY_REFUSAL}`),
         internal(),
       ),
     },
@@ -1883,9 +1888,16 @@ export function generateOpenApiDocument(version: string): OpenApiDocument {
   }
 
   for (const op of OPERATIONS) {
+    // Any POST/PUT/DELETE can be refused by the body parser before its
+    // handler runs — even one that reads no body — so each declares the
+    // 400 (an operation's own 400 entry, when present, already says so).
+    const opResponses: Readonly<Record<string, ResponseEntry>> =
+      BODY_METHODS.has(op.method) && op.responses['400'] === undefined
+        ? { ...op.responses, ...errors(errorResponse(400, `Unreadable request: ${BODY_REFUSAL}`)) }
+        : op.responses;
     const responses: Record<string, unknown> = {};
-    for (const status of Object.keys(op.responses).map(Number).sort((a, b) => a - b)) {
-      const entry = op.responses[String(status)];
+    for (const status of Object.keys(opResponses).map(Number).sort((a, b) => a - b)) {
+      const entry = opResponses[String(status)];
       if (entry === undefined) {
         continue;
       }

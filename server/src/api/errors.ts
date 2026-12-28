@@ -53,9 +53,9 @@ export function notFound(kind: string, id: string): ApiError {
 /**
  * A request the HTTP framework refused before any handler ran: Fastify's
  * body parsing (malformed JSON, an empty JSON body, an unsupported
- * Content-Type, a body over the limit) and the multipart plugin throw
- * errors carrying a 4xx `statusCode` and an `FST_*` code. Those are
- * CLIENT errors — never `internal_error`.
+ * Content-Type, a body over the 1 MiB limit) and the multipart plugin
+ * throw errors carrying a 4xx `statusCode` and an `FST_*` code. Those
+ * are CLIENT errors — never `internal_error` — rendered as 400.
  */
 function frameworkClientError(err: unknown): { status: number; reason: string; message: string } | undefined {
   if (!(err instanceof Error)) {
@@ -68,10 +68,11 @@ function frameworkClientError(err: unknown): { status: number; reason: string; m
   if (typeof code !== 'string' || !code.startsWith('FST_')) {
     return undefined;
   }
-  // 413 keeps its own status (the remedy differs: send less); every
-  // other refused request — bad JSON, wrong or missing content type —
-  // is a plain 400 so scripts key on one status class.
-  return { status: statusCode === 413 ? 413 : 400, reason: code, message: err.message };
+  // Every refused request — bad JSON, a wrong or missing content type,
+  // a body over the size limit (Fastify's 413) — is a plain 400, the
+  // same class the FMD2 import's own 100 MB upload cap answers, so
+  // scripts key on one status; `details.reason` names the refusal.
+  return { status: 400, reason: code, message: err.message };
 }
 
 /** Render any thrown value into the envelope (error handler input). */
