@@ -108,8 +108,10 @@ describe('download lane — F9 crash between finalize and done', (): void => {
     expect(site.pathsFor('/img/')).toHaveLength(PAGES);
     expect(library.allLibraryLedgerRows()).toHaveLength(1);
 
-    // Crash: the outcome is never applied (the row stays `running`);
-    // boot recovery turns it into a retry the lane claims again.
+    // The attempt's durable progress snapshot (the runner flushes it);
+    // then the crash: the outcome is never applied (the row stays
+    // `running`) and boot recovery turns it into a retry the lane claims.
+    harness.queue.updateProgress(first.job.id, { stage: 'download', done: PAGES, total: PAGES });
     expect(harness.queue.get(first.job.id)?.state).toBe('running');
     expect(harness.queue.recoverOrphans()).toBe(1);
     await harness.clock.advance(24 * 60 * 60 * 1000);
@@ -125,7 +127,48 @@ describe('download lane — F9 crash between finalize and done', (): void => {
     expect(fs.existsSync(rows[0]?.path ?? '')).toBe(true);
     // the ledger is (re)written and the row carries the artifact path
     expect(library.getDownloadedChapters(MODULE, `${base}/berserk/`)).toContain('chapter-1');
-    expect(second.progress).toContainEqual(expect.objectContaining({ libraryPath: rows[0]?.path }));
+    // the row keeps its real page total (not 0/0) and the artifact path
+    expect(second.progress).toContainEqual(
+      expect.objectContaining({ stage: 'finalize', done: PAGES, total: PAGES, libraryPath: rows[0]?.path }),
+    );
+  });
+
+  it('a recorded file that is gone from disk is NOT finished: the recovered job downloads again', async (): Promise<void> => {
+    const h = handler();
+    harness.queue.enqueue(payload() as never);
+    const first = await runClaimed(h);
+    expect(first.type).toBe('done');
+    const recorded = library.allLibraryLedgerRows()[0]?.path ?? '';
+    fs.rmSync(recorded); // lost in the crash window
+    expect(harness.queue.recoverOrphans()).toBe(1);
+    await harness.clock.advance(24 * 60 * 60 * 1000);
+    const second = await runClaimed(h);
+    expect(second.job.attempts).toBe(2);
+    expect(second.type).toBe('done');
+    expect(site.pathsFor('/img/')).toHaveLength(2 * PAGES);
+    expect(fs.existsSync(recorded)).toBe(true);
+  });
+
+  it('a RE-CLAIMED explicit redownload (crash before its finalize) still downloads', async (): Promise<void> => {
+    const h = handler();
+    harness.queue.enqueue(payload() as never);
+    const first = await runClaimed(h);
+    expect(first.type).toBe('done');
+    harness.queue.transition(first.job.id, 'done');
+    // the redownload row is created later than the file it replaces …
+    await harness.clock.advance(Date.now() + 60_000);
+    harness.queue.enqueue(payload() as never, { idempotencyKey: 'redl' });
+    // … its first attempt is claimed, then the process dies before finalize
+    const claimed = harness.queue.claim('download', { workerId: 'w-0' });
+    expect(claimed?.attempts).toBe(1);
+    expect(harness.queue.recoverOrphans()).toBe(1);
+    await harness.clock.advance(24 * 60 * 60 * 1000);
+    const again = await runClaimed(h);
+    expect(again.job.id).toBe(claimed?.id);
+    expect(again.job.attempts).toBe(2);
+    expect(again.type).toBe('done');
+    // the older file predates the row: not a finish of THIS row
+    expect(site.pathsFor('/img/')).toHaveLength(2 * PAGES);
   });
 
   it('a ledger-only chapter (written at enqueue, never finished) is still downloaded (F16)', async (): Promise<void> => {

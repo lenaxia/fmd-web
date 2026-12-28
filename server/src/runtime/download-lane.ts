@@ -1,4 +1,4 @@
-import { rmdirSync, rmSync } from 'node:fs';
+import { existsSync, rmdirSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type {
   JobActionTypeT,
@@ -1018,8 +1018,10 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
       // older), so the row completes without fetching again. Never keyed
       // on the ledger: the engine writes the ledger at enqueue (F16).
       // Only a re-claim (attempts > 1) can be that row: the crash is
-      // always followed by recoverOrphans → retry → claim again.
-      const finishedPath =
+      // always followed by recoverOrphans → retry → claim again. A row
+      // whose file is gone from disk (deleted in the crash window) is
+      // not finished: the chapter downloads again.
+      const recordedPath =
         job.attempts > 1
           ? deps.library.libraryFilePathForChapter(
               payload.moduleId,
@@ -1028,6 +1030,7 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
               job.createdAt,
             )
           : undefined;
+      const finishedPath = recordedPath !== undefined && existsSync(recordedPath) ? recordedPath : undefined;
       if (finishedPath !== undefined) {
         // The crash may have landed between the record and the ledger
         // dual-write; the merge is idempotent.
@@ -1039,7 +1042,10 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
         });
         deps.log(`job ${job.id}: ${payload.chapterLink} already finalized at ${finishedPath} — marked done, not downloaded again`);
         workLease.complete();
-        ctx.setProgress({ stage: 'finalize', done: 0, total: 0, libraryPath: finishedPath });
+        // Keep the pre-crash attempt's page count (as PR #19 does); only
+        // the artifact path is authoritative here.
+        const total = job.progress?.total ?? 0;
+        ctx.setProgress({ stage: 'finalize', done: total, total, libraryPath: finishedPath });
         return { type: 'done' };
       }
       // [check-races] NORTHSTAR §3 clamp, BEFORE any traffic: a save-to
