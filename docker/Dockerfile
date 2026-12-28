@@ -24,6 +24,20 @@ COPY contract/package.json contract/
 COPY server/package.json server/
 COPY corpus/package.json corpus/
 COPY web/package.json web/
+
+# Version single source of truth = the ROOT package.json `version`
+# (the server reads it at runtime: server/src/version.ts). The release
+# workflow passes the pushed tag minus its `v` as FMD_WEB_VERSION; the
+# build FAILS here, before npm ci, unless the tag's core version (its
+# prerelease suffix stripped) equals package.json: v0.5.0 and
+# v0.5.0-rc2 build on 0.5.0, v0.5.1 does not. The rule lives in
+# scripts/release/version-check.ts, which the release workflow's
+# preflight job also runs (plain node, no deps). Local builds may omit
+# the arg (label falls back to `local`).
+ARG FMD_WEB_VERSION=""
+COPY scripts/release/version-check.ts scripts/release/notes.ts scripts/release/
+RUN node scripts/release/version-check.ts --stamp "$FMD_WEB_VERSION"
+
 RUN npm ci --no-audit --no-fund
 
 # Sources + build (project references build contract → server/corpus/web;
@@ -37,26 +51,24 @@ RUN npm run build \
     && npm run build -w @fmd/web \
     && npm prune --omit=dev --no-audit --no-fund
 
-# Version single source of truth = the ROOT package.json `version`
-# (the server reads it at runtime: server/src/version.ts). The release
-# workflow passes the pushed tag minus its `v` as FMD_WEB_VERSION; a
-# tag that disagrees with package.json FAILS the image build here, so
-# the image label, the image tag and /healthz can never diverge.
-# Local builds may omit it (label falls back to `local`).
-ARG FMD_WEB_VERSION=""
-RUN node -e "const want = process.argv[1]; const have = require('./package.json').version; if (want !== '' && want !== have) { console.error('FMD_WEB_VERSION=' + want + ' != package.json version ' + have + ' (bump package.json before tagging)'); process.exit(1); } console.log('version stamp OK:', want === '' ? 'local build (package.json ' + have + ')' : have);" "$FMD_WEB_VERSION"
 
 FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS runtime
 
 # Release stamp: OCI image label + the composed fmd-web:<tag> name
 # (compose.yml FMD_WEB_IMAGE_TAG, default `local`). The version is NOT
 # a literal here: it is the build arg the build stage above verified
-# against the root package.json (the single source of truth). License:
+# against the root package.json (the single source of truth); for a
+# prerelease it is the full tag version (0.5.0-rc2) while /healthz
+# reports package.json (0.5.0). The revision is the tagged commit SHA
+# (release workflow build arg; `unknown` for local builds). License:
 # GPL-2.0-only, matching LICENSE (derivative work re-hosting FMD2's
 # GPLv2 Lua modules).
 ARG FMD_WEB_VERSION=""
+ARG FMD_WEB_REVISION=""
 LABEL org.opencontainers.image.title="fmd-web" \
       org.opencontainers.image.version="${FMD_WEB_VERSION:-local}" \
+      org.opencontainers.image.revision="${FMD_WEB_REVISION:-unknown}" \
+      org.opencontainers.image.source="https://github.com/lenaxia/fmd-web" \
       org.opencontainers.image.description="Dockerized web rebuild of FMD2 running FMD2's Lua site-module ecosystem and FMD2-DB catalogs unchanged (DESIGN.md v5)" \
       org.opencontainers.image.licenses="GPL-2.0-only"
 

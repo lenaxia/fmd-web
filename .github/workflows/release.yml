@@ -11,8 +11,15 @@ name: release
 # workflow_dispatch re-runs an EXISTING tag (input: tag) — same gates,
 # same image build (tags re-pushed), release created-or-updated.
 #
+# A preflight job runs first (seconds, plain node, no npm ci): the tag's
+# core version must equal package.json, every workspace manifest must
+# mirror it, and a stable tag needs its CHANGELOG section
+# (scripts/release/version-check.ts; the Dockerfile build stage runs the
+# same rule). Prerelease tags vX.Y.Z-… publish on package.json X.Y.Z:
+# exact image tag only, a GitHub prerelease, the [X.Y.Z] CHANGELOG body.
+#
 # Permissions are job-scoped and minimal:
-#   - gates:  contents:read (checkout the tag)
+#   - preflight, gates: contents:read (checkout the tag)
 #   - image:  contents:read + packages:write (push to ghcr)
 #   - release: contents:write — creating a GitHub Release is a contents
 #     write by definition (there is no separate releases permission);
@@ -46,10 +53,40 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # ── Job 0: version preflight (seconds, before the gate battery) ───
+  # The run 52269399575 lesson: v0.5.0-rc1 went green through ~11 min
+  # of gates, waited ~17 min for a runner and then failed 2 min into
+  # the docker build on the version check. This job applies that rule
+  # (and the CHANGELOG / manifest checks) up front with plain node.
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Tag ↔ package.json ↔ CHANGELOG (scripts/release/version-check.ts)
+        run: node scripts/release/version-check.ts "$TAG"
+
+      - name: Dry-run the image tags this release will push
+        run: |
+          KNOWN=$(git ls-remote --refs --tags origin | sed 's|.*refs/tags/||')
+          node scripts/release/image-tags.ts "$TAG" $KNOWN
+
   # ── Job 1: the full gate battery at the tagged commit ─────────────
   # Defined ONCE in gates.yml (also called by ci.yml on every PR and
   # push to main), so the release gate and the PR gate cannot drift.
   gates:
+    needs: preflight
     permissions:
       contents: read
     uses: ./.github/workflows/gates.yml
@@ -78,6 +115,13 @@ jobs:
           node-version: 24
           cache: npm
 
+      # The same check as the preflight job, again on this checkout,
+      # before anything is installed, built or pushed.
+      - name: Version check (scripts/release/version-check.ts)
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: node scripts/release/version-check.ts "$TAG"
+
       - name: npm ci (tsx for the release scripts)
         run: npm ci
 
@@ -98,8 +142,11 @@ jobs:
             echo "TAG=$TAG"
             # The image version label (docker/Dockerfile FMD_WEB_VERSION):
             # the tag minus its leading v; the Dockerfile build stage
-            # fails unless it equals the root package.json version.
+            # fails unless its core version equals package.json.
             echo "FMD_WEB_VERSION=${TAG#v}"
+            # org.opencontainers.image.revision: the checked-out tagged
+            # commit (github.sha is the dispatch ref on workflow_dispatch).
+            echo "FMD_WEB_REVISION=$(git rev-parse HEAD)"
           } >> "$GITHUB_ENV"
 
       - name: Log in to ghcr.io
@@ -118,6 +165,7 @@ jobs:
           tags: ${{ env.IMAGE_TAGS }}
           build-args: |
             FMD_WEB_VERSION=${{ env.FMD_WEB_VERSION }}
+            FMD_WEB_REVISION=${{ env.FMD_WEB_REVISION }}
 
       - name: Generate SBOM (syft, SPDX-JSON)
         uses: anchore/sbom-action@v0
@@ -129,7 +177,7 @@ jobs:
 
   # ── Job 3: GitHub Release from the tag (CHANGELOG body + sbom asset) ─
   release:
-    needs: [gates, image]
+    needs: [preflight, gates, image]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -160,7 +208,7 @@ jobs:
           name: sbom.json
           path: release-assets
 
-      - name: Extract release body (that version's CHANGELOG section)
+      - name: Extract release body (CHANGELOG section of the tag's version, or its core version for a prerelease)
         run: |
           node_modules/.bin/tsx scripts/release/notes.ts "$TAG" > release-body.md
           echo '── release body ──'

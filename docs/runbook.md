@@ -106,13 +106,20 @@ Restore procedure (used by the rehearsal test):
 ## Release (tag push)
 
 Releases are tag pushes: pushing `v*` (e.g. `v0.5.0`) triggers
-`.github/workflows/release.yml` — the full gate battery (`scripts/ci.sh`)
+`.github/workflows/release.yml` — a seconds-long preflight checks the
+tag against `package.json` and CHANGELOG.md
+(`scripts/release/version-check.ts`), the full gate battery (`scripts/ci.sh`)
 re-runs at the tagged commit, then the image (digest-pinned base,
 `docker/Dockerfile`) is built and pushed to
 `ghcr.io/lenaxia/fmd-web` (tags: exact + `vX.Y` + `latest` when
 newest stable; prereleases never roll `latest`), an SBOM is attached,
 and the GitHub Release is created from the tag with that version's
-CHANGELOG section as the body (`sbom.json` asset). Red gates publish
+CHANGELOG section as the body (`sbom.json` asset). A release candidate
+`vX.Y.Z-rcN` is cut on a commit whose `package.json` is already `X.Y.Z`;
+it publishes the exact image tag only, as a GitHub prerelease with the
+`[X.Y.Z]` CHANGELOG section as its body. Its image label reads
+`X.Y.Z-rcN` and `/healthz` reads `X.Y.Z`. To check a tag before pushing
+it: `node scripts/release/version-check.ts vX.Y.Z-rcN`. Red gates publish
 nothing. `workflow_dispatch` re-runs an existing tag. Installing /
 upgrading a deployment = repull + recreate the container (see the
 README install section); the data volume is release-agnostic.

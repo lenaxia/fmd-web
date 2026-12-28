@@ -8,13 +8,17 @@
  * Prints the CHANGELOG.md section for <tag>'s version (tag "v0.3.2" →
  * section "## [0.3.2] …", verbatim from the header line through the
  * last line before the next `## ` header) to stdout — the GitHub
- * Release body.
+ * Release body. A prerelease tag uses its exact version's section when
+ * one exists, else its core version's (v0.5.0-rc2 → "## [0.5.0] …"):
+ * a release candidate ships the notes of the release it is a candidate
+ * for.
  *
  * Missing section policy:
  *   - stable tags (vX.Y.Z, no prerelease suffix): FAIL (exit 2) — a
  *     real release without a CHANGELOG section is a discipline break
  *     the release lane must catch, not paper over;
- *   - prerelease/test tags (vX.Y.Z-…) or --allow-missing: a
+ *   - prerelease/test tags (vX.Y.Z-…) with neither section, or
+ *     --allow-missing: a
  *     deterministic fallback body (the tag is still gated + published,
  *     but the notes say honestly that no section exists).
  */
@@ -84,14 +88,37 @@ export function renderFallbackBody(tag: string): string {
 }
 
 /**
+ * The CHANGELOG section for a tag: its exact version first, then (for
+ * a prerelease tag vX.Y.Z-…) its core version X.Y.Z.
+ */
+export function findReleaseSection(
+  changelogText: string,
+  tag: string,
+): { readonly version: string; readonly section: string } | undefined {
+  const version = tagToVersion(tag);
+  const candidates = [version];
+  const core = /^(\d+\.\d+\.\d+)-/.exec(version)?.[1];
+  if (core !== undefined) {
+    candidates.push(core);
+  }
+  for (const candidate of candidates) {
+    const section = extractSection(changelogText, candidate);
+    if (section !== undefined) {
+      return { version: candidate, section };
+    }
+  }
+  return undefined;
+}
+
+/**
  * Resolve the release body for a tag from the CHANGELOG text.
  * Stable tags with no matching section are `missing` (the caller
  * decides whether that fails); prerelease tags fall back.
  */
 export function resolveReleaseBody(changelogText: string, tag: string): ReleaseBody {
-  const section = extractSection(changelogText, tagToVersion(tag));
-  if (section !== undefined) {
-    return { body: section, missing: false };
+  const found = findReleaseSection(changelogText, tag);
+  if (found !== undefined) {
+    return { body: found.section, missing: false };
   }
   return { body: renderFallbackBody(tag), missing: true };
 }
@@ -130,6 +157,9 @@ function main(): void {
     console.error(
       `release-notes: WARN no CHANGELOG section for ${tag} — using the fallback body`,
     );
+  } else {
+    const found = findReleaseSection(readFileSync(changelogPath, 'utf8'), tag);
+    console.error(`release-notes: ${tag} — body from CHANGELOG.md [${found?.version ?? '?'}]`);
   }
   process.stdout.write(`${body}\n`);
 }
