@@ -898,13 +898,22 @@ A green run leaves no trace artifacts (retained on failure only).
   disposes engines, exits 0. Log-asserted by scripts/e2e.sh. A normal
   drain takes milliseconds; the 25 s is the bound, after which the
   process exits anyway.
-  - Connections first: the listener closes at once; idle keep-alive
-    sockets (a reverse proxy's pool) are closed and re-swept every
-    50 ms; requests in flight get 5 s (`CONNECTION_GRACE_MS`), then
-    every remaining socket is destroyed. `drain: stopped accepting
-    connections (…)` is logged only once the server has really closed,
-    before the stores are flushed. A socket that connected but never sent
-    a request costs the full 5 s.
+  - Connections first. The listener closes at once (`drain: stopped
+    accepting connections`), and open WebSockets get a close frame
+    (1001). Idle keep-alive sockets (a reverse proxy's pool) are closed
+    and re-swept every 50 ms. Requests in flight and WebSockets that are
+    closing get 5 s (`CONNECTION_GRACE_MS`). After that, every socket
+    the server accepted that is still open is destroyed, including
+    WebSocket peers that never answered the close frame (a sleeping tab,
+    a half-open connection behind the proxy), and the drain logs
+    `drain: destroyed N lingering connection(s) …`. The drain then logs
+    `drain: all connections closed (…ms)` and flushes the stores. If the
+    server still has not reported closed 500 ms after the grace, the
+    drain logs `drain: connections not confirmed closed … — flushing
+    anyway` and flushes regardless. The flush always runs within ~5.5 s
+    of SIGTERM, long before the 25 s bound. A socket that lingers (one
+    that connected but never sent a request, or a mute WebSocket) costs
+    the full 5 s.
   - Stop grace: docker's default is 10 s, then SIGKILL — shorter than
     the bound. docker/compose.yml therefore sets `stop_grace_period:
     30s` on `app` (pinned ≥ bound + 3 s by

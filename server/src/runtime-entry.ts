@@ -10,7 +10,7 @@ import { SERVER_VERSION } from './main.js';
 import { attachWebSocketHub, type WsAttachment } from './api/ws/attach.js';
 import { NetworkGuardConfigError, wsAdmission } from './api/network-guard.js';
 import { installProcessSafetyNet } from './runtime/process-safety.js';
-import { closeHttpServer } from './runtime/http-drain.js';
+import { closeHttpServer, trackSockets } from './runtime/http-drain.js';
 
 /**
  * Production runtime entry (DESIGN §4): assemble the real services,
@@ -68,6 +68,9 @@ async function main(): Promise<void> {
   const server: Server = createServer((req, res): void => {
     void respondAsync(runtime.app, req, res);
   });
+  // Every accepted socket, upgraded WebSockets included — the drain's
+  // grace destroys whatever is still open (http-drain.ts).
+  const sockets = trackSockets(server);
 
   // Required reverse proxy (owner ruling 2026-12-27): the posture is
   // logged once at boot; the escape hatch is impossible to miss.
@@ -104,22 +107,31 @@ async function main(): Promise<void> {
     // WebSocket clients hold `server.close()` open — close them first.
     ws.dispose();
 
-    // Stop accepting, then wait (bounded) for the open connections —
-    // idle keep-alive sockets a reverse proxy pools are swept, in-flight
-    // requests get CONNECTION_GRACE_MS — so the log line is true when it
-    // is written and requests finish before the stores close.
-    const connectionsClosed = closeHttpServer(server, { graceMs: CONNECTION_GRACE_MS });
+    // Stop accepting at once, then wait (bounded) for the open
+    // connections: idle keep-alive sockets a reverse proxy pools are
+    // swept; in-flight requests and closing WebSockets get
+    // CONNECTION_GRACE_MS, then every socket still open is destroyed —
+    // so requests finish before the stores close, and the flush below
+    // never waits on an unresponsive peer.
+    const connectionsClosed = closeHttpServer(server, { graceMs: CONNECTION_GRACE_MS, sockets });
+    log('drain: stopped accepting connections');
 
     // Bounded flush (§4): in-memory queue summary + close every store,
     // then exit. The durable SQLite queue story replaces the summary
     // with a real job-state flush.
     void (async (): Promise<void> => {
       try {
-        const closed = await connectionsClosed;
+        const connections = await connectionsClosed;
+        if (connections.destroyed > 0) {
+          log(
+            `drain: destroyed ${String(connections.destroyed)} lingering connection(s) at the ${String(CONNECTION_GRACE_MS)}ms grace ` +
+              '(requests still in flight, or WebSocket peers that never answered the close frame)',
+          );
+        }
         log(
-          closed.forced
-            ? `drain: stopped accepting connections (in-flight requests cut off after ${String(CONNECTION_GRACE_MS)}ms)`
-            : `drain: stopped accepting connections (${String(closed.elapsedMs)}ms)`,
+          connections.closed
+            ? `drain: all connections closed (${String(connections.elapsedMs)}ms)`
+            : `drain: connections not confirmed closed after ${String(connections.elapsedMs)}ms — flushing anyway`,
         );
         const jobStore = runtime.services.jobs;
         const queued = jobStore.list({ state: 'queued', limit: 1000 });
@@ -141,6 +153,9 @@ async function main(): Promise<void> {
     // Never hang the drain past the bound (§4).
     setTimeout((): void => {
       server.closeAllConnections();
+      for (const socket of sockets.open) {
+        socket.destroy();
+      }
       log(`drain: timeout bound reached — exiting ${String(exitCode)} (forced)`);
       process.exit(exitCode);
     }, DRAIN_TIMEOUT_MS).unref();
