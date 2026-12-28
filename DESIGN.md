@@ -784,6 +784,13 @@ fmd-web/
    `LuaStringsStorage.pas:143–159`, `LuaCrypto.pas:429–494`) so
    method-surface omissions of the Round-4 class (`ParseHTML`, JS
    `require`) are caught mechanically rather than by review.
+6. **Native-crash hygiene of the offline suite**: every vitest fork
+   starts with `--wasm-wrapper-tiering-budget=2147483647`
+   (`vitest.config.ts`). This avoids a Node 24 x64 V8 abort in wasm code
+   GC (nodejs/node#67556: `jit_page.has_value()` / abseil `Mutex
+   corrupt`), reached through wasm→JS wrapper tier-up in wasmoon.
+   There is no retry: a native crash still fails the gate. Evidence
+   and exit criteria are in docs/runbook.md "Known CI flake".
 
 ---
 

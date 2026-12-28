@@ -105,6 +105,12 @@ gate "engine boundary mutation tests (each rule must fire on a planted violation
 # was green. A V8 CHECK abort skips --report-on-fatalerror, so no node
 # report is written for it. Not retried: a crash in the runtime stays
 # visible (docs/runbook.md "Known CI flake").
+# MITIGATED (story 40, 2026-12-28): both native signatures (jit_page and
+# abseil "Mutex corrupt") symbolize to the same V8 path,
+# Runtime_TierUpWasmToJSWrapper → WasmEngine::FreeDeadCodeLocked.
+# vitest.config.ts now starts every fork with
+# --wasm-wrapper-tiering-budget=2147483647 (0/600 crashes vs 8/600 on the
+# crashing file in the amd64 CI repro). There is still no retry.
 # Earlier notes (tsk-daring-hurdle-kicks, 2026-12-27): the CI run
 # that crashed (47009455584) has its logs + artifacts behind auth (403
 # anonymously; no token in the dev sandbox), and the crash does not

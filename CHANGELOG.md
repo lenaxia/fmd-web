@@ -6,6 +6,17 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **CI: the V8 wasm crash in the offline test gate is mitigated (story
+  40, `tsk-amber-parsley-refrains`)**. On amd64, about 1 gate run in 16
+  died inside `module-cookies.e2e.test.ts` with no failing assertion. The
+  log showed `Check failed: jit_page.has_value()` or abseil `Mutex
+  corrupt`, then `ERR_IPC_CHANNEL_CLOSED` (nodejs/node#67556). Both are
+  the same V8 path, wasm→JS wrapper tier-up freeing dead wasm code.
+  Vitest forks now start with `--wasm-wrapper-tiering-budget=2147483647`.
+  In a 600-run amd64 repro the crash count went from 8 to 0. No retry was
+  added. docs/runbook.md "Known CI flake" has the numbers and the exit
+  criteria.
+
 - **Security: outbound hardening II — DNS-resolved private addresses,
   platform sync and FlareSolverr through the policy
   (story 24, `tsk-ethereal-spangle-mows`)** — under

@@ -253,12 +253,46 @@ push to main (`.github/workflows/ci.yml`; both workflows call
 --keep-going`: every gate runs, and the job summary has a PASS/FAIL
 table.
 
-Known CI flake: the offline suite (vitest) can die with `Check failed:
-jit_page.has_value()` followed by `ERR_IPC_CHANNEL_CLOSED`. This is a
-V8 crash in Node 24 on x64 in processes that load Emscripten wasm
-(here: wasmoon), seen about once in 100–300 runs (upstream
-nodejs/node#67556, open). Re-run the job. A repeat on the same commit
-is not this flake.
+Known CI flake (mitigated in story 40): on Node 24 x64, a vitest fork
+that runs wasmoon could abort with either `Check failed:
+jit_page.has_value()` or `[mutex.cc : 1990] RAW: Check … failed: Lock:
+Mutex corrupt: waiting writer with no waiters`. Vitest then reports
+`ERR_IPC_CHANNEL_CLOSED`, and no test assertion fails (upstream
+nodejs/node#67556, open). Both are one V8 bug. Symbolized against the
+official v24.23.0 binary, both stacks are
+`Runtime_TierUpWasmToJSWrapper` → `~WasmCodeRefScope` →
+`WasmEngine::FreeDeadCodeLocked` → `NativeModule::FreeCode`, ending in
+`ThreadIsolation::UnregisterWasmAllocation` (jit_page) or
+`RecursiveMutex::Lock` (mutex). Every occurrence on 2026-12-28 (4 of
+about 65 gate runs) died in `server/test/engine/e2e/module-cookies.e2e.test.ts`.
+That file opens 7 wasmoon factories and disposes them in quick
+succession.
+
+Mitigation: `vitest.config.ts` starts every test fork with
+`--wasm-wrapper-tiering-budget=2147483647`. With that budget, wasm→JS
+import wrappers stay on the generic wrapper, so
+`Runtime_TierUpWasmToJSWrapper` never runs. Measured on amd64 CI
+(the pinned gate container) by running module-cookies.e2e repeatedly.
+Runs 52337518355 and 52342794221 did 300 runs per flag set:
+
+- no flag: 8 crashes in 600 runs (7 jit_page, 1 mutex);
+- `--experimental-wasm-type-reflection`: 5 in 300;
+- `--no-memory-protection-keys`: 8 in 300 (5 jit_page, 3 mutex);
+- `--no-wasm-code-gc`: 0 in 300 (also works, but it turns off freeing of
+  wasm code, which is a wider change);
+- the wrapper budget: 0 in 600 (300 of them through the committed
+  `vitest.config.ts`).
+
+Node 24.24.0 ships
+the same V8 (13.6.233.17), so a patch bump does not help.
+Isolating the file or using fewer workers does not help either: the
+suite already runs one file per fresh fork, serially, and the crash
+happens inside a single process.
+
+If the signature still shows up, re-run the job once and report the run.
+Drop the flag only when a Node 24 release with a V8 fix for #67556
+lands. The production server (`docker/Dockerfile`) and the e2e app
+servers do not get this flag.
 
 ## Pin bump (D9) — a deployment act, never automatic
 
