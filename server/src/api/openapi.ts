@@ -10,6 +10,9 @@
  */
 import { z } from 'zod';
 import {
+  FavoriteIdSchema,
+  JobIdSchema,
+  ModuleIdSchema,
   ApiErrorEnvelopeSchema,
   AllSitesSearchQuerySchema,
   AllSitesSearchResponseSchema,
@@ -153,6 +156,13 @@ for (const [schema, id] of REGISTRY) {
   z.globalRegistry.add(schema, { id });
 }
 
+/** The served document, typed loosely: its shape is OpenAPI 3.1 itself. */
+const OpenApiDocumentSchema = z.looseObject({
+  openapi: z.literal('3.1.0'),
+  info: z.looseObject({ title: z.string(), version: z.string() }),
+  paths: z.record(z.string(), z.record(z.string(), z.unknown())),
+});
+
 /** One documented operation. `query` is a zod object of query params. */
 interface RouteOperation {
   readonly method: 'get' | 'post' | 'put' | 'delete';
@@ -180,8 +190,15 @@ const errorResponse = (status: number, description: string): [string, ResponseEn
   { description, schema: ApiErrorEnvelopeSchema },
 ];
 
+/** What every body-carrying refusal says (one 400 class, `details.reason` names it). */
+const BODY_REFUSAL =
+  'the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported ' +
+  'Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = ' +
+  'the FST_* code)';
 const validation = (): [string, ResponseEntry] =>
-  errorResponse(400, 'Request failed schema validation (typed error envelope)');
+  errorResponse(400, `Request failed schema validation, or ${BODY_REFUSAL}`);
+/** Methods whose requests Fastify parses a body for (and so can refuse). */
+const BODY_METHODS: ReadonlySet<RouteOperation['method']> = new Set(['post', 'put', 'delete']);
 const notFound = (what: string): [string, ResponseEntry] => errorResponse(404, `${what} not found`);
 const upstream = (why: string): [string, ResponseEntry] => errorResponse(502, why);
 const malformedCursor = (): [string, ResponseEntry] => errorResponse(400, 'Malformed cursor');
@@ -567,7 +584,9 @@ const OPERATIONS: readonly RouteOperation[] = [
     summary: 'Sync the pinned FMD2 lua/ tree (SHA pin + D9 diff report)',
     description:
       'Runs the §2/§6 module syncer: fetch at the pinned commit, validate via the Init pass, ' +
-      'atomically swap the tree, record sync_state, and return the deterministic sweep summary.',
+      'atomically swap the tree, record sync_state, and return the deterministic sweep summary. ' +
+      'Blocks until the sync settles (progress streams over /ws). Per-file failures are tolerated and ' +
+      'listed in the summary; a failed fetch/validate is 502 `upstream_error`, never a 200.',
     tags: ['sync'],
     body: z.object({}),
     bodyRequired: false,
@@ -581,13 +600,22 @@ const OPERATIONS: readonly RouteOperation[] = [
     path: '/api/sync/catalog/{id}',
     operationId: 'syncCatalog',
     summary: 'Sync one FMD2-DB catalog (§6.1–§6.3)',
-    description: 'Conditional fetch with the ETag budget, 7z extract, atomic install; 404 for unknown ids.',
+    description:
+      'Conditional fetch with the ETag budget, 7z extract, atomic install. Blocks until the sync settles ' +
+      '(progress streams over /ws as `sync` frames). 200 only for `updated` / `unchanged`; a `failed` ' +
+      'outcome is never a 200: 404 `not_found` (details.reason `no_catalog`) when FMD2-DB has no catalog ' +
+      'for the id, 502 `upstream_error` for any other failure — both carry the outcome in `details.result`.',
     tags: ['sync'],
     body: z.object({}),
     bodyRequired: false,
     responses: {
-      200: { description: 'Catalog sync outcome', schema: CatalogSyncResponseSchema },
-      ...errors(validation(), notFound('Catalog'), upstream('Sync failed'), internal()),
+      200: { description: 'Catalog sync outcome (updated or unchanged)', schema: CatalogSyncResponseSchema },
+      ...errors(
+        validation(),
+        errorResponse(404, 'FMD2-DB has no catalog for this id (details.reason no_catalog, details.result)'),
+        upstream('Sync failed (details.result carries the failed outcome)'),
+        internal(),
+      ),
     },
   },
   {
@@ -595,13 +623,16 @@ const OPERATIONS: readonly RouteOperation[] = [
     path: '/api/sync/catalog/all',
     operationId: 'syncAllCatalogs',
     summary: 'Sync all known FMD2-DB catalogs (§6.1–§6.3)',
-    description: 'Resumable batch: per-catalog outcomes (unchanged/updated/failed); failures stay pending.',
+    description:
+      'Resumable batch: per-catalog outcomes (unchanged/updated). Blocks until every catalog settles. ' +
+      'When ANY catalog fails the response is 502 `upstream_error` whose `details.results` lists every ' +
+      'outcome (the successful ones stay installed; failures stay pending).',
     tags: ['sync'],
     body: z.object({}),
     bodyRequired: false,
     responses: {
-      200: { description: 'Per-catalog outcomes', schema: CatalogSyncAllResponseSchema },
-      ...errors(validation(), upstream('Sync failed'), internal()),
+      200: { description: 'Per-catalog outcomes (none failed)', schema: CatalogSyncAllResponseSchema },
+      ...errors(validation(), upstream('One or more catalogs failed (details.results carries every outcome)'), internal()),
     },
   },
   {
@@ -611,6 +642,8 @@ const OPERATIONS: readonly RouteOperation[] = [
     summary: 'Catalog rows ordered by jdn DESC (§6.6)',
     description:
       'Page-number browse over the read-only attached catalog. No popularity ordering exists (D14). ' +
+      'Every non-last page carries `nextCursor`; send it back as `?cursor=` (it wins over `page`) to ' +
+      'walk to the end — the last page has none. ' +
       '§6.8 fallback: with no catalog installed, modules declaring both directory events are served ' +
       'LIVE from their §5.8-normalized directory walk (TTL-cached, update-lane isolated) — every ' +
       'response carries `source: "catalog" | "live"` so the UI can badge it.',
@@ -627,7 +660,8 @@ const OPERATIONS: readonly RouteOperation[] = [
     operationId: 'catalogByTitle',
     summary: 'Catalog rows ordered by title (§6.6)',
     description:
-      'Page-number browse over the read-only attached catalog. §6.8 fallback: catalog-less modules ' +
+      'Page-number browse over the read-only attached catalog; `nextCursor` → `?cursor=` walks to the ' +
+      'end exactly like /latest. §6.8 fallback: catalog-less modules ' +
       'serve their §5.8-normalized directory walk live (title-ordered NOCASE); `source` discriminates.',
     tags: ['catalog'],
     query: CatalogBrowseQuerySchema,
@@ -1011,7 +1045,7 @@ const OPERATIONS: readonly RouteOperation[] = [
     body: JobBulkActionRequestSchema,
     responses: {
       200: { description: 'Bulk outcome: count + touched snapshots', schema: JobBulkActionResponseSchema },
-      ...errors(validation(), errorResponse(400, 'Scope does not apply to this action'), internal()),
+      ...errors(validation(), errorResponse(400, `Scope does not apply to this action, the request failed schema validation, or ${BODY_REFUSAL}`), internal()),
     },
   },
   {
@@ -1097,10 +1131,10 @@ const OPERATIONS: readonly RouteOperation[] = [
       'posture of the single-user instance (D1 §4/R2). A GET never mutates (D1 §3): the ' +
       'archive window is a WHERE clause and the physical purge is scheduled housekeeping. ' +
       '`newCount` (the unacknowledged total) rides both views. Pagination (additive): `limit` ' +
-      'pages the view and `nextCursor` (null on the last page) continues it — a keyset cursor ' +
+      'pages the view and `nextCursor` (absent on the last page, as on every cursor listing) continues it — a keyset cursor ' +
       'over the view\'s sort order, stable under concurrent detections and acknowledgments (new ' +
       'rows sort ahead of it; nothing repeats or shifts), bound to its view (400 otherwise). ' +
-      'Without `limit` the whole view is served (nextCursor null).',
+      'Without `limit` the whole view is served (no `nextCursor`).',
     tags: ['favorites'],
     query: InboxListQuerySchema,
     responses: {
@@ -1148,7 +1182,10 @@ const OPERATIONS: readonly RouteOperation[] = [
     summary: 'Finalized chapter artifacts (§7.1 library listing)',
     description:
       'Newest-first page over the library rows (one per packed chapter file, `library/<manga>/<file>` — the flat series layout; duplicates live under `<manga> [<module>]`). ' +
-      '`cursor` is the keyset boundary like /api/jobs. [file-state] Rows carry additive stat-verified fields ' +
+      '`cursor` is the keyset boundary like /api/jobs: every non-last page carries `nextCursor` (for every ' +
+      '`filter` except `orphans`, which is one unpaged list) and the last page has none — keep following it ' +
+      'until a page comes back without one. `filter=missing` stats at most 5000 rows per request, so one of ' +
+      'its pages can be short or even empty while still carrying `nextCursor`. [file-state] Rows carry additive stat-verified fields ' +
       "(`state` downloaded|missing, `verifiedAt`, root-relative `path` + `absolutePath`, `mtime`) and the Library " +
       'page chips ride `filter`: `all` (default), `missing` (stat-verified missing rows, keyset-paginated) or ' +
       '`orphans` (serves the LAST RESCAN\'s persisted orphan list — orphan truth is rescan truth, never a live ' +
@@ -1478,7 +1515,7 @@ const OPERATIONS: readonly RouteOperation[] = [
       200: { description: 'The import preview (nothing written)', schema: Fmd2ImportPreviewSchema },
       ...errors(
         validation(),
-        errorResponse(400, 'Not multipart, no recognizable FMD2 file, corrupt archive/database, or over the 100 MB cap'),
+        errorResponse(400, `Not multipart, no recognizable FMD2 file, corrupt archive/database, over the 100 MB per-file cap, or ${BODY_REFUSAL}`),
         internal(),
       ),
     },
@@ -1506,7 +1543,7 @@ const OPERATIONS: readonly RouteOperation[] = [
       ...errors(
         validation(),
         notFound('Analyze token'),
-        errorResponse(400, 'No upload or token, oversize, or corrupt file'),
+        errorResponse(400, `No upload or token, over the 100 MB per-file cap, corrupt file, or ${BODY_REFUSAL}`),
         internal(),
       ),
     },
@@ -1552,6 +1589,20 @@ const OPERATIONS: readonly RouteOperation[] = [
         errorResponse(409, 'Env-pinned (FMD_WEB_API_TOKEN) — rotate the secret in the deployment environment'),
         internal(),
       ),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/openapi.json',
+    operationId: 'getOpenApiDocument',
+    summary: 'This OpenAPI document',
+    description:
+      'The OpenAPI 3.1 document for the running server, generated from the same zod sources as the ' +
+      'committed snapshot (server/src/api/openapi.snapshot.json); `info.version` is the server version.',
+    tags: ['spec'],
+    responses: {
+      200: { description: 'The OpenAPI 3.1 document', schema: OpenApiDocumentSchema },
+      ...errors(internal()),
     },
   },
   {
@@ -1698,28 +1749,51 @@ function convertSchema(
   return converted;
 }
 
-/** PATH PARAMETERS: `{id}` → OpenAPI path parameter (32-hex module id). */
+/**
+ * PATH PARAMETERS. Each id kind is declared with the SAME zod schema
+ * the route parses it with (app.ts `parseOr400`), keyed by path prefix
+ * — so a route added under a known prefix inherits the right id shape,
+ * and a templated path under an unknown prefix fails generation instead
+ * of silently borrowing another resource's id format.
+ */
+const PATH_ID_PARAMS: readonly {
+  readonly prefix: string;
+  readonly name: 'id' | 'moduleId';
+  readonly schema: z.ZodType;
+  readonly description: string;
+}[] = [
+  { prefix: '/api/modules/', name: 'id', schema: ModuleIdSchema, description: 'Module id (32 lowercase hex, §5)' },
+  { prefix: '/api/catalog/', name: 'id', schema: ModuleIdSchema, description: 'Catalog id = its module id (32 lowercase hex, §5)' },
+  { prefix: '/api/sync/catalog/', name: 'id', schema: ModuleIdSchema, description: 'Catalog id = its module id (32 lowercase hex, §5)' },
+  { prefix: '/api/accounts/', name: 'moduleId', schema: ModuleIdSchema, description: 'Module id (32 lowercase hex, §5)' },
+  { prefix: '/api/jobs/', name: 'id', schema: JobIdSchema, description: 'Job id (the queue row id, a decimal integer string such as "12")' },
+  { prefix: '/api/library/', name: 'id', schema: JobIdSchema, description: 'Library file id (the library row id, a decimal integer string such as "7")' },
+  {
+    prefix: '/api/favorites/',
+    name: 'id',
+    schema: FavoriteIdSchema,
+    description:
+      'Favorite id = LowerCase(ModuleID + Link): the 32-hex module id followed by the ASCII-lowercased manga ' +
+      'link, e.g. `0123…cdefhttps://example.org/manga/x`. Percent-encode the WHOLE id as one path segment ' +
+      '(`/` → `%2F`); an unknown id is 404.',
+  },
+];
+
 function pathParameters(path: string): unknown[] {
-  const params: unknown[] = [];
-  if (path.includes('{id}')) {
-    params.push({
-      name: 'id',
+  const names: string[] = [...path.matchAll(/\{([A-Za-z]+)\}/g)].map((m): string => m[1] as string);
+  return names.map((name): unknown => {
+    const rule = PATH_ID_PARAMS.find((r): boolean => r.name === name && path.startsWith(r.prefix));
+    if (rule === undefined) {
+      throw new Error(`openapi: no path-parameter rule for {${name}} in ${path} — declare it in PATH_ID_PARAMS`);
+    }
+    return {
+      name,
       in: 'path',
       required: true,
-      schema: { type: 'string', pattern: '^[0-9a-f]{32}$' },
-      description: 'Module/catalog id (32-hex, §5)',
-    });
-  }
-  if (path.includes('{moduleId}')) {
-    params.push({
-      name: 'moduleId',
-      in: 'path',
-      required: true,
-      schema: { type: 'string', pattern: '^[0-9a-f]{32}$' },
-      description: 'Module id (32-hex, §5)',
-    });
-  }
-  return params;
+      schema: convertSchema(rule.schema, 'input'),
+      description: rule.description,
+    };
+  });
 }
 
 /**
@@ -1814,9 +1888,16 @@ export function generateOpenApiDocument(version: string): OpenApiDocument {
   }
 
   for (const op of OPERATIONS) {
+    // Any POST/PUT/DELETE can be refused by the body parser before its
+    // handler runs — even one that reads no body — so each declares the
+    // 400 (an operation's own 400 entry, when present, already says so).
+    const opResponses: Readonly<Record<string, ResponseEntry>> =
+      BODY_METHODS.has(op.method) && op.responses['400'] === undefined
+        ? { ...op.responses, ...errors(errorResponse(400, `Unreadable request: ${BODY_REFUSAL}`)) }
+        : op.responses;
     const responses: Record<string, unknown> = {};
-    for (const status of Object.keys(op.responses).map(Number).sort((a, b) => a - b)) {
-      const entry = op.responses[String(status)];
+    for (const status of Object.keys(opResponses).map(Number).sort((a, b) => a - b)) {
+      const entry = opResponses[String(status)];
       if (entry === undefined) {
         continue;
       }
@@ -1893,6 +1974,7 @@ export function generateOpenApiDocument(version: string): OpenApiDocument {
       { name: 'jobs', description: 'Download job queue (§7.1) with idempotent create' },
       { name: 'auth', description: 'The R4 single app-wide API token — the app\'s only credential (no user auth: front with Authelia/Authentik/PocketID via reverse proxy)' },
       { name: 'health', description: 'Liveness/readiness probes' },
+      { name: 'spec', description: 'The served OpenAPI document (GET /api/openapi.json)' },
     ],
     paths,
     components: {

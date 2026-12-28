@@ -32,7 +32,7 @@ describe('POST /api/sync/modules', (): void => {
     expect(res.statusCode).toBe(200);
   });
 
-  it('maps sync service failures onto the error envelope (500 internal)', async (): Promise<void> => {
+  it('maps sync service failures onto the error envelope (502 upstream — the fetch failed, not the server)', async (): Promise<void> => {
     const failingSync = {
       syncModules: async (): Promise<never> => {
         throw new Error('fetch failed');
@@ -46,8 +46,8 @@ describe('POST /api/sync/modules', (): void => {
     };
     const h = buildHarness({ sync: failingSync });
     const res = await h.app.inject({ method: 'POST', url: '/api/sync/modules' });
-    expect(res.statusCode).toBe(500);
-    expectEnvelope(res.body, 'internal_error');
+    expect(res.statusCode).toBe(502);
+    expectEnvelope(res.body, 'upstream_error');
   });
 });
 

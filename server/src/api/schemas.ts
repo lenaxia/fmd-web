@@ -805,6 +805,8 @@ export type CatalogPageResponseT = z.infer<typeof CatalogPageResponseSchema>;
 export const CatalogBrowseQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(200).default(20),
+  /** The previous page's opaque `nextCursor`; wins over `page` when both are sent. */
+  cursor: z.string().min(1).max(200).optional(),
 });
 export type CatalogBrowseQueryT = z.infer<typeof CatalogBrowseQuerySchema>;
 
@@ -1478,10 +1480,11 @@ export const InboxListResponseSchema = z.object({
   newCount: z.number().int().nonnegative(),
   entries: z.array(InboxEntrySchema),
   /**
-   * Opaque keyset cursor for the next page (pass as `cursor`); null on
-   * the last page and whenever `limit` was absent.
+   * Opaque keyset cursor for the next page (pass as `cursor`); absent on
+   * the last page and whenever `limit` was absent (every cursor listing
+   * ends the same way: no `nextCursor`).
    */
-  nextCursor: z.string().nullable(),
+  nextCursor: z.string().optional(),
 });
 export type InboxListResponseT = z.infer<typeof InboxListResponseSchema>;
 

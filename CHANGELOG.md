@@ -6,6 +6,46 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Fixed: API correctness — truthful OpenAPI ids, pagination to the end,
+  4xx for client errors, truthful sync status, served spec (story 27,
+  `tsk-weathered-tanker-upholds`)** — the running app now serves its
+  OpenAPI document at `GET /api/openapi.json` (new, additive; equal to the
+  committed snapshot except `info.version`). Path ids are declared with
+  the schema each route parses: job and library ids are decimal strings
+  and a favorite id is any non-empty `LowerCase(ModuleID+Link)`. Before,
+  every `{id}` claimed 32-hex, so real ids failed the spec. `GET
+  /api/library` now returns `nextCursor` on every non-last page; before,
+  scripts and the Library page stopped after the first 50 files. The
+  `filter=missing` cursor also no longer skips a row. `GET
+  /api/catalog/:id/latest` and `/title` accept the `?cursor=` they hand
+  out (it wins over `page`). Before, they served page 1 again, so a
+  script following the cursor looped forever. **Behaviour changes
+  (status codes only; the bodies and the 200 shapes are unchanged):**
+  malformed JSON, an empty JSON body, an unsupported `Content-Type` or a
+  JSON body over the 1 MiB limit is `400 bad_request` with
+  `details.reason` set to the parser's `FST_*` code (was `500
+  internal_error`). An oversized body gets the same 400 as an FMD2
+  import file over its 100 MB cap; the API never answers 413. Every
+  `POST`/`PUT`/`DELETE` in the OpenAPI document now declares that 400. A failed sync is no longer
+  `200 {"ok":true}`: `POST /api/sync/catalog/:id` answers 404 `not_found`
+  (`details.reason: "no_catalog"`) when FMD2-DB has no catalog for the
+  site, and 502 `upstream_error` for any other failure, with the outcome
+  in `details.result`. `POST /api/sync/catalog/all` answers 502 when any
+  catalog failed, with every outcome in `details.results`. A module sync
+  whose fetch throws is 502 (was 500). The SPA reads the outcome from the
+  error, so the browse and onboarding install flows behave as before.
+  The new `server/test/api/openapi-contract.test.ts` runs the real
+  runtime and checks real responses and real job, library, favorite and
+  module ids against the served spec with ajv. It also walks every
+  listing to the end, sends a malformed and an oversized body to every
+  `POST`/`PUT`/`DELETE` and runs a strict openapi-typescript generation,
+  so spec/server drift fails CI. "Sync all" toasts keep the failed count
+  ("2 of 5 catalog(s) failed to sync"). Sync calls still block until they finish
+  (progress streams over `/ws`). Every cursor listing now ends the same
+  way: `GET /api/inbox` (new in this release) leaves `nextCursor` out on
+  its last page like jobs, library and catalog, instead of sending
+  `null`. See `docs/API.md`.
+
 - **V8 wasm crash mitigated in the server and in the test gate (story
   40, `tsk-amber-parsley-refrains`)**. On Node 24 x64, a process running
   wasmoon could abort with `Check failed: jit_page.has_value()` or abseil

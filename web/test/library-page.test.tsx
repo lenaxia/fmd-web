@@ -101,3 +101,46 @@ describe('LibraryPage row polish (UX-AUDIT L-2/L-3)', (): void => {
     expect(await screen.findByText('Fixture Manga')).toBeInTheDocument();
   });
 });
+
+describe('LibraryPage pagination (story 27, I4: the Library stopped at 50 files)', (): void => {
+  /** The server's keyset contract: newest-first, `nextCursor` = base64url(last id) on every non-last page. */
+  function pagedLibrary(total: number): MockRoute {
+    return {
+      method: 'GET',
+      match: (url): boolean => url.pathname === '/api/library',
+      respond: (url): { body: object } => {
+        const limit = Number(url.searchParams.get('limit'));
+        const cursor = url.searchParams.get('cursor');
+        const before = cursor === null ? total + 1 : Number(atob(cursor.replaceAll('-', '+').replaceAll('_', '/')));
+        const ids: number[] = [];
+        for (let id = before - 1; id >= 1 && ids.length < limit; id -= 1) ids.push(id);
+        const last = ids.at(-1);
+        return {
+          body: {
+            files: ids.map((id) => ({ ...FILE, id: String(id), fileName: `Chapter ${String(id)}.cbz` })),
+            ...(last !== undefined && last > 1 ? { nextCursor: btoa(String(last)).replaceAll('=', '') } : {}),
+          },
+        };
+      },
+    };
+  }
+
+  it('loads past the first 50 rows with Load more, until the server sends no cursor', async (): Promise<void> => {
+    // 90 rows: two pages at the UI's 50, and still under ListPanel's
+    // virtualization threshold so every row is in the jsdom DOM.
+    const { fetch, requests } = mockFetch([pagedLibrary(90)]);
+    renderWithProviders(<LibraryPage />, { fetch });
+
+    expect(await screen.findByText('Chapter 90.cbz', { exact: false })).toBeInTheDocument();
+    expect(document.querySelectorAll('.library-meta')).toHaveLength(50);
+    expect(screen.queryByText('Chapter 40.cbz', { exact: false })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByText('Chapter 40.cbz', { exact: false })).toBeInTheDocument();
+    expect(screen.getByText('Chapter 1.cbz', { exact: false })).toBeInTheDocument();
+    expect(document.querySelectorAll('.library-meta')).toHaveLength(90);
+    expect(screen.getByText('90 packed chapters')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    const pages = requests.filter((r) => r.path.startsWith('/api/library?'));
+    expect(pages.map((r) => r.path)).toEqual(['/api/library?limit=50', '/api/library?limit=50&cursor=NDE']);
+  });
+});

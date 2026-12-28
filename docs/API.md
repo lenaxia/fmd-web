@@ -7,9 +7,16 @@ the captured output lives in [docs/evidence-api-scripting.md](evidence-api-scrip
 
 Reference material:
 
-- **OpenAPI snapshot** — `server/src/api/openapi.snapshot.json` (generated from the
-  zod schemas; `GET /api/…` operations, request/response types, `securitySchemes`).
-  Regenerate with `npm run api:snapshot`.
+- **OpenAPI document** — served by the running app at `GET /api/openapi.json`
+  (`info.version` = the server version) and committed as
+  `server/src/api/openapi.snapshot.json` (generated from the zod schemas; `GET /api/…`
+  operations, request/response types, `securitySchemes`). Regenerate with
+  `npm run api:snapshot`. CI checks real responses and real ids against it
+  (`server/test/api/openapi-contract.test.ts`), so the spec cannot drift from the server.
+- **Path ids** — each `{id}` is declared with the shape the server parses:
+  module/catalog ids are 32 lowercase hex, job and library ids are decimal integer
+  strings (`"12"`), and a favorite id is `LowerCase(ModuleID + Link)` — percent-encode
+  the WHOLE favorite id as one path segment.
 - **Typed client** — the SPA's client (`web/src/api/openapi.d.ts`) is generated from
   the same snapshot (`npm run gen:api -w @fmd/web`); scripts in TypeScript can do the
   same with `openapi-typescript`.
@@ -128,7 +135,20 @@ curl -s -H "Authorization: Bearer $TOKEN" \
   "$BASE/api/catalog/$MOD/search?genres=Action&genresExclude=Drama&limit=20" | jq .
 ```
 
-Cursor pagination: responses carry `nextCursor` — feed it back as `?cursor=…`.
+Cursor pagination: every non-last page carries `nextCursor` — feed it back as
+`?cursor=…` until a page comes back without one. This holds for `latest`, `title`
+and `search` alike (`latest`/`title` also take `?page=`; a `cursor` wins over `page`).
+Through 0.5.0, `latest`/`title` ignored `?cursor=` and served page 1 again — a script
+following the cursor looped forever.
+
+```bash
+# walk a whole catalog, 200 rows per request
+CUR=; while :; do
+  P=$(curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/catalog/$MOD/latest?limit=200${CUR:+&cursor=$CUR}")
+  echo "$P" | jq -r '.entries[].title'
+  CUR=$(echo "$P" | jq -r '.nextCursor // empty'); [ -z "$CUR" ] && break
+done
+```
 
 ### All-sites union search (scoped)
 
@@ -314,10 +334,10 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
 ### Inbox — new-chapter arrivals (paged)
 
 ```bash
-# whole view (no limit → every row, nextCursor null)
+# whole view (no limit → every row, no nextCursor)
 curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/inbox?view=new" | jq '{newCount, n: (.entries|length)}'
 
-# paged: follow nextCursor until it is null
+# paged: follow nextCursor until a page comes back without one
 CURSOR=""
 while :; do
   PAGE=$(curl -s -G -H "Authorization: Bearer $TOKEN" "$BASE/api/inbox" \
@@ -370,11 +390,18 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
 
 ```bash
 curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/library?limit=50" \
-  | jq '.files[] | {manga, fileName, bytes}'
+  | jq '{files: [.files[] | {id, manga, fileName, bytes}], nextCursor}'
+
+# next page: the previous page's nextCursor (absent on the last page)
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/library?limit=50&cursor=$CUR" | jq .
 
 FID=<file id>
 curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/library/$FID/file" -o chapter.zip
 ```
+
+Keep following `nextCursor` until a page comes back without one; do not stop on a
+short page. `?filter=missing` checks at most 5000 rows on disk per request, so one
+of its pages can be short or even empty and still carry `nextCursor`.
 
 ### Sync triggers
 
@@ -383,6 +410,27 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" "$BASE/api/sync/modules" | jq 
 curl -s -X POST -H "Authorization: Bearer $TOKEN" "$BASE/api/sync/catalog/$MOD" | jq .
 curl -s -X POST -H "Authorization: Bearer $TOKEN" "$BASE/api/sync/catalog/all" | jq .
 ```
+
+The sync calls block until the sync settles (progress streams over `/ws`). The
+status tells the truth (through 0.5.0 a failed sync answered `200 {"ok":true}`):
+
+| Call | 200 | Failure |
+| --- | --- | --- |
+| `sync/modules` | the sweep summary (broken upstream files are tolerated and listed in `summary.failures`) | `502 upstream_error` — the fetch or validation failed |
+| `sync/catalog/<id>` | `result.state` is `updated` or `unchanged` | `404 not_found` (`details.reason: "no_catalog"`) when FMD2-DB has no catalog for the site; `502 upstream_error` for any other failure. Both carry the outcome in `details.result` |
+| `sync/catalog/all` | every catalog `updated`/`unchanged` | `502 upstream_error` when ANY catalog failed; `details.results` lists every outcome (the successful ones are installed) |
+
+### Errors
+
+Every non-2xx answer is the one envelope `{"error":{"code","message","details?"}}`.
+A request the server cannot read is a client error: malformed JSON, an empty body
+sent as `application/json`, or an unsupported `Content-Type` (for example a form
+post) is `400 bad_request` with `details.reason` naming the parser refusal
+(`FST_ERR_CTP_INVALID_JSON_BODY`, `FST_ERR_CTP_EMPTY_JSON_BODY`,
+`FST_ERR_CTP_INVALID_MEDIA_TYPE`). A JSON body over the 1 MiB limit is the same
+`400 bad_request` (`FST_ERR_CTP_BODY_TOO_LARGE`), like an FMD2 import file over its
+100 MB cap; the API never answers 413. Every `POST`/`PUT`/`DELETE` in the OpenAPI
+document declares this 400. Through 0.5.0 these were `500 internal_error`.
 
 ### Webhook — the ONE outbound notification surface
 

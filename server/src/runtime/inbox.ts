@@ -99,11 +99,14 @@ export interface InboxPageRequest {
   readonly cursor?: string;
 }
 
-/** One feed view page. `nextCursor` is null on the last page. */
+/**
+ * One feed view page. `nextCursor` is absent on the last page (and when
+ * no `limit` was asked), like every other cursor listing.
+ */
 export interface InboxPage {
   readonly entries: readonly InboxEntry[];
   readonly newCount: number;
-  readonly nextCursor: string | null;
+  readonly nextCursor?: string;
 }
 
 /**
@@ -301,18 +304,18 @@ export class SqliteInboxService implements InboxService {
     const more = page.limit !== undefined && rows.length > page.limit;
     const served = more ? rows.slice(0, page.limit) : rows;
     const last = served[served.length - 1];
-    const nextCursor =
-      more && last !== undefined
-        ? encodeCursor({
-            view,
-            at: view === 'archive' ? (last.seen_at ?? 0) : last.detected_at,
-            key: last.chapter_key,
-          })
-        : null;
     return {
       entries: served.map(toEntry),
       newCount: (this.countNewRows.get() as { n: number }).n,
-      nextCursor,
+      ...(more && last !== undefined
+        ? {
+            nextCursor: encodeCursor({
+              view,
+              at: view === 'archive' ? (last.seen_at ?? 0) : last.detected_at,
+              key: last.chapter_key,
+            }),
+          }
+        : {}),
     };
   }
 

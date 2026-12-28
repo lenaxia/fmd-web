@@ -95,18 +95,35 @@ function makeRoutes(
     {
       method: 'POST',
       match: (url): boolean => url.pathname === `/api/sync/catalog/${SITE_ID}`,
-      respond: (): Promise<{ body: unknown }> | { body: unknown } => {
+      respond: (): Promise<{ body: unknown; status?: number }> | { body: unknown } => {
         syncCalls += 1;
         if (opts?.hangPost === true) {
           return new Promise((): void => {});
         }
         if (opts?.deferPost === true) {
-          return new Promise<{ body: unknown }>((resolve): void => {
+          return new Promise<{ body: unknown; status?: number }>((resolve): void => {
             settle = (result: unknown): void => {
-              if ((result as { state?: string }).state === 'updated') {
+              const { state, error } = result as { state?: string; error?: string };
+              if (state === 'updated') {
                 installed = true;
               }
-              resolve({ body: { ok: true, result } });
+              if (state !== 'failed') {
+                resolve({ body: { ok: true, result } });
+                return;
+              }
+              // The server's wire (story 27): a failed sync is never a 200 —
+              // 404 no_catalog / 502 upstream_error, the outcome in details.result.
+              const noCatalog = error?.startsWith('no-catalog:') === true;
+              resolve({
+                status: noCatalog ? 404 : 502,
+                body: {
+                  error: {
+                    code: noCatalog ? 'not_found' : 'upstream_error',
+                    message: `catalog sync of ${SITE_ID} failed: ${error ?? ''}`,
+                    details: { ...(noCatalog ? { reason: 'no_catalog' } : {}), result },
+                  },
+                },
+              });
             };
           });
         }

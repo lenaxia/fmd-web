@@ -444,7 +444,10 @@ export class LiveScrapeCatalogStore implements CatalogFallbackStore {
    * `{o}` offset cursor + total). */
   private paginateBrowse(ordered: readonly CatalogEntry[], query: CatalogBrowseQuery): CatalogPage {
     const limit = pageLimit(query.limit);
-    const offset = (Math.max(1, Math.trunc(query.page ?? 1)) - 1) * limit;
+    const offset =
+      query.offset !== undefined
+        ? Math.max(0, Math.trunc(query.offset))
+        : (Math.max(1, Math.trunc(query.page ?? 1)) - 1) * limit;
     const slice = ordered.slice(offset, offset + limit + 1);
     const hasMore = slice.length > limit;
     const page: CatalogPage = { entries: hasMore ? slice.slice(0, limit) : slice, total: ordered.length };

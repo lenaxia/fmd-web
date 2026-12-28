@@ -743,6 +743,9 @@ function pageBounds(query: CatalogBrowseQuery): { limit: number; offset: number 
     CATALOG_PAGE_MAX,
     Math.max(1, Math.trunc(query.limit ?? CATALOG_PAGE_DEFAULT)),
   );
+  if (query.offset !== undefined) {
+    return { limit, offset: Math.max(0, Math.trunc(query.offset)) };
+  }
   const page: number = Math.max(1, Math.trunc(query.page ?? 1));
   return { limit, offset: (page - 1) * limit };
 }
