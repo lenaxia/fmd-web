@@ -6,6 +6,26 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Portable data dir (story 22, `tsk-quixotic-tornado-weeds`)** —
+  library rows store paths relative to `<dataDir>/library`. A cold
+  copy of the data dir booted at another path now serves every file,
+  rescans clean, and puts new chapters in the existing series folder.
+  Before, files returned 403, the rescan showed them missing, and new
+  chapters went to a `<title> [<moduleId>]` duplicate (validated F11,
+  NEW-4). A v0.5 db converts on first boot in one transaction. A row
+  from a previous location converts only when the disk proves the move
+  for that row (size and mtime); anything unproven or ambiguous keeps its
+  absolute path and shows up in the rescan. No file is moved, and every
+  delete is realpath-clamped to the current library root. On a same-host
+  restore, move the original data dir away before the copy's first boot. Delete job + data also works for
+  jobs that finished before a move, and reports why when it removes
+  nothing (`dataNotDeletedReason`, also shown on the Downloads page). **The conversion is one-way: v0.5
+  cannot read a converted data dir. Take a cold copy before upgrading;
+  that copy is your rollback.** The docs/runbook.md backup/restore
+  section covers what is and isn't in the data dir, the cold copy (the
+  whole dir, `-wal` included, only after the process exits), and the
+  upgrade/rollback procedure.
+
 - **Engine fidelity: MaxConnectionLimit, typed failure causes, `blocked`
   availability, chapter cancel + deadlines (story 25,
   `tsk-basic-sitar-hauls`)** — (1) A module's `MaxConnectionLimit` is
@@ -159,25 +179,6 @@ semver (0.x = pre-1.0 development line).
   fixtures caught that loading state by accident before story 05
   stopped retrying typed 404s. Known x64 CI flake documented
   (nodejs/node#67556; docs/runbook.md).
-- **Portable data dir (story 22, `tsk-quixotic-tornado-weeds`)** —
-  library rows store paths relative to `<dataDir>/library`. A cold
-  copy of the data dir booted at another path now serves every file,
-  rescans clean, and puts new chapters in the existing series folder.
-  Before, files returned 403, the rescan showed them missing, and new
-  chapters went to a `<title> [<moduleId>]` duplicate (validated F11,
-  NEW-4). A v0.5 db converts on first boot in one transaction. A row
-  from a previous location converts only when the disk proves the move
-  for that row (size and mtime); anything unproven or ambiguous keeps its
-  absolute path and shows up in the rescan. No file is moved, and every
-  delete is realpath-clamped to the current library root. On a same-host
-  restore, move the original data dir away before the copy's first boot. Delete job + data also works for
-  jobs that finished before a move, and reports why when it removes
-  nothing (`dataNotDeletedReason`, also shown on the Downloads page). **The conversion is one-way: v0.5
-  cannot read a converted data dir. Take a cold copy before upgrading;
-  that copy is your rollback.** The docs/runbook.md backup/restore
-  section covers what is and isn't in the data dir, the cold copy (the
-  whole dir, `-wal` included, only after the process exits), and the
-  upgrade/rollback procedure.
 
 - **Security (BREAKING): a reverse proxy is now required
   (`tsk-sappy-leopard-prosper`, owner ruling 2026-12-27)** — fmd-web
