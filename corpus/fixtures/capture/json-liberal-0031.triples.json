@@ -1,0 +1,1586 @@
+{
+  "generator": "fmd_capture",
+  "mode": "expression",
+  "fixture": "corpus/fixtures/capture/json-liberal-0031.html",
+  "document": "html",
+  "moduleId": "3c4d5e6f778899aabbccddeeff001122",
+  "internettoolsCommit": "2724779c4287547137141ec9ec2a6df0af0f82af",
+  "flreCommit": "643bac1dbfb90ed658859db747c99ad558efb613",
+  "fpcVersion": "3.2.2",
+  "triples": [
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-trailing/json-members",
+      "expression": "json(//p[@id=\"sq-trailing\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-trailing/json-count",
+      "expression": "count(json(//p[@id=\"sq-trailing\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-trailing/parse-json-members",
+      "expression": "parse-json(//p[@id=\"sq-trailing\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-trailing/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"sq-trailing\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-mixed/json-members",
+      "expression": "json(//p[@id=\"sq-mixed\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-mixed/json-count",
+      "expression": "count(json(//p[@id=\"sq-mixed\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-mixed/parse-json-members",
+      "expression": "parse-json(//p[@id=\"sq-mixed\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-mixed/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"sq-mixed\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-inner-dq/json-members",
+      "expression": "json(//p[@id=\"sq-inner-dq\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "say \"hi\"",
+        "it's"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-inner-dq/json-count",
+      "expression": "count(json(//p[@id=\"sq-inner-dq\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-inner-dq/parse-json-members",
+      "expression": "parse-json(//p[@id=\"sq-inner-dq\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-inner-dq/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"sq-inner-dq\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-escaped/json-members",
+      "expression": "json(//p[@id=\"sq-escaped\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "a'b",
+        "c'd"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-escaped/json-count",
+      "expression": "count(json(//p[@id=\"sq-escaped\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-escaped/parse-json-members",
+      "expression": "parse-json(//p[@id=\"sq-escaped\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "sq-escaped/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"sq-escaped\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "obj-liberal/json-members",
+      "expression": "json(//p[@id=\"obj-liberal\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "obj-liberal/json-count",
+      "expression": "count(json(//p[@id=\"obj-liberal\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "obj-liberal/parse-json-members",
+      "expression": "parse-json(//p[@id=\"obj-liberal\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "obj-liberal/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"obj-liberal\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "multi-top/json-members",
+      "expression": "json(//p[@id=\"multi-top\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "multi-top/json-count",
+      "expression": "count(json(//p[@id=\"multi-top\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "2"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "multi-top/parse-json-members",
+      "expression": "parse-json(//p[@id=\"multi-top\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "multi-top/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"multi-top\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "integers/json-members",
+      "expression": "json(//p[@id=\"integers\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "1",
+        "0",
+        "12345678901234567890",
+        "-7"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "integers/json-count",
+      "expression": "count(json(//p[@id=\"integers\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "integers/parse-json-members",
+      "expression": "parse-json(//p[@id=\"integers\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "integers/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"integers\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "decimals/json-members",
+      "expression": "json(//p[@id=\"decimals\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "0.5",
+        "1.5",
+        "100",
+        "0.1",
+        "-1",
+        "1000000.5",
+        "0.0000001"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "decimals/json-count",
+      "expression": "count(json(//p[@id=\"decimals\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "decimals/parse-json-members",
+      "expression": "parse-json(//p[@id=\"decimals\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "decimals/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"decimals\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "doubles/json-members",
+      "expression": "json(//p[@id=\"doubles\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "100000",
+        "2000",
+        "1.0E7",
+        "1.5E-7",
+        "12345.6",
+        "1",
+        "1.0E6",
+        "1.0E300"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "doubles/json-count",
+      "expression": "count(json(//p[@id=\"doubles\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "doubles/parse-json-members",
+      "expression": "parse-json(//p[@id=\"doubles\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "doubles/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"doubles\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "ci-literals/json-members",
+      "expression": "json(//p[@id=\"ci-literals\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "true",
+        "null",
+        "false",
+        "true"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "ci-literals/json-count",
+      "expression": "count(json(//p[@id=\"ci-literals\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "ci-literals/parse-json-members",
+      "expression": "parse-json(//p[@id=\"ci-literals\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "ci-literals/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"ci-literals\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "dup-key/json-members",
+      "expression": "json(//p[@id=\"dup-key\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "a"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "dup-key/json-count",
+      "expression": "count(json(//p[@id=\"dup-key\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "dup-key/parse-json-members",
+      "expression": "parse-json(//p[@id=\"dup-key\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "1"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "dup-key/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"dup-key\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "key-order/json-members",
+      "expression": "json(//p[@id=\"key-order\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "b",
+        "2",
+        "a",
+        "10"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "key-order/json-count",
+      "expression": "count(json(//p[@id=\"key-order\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "key-order/parse-json-members",
+      "expression": "parse-json(//p[@id=\"key-order\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "1",
+        "2",
+        "3",
+        "4"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "key-order/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"key-order\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "uescape/json-members",
+      "expression": "json(//p[@id=\"uescape\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "xAy",
+        "é"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "uescape/json-count",
+      "expression": "count(json(//p[@id=\"uescape\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "uescape/parse-json-members",
+      "expression": "parse-json(//p[@id=\"uescape\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "uescape/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"uescape\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "surrogates/json-members",
+      "expression": "json(//p[@id=\"surrogates\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "😀",
+        "a�b",
+        "a�b"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "surrogates/json-count",
+      "expression": "count(json(//p[@id=\"surrogates\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "surrogates/parse-json-members",
+      "expression": "parse-json(//p[@id=\"surrogates\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "😀",
+        "a�b",
+        "a�b"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "surrogates/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"surrogates\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "inf-nan/json-members",
+      "expression": "json(//p[@id=\"inf-nan\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "NaN",
+        "INF",
+        "INF"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "inf-nan/json-count",
+      "expression": "count(json(//p[@id=\"inf-nan\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "inf-nan/parse-json-members",
+      "expression": "parse-json(//p[@id=\"inf-nan\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "inf-nan/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"inf-nan\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "nulls/json-members",
+      "expression": "json(//p[@id=\"nulls\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "1",
+        "null",
+        "2"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "nulls/json-count",
+      "expression": "count(json(//p[@id=\"nulls\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "nulls/parse-json-members",
+      "expression": "parse-json(//p[@id=\"nulls\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "nulls/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"nulls\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "nested/json-members",
+      "expression": "json(//p[@id=\"nested\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "12",
+        "3"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "nested/json-count",
+      "expression": "count(json(//p[@id=\"nested\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "nested/parse-json-members",
+      "expression": "parse-json(//p[@id=\"nested\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "12",
+        "3"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "nested/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"nested\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "objs/json-members",
+      "expression": "json(//p[@id=\"objs\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "",
+        ""
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "objs/json-count",
+      "expression": "count(json(//p[@id=\"objs\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "objs/parse-json-members",
+      "expression": "parse-json(//p[@id=\"objs\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "",
+        ""
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "objs/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"objs\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "blank/json-members",
+      "expression": "json(//p[@id=\"blank\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "blank/json-count",
+      "expression": "count(json(//p[@id=\"blank\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "0"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "blank/parse-json-members",
+      "expression": "parse-json(//p[@id=\"blank\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "blank/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"blank\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "double-comma/json-members",
+      "expression": "json(//p[@id=\"double-comma\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "double-comma/json-count",
+      "expression": "count(json(//p[@id=\"double-comma\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "double-comma/parse-json-members",
+      "expression": "parse-json(//p[@id=\"double-comma\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "double-comma/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"double-comma\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "missing-comma/json-members",
+      "expression": "json(//p[@id=\"missing-comma\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "missing-comma/json-count",
+      "expression": "count(json(//p[@id=\"missing-comma\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "missing-comma/parse-json-members",
+      "expression": "parse-json(//p[@id=\"missing-comma\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "missing-comma/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"missing-comma\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "unterminated/json-members",
+      "expression": "json(//p[@id=\"unterminated\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "unterminated/json-count",
+      "expression": "count(json(//p[@id=\"unterminated\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "unterminated/parse-json-members",
+      "expression": "parse-json(//p[@id=\"unterminated\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "unterminated/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"unterminated\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "unclosed-array/json-members",
+      "expression": "json(//p[@id=\"unclosed-array\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "unclosed-array/json-count",
+      "expression": "count(json(//p[@id=\"unclosed-array\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "unclosed-array/parse-json-members",
+      "expression": "parse-json(//p[@id=\"unclosed-array\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "unclosed-array/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"unclosed-array\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "unclosed-object/json-members",
+      "expression": "json(//p[@id=\"unclosed-object\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "unclosed-object/json-count",
+      "expression": "count(json(//p[@id=\"unclosed-object\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "unclosed-object/parse-json-members",
+      "expression": "parse-json(//p[@id=\"unclosed-object\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "unclosed-object/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"unclosed-object\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "raw-tab/json-members",
+      "expression": "json(//p[@id=\"raw-tab\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "a\tb"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "raw-tab/json-count",
+      "expression": "count(json(//p[@id=\"raw-tab\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "raw-tab/parse-json-members",
+      "expression": "parse-json(//p[@id=\"raw-tab\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "raw-tab/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"raw-tab\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "bare-ident/json-members",
+      "expression": "json(//p[@id=\"bare-ident\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "bare-ident/json-count",
+      "expression": "count(json(//p[@id=\"bare-ident\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "bare-ident/parse-json-members",
+      "expression": "parse-json(//p[@id=\"bare-ident\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "bare-ident/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"bare-ident\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "empty-trailing/json-members",
+      "expression": "json(//p[@id=\"empty-trailing\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "empty-trailing/json-count",
+      "expression": "count(json(//p[@id=\"empty-trailing\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "empty-trailing/parse-json-members",
+      "expression": "parse-json(//p[@id=\"empty-trailing\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "empty-trailing/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"empty-trailing\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "lead-comma/json-members",
+      "expression": "json(//p[@id=\"lead-comma\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "lead-comma/json-count",
+      "expression": "count(json(//p[@id=\"lead-comma\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "lead-comma/parse-json-members",
+      "expression": "parse-json(//p[@id=\"lead-comma\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "lead-comma/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"lead-comma\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "num-key/json-members",
+      "expression": "json(//p[@id=\"num-key\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "num-key/json-count",
+      "expression": "count(json(//p[@id=\"num-key\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "num-key/parse-json-members",
+      "expression": "parse-json(//p[@id=\"num-key\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "num-key/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"num-key\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "obj-empty-value/json-members",
+      "expression": "json(//p[@id=\"obj-empty-value\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "obj-empty-value/json-count",
+      "expression": "count(json(//p[@id=\"obj-empty-value\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "obj-empty-value/parse-json-members",
+      "expression": "parse-json(//p[@id=\"obj-empty-value\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "obj-empty-value/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"obj-empty-value\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "slash-escape/json-members",
+      "expression": "json(//p[@id=\"slash-escape\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "a/b"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "slash-escape/json-count",
+      "expression": "count(json(//p[@id=\"slash-escape\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "slash-escape/parse-json-members",
+      "expression": "parse-json(//p[@id=\"slash-escape\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "slash-escape/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"slash-escape\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "bad-escape/json-members",
+      "expression": "json(//p[@id=\"bad-escape\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "bad-escape/json-count",
+      "expression": "count(json(//p[@id=\"bad-escape\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "bad-escape/parse-json-members",
+      "expression": "parse-json(//p[@id=\"bad-escape\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "bad-escape/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"bad-escape\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "bs-escape/json-members",
+      "expression": "json(//p[@id=\"bs-escape\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "a\bb"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "bs-escape/json-count",
+      "expression": "count(json(//p[@id=\"bs-escape\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "bs-escape/parse-json-members",
+      "expression": "parse-json(//p[@id=\"bs-escape\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "a\bb"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "bs-escape/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"bs-escape\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "truthy-suffix/json-members",
+      "expression": "json(//p[@id=\"truthy-suffix\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "true"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "truthy-suffix/json-count",
+      "expression": "count(json(//p[@id=\"truthy-suffix\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "truthy-suffix/parse-json-members",
+      "expression": "parse-json(//p[@id=\"truthy-suffix\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "truthy-suffix/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"truthy-suffix\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "comment/json-members",
+      "expression": "json(//p[@id=\"comment\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "comment/json-count",
+      "expression": "count(json(//p[@id=\"comment\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "comment/parse-json-members",
+      "expression": "parse-json(//p[@id=\"comment\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "comment/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"comment\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "nbsp-only/json-members",
+      "expression": "json(//p[@id=\"nbsp-only\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "nbsp-only/json-count",
+      "expression": "count(json(//p[@id=\"nbsp-only\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "nbsp-only/parse-json-members",
+      "expression": "parse-json(//p[@id=\"nbsp-only\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "nbsp-only/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"nbsp-only\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "strict-valid/json-members",
+      "expression": "json(//p[@id=\"strict-valid\"])()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "k",
+        "n"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "strict-valid/json-count",
+      "expression": "count(json(//p[@id=\"strict-valid\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "strict-valid/parse-json-members",
+      "expression": "parse-json(//p[@id=\"strict-valid\"])?*",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "v1v2",
+        "3"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "strict-valid/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"strict-valid\"]))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "obj-liberal/json-.a",
+      "expression": "json(//p[@id=\"obj-liberal\"]).a",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "obj-liberal/parse-json-?a",
+      "expression": "parse-json(//p[@id=\"obj-liberal\"])?a",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "obj-liberal/json-.b",
+      "expression": "json(//p[@id=\"obj-liberal\"]).b",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "two"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "obj-liberal/parse-json-?b",
+      "expression": "parse-json(//p[@id=\"obj-liberal\"])?b",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "dup-key/json-.a",
+      "expression": "json(//p[@id=\"dup-key\"]).a",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "dup-key/parse-json-?a",
+      "expression": "parse-json(//p[@id=\"dup-key\"])?a",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "strict-valid/json-.n",
+      "expression": "json(//p[@id=\"strict-valid\"]).n",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "3"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "strict-valid/parse-json-?n",
+      "expression": "parse-json(//p[@id=\"strict-valid\"])?n",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "3"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "strict-valid/json-.k",
+      "expression": "json(//p[@id=\"strict-valid\"]).k",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "v1v2"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "strict-valid/parse-json-?k",
+      "expression": "parse-json(//p[@id=\"strict-valid\"])?k",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "v1v2"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "obj-liberal/json-c-members",
+      "expression": "json(//p[@id=\"obj-liberal\"]).c()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "3"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "objs/json-t",
+      "expression": "json(//p[@id=\"objs\"])().t",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "x",
+        "y"
+      ]
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "surrogates/codepoints",
+      "expression": "string-join(for $s in json(//p[@id=\"surrogates\"])() return string-join(string-to-codepoints($s), \".\"), \",\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "128512,97.65533.98,97.65533.98"
+    },
+    {
+      "fixtureId": "capture/json-liberal-0031",
+      "id": "bs-escape/codepoints",
+      "expression": "string-join(string-to-codepoints(json(//p[@id=\"bs-escape\"])(1)), \".\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "97.8.98"
+    }
+  ]
+}

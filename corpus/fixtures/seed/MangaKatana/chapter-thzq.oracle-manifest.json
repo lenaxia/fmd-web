@@ -1,0 +1,13 @@
+{
+  "fixtureId": "seed/MangaKatana/chapter-thzq",
+  "moduleId": "29826228ef9e4d1bad17f4c22e8d9951",
+  "document": "html",
+  "expressions": [
+    {
+      "id": "103#1",
+      "expression": "json(*)()",
+      "engine": "xpath",
+      "output": "list"
+    }
+  ]
+}

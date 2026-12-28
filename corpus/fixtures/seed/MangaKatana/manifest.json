@@ -10,6 +10,20 @@
       "kind": "html",
       "url": "https://mangakatana.com/",
       "description": "Standalone aggregator"
+    },
+    {
+      "fixtureId": "seed/MangaKatana/chapter",
+      "file": "chapter.html",
+      "kind": "html",
+      "url": "https://mangakatana.com/manga/haunted-peak.27846/c27",
+      "description": "Chapter page (GetPageNumber), recorded once 2026-12-28; carries the single-quoted var thzq=[...] page list"
+    },
+    {
+      "fixtureId": "seed/MangaKatana/chapter-thzq",
+      "file": "chapter-thzq.html",
+      "kind": "html",
+      "url": "https://mangakatana.com/manga/haunted-peak.27846/c27",
+      "description": "Derived, not fetched: GetBetween(\"var thzq=\", \";function\", <102#1 scalar on chapter.html>) - the string GetPageNumber hands to x.ParseHTML before json(*)()"
     }
   ]
 }

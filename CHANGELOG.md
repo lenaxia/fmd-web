@@ -6,6 +6,24 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Fixed: MangaKatana chapters download their pages (story 36,
+  `tsk-subtle-reservoir-ambles`).** MangaKatana, a default starter site,
+  lists a chapter's pages as a single-quoted JavaScript array with a
+  trailing comma (`var thzq=['…','…',];`) and hands it to `json()`.
+  FMD2's `json()` parses liberally (InternetTools `DefaultJSONParser`,
+  `xquery.pas:8410`; `fastjsonscanner.pas:248-252` rejects `'` only in
+  strict mode). The engine used `JSON.parse`, so the expression failed and
+  every MangaKatana chapter downloaded zero pages. `json()` and
+  `parse-json()` now go through a port of the InternetTools JSON reader
+  (`server/src/engine/shims/internettools-json.ts`). `json()` is liberal:
+  it accepts single quotes, trailing commas, unquoted keys, several
+  top-level items, NaN/INF and case-insensitive literals. `parse-json()`
+  stays strict. In both, the first duplicate key wins, keys keep their
+  order, and numbers print in XPath canonical form. Truth was captured by
+  the FPC oracle (`fmd_capture`): a recorded MangaKatana chapter page
+  joins the seed corpus (914/914), and the 162-case batch
+  `corpus/fixtures/capture/json-liberal-0031` pins both functions.
+
 - **Workflow polish: one vocabulary, actionable Inbox/Attention, honest
   first run, SFW starters (story 29, `tsk-visioned-sturgeon-supports`)** —
   the UI now uses one word per concept: **Follow / Following / Unfollow**
@@ -29,12 +47,6 @@ semver (0.x = pre-1.0 development line).
   (bootstrap and onboarding) are now MangaKatana, MangaKakalot and
   MangaNato: no adult catalog by default (Hentai2Read is gone), and adult
   catalogs stay installable from Settings → Sites.
-  - **Known issue (until story 36 lands):** chapter downloads from
-    MangaKatana, the first starter, fail with "GetPageNumber produced no
-    pages". The site's page list is a single-quoted array that fmd-web's
-    `json()` parse rejects, while FMD2 accepts it. Search, manga info and
-    following work. Story 36 fixes the engine, and this note is removed
-    when it merges.
 
 - **Fixed: favorites pipeline gaps found by the formal re-verification
   (story 39, `tsk-pristine-snorkel-drills`)** — three real gaps the
