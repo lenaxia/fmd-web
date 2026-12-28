@@ -308,6 +308,29 @@ describe('TriageService.snapshot', (): void => {
     expect(byCause.get('antibot')?.sites[0]?.jobs[0]?.failureKind).toBe('net');
   });
 
+  it('a row whose create carried no title is named by the followed series (ux-mobile-a11y F08 "Unknown title")', (): void => {
+    const jobs = new FakeJobSeam();
+    jobs.addFailed({ id: '1', moduleId: 'site', error: 'GetPageNumber failed', payload: { mangaTitle: undefined } });
+    jobs.addFailed({ id: '2', moduleId: 'site', error: 'GetPageNumber failed', payload: { mangaTitle: undefined, mangaUrl: 'https://ex.org/unfollowed' } });
+    jobs.addFailed({ id: '3', moduleId: 'site', error: 'GetPageNumber failed', payload: { mangaTitle: 'From Payload' } });
+    const lookups: string[] = [];
+    const snap = new TriageService({
+      jobs,
+      mangaTitle: (moduleId, mangaUrl): string | undefined => {
+        lookups.push(`${moduleId} ${mangaUrl}`);
+        return mangaUrl === 'https://ex.org/manga/x' ? 'One Piece' : undefined;
+      },
+    }).snapshot();
+    const rows = snap.groups.flatMap((group) => group.sites.flatMap((site) => site.jobs));
+    const titleOf = (id: string): string | null | undefined => rows.find((row) => row.id === id)?.mangaTitle;
+    expect(titleOf('1')).toBe('One Piece');
+    // no follow for that url → still null (the UI's last resort)
+    expect(titleOf('2')).toBeNull();
+    // payload provenance wins — the join is only the fallback
+    expect(titleOf('3')).toBe('From Payload');
+    expect(lookups).toHaveLength(2);
+  });
+
   it('a failed row superseded by a LIVE retry-chain successor drops out (back in the pipe)', (): void => {
     const jobs = new FakeJobSeam();
     jobs.addFailed({ id: '1', moduleId: 'm', failureKind: 'net' as JobFailureKind, error: 'HTTP 429', idempotencyKey: 'k1' });

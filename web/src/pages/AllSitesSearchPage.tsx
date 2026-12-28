@@ -11,6 +11,7 @@
  * The filter state is URL-synced like the site view: typing REPLACES
  * (shareable, no history spam), the toggle PUSHES.
  */
+import { BootstrapPendingEmpty, useBootstrapPending } from '../components/patterns/BootstrapPending';
 import { useMemo, type ReactElement } from 'react';
 import type { Route } from '../router';
 import { navigate, replaceRoute } from '../router';
@@ -68,6 +69,7 @@ function UnionRow(props: { entry: SearchEntryT; highlightNew: boolean }): ReactE
 }
 
 export function AllSitesSearchPage(props: { route: Route }): ReactElement {
+  const bootstrap = useBootstrapPending();
   const route: Route = useRoute(props.route);
   const q: string = route.query['q'] ?? '';
 
@@ -201,7 +203,10 @@ export function AllSitesSearchPage(props: { route: Route }): ReactElement {
         </>
       ) : null}
 
-      {!pages.isPending && entries.length === 0 && !pages.isError && q !== '' ? (
+      {!pages.isPending && entries.length === 0 && !pages.isError && q !== '' && bootstrap.pending ? (
+        <BootstrapPendingEmpty stage={bootstrap.stage} />
+      ) : null}
+      {!pages.isPending && entries.length === 0 && !pages.isError && q !== '' && !bootstrap.pending ? (
         <EmptyState title="No entries">
           <p>No installed site catalog matched this query.</p>
           {/* I2/R7: the empty state names its next workflow action.

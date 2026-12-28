@@ -146,6 +146,8 @@ export class CatalogFileStore implements CatalogStore {
   private readonly catalogHandles: Map<ModuleId, CatalogHandle> = new Map();
   private readonly sidecarHandles: Map<ModuleId, SidecarHandle> = new Map();
   private readonly verified: Map<ModuleId, string> = new Map();
+  /** Bumped on every install receipt and every invalidation (see revision()). */
+  private installRevision = 0;
 
   constructor(paths: { readonly dataDir: string }) {
     this.dataDir = paths.dataDir;
@@ -157,11 +159,23 @@ export class CatalogFileStore implements CatalogStore {
    * temp+rename JSON write); a db without a receipt self-heals (sha
    * recomputed from the file). */
   writeInstallReceipt(id: ModuleId, dbSha: string, fetchedAt: string): void {
+    this.installRevision += 1;
     const file: string = metaPath(this.dataDir, id);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp: string = `${file}.tmp-${process.pid}`;
     fs.writeFileSync(tmp, `${JSON.stringify({ dbSha, fetchedAt }, null, 2)}\n`, 'utf8');
     fs.renameSync(tmp, file);
+  }
+
+  /**
+   * Install revision: changes on every catalog install (receipt write)
+   * and every invalidation (re-install / removal) through this store —
+   * the bootstrap, Install catalog, Sync all and remove all write here.
+   * The /api/search response cache keys on it, so a union computed
+   * before a catalog landed is never served after.
+   */
+  revision(): number {
+    return this.installRevision;
   }
 
   /** Install state; self-heals from the db file when the receipt is
@@ -250,6 +264,7 @@ export class CatalogFileStore implements CatalogStore {
    * (new db_sha) so NEW reads open the new file. Any in-flight reader
    * keeps its old handle (rename semantics) and stays deterministic. */
   invalidate(catalogId: ModuleId): void {
+    this.installRevision += 1;
     this.verified.delete(catalogId);
     const handle: CatalogHandle | undefined = this.catalogHandles.get(catalogId);
     if (handle !== undefined) {

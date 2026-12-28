@@ -23,8 +23,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { installMockApi, module as fixtureModule, type ModuleSummaryT } from './fixtures';
 
 /** One starter-set member as a fresh (catalog-less) site to install. */
-const STARTER_ID = '010777f53bf2414fad039b9567c8a9ce'; // KLManga (curated starter)
-const STARTER_NAME = 'KLManga';
+const STARTER_ID = '29826228ef9e4d1bad17f4c22e8d9951'; // MangaKatana (curated starter)
+const STARTER_NAME = 'MangaKatana';
 
 const starterModule: ModuleSummaryT = {
   ...fixtureModule,

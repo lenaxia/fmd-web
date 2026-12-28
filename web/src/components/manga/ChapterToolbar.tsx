@@ -84,7 +84,7 @@ export function ChapterToolbar(props: {
         size="sm"
         onClick={props.onSelectNew}
         disabled={!props.favorited}
-        title={props.favorited ? 'Select chapters not yet downloaded' : 'Add to favorites to select new chapters'}
+        title={props.favorited ? 'Select chapters not yet downloaded' : 'Follow this series to select new chapters'}
       >
         <Sparkles aria-hidden="true" />
         Select new

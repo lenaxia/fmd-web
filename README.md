@@ -410,8 +410,8 @@ Fully offline (fixtures + local mock upstream only). The scenario:
 5. **Playwright main scenario**: browse latest (5 fixture entries) →
    FTS search `alpha` → manga detail with LIVE info through the seed
    module (`E2ESeed.lua` from the synced fixture tree, fetched against
-   the mock upstream) → enqueue dry-run preview without sending →
-   enqueue → Downloads shows the job `queued`;
+   the mock upstream) → download request preview without sending →
+   Download → Downloads shows the job `queued`;
 6. evidence: mock request log (zipball + commits + `.7z` + site page —
    the only upstream traffic), non-root container `id`, SIGTERM drain
    ≤30s with flush-log assertions, image digest/SBOM record

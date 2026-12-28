@@ -123,8 +123,8 @@ test('create favorite from the manga page, batch-check, decide in the sheet, dow
     `/#/manga?module=${MODULE_ID}&url=${encodeURIComponent(baseInfo.url)}&title=${encodeURIComponent('Alpha Quest')}`,
   );
   await expect(page.getByRole('heading', { name: 'Alpha Quest' })).toBeVisible();
-  await page.getByRole('button', { name: 'Add to favorites' }).click();
-  await expect(page.getByRole('button', { name: 'In favorites' })).toBeVisible();
+  await page.getByRole('button', { name: 'Follow', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Following', exact: true })).toBeVisible();
 
   // 2 — the listing shows the parity columns (website join + dates).
   await page.goto('/#favorites');

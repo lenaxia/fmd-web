@@ -46,12 +46,18 @@ PORT=3000 FMD_STATIC_DIR=web/dist-web FMD_WEB_DATA_DIR=./data \
 
 On the very first boot (empty data directory) the server syncs the FMD2 Lua
 module tree and the FMD2-DB catalogs by itself — you do not click anything.
+The starter catalogs it installs are three mainstream English sites
+(MangaKatana, MangaKakalot, MangaNato); **no adult catalog is installed by
+default** — adult sites (category *Adult*) stay one **Install catalog** click
+away in Settings → Sites. `FMD_BOOTSTRAP_CATALOGS` overrides the set.
 
 - While that runs, a **progress banner** sits under the header:
   `First-run bootstrap running (D20) — <stage>`, updating as stages complete.
 - **`/readyz`** is the readiness endpoint: it returns `503` until bootstrap
   finishes, then `200`. The banner polls it and disappears when ready.
   (`/healthz` is the separate "process is up" check — it answers from boot.)
+- A search made while it runs says **Still setting up** instead of "No
+  entries", and runs again by itself the moment the bootstrap finishes.
 - If the module registry is still empty afterwards, **Settings** shows a
   first-run panel with a **Run module sync now** button and live progress —
   same sync, triggered manually.
@@ -74,7 +80,8 @@ installed catalog opens instantly afterwards.
 - **Dark/light theme** toggle lives in the header.
 - The **Downloads tab carries a live badge** with the running+queued count,
   and a dot when something finished while you were elsewhere; visiting the
-  page clears the dot. If you leave and come back an hour later, the Browse
+  page clears the dot. The **Attention tab carries a badge** with the number
+  of failed downloads it lists. If you leave and come back an hour later, the Browse
   home shows a dismissible **"While you were away"** card summarizing
   finished chapters and favorites news since your last visit.
 - You can install the app as a **PWA**: Settings → About shows an
@@ -102,7 +109,7 @@ or *Choose sites…* (an explicit multi-select).
   (debounced); the address bar tracks your query, so a search result page is
   a link. Under *All sites* the search is answered **entirely from the local
   catalog index — no network at all**; mirror copies of a series show
-  together, each row carrying its **website badge**.
+  together, each row carrying its **site badge**.
 - **Per-site facet chips** with counts appear above the results — click one
   to narrow into that site carrying your query.
 - Chips also warn you: a *failed* catalog (warning chip) and sites **skipped
@@ -195,7 +202,7 @@ On a site's list (`#/browse?site=<id>`):
 - The search box filters **as you type**, with a mode label
   (All / Filtered) and the match count.
 - The **All sites** checkbox switches the same query into the union search
-  across every installed catalog (`#/browse?allsites=1`) — same Website
+  across every installed catalog (`#/browse?allsites=1`) — same site
   badges and facet chips as the home search.
 - **Highlight new** toggles the new-manga accent (a persisted preference;
   the *only-new* day window lives in the filter panel below).
@@ -227,7 +234,8 @@ whole state is in the URL.
   **Open** button navigates.
 - The row **overflow menu (⋮)** offers **Open**, **Download all chapters**
   (one idempotent batch — re-clicking replays the same jobs, it never
-  doubles) and **Add to favorites** (disabled when already favorited).
+  doubles) and **Follow** (disabled, with an *Already following* hint, when
+  you already follow the title).
 - Row accents: **completed** titles are tinted; **new** titles get an accent
   plus a badge when *Highlight new* is on and they fall inside the only-new
   window.
@@ -241,7 +249,8 @@ manga page (`#/manga?module=…&url=…`): live info is fetched from the site.
   authors, artists, genres, status, chapter count, summary.
 - **Read online** opens the title on the source site (fmd-web is a
   downloader; there is no in-app reader by design).
-- **Add to favorites / In favorites** toggles favorite state.
+- **Follow / Following** toggles whether you follow the series (followed
+  series live on the Favorites page).
 - **← Back to browse** returns to the list you came from.
 
 ### Choosing chapters
@@ -253,14 +262,14 @@ The chapter list has a full toolbar:
 - **Hide downloaded** — hides chapters you already have.
 - **Invert** — flips the selection over the visible rows.
 - **Select new** — selects the chapters you have not downloaded yet
-  (requires the title to be favorited; the button is disabled otherwise).
+  (requires that you follow the title; the button is disabled otherwise).
 - **Select all / Clear**.
 - A live counter: `N shown · M downloaded`. Downloaded chapters are tinted
   and carry a `downloaded` badge.
 
-### Enqueue options
+### Download options
 
-Next to the enqueue controls:
+Next to the download controls:
 
 - **Start paused** — creates the jobs held (paused) instead of running them;
   resume later from [Downloads](#downloading).
@@ -268,9 +277,9 @@ Next to the enqueue controls:
   `library/<manga>` layout — one folder per series, no site subdirectory).
   The value is remembered per title and recalled next time you open it.
 
-Select chapters and click **Enqueue N chapters**. One job is created
+Select chapters and click **Download N chapters**. One job is created
 **per chapter** (the queue model). A status line confirms the job id (and
-notes when it was queued paused). Below the list, the **enqueue dry-run
+notes when it was queued paused). Below the list, the **download request
 preview** shows the exact request bodies that would be POSTed — select
 chapters to inspect them; nothing is sent by the preview itself.
 
@@ -401,8 +410,13 @@ the pipe delivered). Each row shows the cover, the title, the chapter
 label and the site badge — tapping the cover or title opens the manga
 page.
 
+- **Download** — queues that one chapter (under the series' title; a
+  chapter you already have is reported as already downloaded, never fetched
+  twice).
 - **Per-chapter seen state** — the **Seen** button acknowledges exactly
-  that chapter; every other arrival stays in the feed.
+  that chapter; every other arrival stays in the feed. A favorite's
+  **N new** badge on the Favorites page counts the same unseen arrivals, so
+  **Seen** and **Caught up** clear it too.
 - **Caught up** — the bulk "I've seen everything up to here" action:
   one tap acknowledges everything currently in the feed.
 - **Archive** — the second tab (`#/inbox?view=archive`) keeps
@@ -431,15 +445,15 @@ schedule.
 
 ### Creating favorites
 
-- From the **manga page**: **Add to favorites** (becomes **In favorites**;
-  click again to remove).
-- From any **browse row menu (⋮)**: **Add to favorites**.
+- From the **manga page**: **Follow** (becomes **Following**; click again
+  to unfollow).
+- From any **browse row menu (⋮)**: **Follow**.
 - By **import** — see below.
 
 ### The list
 
 Columns: `#`, Title (with a **N new** badge after checks, status and a
-`disabled` badge when off), Ch. (current chapter), Website, Save to,
+`disabled` badge when off), Ch. (current chapter), Site, Save to,
 Checked, Updated — the row's second line also carries the date added,
 and narrow screens fold the columns into that line.
 
@@ -448,12 +462,13 @@ Per row:
 - **auto-download** — when on, scheduled checks queue new chapters by
   themselves (they show up *already queued* in the new-chapters sheet).
 - **Check now** — an immediate check for this one title.
-- **Remove** (and the menu's Delete) — confirm dialog.
+- **Unfollow** (row menu) — confirm dialog; the series leaves Favorites and
+  is no longer checked, downloaded chapters are kept.
 - The **overflow menu (⋮)**: **View manga info**, **Download all new**
-  (checks, then immediately enqueues what it found), **Rename** (inline
-  editor), **Transfer website**, **Change save-to**, **Enable / Disable**
+  (checks, then immediately queues downloads of what it found), **Rename**
+  (inline editor), **Transfer site**, **Change save-to**, **Enable / Disable**
   (disabled favorites are skipped by the scheduler; manual checks still
-  work), **Delete**.
+  work), **Unfollow**.
 
 ### Scheduled checks
 
@@ -467,9 +482,9 @@ Per row:
 ### The new-chapters sheet
 
 After any check that found something, a bottom sheet lists every title with
-new chapters (`<title> <website> has N new chapters`):
+new chapters (`<title> <site> has N new chapters`):
 
-- Per row: **Download** (start active jobs), **Add to queue** (enqueue
+- Per row: **Download** (start active jobs), **Add to queue** (queued
   paused), **Dismiss** (decide nothing — the chapters stay noted on the
   row's badge).
 - Footer: **Download all**, **Add all to queue**, pending-decision count,
@@ -478,9 +493,9 @@ new chapters (`<title> <website> has N new chapters`):
   show an `auto-queued (auto-download)` badge and need no decision.
 - On touch, drag the sheet's grabber down to dismiss it.
 
-### Transfer website
+### Transfer site
 
-**Transfer website** (row menu) opens a dialog: pick the target site, get a
+**Transfer site** (row menu) opens a dialog: pick the target site, get a
 valid/invalid **preview** (the mapping is checked before anything moves —
 failures say why: no catalog installed, title not found, or the target link
 would not resolve), optionally tick **clear the downloaded-chapter list**
@@ -652,7 +667,7 @@ feature-by-feature disposition matrix lives in
 | **Options → Import favorites** (another FMD install's folder) | Settings → **Import from FMD2** — upload the desktop data files (favorites.db, settings.json, modules.json or a zip of the folder) and pick what lands |
 | Right-click **Update list** | **Re-sync catalog** on the site's Settings row |
 | **Accounts manager** | Settings → **Accounts** (per-site cards, status badges, cookies) |
-| Website **options grid** | Settings → Modules → **Configure** (per-module options, cookies, proxy override) |
+| Website **options grid** | Settings → Sites → **Configure** (per-site options, cookies, proxy override) |
 | Keep the app open so the queue runs | The **server** keeps the queue running while you are away; the home page's *While you were away* card reports what happened |
 | **Read online** button | **Read online** link — opens the source site (no in-app reader, by design) |
 

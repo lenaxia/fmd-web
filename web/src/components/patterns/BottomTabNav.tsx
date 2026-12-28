@@ -30,6 +30,8 @@ export interface BottomTabDestination {
 export interface BottomTabBadge {
   readonly count?: number;
   readonly dot?: boolean;
+  /** What the count counts, for the tab's accessible name ('active' default). */
+  readonly noun?: string;
 }
 
 /** Tailwind needs literal class names — the count → grid map (5–8). */
@@ -67,7 +69,7 @@ export function BottomTabNav(props: {
                 aria-current={props.current === destination.name ? 'page' : undefined}
                 aria-label={
                   showCount
-                    ? `${destination.label}, ${badge && badge.count !== undefined ? String(badge.count) : ''} active`
+                    ? `${destination.label}, ${badge && badge.count !== undefined ? String(badge.count) : ''} ${badge?.noun ?? 'active'}`
                     : undefined
                 }
                 className={cn(

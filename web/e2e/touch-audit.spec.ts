@@ -163,7 +163,7 @@ const TRIGGER_CASES: readonly TriggerCase[] = [
       await page.getByRole('button', { name: 'Actions for Alpha Quest' }).tap();
       await page.getByTestId('menu-add-favorite-wrap').focus();
     },
-    content: (page): Locator => page.getByText('Already in favorites'),
+    content: (page): Locator => page.getByText('Already following'),
   },
   {
     route: MANGA_ROUTE,

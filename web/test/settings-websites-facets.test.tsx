@@ -56,7 +56,7 @@ describe('Settings → Websites: facet chips + grouping', (): void => {
     const headers = screen.getAllByTestId('module-category-header');
     const byCategory = new Map(headers.map((h) => [h.querySelector('span')?.textContent ?? '', h]));
     // Sorted A→Z, one per category, true counts — NOT per-adjacent-run shards.
-    expect([...byCategory.keys()]).toEqual(['English', 'English-Scanlation', 'H-Sites', 'Raw', 'Unknown']);
+    expect([...byCategory.keys()]).toEqual(['Adult', 'English', 'English-Scanlation', 'Raw', 'Unknown']);
     expect(within(byCategory.get('English') as HTMLElement).getByText('(2)')).toBeVisible();
     expect(within(byCategory.get('Raw') as HTMLElement).getByText('(1)')).toBeVisible();
     // The raw-empty category displays as 'Unknown' (27 production sites).
@@ -70,7 +70,7 @@ describe('Settings → Websites: facet chips + grouping', (): void => {
     const langGroup = within(within(facets).getByRole('group', { name: 'Language' }));
     expect(langGroup.getByRole('button', { name: /English 3/ })).toBeVisible();
     expect(langGroup.getByRole('button', { name: /Raw 1/ })).toBeVisible();
-    expect(langGroup.getByRole('button', { name: /H-Sites 1/ })).toBeVisible();
+    expect(langGroup.getByRole('button', { name: /Adult 1/ })).toBeVisible();
     expect(langGroup.getByRole('button', { name: /Unknown 1/ })).toBeVisible();
     // The distribution is visible AT A GLANCE: every chip carries its count.
     const setupGroup = within(within(facets).getByRole('group', { name: 'Needs setup' }));

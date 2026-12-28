@@ -96,7 +96,7 @@ decisions recorded here.
 | Live-vs-scrape terminology | ADAPT unified browsing, muted source badge | [language-filter-browsing] |
 | Metadata tooltip | ADAPT HoverCard popover (catalog data, no fetch) | [browse-list-polish] |
 | New/completed row coloring | ADAPT badges/accents + highlight-new toggle | [browse-list-polish] |
-| Row context (download-all/favorite/delete) | PARITY row menu; delete-local-list **deferred from v1** (shipped 3-item menu: Open / Download all chapters / Add to favorites — destructive server-side data needs a confirm+undo pattern first; revisit with the favorites-parity delete work) | [browse-list-polish] |
+| Row context (download-all/favorite/delete) | PARITY row menu; delete-local-list **deferred from v1** (shipped 3-item menu: Open / Download all chapters / Follow (FMD2 "Add to Favorites"; I1 says follow) — destructive server-side data needs a confirm+undo pattern first; revisit with the favorites-parity delete work) | [browse-list-polish] |
 | Cover / read-online / add-to-favorites / save-to / add-as-stopped | PARITY | [manga-page-parity] |
 | Chapter toolbar (invert/select-new/hide-downloaded/asc-desc/filter) | PARITY (select-all/clear exist) | [manga-page-parity] |
 | Filter artist + summary fields | PARITY (LIKE params) | [settings-parity] |

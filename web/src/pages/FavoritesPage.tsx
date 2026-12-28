@@ -25,6 +25,7 @@ import {
   useCheckFavoriteNow,
   useCreateDownloadJob,
   useFavorites,
+  useInbox,
   useFavoritesCheckBatch,
   useModules,
   useUpdateFavorite,
@@ -33,7 +34,7 @@ import {
   type FavoriteMissingChapterT,
   type FavoriteT,
 } from '../api/hooks';
-import type { ModuleSummaryT } from '../api/hooks';
+import type { InboxEntryT, ModuleSummaryT } from '../api/hooks';
 import { EmptyState } from '@/components/patterns/EmptyState';
 import { ErrorBanner } from '@/components/patterns/ErrorBanner';
 import { ListPanel } from '@/components/patterns/ListPanel';
@@ -98,6 +99,24 @@ export function toSheetRows(results: readonly FavoriteCheckBatchItemT[]): NewCha
     }));
 }
 
+/**
+ * ONE "new" counter (ux-desktop D-17; NORTHSTAR §2 INBOX "caught-up
+ * once, caught-up everywhere"): a favorite's "N new" badge counts its
+ * UNSEEN Inbox arrivals — the same rows the Inbox lists and its Caught
+ * up / Seen actions clear — keyed by the favorite id (= the arrival's
+ * mangaKey, LowerCase(ModuleID+Link)). The check's newChapterCount is
+ * only the fallback while the feed is unavailable.
+ */
+export function unseenArrivalsByFavorite(entries: readonly InboxEntryT[]): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.seenAt === null) {
+      counts.set(entry.mangaKey, (counts.get(entry.mangaKey) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
 interface RowDialogsState {
   readonly saveTo: FavoriteT | null;
   readonly transfer: FavoriteT | null;
@@ -107,6 +126,8 @@ interface RowDialogsState {
 function FavoriteListRow(props: {
   readonly favorite: FavoriteT;
   readonly website: string;
+  /** The unseen-arrivals count (see unseenArrivalsByFavorite). */
+  readonly newCount: number;
   readonly renaming: boolean;
   readonly onStartRename: (id: string) => void;
   readonly onCheckNow: (favorite: FavoriteT) => void;
@@ -192,7 +213,7 @@ function FavoriteListRow(props: {
         <span className="favorite-title min-w-0 truncate text-sm font-medium" title={label}>
           {label}
         </span>
-        <NewChapterBadge count={favorite.newChapterCount} />
+        <NewChapterBadge count={props.newCount} />
         {favorite.status !== null && favorite.status !== '' ? (
           <Badge variant="outline" className="favorite-status">{favorite.status}</Badge>
         ) : null}
@@ -304,11 +325,11 @@ function FavoriteListRow(props: {
           <DropdownMenuItem
             className="text-destructive"
             data-testid={`favorite-menu-delete-${favorite.id}`}
-            aria-label={`Remove favorite ${label}`}
+            aria-label={`Unfollow ${label}`}
             onSelect={(): void => props.onOpenDialogs({ remove: favorite })}
           >
             <Trash2 aria-hidden="true" />
-            Delete
+            Unfollow
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -328,6 +349,14 @@ function FavoriteListRow(props: {
 export function FavoritesPage(): ReactElement {
   const favorites = useFavorites();
   const modules = useModules();
+  const inbox = useInbox('new');
+  const unseen = useMemo(
+    (): ReadonlyMap<string, number> | undefined =>
+      inbox.data !== undefined ? unseenArrivalsByFavorite(inbox.data.entries) : undefined,
+    [inbox.data],
+  );
+  const newCountOf = (favorite: FavoriteT): number =>
+    unseen !== undefined ? (unseen.get(favorite.id) ?? 0) : favorite.newChapterCount;
   const queryClient = useQueryClient();
   const batch = useFavoritesCheckBatch();
   const cancelBatch = useCancelFavoritesCheck();
@@ -365,6 +394,8 @@ export function FavoritesPage(): ReactElement {
 
   const refreshFavorites = (): void => {
     void queryClient.invalidateQueries({ queryKey: ['favorites'] });
+    // a check's new chapters land in the Inbox — the "N new" badges count those
+    void queryClient.invalidateQueries({ queryKey: ['inbox'] });
   };
 
   /** Shared batch-check wiring — the split-button's action half and
@@ -493,7 +524,7 @@ export function FavoritesPage(): ReactElement {
     ? (
         <EmptyState title="No favorites yet">
           <p>
-            Add favorites from a manga page or import a list; the
+            Follow a series from a manga page or import a list; the
             favorites engine checks them on schedule (bounded concurrency,
             per-favorite interval + jitter) and badges the new chapters it
             finds.
@@ -515,6 +546,7 @@ export function FavoritesPage(): ReactElement {
             <FavoriteListRow
               favorite={favorite}
               website={moduleNames.get(favorite.moduleId) ?? favorite.moduleId}
+              newCount={newCountOf(favorite)}
               renaming={renamingId === favorite.id}
               onStartRename={setRenamingId}
               onCheckNow={runCheckNow}

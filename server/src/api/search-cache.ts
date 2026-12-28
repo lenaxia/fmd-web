@@ -7,12 +7,14 @@
  *
  * Deliberately MINIMAL, and the limits are the design:
  *
- * - TTL is SHORT (default 30 s): a catalog provision finishing or a
- *   sync landing mid-window serves at most one stale page per query,
- *   for at most one TTL — the honest cost of caching a union over
- *   read-only-but-live stores. No invalidation hooks into the sync
- *   lane exist and none are added (§6.4 read-only catalogs keep
- *   per-site orderings stable; counts drift at most a TTL).
+ * - TTL is SHORT (default 30 s), and the cache is keyed to the data
+ *   it answered over: {@link SearchResponseCache.observeEpoch} bumps
+ *   the generation whenever the catalog install revision or the module
+ *   registry revision changes (a catalog landing, a removal, a module
+ *   sync, an enable toggle), and the route never stores an answer while
+ *   the server is not ready (the first-run bootstrap is still
+ *   installing catalogs — story 29 / ux-desktop D-10: a search during
+ *   bootstrap must not cache its empty answer past the ready flip).
  * - Bounded: at most {@link SEARCH_CACHE_MAX_ENTRIES} entries,
  *   LRU-evicted (Map re-insertion order), lazy TTL expiry on read.
  * - The preferred-sites allowlist is NOT tolerated staleness: a PUT
@@ -78,6 +80,25 @@ export class SearchResponseCache {
   bumpGeneration(): void {
     this.generation += 1;
     this.slots.clear();
+  }
+
+  /** The last observed data epoch (see observeEpoch). */
+  private epoch: string | undefined;
+
+  /**
+   * Tie the cache to the state its answers were computed over (story
+   * 29, PR #14 review): the caller passes an epoch built from the
+   * catalog install revision + the module registry revision; ANY
+   * change (bootstrap installing the starters, Install catalog, Sync
+   * all, a removal, a module sync reload, an enable toggle) bumps the
+   * generation, so a union computed before a catalog landed is never
+   * served after it. Called on every request — O(1).
+   */
+  observeEpoch(epoch: string): void {
+    if (this.epoch !== undefined && this.epoch !== epoch) {
+      this.bumpGeneration();
+    }
+    this.epoch = epoch;
   }
 
   private keyFor(input: UnionSearchInput): string {

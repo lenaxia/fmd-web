@@ -13,6 +13,7 @@
 import type { ReactElement } from 'react';
 import { cn } from 'cn';
 import { Badge } from '@/components/ui/badge';
+import { categoryLabel } from '../../state/module-facets';
 
 /** One category facet: the group label + its enabled-site count. */
 export interface CategoryFacet {
@@ -73,7 +74,7 @@ export function SiteFilterChips(props: {
               toggle(facet.category);
             }}
           >
-            {facet.category}
+            {categoryLabel(facet.category)}
             <Badge variant="secondary" className="ml-1.5 px-1.5 py-0 text-[10px] font-normal">
               {String(facet.count)}
             </Badge>

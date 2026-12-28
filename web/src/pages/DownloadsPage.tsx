@@ -255,8 +255,8 @@ export function DownloadsPage(): ReactElement {
         <EmptyState title="No download jobs">
           <p>
             Nothing{filters.states.length > 0 ? ` in state “${filters.states.join(', ')}”` : ''} matches the
-            current filters. Enqueue chapters from a manga page (Browse → pick a title → select
-            chapters → Enqueue).
+            current filters. Download chapters from a manga page (Browse → pick a title → select
+            chapters → Download).
           </p>
           <p>
             The <a className="underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center" href="docs/USER-GUIDE.md#downloading">downloading guide</a> covers progress, pause/resume/retry and where files land.

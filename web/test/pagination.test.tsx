@@ -29,7 +29,9 @@ const modulesRoute: MockRoute = {
  * page under test, so it is filtered out of the exact lists.
  */
 const pageRequests = (requests: readonly { method: string; path: string }[]): { method: string; path: string }[] =>
-  requests.filter((r): boolean => !r.path.startsWith('/api/jobs?'));
+  // the shell's jobs feed and the shared ['readyz'] readiness poll (the
+  // bootstrap-aware empty state reads it) are not page requests
+  requests.filter((r): boolean => !r.path.startsWith('/api/jobs?') && r.path !== '/readyz');
 
 function latestRoute(page: number, bodies: { status?: number; body: object }): MockRoute {
   return {

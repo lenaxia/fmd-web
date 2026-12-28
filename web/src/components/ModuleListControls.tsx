@@ -105,16 +105,22 @@ export function GlobalBulkControls(props: {
  * label is presentation only).
  */
 export function CategoryBulkControls(props: {
-  readonly category: string;
+  /** The RAW category (or every raw category one display label groups). */
+  readonly category: string | readonly string[];
   readonly label?: string;
   readonly count: number;
   readonly busy: boolean;
 }): ReactElement {
   const bulk = useBulkUpdateModules();
   const busy: boolean = props.busy || bulk.isPending;
-  const display: string = props.label ?? props.category;
+  const categories: readonly string[] = typeof props.category === 'string' ? [props.category] : props.category;
+  const display: string = props.label ?? categories.join(', ');
   const run = (enabled: boolean): void => {
-    bulk.mutate({ enabled, category: props.category });
+    void (async (): Promise<void> => {
+      for (const category of categories) {
+        await bulk.mutateAsync({ enabled, category });
+      }
+    })().catch((): void => undefined);
   };
   return (
     <div className="flex flex-wrap items-center gap-2 border-b bg-surface/60 px-3 py-2" data-testid="module-category-header">

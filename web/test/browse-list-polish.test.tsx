@@ -381,7 +381,7 @@ describe('EntryRowMenu (pmMangaList parity)', (): void => {
     expect(item).toHaveAttribute('aria-disabled', 'true');
 
     await userEvent.hover(item);
-    expect(await screen.findByText('Already in favorites')).toBeInTheDocument();
+    expect(await screen.findByText('Already following')).toBeInTheDocument();
     expect(harness.favoritePosts).toHaveLength(0);
 
     await settleHoverTimers();

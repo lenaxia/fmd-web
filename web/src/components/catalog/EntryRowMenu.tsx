@@ -68,10 +68,10 @@ export function EntryRowMenu(props: EntryRowMenuProps): ReactElement {
         ...(props.mangaTitle !== undefined && props.mangaTitle !== '' ? { title: props.mangaTitle } : {}),
       })
       .then((): void => {
-        toast.success(`Added ${props.mangaTitle ?? 'this manga'} to favorites.`);
+        toast.success(`Following ${props.mangaTitle ?? 'this manga'} — it is on Favorites now.`);
       })
       .catch((): void => {
-        toast.error(`Couldn’t add ${props.mangaTitle ?? 'this manga'} to favorites; try again in a moment.`);
+        toast.error(`Couldn’t follow ${props.mangaTitle ?? 'this manga'}; try again in a moment.`);
       });
   };
 
@@ -112,17 +112,17 @@ export function EntryRowMenu(props: EntryRowMenuProps): ReactElement {
                 <span className="block" tabIndex={0} data-testid="menu-add-favorite-wrap">
                   <DropdownMenuItem disabled data-testid="menu-add-favorite">
                     <Heart aria-hidden="true" />
-                    Add to favorites
+                    Follow
                   </DropdownMenuItem>
                 </span>
               </TooltipTrigger>
-              <TooltipContent>Already in favorites</TooltipContent>
+              <TooltipContent>Already following</TooltipContent>
             </Tooltip>
           </TooltipProvider>
         ) : (
           <DropdownMenuItem onSelect={addFavorite} disabled={favorite.isMutating} data-testid="menu-add-favorite">
             <Heart aria-hidden="true" />
-            Add to favorites
+            Follow
           </DropdownMenuItem>
         )}
       </DropdownMenuContent>

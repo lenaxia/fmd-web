@@ -13,6 +13,7 @@ import {
   facetCounts,
   filterModules,
   isAdultCategory,
+  categoryLabel,
   languageOf,
   parseModuleFilter,
   serializeModuleFilter,
@@ -32,10 +33,20 @@ describe('languageOf (category → LANGUAGE facet value)', (): void => {
     expect(languageOf('   ')).toBe('Unknown');
   });
 
-  it('non-language FMD2 groupings pass through verbatim', (): void => {
+  it('non-language FMD2 groupings pass through verbatim — except the adult ids, which read Adult (I1)', (): void => {
     expect(languageOf('Raw')).toBe('Raw');
-    expect(languageOf('H-Sites')).toBe('H-Sites');
+    expect(languageOf('H-Sites')).toBe('Adult');
+    expect(languageOf('Adult')).toBe('Adult');
     expect(languageOf('Webcomics')).toBe('Webcomics');
+  });
+
+  it('categoryLabel: one display word per category (Adult, Unknown), idempotent', (): void => {
+    expect(categoryLabel('H-Sites')).toBe('Adult');
+    expect(categoryLabel('h-sites')).toBe('Adult');
+    expect(categoryLabel('Adult')).toBe('Adult');
+    expect(categoryLabel('')).toBe('Unknown');
+    expect(categoryLabel('English-Scanlation')).toBe('English-Scanlation');
+    expect(categoryLabel(categoryLabel('H-Sites'))).toBe('Adult');
   });
 });
 
@@ -100,7 +111,7 @@ describe('facetCounts (live counts over the OTHER groups)', (): void => {
   it('language counts collapse English + English-Scanlation (74+61-style)', (): void => {
     const counts = facetCounts(registry, EMPTY_MODULE_FILTER);
     expect(counts.lang.find((f): boolean => f.value === 'English')?.count).toBe(3);
-    expect(counts.lang.find((f): boolean => f.value === 'H-Sites')?.count).toBe(1);
+    expect(counts.lang.find((f): boolean => f.value === 'Adult')?.count).toBe(1);
   });
 
   it('setup counts stay LIVE under a language selection (skip= own group)', (): void => {
@@ -108,7 +119,7 @@ describe('facetCounts (live counts over the OTHER groups)', (): void => {
     expect(counts.setup.find((f): boolean => f.value === 'no-setup')?.count).toBe(1);
     expect(counts.setup.find((f): boolean => f.value === 'creds')?.count).toBe(2);
     // the language group itself still counts over the WHOLE registry
-    expect(counts.lang.find((f): boolean => f.value === 'H-Sites')?.count).toBe(1);
+    expect(counts.lang.find((f): boolean => f.value === 'Adult')?.count).toBe(1);
   });
 });
 

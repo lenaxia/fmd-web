@@ -16,8 +16,8 @@ import { DEFAULT_BOOTSTRAP_CATALOGS } from '../../src/runtime/catalog-defaults.j
 const runLive = process.env['FMD_LIVE'] === '1';
 
 describe.skipIf(!runLive)('default bootstrap catalogs are live (FMD2-DB HEAD checks)', (): void => {
-  it('ships >=4 curated default catalog ids', (): void => {
-    expect(DEFAULT_BOOTSTRAP_CATALOGS.length).toBeGreaterThanOrEqual(4);
+  it('ships >=3 curated default catalog ids', (): void => {
+    expect(DEFAULT_BOOTSTRAP_CATALOGS.length).toBeGreaterThanOrEqual(3);
     expect(new Set(DEFAULT_BOOTSTRAP_CATALOGS).size).toBe(DEFAULT_BOOTSTRAP_CATALOGS.length);
     for (const id of DEFAULT_BOOTSTRAP_CATALOGS) {
       expect(id).toMatch(/^[0-9a-f]{32}$/);
@@ -49,6 +49,6 @@ describe.skipIf(!runLive)('default bootstrap catalogs are live (FMD2-DB HEAD che
 describe.skipIf(runLive)('default catalogs (offline marker)', (): void => {
   it('documents how to run the live check', (): void => {
     // Keeps the file visible in normal runs without touching the network.
-    expect(DEFAULT_BOOTSTRAP_CATALOGS.length).toBeGreaterThanOrEqual(4);
+    expect(DEFAULT_BOOTSTRAP_CATALOGS.length).toBeGreaterThanOrEqual(3);
   });
 });

@@ -35,6 +35,7 @@
  * fetches debounced 250ms in useCatalogQuery), every discrete filter
  * change PUSHES (back/forward correct, shareable).
  */
+import { BootstrapPendingEmpty, useBootstrapPending } from '../components/patterns/BootstrapPending';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ChevronDown, RotateCcw, Search, Undo2 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -488,6 +489,7 @@ function CatalogEntries(props: {
   enabled: boolean;
   route: Route;
 }): ReactElement {
+  const bootstrap = useBootstrapPending();
   const { siteId } = props;
   const state: BrowseFilterState = parseFilterQuery(props.route.query);
   const view: 'latest' | 'title' = props.route.query['view'] === 'title' ? 'title' : 'latest';
@@ -671,7 +673,10 @@ function CatalogEntries(props: {
         </>
       ) : null}
 
-      {!pages.isPending && entries.length === 0 && !pages.isError ? (
+      {!pages.isPending && entries.length === 0 && !pages.isError && bootstrap.pending ? (
+        <BootstrapPendingEmpty stage={bootstrap.stage} />
+      ) : null}
+      {!pages.isPending && entries.length === 0 && !pages.isError && !bootstrap.pending ? (
         <EmptyState
           title="No entries"
           action={

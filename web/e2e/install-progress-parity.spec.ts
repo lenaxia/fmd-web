@@ -28,8 +28,8 @@
 import { test, expect, type Page, type WebSocketRoute } from '@playwright/test';
 import { installMockApi, module as moduleFixture, entries } from './fixtures';
 
-const PARITY_ID = '010777f53bf2414fad039b9567c8a9ce'; // KLManga (a curated starter)
-const PARITY_NAME = 'KLManga';
+const PARITY_ID = '29826228ef9e4d1bad17f4c22e8d9951'; // MangaKatana (a curated starter)
+const PARITY_NAME = 'MangaKatana';
 const INSTALLED_ID = '9'.repeat(32);
 
 // THE parity pin — ONE set of expected strings, asserted on EVERY

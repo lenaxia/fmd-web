@@ -78,14 +78,14 @@ describe('MangaPage', (): void => {
     // Dry-run: select chapter 1 → preview shows the exact body, nothing POSTed
     expect(screen.getByText(/nothing is sent/i)).toBeInTheDocument();
     await userEvent.click(screen.getByLabelText('Chapter 1'));
-    const preview = screen.getByLabelText('Enqueue request preview');
+    const preview = screen.getByLabelText('Download request preview');
     expect(preview.textContent).toContain(`"moduleId": "${MODULE_ID}"`);
     expect(preview.textContent).toContain('"chapterLink": "/manga/fixture/ch-1"');
     expect(preview.textContent).toContain('"idempotencyKey"');
     expect(requests.filter((r): boolean => r.path === '/api/jobs/download')).toHaveLength(0);
 
     // Enqueue POSTs the same shape
-    await userEvent.click(screen.getByRole('button', { name: /Enqueue 1 chapter/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Download 1 chapter/ }));
     const status = await screen.findByRole('status');
     expect(status).toHaveTextContent(/Job .* queued/);
     expect(posted).toHaveLength(1);
@@ -96,6 +96,19 @@ describe('MangaPage', (): void => {
       chapterLink: '/manga/fixture/ch-1',
       chapterName: 'Chapter 1',
     });
+  });
+
+  it('a deep link WITHOUT &title= still downloads under the site\'s series title (D-05 / F08)', async (): Promise<void> => {
+    const posted: unknown[] = [];
+    const { fetch } = mockFetch(infoRoutes(posted));
+    const { title: _title, ...untitled } = QUERY;
+    renderWithProviders(<MangaPage route={parseHash(`#/manga?${new URLSearchParams(untitled).toString()}`)} />, { fetch });
+    await screen.findByRole('heading', { name: 'Fixture Manga' });
+    await userEvent.click(screen.getByLabelText('Chapter 1'));
+    expect(screen.getByLabelText('Download request preview').textContent).toContain('"mangaTitle": "Fixture Manga"');
+    await userEvent.click(screen.getByRole('button', { name: /Download 1 chapter/ }));
+    await screen.findByRole('status');
+    expect(posted[0]).toMatchObject({ mangaTitle: 'Fixture Manga', chapterName: 'Chapter 1' });
   });
 
   it('guides to Browse when the route lacks module/url', (): void => {

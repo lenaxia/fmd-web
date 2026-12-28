@@ -267,12 +267,12 @@ test('Settings → Websites: interleaved registry groups into ONE header per cat
 
   // The LANGUAGE facet chips show the collapsed distribution at a
   // glance: English 2 (English 1 + English-Scanlation 1), Raw 1,
-  // H-Sites 1, Spanish 1, Unknown 1.
+  // Adult 1 (the H-Sites id reads Adult), Spanish 1, Unknown 1.
   const facets = page.getByTestId('module-facets');
   const langGroup = facets.getByRole('group', { name: 'Language' });
   await expect(langGroup.getByRole('button', { name: /English 2/ })).toBeVisible();
   await expect(langGroup.getByRole('button', { name: /Raw 1/ })).toBeVisible();
-  await expect(langGroup.getByRole('button', { name: /H-Sites 1/ })).toBeVisible();
+  await expect(langGroup.getByRole('button', { name: /Adult 1/ })).toBeVisible();
   await expect(langGroup.getByRole('button', { name: /Spanish 1/ })).toBeVisible();
   await expect(langGroup.getByRole('button', { name: /Unknown 1/ })).toBeVisible();
   const setupGroup = facets.getByRole('group', { name: 'Needs setup' });

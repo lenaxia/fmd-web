@@ -81,6 +81,11 @@ export interface ModuleService {
    * full summary (catalog receipt stat/read) and must not be used there.
    */
   siteName(id: string): string | undefined;
+  /**
+   * Optional registry revision (changes on reload / patch); the search
+   * cache keys on it. Absent → the cache relies on its TTL alone.
+   */
+  revision?(): number;
   /** Validate + apply an enable/options/cookies/proxy patch (§9 module_state). */
   update(
     id: string,
@@ -849,7 +854,13 @@ export class InMemorySettingsService implements SettingsService {
  * (§6.4–§6.6) verbatim — cursor contents are the store's business; the
  * API passes them through opaquely.
  */
-export type CatalogService = CatalogStore;
+export type CatalogService = CatalogStore & {
+  /**
+   * Optional install revision (changes on every catalog install /
+   * removal); the search cache keys on it. Absent → TTL alone.
+   */
+  revision?(): number;
+};
 
 // ── live info ────────────────────────────────────────────────────────
 

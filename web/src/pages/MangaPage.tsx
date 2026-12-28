@@ -109,7 +109,7 @@ export function MangaPage(props: { route: Route }): ReactElement {
   if (moduleId === '' || url === '') {
     return (
       <section aria-label="Manga detail">
-        <PageHeader title="Manga" description="Live info, chapters and the enqueue dry-run." />
+        <PageHeader title="Manga" description="Live info, chapters and a preview of the download requests." />
         <EmptyState title="No manga selected">
           <p>Pick a title on the Browse page; this view needs a site id and a manga URL.</p>
         </EmptyState>
@@ -131,6 +131,11 @@ export function MangaPage(props: { route: Route }): ReactElement {
       chapterLabels.set(link, name);
     }
   }
+  // the series name every download carries (file layout, ComicInfo,
+  // queue + Attention rows): the site's title, else the one the page
+  // was opened with — never omitted just because the URL lacked &title=
+  // (ux-desktop D-05, ux-mobile-a11y F08)
+  const jobTitle: string = info.data !== undefined ? knownTitle(info.data.title, title) : title;
   const visible = visibleChapterIndices({ chapterNames: chapters, chapterLinks, downloaded, options: view });
   const enqueueExtras = {
     ...(extras.paused ? { paused: true as const } : {}),
@@ -143,7 +148,7 @@ export function MangaPage(props: { route: Route }): ReactElement {
       dryRunJson({
         moduleId,
         mangaUrl: url,
-        ...(title !== '' ? { mangaTitle: title } : {}),
+        ...(jobTitle !== '' ? { mangaTitle: jobTitle } : {}),
         chapterLink: chapterLinks[i] ?? '',
         ...(chapters[i] !== undefined ? { chapterName: chapters[i] } : {}),
         ...enqueueExtras,
@@ -162,7 +167,7 @@ export function MangaPage(props: { route: Route }): ReactElement {
       await createJob.mutateAsync({
         moduleId,
         mangaUrl: url,
-        ...(title !== '' ? { mangaTitle: title } : {}),
+        ...(jobTitle !== '' ? { mangaTitle: jobTitle } : {}),
         chapterLink: link,
         ...(chapters[i] !== undefined ? { chapterName: chapters[i] } : {}),
         ...enqueueExtras,
@@ -299,7 +304,7 @@ export function MangaPage(props: { route: Route }): ReactElement {
                     disabled={favorite.isMutating}
                   >
                     {favorite.isFavorited ? <HeartOff aria-hidden="true" /> : <Heart aria-hidden="true" />}
-                    {favorite.isFavorited ? 'In favorites' : 'Add to favorites'}
+                    {favorite.isFavorited ? 'Following' : 'Follow'}
                   </Button>
                 </div>
                 {favorite.error !== null ? <div className="mt-2"><ErrorBanner error={favorite.error} /></div> : null}
@@ -319,8 +324,8 @@ export function MangaPage(props: { route: Route }): ReactElement {
             >
               <ListPlus aria-hidden="true" />
               {createJob.isPending
-                ? 'Enqueueing…'
-                : `Enqueue ${selected.length} chapter${selected.length === 1 ? '' : 's'}`}
+                ? 'Queuing downloads…'
+                : `Download ${selected.length} chapter${selected.length === 1 ? '' : 's'}`}
             </Button>
           </div>
 
@@ -436,14 +441,14 @@ export function MangaPage(props: { route: Route }): ReactElement {
           />
 
           <Separator className="my-6" />
-          <h3 className="text-lg font-semibold">Enqueue dry-run preview</h3>
+          <h3 className="text-lg font-semibold">Download request preview</h3>
           <p className="mt-1 text-sm text-muted-foreground">
             {selected.length === 0
               ? 'Select chapters to preview the exact request bodies (nothing is sent).'
-              : `${selected.length} request body(s) that enqueue would POST to /api/jobs/download:`}
+              : `${selected.length} request body(s) that Download would POST to /api/jobs/download:`}
           </p>
           <pre
-            aria-label="Enqueue request preview"
+            aria-label="Download request preview"
             className="mt-2 overflow-x-auto rounded-lg border bg-surface p-3 font-mono text-xs whitespace-pre-wrap"
           >
             {selected.length === 0 ? '(no chapters selected)' : dryRuns.join('\n\n')}
