@@ -109,7 +109,7 @@ or *Choose sites…* (an explicit multi-select).
   (debounced); the address bar tracks your query, so a search result page is
   a link. Under *All sites* the search is answered **entirely from the local
   catalog index — no network at all**; mirror copies of a series show
-  together, each row carrying its **website badge**.
+  together, each row carrying its **site badge**.
 - **Per-site facet chips** with counts appear above the results — click one
   to narrow into that site carrying your query.
 - Chips also warn you: a *failed* catalog (warning chip) and sites **skipped
@@ -202,7 +202,7 @@ On a site's list (`#/browse?site=<id>`):
 - The search box filters **as you type**, with a mode label
   (All / Filtered) and the match count.
 - The **All sites** checkbox switches the same query into the union search
-  across every installed catalog (`#/browse?allsites=1`) — same Website
+  across every installed catalog (`#/browse?allsites=1`) — same site
   badges and facet chips as the home search.
 - **Highlight new** toggles the new-manga accent (a persisted preference;
   the *only-new* day window lives in the filter panel below).
@@ -262,7 +262,7 @@ The chapter list has a full toolbar:
 - **Hide downloaded** — hides chapters you already have.
 - **Invert** — flips the selection over the visible rows.
 - **Select new** — selects the chapters you have not downloaded yet
-  (requires the title to be favorited; the button is disabled otherwise).
+  (requires that you follow the title; the button is disabled otherwise).
 - **Select all / Clear**.
 - A live counter: `N shown · M downloaded`. Downloaded chapters are tinted
   and carry a `downloaded` badge.
@@ -453,7 +453,7 @@ schedule.
 ### The list
 
 Columns: `#`, Title (with a **N new** badge after checks, status and a
-`disabled` badge when off), Ch. (current chapter), Website, Save to,
+`disabled` badge when off), Ch. (current chapter), Site, Save to,
 Checked, Updated — the row's second line also carries the date added,
 and narrow screens fold the columns into that line.
 
@@ -462,12 +462,13 @@ Per row:
 - **auto-download** — when on, scheduled checks queue new chapters by
   themselves (they show up *already queued* in the new-chapters sheet).
 - **Check now** — an immediate check for this one title.
-- **Remove** (and the menu's Delete) — confirm dialog.
+- **Unfollow** (row menu) — confirm dialog; the series leaves Favorites and
+  is no longer checked, downloaded chapters are kept.
 - The **overflow menu (⋮)**: **View manga info**, **Download all new**
-  (checks, then immediately enqueues what it found), **Rename** (inline
-  editor), **Transfer website**, **Change save-to**, **Enable / Disable**
+  (checks, then immediately queues downloads of what it found), **Rename**
+  (inline editor), **Transfer site**, **Change save-to**, **Enable / Disable**
   (disabled favorites are skipped by the scheduler; manual checks still
-  work), **Delete**.
+  work), **Unfollow**.
 
 ### Scheduled checks
 
@@ -481,9 +482,9 @@ Per row:
 ### The new-chapters sheet
 
 After any check that found something, a bottom sheet lists every title with
-new chapters (`<title> <website> has N new chapters`):
+new chapters (`<title> <site> has N new chapters`):
 
-- Per row: **Download** (start active jobs), **Add to queue** (enqueue
+- Per row: **Download** (start active jobs), **Add to queue** (queued
   paused), **Dismiss** (decide nothing — the chapters stay noted on the
   row's badge).
 - Footer: **Download all**, **Add all to queue**, pending-decision count,
@@ -492,9 +493,9 @@ new chapters (`<title> <website> has N new chapters`):
   show an `auto-queued (auto-download)` badge and need no decision.
 - On touch, drag the sheet's grabber down to dismiss it.
 
-### Transfer website
+### Transfer site
 
-**Transfer website** (row menu) opens a dialog: pick the target site, get a
+**Transfer site** (row menu) opens a dialog: pick the target site, get a
 valid/invalid **preview** (the mapping is checked before anything moves —
 failures say why: no catalog installed, title not found, or the target link
 would not resolve), optionally tick **clear the downloaded-chapter list**
@@ -666,7 +667,7 @@ feature-by-feature disposition matrix lives in
 | **Options → Import favorites** (another FMD install's folder) | Settings → **Import from FMD2** — upload the desktop data files (favorites.db, settings.json, modules.json or a zip of the folder) and pick what lands |
 | Right-click **Update list** | **Re-sync catalog** on the site's Settings row |
 | **Accounts manager** | Settings → **Accounts** (per-site cards, status badges, cookies) |
-| Website **options grid** | Settings → Modules → **Configure** (per-module options, cookies, proxy override) |
+| Website **options grid** | Settings → Sites → **Configure** (per-site options, cookies, proxy override) |
 | Keep the app open so the queue runs | The **server** keeps the queue running while you are away; the home page's *While you were away* card reports what happened |
 | **Read online** button | **Read online** link — opens the source site (no in-app reader, by design) |
 

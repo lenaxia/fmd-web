@@ -77,6 +77,10 @@ function SitesStep(props: { readonly onDone: () => void }): ReactElement {
     [modules.data],
   );
   const starter = useMemo((): readonly ModuleSummaryT[] => starterSetSites(registry), [registry]);
+  // The intro states what the rows below actually show (ux-desktop D-11):
+  // the first-run bootstrap usually installed the starters already, so
+  // their rows read 'ready' and carry no Install button.
+  const startersReady: boolean = starter.length > 0 && starter.every((module): boolean => module.catalogInstalled);
 
   const lowered = needle.trim().toLowerCase();
   const matches = useMemo(
@@ -114,10 +118,11 @@ function SitesStep(props: { readonly onDone: () => void }): ReactElement {
   return (
     <div data-testid="onboarding-step-sites">
       <h3 className="text-lg font-semibold">Pick your sites</h3>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Install the catalogs of the sites you actually follow — each row’s Install catalog action runs the
-        same install you get everywhere else, and searches cover the site instantly once it lands. Star the
-        sites you follow most; those become your preferred sites (prune them any time from Browse).
+      <p className="mt-1 text-sm text-muted-foreground" data-testid="onboarding-sites-intro">
+        {startersReady
+          ? 'The popular starters below were installed during first-run setup and are ready to search. To add another site, search for it below and use its Install catalog button; searches cover the site as soon as its catalog lands.'
+          : 'Sites without a catalog show an Install catalog button: it runs the same install you get everywhere else, and searches cover the site as soon as its catalog lands.'}{' '}
+        Star the sites you follow most; those become your preferred sites (prune them any time from Browse).
       </p>
 
       {modules.isPending ? (

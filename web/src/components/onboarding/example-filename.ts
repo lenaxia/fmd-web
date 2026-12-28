@@ -26,7 +26,7 @@ export function exampleChapterFileName(template: string, format: string): string
 }
 
 /**
- * The curated starter set — the SAME opinionated, verified-live ids the
+ * The curated starter set — the SAME opinionated ids the
  * server's D20 bootstrap installs (server/src/runtime/
  * catalog-defaults.ts DEFAULT_BOOTSTRAP_CATALOGS): small, popular, and
  * known to have FMD2-DB catalogs. Mirrored web-side because the
@@ -35,7 +35,9 @@ export function exampleChapterFileName(template: string, format: string): string
  * drops out of the list instead of rendering a dead row) and by
  * dimming any starter row whose availability record says unreachable.
  * SFW by default (story 29): no adult catalog is a starter; adult
- * catalogs stay installable from the Settings → Sites registry.
+ * catalogs stay installable from the Settings → Sites registry. What
+ * is verified about the set (module registration, FMD2-DB HEAD, a live
+ * search + GetInfo — NOT downloads) is spelled out in catalog-defaults.ts.
  */
 export const ONBOARDING_STARTER_SITE_IDS: readonly string[] = [
   // MangaKatana

@@ -264,6 +264,38 @@ describe('SFW first run (owner decision: SFW starters, adult catalogs opt-in)', 
     expect(list).not.toHaveTextContent('Adult');
   });
 
+  it('the intro copy matches the rows: pre-installed starters read "installed during first-run setup", with no Install promise (D-11)', async (): Promise<void> => {
+    const installed = starters.map((m) => ({ ...m, catalogInstalled: true }));
+    const { fetch } = mockFetch([
+      { method: 'GET', match: (url): boolean => url.pathname === '/api/modules', respond: () => json({ modules: installed, count: installed.length }) },
+    ]);
+    renderWithProviders(<OnboardingFlow route={parseHash('#/inbox?welcome=1&step=sites')} />, {
+      fetch,
+      hash: '#/inbox?welcome=1&step=sites',
+    });
+    const list = await screen.findByTestId('onboarding-starter-list');
+    await waitFor((): void => {
+      expect(list).toHaveTextContent('Starter 1');
+    });
+    const intro = screen.getByTestId('onboarding-sites-intro');
+    expect(intro).toHaveTextContent('installed during first-run setup and are ready to search');
+    expect(intro).not.toHaveTextContent('each row');
+    for (const module of installed) {
+      expect(screen.queryByTestId(`install-catalog-${module.id}`)).toBeNull();
+    }
+  });
+
+  it('with a starter still missing its catalog, the intro names the Install catalog button the row shows', async (): Promise<void> => {
+    const { fetch } = mockFetch([modules]);
+    renderWithProviders(<OnboardingFlow route={parseHash('#/inbox?welcome=1&step=sites')} />, {
+      fetch,
+      hash: '#/inbox?welcome=1&step=sites',
+    });
+    const first = ONBOARDING_STARTER_SITE_IDS[0] ?? '';
+    expect(await screen.findByTestId(`install-catalog-${first}`)).toBeVisible();
+    expect(screen.getByTestId('onboarding-sites-intro')).toHaveTextContent('show an Install catalog button');
+  });
+
   it('an adult catalog stays installable from the Settings → Sites registry (shown as Adult, never H-Sites)', async (): Promise<void> => {
     const { fetch } = mockFetch([modules]);
     renderWithProviders(<SettingsPage />, { fetch, hash: '#/settings?section=websites' });

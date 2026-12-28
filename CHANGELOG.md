@@ -21,12 +21,20 @@ semver (0.x = pre-1.0 development line).
   **Caught up** clears it (it used to keep showing e.g. "1219 new"). A
   search made during the first-run bootstrap says **Still setting up**
   instead of "No entries" and runs again by itself once the server is
-  ready. Downloads started from a manga page always carry the series
+  ready; the server's 30 s `/api/search` cache no longer serves an answer
+  computed before a catalog install, removal, module sync or the end of
+  the bootstrap. Downloads started from a manga page always carry the series
   title, and Attention rows whose job had none fall back to the followed
   series' title instead of "Unknown title". The default starter catalogs
   (bootstrap and onboarding) are now MangaKatana, MangaKakalot and
   MangaNato: no adult catalog by default (Hentai2Read is gone), and adult
   catalogs stay installable from Settings → Sites.
+  - **Known issue (until story 36 lands):** chapter downloads from
+    MangaKatana, the first starter, fail with "GetPageNumber produced no
+    pages". The site's page list is a single-quoted array that fmd-web's
+    `json()` parse rejects, while FMD2 accepts it. Search, manga info and
+    following work. Story 36 fixes the engine, and this note is removed
+    when it merges.
 
 - **Fixed: favorites pipeline gaps found by the formal re-verification
   (story 39, `tsk-pristine-snorkel-drills`)** — three real gaps the

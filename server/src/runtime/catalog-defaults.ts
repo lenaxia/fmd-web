@@ -2,13 +2,17 @@
  * Curated default bootstrap catalogs (launch defect (c)): the four
  * FMD2 dist-config default IDs are unfit as defaults (observed dead
  * upstream during the launch attempt — FMD2-DB periodically purges
- * retired sites), so the D20 bootstrap ships a curated, VERIFIED-LIVE
- * set instead: every ID below is cross-referenced against BOTH the
- * pinned FMD2 tree (each registers as a module — checked in
- * server/test/sync/modules/staged-tolerance + the sweep golden) AND the
- * live FMD2-DB 7z listing (HEAD 200 — the network-gated
- * server/test/live/defaults-live.test.ts re-verifies on demand, so rot
- * is caught by CI, not discovered by users).
+ * retired sites), so the D20 bootstrap ships a curated set instead.
+ * WHAT IS VERIFIED, exactly: every ID below registers as a module of
+ * the pinned FMD2 tree with a non-adult category (offline gate
+ * server/test/runtime/catalog-defaults-sfw.test.ts) and its FMD2-DB 7z
+ * answers HEAD 200 (network-gated server/test/live/defaults-live.test.ts,
+ * re-run on demand). On 2026-12-28 a live search + GetInfo through
+ * fmd-web also returned full chapter lists for all three (story 29
+ * evidence). Chapter DOWNLOADS are NOT verified: from the story-29
+ * sandbox MangaKakalot / MangaNato chapter pages answered a Cloudflare
+ * challenge, and MangaKatana fails in our engine's page-list parse
+ * (story 36 fixes that; CHANGELOG known issue).
  *
  * SFW BY DEFAULT (owner decision, ROADMAP-1.0 / story 29): no adult
  * catalog ships in the starter set — a first run must not surprise
@@ -18,8 +22,7 @@
  * FMD2 Category from the pinned tree and fails on an adult one.
  * Mainstream English first: the 2026-12-28 re-verification found the
  * previous KLManga / InManga / MangaPark.me members behind a
- * challenge page or unreachable; the three below answered a live
- * search + GetInfo with full chapter lists (story 29 evidence).
+ * challenge page or unreachable.
  *
  * Lives in SERVER CONFIG, not env: FMD_BOOTSTRAP_CATALOGS (csv) still
  * overrides it entirely for compose/e2e/dev.
