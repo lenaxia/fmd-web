@@ -8,7 +8,17 @@ BASE = dict(
     MutInPlace='FALSE', MutReceiptFirst='FALSE', MutNoInvalidate='FALSE',
     MutShaFirst='FALSE', MutNoValidate='FALSE', MutSidecarAnySha='FALSE',
     MutRepend304='FALSE', MutNoBackup='FALSE',
+    FixCatSingleFlight='FALSE', FixKeepPending='FALSE', FixVerifyInstalled='FALSE',
+    FixValidate='FALSE', FixCancelRecheck='FALSE', FixRetryForever='FALSE',
 )
+
+# The catalog-path and bootstrap fixes AS SHIPPED in 0.5.0 (story 15
+# tsk-ebony-steeple-loses, story 08 tsk-weathered-plaza-supports), reconciled
+# against the merged code by story 31 (README §8). The module-tree fixes
+# (F3 restore, F4a tree guard, F5 backup-left, F12 pin bump) are NOT modelled
+# as flags; see README §8.
+FIXED = dict(FixCatSingleFlight='TRUE', FixKeepPending='TRUE', FixVerifyInstalled='TRUE',
+             FixValidate='TRUE', FixCancelRecheck='TRUE', FixRetryForever='TRUE')
 
 SAFE = ("TypeOK NoPartialRead ReceiptConsistent InstalledComplete FtsMatches NoResurrect "
         "BootDoneInstalled TreeNeverLost NoBrokenTree NoMixedRegistry RegistryCurrent")
@@ -67,6 +77,22 @@ CFGS = {
     "MC_witness_batchresume": (dict(MaxCrash=1, MaxNetFail=0, ApiW='{}'), "NotBatchResumed", None, None),
     "MC_witness_apimodule": (dict(ApiModule='TRUE', MaxCrash=0, MaxNetFail=0, ApiW='{}'), "NotApiModuleOk", None, None),
 }
+
+# ---- the shipped (FIXED) variant: catalog2 + each catalog/bootstrap finding ----
+FIXED_CFGS = {
+    "MC_catalog2_fixed": ("MC_catalog2", SAFE + " NoLostPending NoBadRead"),
+    "MC_fix_F1_collide_partial": ("MC_F1_collide_partial", None),
+    "MC_fix_F1_collide_receipt": ("MC_F1_collide_receipt", None),
+    "MC_fix_F2_lost_pending": ("MC_F2_lost_pending", None),
+    "MC_fix_F6_retry_exhaust": ("MC_F6_retry_exhaust", None),
+    "MC_fix_F7_cancel_done": ("MC_F7_cancel_done", None),
+    "MC_fix_F8_bad_upstream": ("MC_F8_bad_upstream", None),
+    "MC_fix_F9_operator": ("MC_F9_operator", None),
+    "MC_fix_F10_resurrect_after_crash": ("MC_F10_resurrect_after_crash", None),
+}
+for name, (src, invs) in FIXED_CFGS.items():
+    over, src_invs, props, live = CFGS[src]
+    CFGS[name] = (dict(over, **FIXED), invs if invs is not None else src_invs, props, live)
 
 for name, (over, invs, props, live) in CFGS.items():
     c = dict(BASE, **over)
