@@ -315,6 +315,16 @@ export class RuntimeJobService implements JobService {
       chapterLink: string,
       sinceMs?: number,
     ) => boolean = (): boolean => false,
+    /**
+     * The CURRENT save-to of the favorite an auto-download belongs to
+     * (`payload.mangaKey`): `{}` = the default library layout, undefined
+     * = no such favorite (deleted, transferred away). A retry or resume
+     * re-reads it, so fixing a favorite's save-to applies to the next
+     * attempt of its failed chapters instead of replaying the old value.
+     * Absent = jobs keep their payload (hermetic queue drills).
+     */
+    private readonly favoriteSaveTo: (mangaKey: string) => { readonly saveTo?: string } | undefined = (): undefined =>
+      undefined,
   ) {}
 
   createDownload(input: JobCreateInput, idempotencyKey?: string): { job: JobRecord; replayed: boolean } {
@@ -326,6 +336,9 @@ export class RuntimeJobService implements JobService {
       chapterLink: input.chapterLink,
       ...(input.chapterName !== undefined ? { chapterName: input.chapterName } : {}),
       ...(input.chapterPosition !== undefined ? { chapterPosition: input.chapterPosition } : {}),
+      // §7.2 favorites provenance: completion dual-writes the favorite's
+      // own downloaded list only when the payload names it.
+      ...(input.mangaKey !== undefined ? { mangaKey: input.mangaKey } : {}),
       ...(input.saveTo !== undefined ? { saveTo: input.saveTo } : {}),
     } as const;
     try {
@@ -573,15 +586,28 @@ export class RuntimeJobService implements JobService {
    * chapter; resume/retry of a row whose chapter a LATER job finished
    * answer with that job instead (NEW-1). */
   private reenqueue(job: QueueJob, explicit: boolean): { job: JobRecord; replayed: boolean } {
-    const payload: DownloadChapterJob =
+    const stored: DownloadChapterJob =
       job.payload.type === 'download'
         ? job.payload
         : { type: 'download', moduleId: '', mangaUrl: '', chapterLink: '' };
+    // Retry/resume of a favorite's auto-download takes the favorite's
+    // CURRENT save-to; a redownload replaces the recorded file where it is.
+    const payload = explicit ? stored : this.withCurrentSaveTo(stored);
     if (!explicit && this.isFinished(payload, job)) {
       return { job: toJobRecord(this.alreadyDownloaded(payload, undefined)), replayed: true };
     }
     const chained = this.enqueueChained(payload, job.idempotencyKey);
     return { job: toJobRecord(chained.job), replayed: chained.replayed };
+  }
+
+  /** `payload` with its favorite's current save-to (unchanged without a live favorite). */
+  private withCurrentSaveTo(payload: DownloadChapterJob): DownloadChapterJob {
+    const current = payload.mangaKey !== undefined ? this.favoriteSaveTo(payload.mangaKey) : undefined;
+    if (current === undefined) {
+      return payload;
+    }
+    const { saveTo: _previous, ...rest } = payload;
+    return current.saveTo !== undefined && current.saveTo !== '' ? { ...rest, saveTo: current.saveTo } : rest;
   }
 
   action(id: string, type: JobActionTypeT): JobRecord {

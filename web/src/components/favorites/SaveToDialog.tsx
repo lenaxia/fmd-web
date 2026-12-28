@@ -42,8 +42,8 @@ export function SaveToDialog(props: {
         <DialogHeader>
           <DialogTitle>Change save-to: {favorite?.title ?? favorite?.url ?? ''}</DialogTitle>
           <DialogDescription>
-            The per-favorite custom download directory; empty resets to the
-            default library layout.
+            The per-favorite download folder, relative to the library root
+            (library/). Empty resets to the default library/&lt;manga&gt; folder.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-2 py-1">
@@ -51,7 +51,7 @@ export function SaveToDialog(props: {
             aria-label="Save-to directory"
             data-testid="saveto-input"
             value={draft}
-            placeholder="library/<site>/<manga>"
+            placeholder="relative to library/, e.g. Shelf/My Manga"
             onChange={(event): void => setDraft(event.target.value)}
           />
           {update.isError ? (

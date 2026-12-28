@@ -494,9 +494,21 @@ export class FavoritesEngine {
       await this.deps.pacer.acquire(target.moduleId);
     }
     const live = await this.deps.info.getInfo(target.moduleId, target.url);
+    // FixFreshRow (as in checkFavorite): the row is re-read after the
+    // await. A favorite deleted or transferred away meanwhile stays
+    // gone; a mid-transfer edit (rename, save-to, disable, auto-download)
+    // carries over instead of being reverted to the pre-fetch snapshot.
+    const fresh = this.deps.store.getFavorite(id);
+    if (fresh === undefined) {
+      throw new ApiError(404, 'not_found', `favorite ${id} was removed during the transfer`);
+    }
     const outcome = doCheck({ ...seed, transferIngest: true }, live, this.now());
     const reloaded: FavoriteRow = {
-      ...seed,
+      ...fresh,
+      mangaKey: seed.mangaKey,
+      moduleId: target.moduleId,
+      url: target.url,
+      newChapterCount: 0,
       currentChapter: outcome.currentChapter,
       status: outcome.status,
       lastCheck: outcome.lastCheck,
@@ -613,13 +625,31 @@ export class FavoritesEngine {
     }
     const live = await this.deps.info.getInfo(candidate.moduleId, candidate.url);
     const outcome = doCheck({ ...candidate, transferIngest: true }, live, this.now());
+    // FixFreshRow: the row is rebuilt from what is stored NOW, not from
+    // the pre-fetch snapshot. Fields edited meanwhile (save-to, enabled,
+    // a rename or auto-download the import does not set) are kept, and a
+    // chapter merged into the stored list meanwhile (a completion
+    // dual-write) stays in it. A row deleted meanwhile is imported fresh.
+    const current = this.deps.store.getFavorite(mangaKey);
+    const concurrentLinks =
+      current?.downloadedChapterList !== undefined
+        ? subtractCaseInsensitive(current.downloadedChapterList, before?.downloadedChapterList ?? '')
+        : '';
     const updated: FavoriteRow = {
-      ...candidate,
+      ...(current !== undefined ? current : {}),
+      mangaKey,
+      moduleId: input.moduleId,
+      url: input.url,
+      ...(input.title !== undefined && input.title !== '' ? { title: input.title } : {}),
+      autoDownload: input.autoDownload ?? current?.autoDownload ?? false,
       currentChapter: outcome.currentChapter,
       status: outcome.status,
       lastCheck: outcome.lastCheck,
       newChapterCount: 0,
-      downloadedChapterList: outcome.downloadedChapterList,
+      downloadedChapterList:
+        concurrentLinks !== ''
+          ? mergeCaseInsensitive(outcome.downloadedChapterList, concurrentLinks)
+          : outcome.downloadedChapterList,
     };
     this.deps.store.upsertFavorite(updated);
     return {
@@ -628,7 +658,7 @@ export class FavoritesEngine {
       newChapters: [],
       queuedDownloads: 0,
       transferIngest: true,
-      importOutcome: before === undefined ? 'created' : 'updated',
+      importOutcome: current === undefined ? 'created' : 'updated',
     };
   }
 
@@ -644,6 +674,12 @@ export class FavoritesEngine {
 }
 
 /** Field-wise favorite equality (import idempotency: 'unchanged' verdict). */
+/** The lines of `text` that `base` lacks (ASCII case-insensitive), as text. */
+function subtractCaseInsensitive(text: string, base: string): string {
+  const known = new Set(splitTextLines(base).map(asciiLowerCase));
+  return linesToText(splitTextLines(text).filter((line): boolean => line !== '' && !known.has(asciiLowerCase(line))));
+}
+
 function favoriteRowsEqual(a: FavoriteRow, b: FavoriteRow): boolean {
   return (
     a.mangaKey === b.mangaKey &&

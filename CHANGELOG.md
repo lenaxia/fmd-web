@@ -6,6 +6,24 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Fixed: favorites correctness sweep (story 26,
+  `tsk-scenic-sleeper-wiggles`)** — auto-download jobs now carry the
+  favorite's key (`payload.mangaKey`; the job service dropped it), so a
+  finished chapter is merged into that favorite's own downloaded list
+  again. Retry (the job action and the Attention retry-all) and Resume of
+  a favorite's auto-download use the favorite's CURRENT save-to: fix a
+  failed favorite's save-to, then Retry. Redownload still replaces the
+  recorded file where it is, and jobs without a favorite key (manual
+  downloads, rows queued before this release) keep their own save-to.
+  Website transfer with "clear downloaded list" and the list import
+  re-read the favorite after their live fetch: a rename, save-to,
+  enable/disable or auto-download change made meanwhile is kept, a
+  favorite deleted mid-transfer stays deleted, and a chapter merged in
+  meanwhile is not dropped. The save-to inputs now say the value is
+  relative to the library root (`library/`); the old
+  `library/<site>/<manga>` placeholder named a layout the server does
+  not use.
+
 - **Pull-request CI (story 19, `tsk-copper-rudder-squeals`)** —
   `.github/workflows/ci.yml` runs the full gate battery on every PR
   into main and every push to main. It calls the same
