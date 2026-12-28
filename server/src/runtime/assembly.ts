@@ -1356,9 +1356,11 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       );
     },
     // [upgrade-seed] a pre-0.5 favorite's one-time seed is visible in the log.
-    onKnownSeed: (favorite, chapters): void => {
+    onKnownSeed: (favorite, chapters, complete): void => {
       log(
-        `favorites: known-chapter seed for ${favorite.mangaKey} (favorite from before 0.5.0): ${String(chapters)} chapter(s) marked known, none reported as new`,
+        `favorites: known-chapter seed for ${favorite.mangaKey} (favorite from before 0.5.0): ${String(chapters)} chapter(s) marked known, none reported as new${
+          complete ? '' : ' — the confirming re-fetch failed, so the next check seeds again'
+        }`,
       );
     },
     // [pipe-health] every live favorites fetch (scheduler sweep, manual

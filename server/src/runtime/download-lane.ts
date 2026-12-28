@@ -961,6 +961,42 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
       if (!stillRunning()) {
         return abandon('start');
       }
+      // TLA+ FavoritesPipe F9 (FixFinalizeIdem, F16-corrected): a crash
+      // between finalize (file + library_files row + ledger, all written
+      // synchronously below) and the queue's `done` write leaves the row
+      // `running`; boot recovery turns it into `retry` and this claim
+      // would download the chapter AGAIN. The row's own artifact — a
+      // library file recorded AFTER this job was created — means this
+      // attempt already finished: close it as done without traffic.
+      // Deliberately NOT the downloaded_chapters ledger: the favorites
+      // engine (and FMD2) writes it at ENQUEUE, so ledger presence would
+      // skip every auto-download (F16). An explicit redownload's job is
+      // created after the old file, so it is not skipped; its own
+      // finalize re-stamps the row (recordLibraryFile ON CONFLICT), so a
+      // crash after IT is caught too. Only a row claimed before
+      // (attempts > 1: recovered, or retried) is probed — a first claim
+      // cannot have finalized anything yet.
+      const finishedPath =
+        job.attempts > 1
+          ? deps.library.libraryFileForChapter(payload.moduleId, payload.mangaUrl, payload.chapterLink, job.createdAt)
+          : undefined;
+      if (finishedPath !== undefined) {
+        // completeChapter merges (idempotent): re-applying it covers a
+        // crash between recordLibraryFile and the ledger write.
+        deps.library.completeChapter({
+          moduleId: payload.moduleId,
+          url: payload.mangaUrl,
+          chapterLinks: [payload.chapterLink],
+          ...(payload.mangaKey !== undefined ? { mangaKey: payload.mangaKey } : {}),
+        });
+        workLease.complete();
+        // Keep the pre-crash attempt's page count (the boot replays the
+        // durable snapshot); only the artifact path is authoritative here.
+        const total = job.progress?.total ?? 0;
+        ctx.setProgress({ stage: 'finalize', done: total, total, libraryPath: finishedPath });
+        deps.log(`job ${job.id}: already finalized (${finishedPath}) before a restart — closed as done, not downloaded again`);
+        return { type: 'done' };
+      }
       // [check-races] NORTHSTAR §3 clamp, BEFORE any traffic: a save-to
       // that resolves outside the library root (a stored value from
       // before the API check, or a symlink) fails the job with its

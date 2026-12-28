@@ -6,6 +6,48 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Fixed: favorites pipeline gaps found by the formal re-verification
+  (story 39, `tsk-pristine-snorkel-drills`; TLA+ FavoritesPipe F9, F13,
+  F17 from story 31)**
+  - **No second download after a crash between finalize and done
+    (F9).** If the process died after a chapter's file, library record
+    and ledger were written but before its job was marked done, boot
+    recovery re-queued the job and the chapter was downloaded again. A
+    claimed job whose chapter has a library file recorded after the job
+    was created is now closed as done without any traffic. The check is
+    the library record, not the downloaded-chapters ledger: the
+    favorites engine writes the ledger when it enqueues, so a ledger
+    check would skip every auto-download. An explicit redownload still
+    runs.
+  - **`favorites.digest` is sent even when a sweep outlasts the check
+    interval (F13).** The digest went out only when the scheduler went
+    idle, so a library whose checks never finish within one interval
+    (for example 1,000 favorites at the default 1 h) never sent one. A
+    sweep is now one pass over the favorites that were due when it
+    began, and the digest goes out when that pass completes. A favorite
+    that falls due during the pass is counted in the next one.
+  - **A truncated first listing after the 0.5 upgrade no longer floods
+    the rest of the backlog (F17).** The upgrade seed (story 34) cleared
+    its marker after any non-empty listing, so a partial chapter list
+    seeded only part of the backlog and the rest showed up as new at
+    the next check. A seed listing that cannot be trusted to be whole is
+    now confirmed by one immediate (paced) re-fetch, and the union of
+    both listings is seeded. "Cannot be trusted" means it is shorter
+    than the chapter count 0.4.x stored, or there is no stored count
+    because 0.4.x never checked the favorite. A listing not shorter than
+    the stored count still needs only one fetch. The marker still clears in
+    the same check, so chapters released later are never silently
+    seeded. If the re-fetch fails, the first listing is seeded and the
+    marker stays for the next check.
+  - **Hover cards no longer open after the pointer has left.** Radix's
+    HoverCard starts a new open timer on both pointerenter and focus
+    without clearing the pending one, so clicking a hovered row left an
+    orphaned timer. That timer opened the card after the pointer had
+    left, and in CI it fired after the jsdom teardown (the intermittent
+    `window is not defined` failure of `all-sites-search.test.tsx`). The
+    vendored `ui/hover-card.tsx` trigger now forwards one open request
+    per approach.
+
 ## [0.5.0] — 2026-12-28
 
 - **Fixed: release candidates can publish (story 37,

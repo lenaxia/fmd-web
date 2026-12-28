@@ -57,12 +57,16 @@ export interface FavoriteSchedulerOptions {
   /** Failure sink — a failed check must never break the loop. */
   readonly onError?: (favorite: SchedulerFavorite, error: unknown) => void;
   /**
-   * Sweep-idle seam (webhook story, D1 §3 pipeline): fires when a
-   * check sweep ENDS — the running set just drained AND no favorite is
-   * due at the current clock time (a completion that immediately
-   * re-claims the next due favorite does NOT end the sweep; the
-   * contiguous busy period is the sweep). The favorites.digest
-   * consumer hangs off this; absent = no sweep boundary observed.
+   * Sweep-end seam (webhook story, D1 §3 pipeline): fires when a check
+   * sweep ENDS. A sweep is ONE pass over the favorites that were due
+   * when it began (TLA+ FavoritesPipe F13): it ends when each of them
+   * has completed (or left the list), or earlier when the scheduler
+   * goes idle (nothing running, nothing due). A favorite that falls
+   * due mid-pass belongs to the NEXT pass — before F13 the sweep was
+   * the contiguous busy period, so a library whose pass outlasts the
+   * interval ((favorites ÷ slots) × per-check time ≥ interval) never
+   * went idle and never fired. The favorites.digest consumer hangs off
+   * this; absent = no sweep boundary observed.
    */
   readonly onSweepIdle?: () => void;
 }
@@ -100,6 +104,13 @@ export class FavoriteScheduler {
   /** The wake time the pending delay timer targets (dedupe). */
   private armedAt: number | undefined;
   private drained: (() => void) | undefined;
+  /**
+   * F13: the open sweep — the favorites due when it began that have not
+   * completed yet (undefined = no sweep open).
+   */
+  private sweep: Set<string> | undefined;
+  /** A check completed since the last sweep-end firing. */
+  private unreported = false;
 
   public constructor(
     private readonly deps: {
@@ -225,6 +236,11 @@ export class FavoriteScheduler {
       const due = [...this.nextDue.entries()]
         .filter(([key, at]) => at <= now && !this.running.has(key))
         .sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1));
+      if (this.sweep === undefined && due.length > 0) {
+        // F13: a pass begins — it covers exactly what is due right now,
+        // claimed now or as slots free up.
+        this.sweep = new Set(due.map(([key]) => key));
+      }
       for (const [key] of due) {
         if (this.running.size >= this.maxConcurrent) {
           break;
@@ -317,6 +333,8 @@ export class FavoriteScheduler {
       })
       .then((): void => {
         this.running.delete(key);
+        this.unreported = true;
+        this.sweep?.delete(key);
         // Next due = completion time + interval + jitter (:376 parity —
         // the check stamps lastCheck, the cadence counts from it).
         const delayMs = this.nextDelayMs(favorite);
@@ -325,26 +343,46 @@ export class FavoriteScheduler {
         } else {
           this.nextDue.delete(key);
         }
+        this.endSweepIfDone();
         const resolveDrain = this.drained;
-        if (this.running.size === 0) {
-          // Sweep boundary (webhook story, D1 §3): the contiguous busy
-          // period ends here — nothing in flight AND nothing due at the
-          // clock (a completion with the next favorite still due does
-          // NOT end the sweep; the re-dispatch below claims it).
-          if (this.nothingDueNow()) {
-            try {
-              this.onSweepIdle();
-            } catch {
-              // a digest seam must never break the loop
-            }
-          }
-          if (resolveDrain !== undefined) {
-            resolveDrain();
-          }
+        if (this.running.size === 0 && resolveDrain !== undefined) {
+          resolveDrain();
         }
         this.dispatch();
       });
     void startedAt;
+  }
+
+  /**
+   * Sweep boundary (webhook story, D1 §3; TLA+ F13): the open pass is
+   * complete (every favorite due at its start has completed or left the
+   * schedule), or the scheduler is idle — nothing in flight AND nothing
+   * due. Fires onSweepIdle once if any check completed since the last
+   * firing (checks that began mid-pass are reported by the next one).
+   */
+  private endSweepIfDone(): void {
+    if (this.sweep !== undefined) {
+      for (const key of [...this.sweep]) {
+        if (!this.running.has(key) && !this.nextDue.has(key)) {
+          this.sweep.delete(key); // removed, disabled or interval cleared
+        }
+      }
+    }
+    const passDone = this.sweep !== undefined && this.sweep.size === 0;
+    const idle = this.running.size === 0 && this.nothingDueNow();
+    if (!passDone && !idle) {
+      return;
+    }
+    this.sweep = undefined;
+    if (!this.unreported) {
+      return;
+    }
+    this.unreported = false;
+    try {
+      this.onSweepIdle();
+    } catch {
+      // a digest seam must never break the loop
+    }
   }
 
   /**

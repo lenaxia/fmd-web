@@ -478,6 +478,85 @@ describe('FavoriteScheduler — onSweepIdle (the favorites.digest boundary)', ()
     expect(started.length).toBe(4);
     scheduler.stop();
   });
+
+  it('F13: a sweep that outlasts the interval still fires once per completed pass (never-idle scheduler)', async (): Promise<void> => {
+    // TLA+ FavoritesPipe F13 (live_digest_starve): (favorites ÷ slots) ×
+    // per-check time ≥ interval — here 3 favorites × 30 min on 1 slot
+    // against a 60 min interval — so a completion always finds another
+    // favorite due and the scheduler never goes idle. Before the fix
+    // onSweepIdle (the only favorites.digest emitter) never fired.
+    const HOUR = 60 * 60_000;
+    const clock = new FakeClock();
+    const started: Array<{ key: string; at: number }> = [];
+    const fired: number[] = [];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => favorites('a', 'b', 'c'),
+      check: async (favorite): Promise<void> => {
+        started.push({ key: favorite.mangaKey, at: clock.now() });
+        await clock.delay(30 * 60_000);
+      },
+      onSweepIdle: (): void => {
+        fired.push(clock.now());
+      },
+      clock,
+      maxConcurrent: 1,
+      intervalMs: HOUR,
+      jitterMs: 0,
+    });
+    scheduler.start();
+    await clock.advance(6 * HOUR);
+    // Precondition: the scheduler really never went idle (a check is
+    // always in flight, back to back, for all six hours).
+    expect(started.length).toBe(13); // t = 0, 30, …, 360 min
+    expect(started.every((s, i) => s.at === i * 30 * 60_000)).toBe(true);
+    // One digest per pass over the favorites due when the pass began:
+    // the first pass {a,b,c} ends at 90 min; each later pass is the set
+    // due at its start.
+    expect(fired.length).toBeGreaterThanOrEqual(3);
+    expect(fired[0]).toBe(90 * 60_000);
+    // No digest storm: never more than one per completed check.
+    expect(fired.length).toBeLessThanOrEqual(started.length);
+    scheduler.stop();
+  });
+
+  it('F13: a favorite that falls due mid-sweep does not extend the sweep (the digest is not deferred)', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const checks = new GatedChecks();
+    const fired: number[] = [];
+    const keys = ['a', 'b'];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => favorites(...keys),
+      check: (favorite): Promise<void> => checks.run(favorite),
+      onSweepIdle: (): void => {
+        fired.push(clock.now());
+      },
+      clock,
+      maxConcurrent: 1,
+      intervalMs: 60_000,
+      jitterMs: 0,
+    });
+    scheduler.start();
+    await settle();
+    expect(checks.started).toEqual(['a']);
+    // The default interval changes mid-sweep: 'c' joins and everything
+    // idle is re-stamped due now (setDefaultIntervalMs) — not part of
+    // the pass that began with {a, b}.
+    keys.push('c');
+    scheduler.setDefaultIntervalMs(60_000);
+    await settle();
+    checks.release('a');
+    await settle();
+    expect(fired).toEqual([]); // 'b' of the first pass is still outstanding
+    checks.release('b');
+    await settle();
+    // The {a, b} pass is complete although 'c' is due and claimed.
+    expect(fired).toHaveLength(1);
+    expect(checks.started).toEqual(['a', 'b', 'c']);
+    checks.release('c');
+    await settle();
+    expect(fired).toHaveLength(2); // 'c' was the next pass
+    scheduler.stop();
+  });
 });
 
 describe('FavoriteScheduler lifecycle (start mode, poke, final stop)', (): void => {

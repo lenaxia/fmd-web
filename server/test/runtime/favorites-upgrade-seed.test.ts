@@ -297,7 +297,19 @@ describe('upgrade from 0.4.4: favorites without a known list are seeded on their
 describe('[upgrade-seed] marker scope (store + engine over the fixture and a fresh db)', (): void => {
   class ListInfo {
     public links: string[] = [];
+    /** One-shot answers served before `links` (F17: truncated / failing fetches). */
+    public next: Array<string[] | Error> = [];
+    public calls = 0;
     async getInfo(_moduleId: string, url: string): Promise<NormalizedInfo> {
+      this.calls += 1;
+      const scripted = this.next.shift();
+      if (scripted instanceof Error) {
+        throw scripted;
+      }
+      const links = scripted ?? this.links;
+      return this.info(url, links);
+    }
+    private info(url: string, links: string[]): NormalizedInfo {
       return {
         title: 't',
         altTitles: '',
@@ -309,9 +321,9 @@ describe('[upgrade-seed] marker scope (store + engine over the fixture and a fre
         coverLink: '',
         url,
         link: url,
-        chapterLinks: [...this.links],
-        chapterNames: this.links.map((): string => ''),
-        numChapter: this.links.length,
+        chapterLinks: [...links],
+        chapterNames: links.map((): string => ''),
+        numChapter: links.length,
       };
     }
   }
@@ -388,6 +400,83 @@ describe('[upgrade-seed] marker scope (store + engine over the fixture and a fre
     const next = await h.engine.checkFavorite(moved.mangaKey);
     expect(next.newChapters.map((c) => c.link)).toEqual([chapter(target, 6)]);
     expect(h.queued).toEqual([chapter(target, 6)]);
+    h.db.close();
+  });
+
+  it('F17: a truncated listing is confirmed by one re-fetch; the seed is the union and nothing floods at the next check', async (): Promise<void> => {
+    // BADGE was checked on 0.4.4 (CurrentChapter = 3) with an empty known list.
+    const h = openEngine();
+    const key = keyOf(BADGE);
+    expect(h.store.getFavorite(key)).toMatchObject({ knownSeedPending: true, currentChapter: 3 });
+    h.store.upsertFavorite({ ...h.store.getFavorite(key)!, autoDownload: true });
+
+    // First 0.5 check: the list page failed mid-pagination (1 of 3, still parseable); the re-fetch is whole.
+    h.info.next = [chapters(BADGE, 1)];
+    h.info.links = chapters(BADGE, 3);
+    const seed = await h.engine.checkFavorite(key);
+    expect(seed.newChapters).toEqual([]);
+    expect(h.info.calls).toBe(2);
+    expect(h.store.getFavorite(key)?.knownSeedPending).toBeUndefined();
+    expect(storedList(BADGE)).toEqual(chapters(BADGE, 3));
+
+    // Before the fix ch 2-3 flooded here (inbox + downloads) next to the genuinely new ch 4.
+    h.info.links = chapters(BADGE, 4);
+    const next = await h.engine.checkFavorite(key);
+    expect(next.newChapters.map((c) => c.link)).toEqual([chapter(BADGE, 4)]);
+    expect(h.queued).toEqual([chapter(BADGE, 4)]);
+    h.db.close();
+  });
+
+  it('F17: a listing not shorter than the 0.4.x count seeds with ONE fetch (no extra traffic)', async (): Promise<void> => {
+    const h = openEngine();
+    h.info.links = chapters(BADGE, 3);
+    await h.engine.checkFavorite(keyOf(BADGE));
+    expect(h.info.calls).toBe(1);
+    expect(h.store.getFavorite(keyOf(BADGE))?.knownSeedPending).toBeUndefined();
+    h.db.close();
+  });
+
+  it('F17: a favorite 0.4.x never checked (no stored count) is confirmed too', async (): Promise<void> => {
+    const h = openEngine();
+    const key = keyOf(NEVER);
+    expect(h.store.getFavorite(key)?.currentChapter).toBeUndefined();
+    h.info.next = [chapters(NEVER, 2)];
+    h.info.links = chapters(NEVER, 3);
+    const seed = await h.engine.checkFavorite(key);
+    expect(seed.newChapters).toEqual([]);
+    expect(h.info.calls).toBe(2);
+    expect(storedList(NEVER)).toEqual(chapters(NEVER, 3));
+    expect(h.store.getFavorite(key)?.knownSeedPending).toBeUndefined();
+    h.info.links = chapters(NEVER, 4);
+    expect((await h.engine.checkFavorite(key)).newChapters.map((c) => c.link)).toEqual([chapter(NEVER, 4)]);
+    h.db.close();
+  });
+
+  it('F17: a site that really shrank seeds in the same check (the confirmation agrees; the marker never sticks)', async (): Promise<void> => {
+    const h = openEngine();
+    const key = keyOf(BADGE);
+    h.info.links = chapters(BADGE, 2); // upstream removed a chapter since 0.4.4 counted 3
+    await h.engine.checkFavorite(key);
+    expect(h.info.calls).toBe(2);
+    expect(h.store.getFavorite(key)?.knownSeedPending).toBeUndefined();
+    h.info.links = [...chapters(BADGE, 2), chapter(BADGE, 9)];
+    expect((await h.engine.checkFavorite(key)).newChapters.map((c) => c.link)).toEqual([chapter(BADGE, 9)]);
+    h.db.close();
+  });
+
+  it('F17: a failed confirmation seeds the first listing and keeps the marker for the next check', async (): Promise<void> => {
+    const h = openEngine();
+    const key = keyOf(BADGE);
+    h.info.next = [chapters(BADGE, 1), new Error('site hiccup')];
+    h.info.links = chapters(BADGE, 3);
+    const seed = await h.engine.checkFavorite(key);
+    expect(seed.newChapters).toEqual([]);
+    expect(storedList(BADGE)).toEqual(chapters(BADGE, 1));
+    expect(h.store.getFavorite(key)?.knownSeedPending).toBe(true);
+    const again = await h.engine.checkFavorite(key);
+    expect(again.newChapters).toEqual([]);
+    expect(storedList(BADGE)).toEqual(chapters(BADGE, 3));
+    expect(h.store.getFavorite(key)?.knownSeedPending).toBeUndefined();
     h.db.close();
   });
 });

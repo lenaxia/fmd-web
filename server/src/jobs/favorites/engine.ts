@@ -94,11 +94,14 @@ export interface FavoritesEngineDeps {
    */
   readonly onEnqueueError?: (favorite: FavoriteRow, chapterLink: string, error: unknown) => void;
   /**
-   * [upgrade-seed] A pre-0.5 favorite's first successful check stored
-   * the live list as known (`chapters` links) instead of reporting it as
-   * new. Absent = silent (hermetic tests); the assembly logs it.
+   * [upgrade-seed] A pre-0.5 favorite's check stored the live list as
+   * known (`chapters` links) instead of reporting it as new. `complete`
+   * = the seed is done (marker cleared); false = the listing needed a
+   * confirming re-fetch that failed (F17), so the marker stays for the
+   * next check.
+   * Absent = silent (hermetic tests); the assembly logs it.
    */
-  readonly onKnownSeed?: (favorite: FavoriteRow, chapters: number) => void;
+  readonly onKnownSeed?: (favorite: FavoriteRow, chapters: number, complete: boolean) => void;
   /** Wall/fake clock (epoch ms). */
   readonly now?: () => number;
 }
@@ -163,6 +166,31 @@ export class FavoritesEngine {
     return check;
   }
 
+  /**
+   * [upgrade-seed] F17: the confirming listing for a marked favorite's
+   * seed. `undefined` = no confirmation needed (not marked, an empty
+   * listing that keeps the marker anyway, or a listing not shorter than
+   * the stored 0.4.x count); `null` = the re-fetch failed; otherwise the
+   * re-fetched links. The re-fetch is paced like any check fetch.
+   */
+  private async confirmSeedListing(
+    snapshot: FavoriteRow,
+    links: readonly string[],
+  ): Promise<readonly string[] | null | undefined> {
+    const stored = snapshot.currentChapter ?? 0;
+    if (snapshot.knownSeedPending !== true || links.length === 0 || (stored > 0 && links.length >= stored)) {
+      return undefined;
+    }
+    try {
+      if (this.deps.pacer !== undefined) {
+        await this.deps.pacer.acquire(snapshot.moduleId);
+      }
+      return (await this.deps.info.getInfo(snapshot.moduleId, snapshot.url)).chapterLinks;
+    } catch {
+      return null;
+    }
+  }
+
   private async runCheck(mangaKey: string): Promise<FavoriteCheckResult> {
     const snapshot = this.deps.store.getFavorite(mangaKey);
     if (snapshot === undefined) {
@@ -177,6 +205,8 @@ export class FavoritesEngine {
       await this.deps.pacer.acquire(snapshot.moduleId);
     }
     const live = await this.deps.info.getInfo(snapshot.moduleId, snapshot.url);
+    // [upgrade-seed] F17: see the seed branch below.
+    const confirmLinks = await this.confirmSeedListing(snapshot, live.chapterLinks);
     // [check-races] FixFreshRow: everything after the awaits works off
     // the row as it is NOW. A favorite deleted (or transferred away)
     // mid-check stays gone; a mid-check edit (disable, auto-download
@@ -194,10 +224,26 @@ export class FavoritesEngine {
     // links already on the list (a completion merged before this check)
     // stay. An empty live list (a scrape that returned nothing) leaves
     // the marker in place, so the next real list still seeds.
+    //
+    // TLA+ FavoritesPipe F17 (upgrade_seed_partial): a TRUNCATED but
+    // parseable listing (a chapter-list page that failed mid-pagination)
+    // seeded only part of the backlog, and the rest flooded the inbox
+    // (and the download lane) at the next check. A listing that cannot
+    // be trusted to be whole — no stored count to compare it with (never
+    // checked on 0.4.x), or shorter than the 0.4.x check's CurrentChapter
+    // — is confirmed by ONE immediate re-fetch (confirmSeedListing), and
+    // the seed is the union of both. The marker still clears in this
+    // check: deferring it to a later check would silently seed every
+    // chapter released in between. A failed confirmation seeds what the
+    // first listing had and keeps the marker for the next check.
     if (favorite.knownSeedPending === true) {
-      const seeded = live.chapterLinks.length > 0;
+      const seedLinks = confirmLinks === null ? live.chapterLinks : unionLinks(live.chapterLinks, confirmLinks ?? []);
+      const seeded = seedLinks.length > 0;
+      const complete = seeded && confirmLinks !== null;
       this.deps.store.recordFavoriteCheck(mangaKey, {
-        currentChapter: live.chapterLinks.length,
+        // An unconfirmed listing never replaces the stored count: the next
+        // check still compares against the 0.4.x one (or confirms again).
+        ...(confirmLinks !== null ? { currentChapter: seedLinks.length } : {}),
         status: live.status,
         lastCheck: this.now(),
         newChapterCount: 0,
@@ -205,16 +251,16 @@ export class FavoritesEngine {
           ? {
               downloadedChapterList: mergeCaseInsensitive(
                 favorite.downloadedChapterList ?? '',
-                linesToText([...live.chapterLinks]),
+                linesToText([...seedLinks]),
               ),
-              knownSeedPending: false,
+              ...(complete ? { knownSeedPending: false } : {}),
             }
           : {}),
         ...(live.coverLink !== '' ? { coverLink: live.coverLink } : {}),
       });
       const updated = this.deps.store.getFavorite(mangaKey) ?? favorite;
       if (seeded) {
-        this.deps.onKnownSeed?.(updated, live.chapterLinks.length);
+        this.deps.onKnownSeed?.(updated, seedLinks.length, complete);
       }
       return { favorite: updated, outcome: 'checked', newChapters: [], queuedDownloads: 0, transferIngest: false };
     }
@@ -766,4 +812,10 @@ export function schedulerView(favorite: FavoriteRow): { mangaKey: string; interv
 /** `LowerCase(ModuleID+Link)` — the favorites :id. */
 export function favoriteId(moduleId: string, url: string): string {
   return downloadedChaptersKey(moduleId, url);
+}
+
+/** `a` then the links of `b` not already in it (FMD2 CompareText: ASCII case-insensitive). */
+function unionLinks(a: readonly string[], b: readonly string[]): readonly string[] {
+  const seen = new Set(a.map(asciiLowerCase));
+  return [...a, ...b.filter((link) => !seen.has(asciiLowerCase(link)))];
 }
