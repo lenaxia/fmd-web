@@ -487,7 +487,7 @@ const LOOPBACK_WORKER_SCRIPT = `
     if (net.isIP(bareIp(u.hostname)) !== 0) {
       const refusal = resolvedRefusal(u.hostname, u.hostname);
       if (refusal !== null) {
-        writeResult(seq, { ok: false, error: refusal, status: 0, statusText: '', headers: [], setCookie: [], bodyB64: '' });
+        writeResult(seq, { ok: false, error: refusal, status: 0, statusText: '', headers: [], setCookie: [], bodyB64: '', refused: true });
         return;
       }
     }
@@ -622,6 +622,8 @@ const LOOPBACK_WORKER_SCRIPT = `
           headers: [],
           setCookie: [],
           bodyB64: '',
+          // the guarded lookup refused a private DNS answer: our policy, not the site
+          ...(e && e.code === 'EOUTBOUNDREFUSED' ? { refused: true } : {}),
         });
       });
       if (body.length > 0) upstream.write(body);

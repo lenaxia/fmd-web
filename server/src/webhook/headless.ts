@@ -29,6 +29,7 @@ import {
   type ChapterNewData,
   type JobFailedData,
   type JobFailedSampleT,
+  type JobFailureCause,
   type JobFailureKind,
   type OperatorNoticeT,
   type WebhookEventClass,
@@ -70,6 +71,7 @@ interface OpenFailureWindow {
   readonly moduleId: string;
   readonly startedAt: number;
   readonly kinds: Map<JobFailureKind, number>;
+  readonly causes: Map<JobFailureCause, number>;
   readonly series: Set<string>;
   readonly sample: JobFailedSampleT[];
   failureCount: number;
@@ -126,12 +128,14 @@ export class HeadlessNotices {
       const payload = job.payload.type === 'download' ? job.payload : undefined;
       const moduleId = payload?.moduleId ?? '(unknown)';
       const kind: JobFailureKind = job.failureKind ?? 'net';
+      const failureCause = job.failureCause;
       const error = (job.error ?? 'failed').slice(0, 500);
       const chapterLink = payload?.chapterLink ?? '';
       this.deps.log(moduleId, `download failed (${kind}) for job ${job.id}: ${error}`, {
         event: JOB_FAILED_LOG_EVENT,
         jobId: job.id,
         failureKind: kind,
+        ...(failureCause !== undefined ? { failureCause } : {}),
         cause: error,
         attempts: job.attempts,
         chapterLink,
@@ -146,6 +150,7 @@ export class HeadlessNotices {
         chapterLink,
         ...(payload?.chapterName !== undefined ? { chapterName: payload.chapterName } : {}),
         failureKind: kind,
+        ...(failureCause !== undefined ? { failureCause } : {}),
         error,
         failedAt: new Date(at).toISOString(),
       };
@@ -153,6 +158,9 @@ export class HeadlessNotices {
       if (open !== undefined) {
         open.failureCount += 1;
         open.kinds.set(kind, (open.kinds.get(kind) ?? 0) + 1);
+        if (failureCause !== undefined) {
+          open.causes.set(failureCause, (open.causes.get(failureCause) ?? 0) + 1);
+        }
         open.series.add(sample.mangaUrl);
         if (open.sample.length < JOB_FAILED_SAMPLE_CAP) {
           open.sample.push(sample);
@@ -165,6 +173,7 @@ export class HeadlessNotices {
         moduleId,
         startedAt: this.now(),
         kinds: new Map([[kind, 1]]),
+        causes: new Map(failureCause !== undefined ? [[failureCause, 1]] : []),
         series: new Set([sample.mangaUrl]),
         sample: [sample],
         failureCount: 1,
@@ -194,6 +203,7 @@ export class HeadlessNotices {
         windowEndedAt: new Date(at ?? this.now()).toISOString(),
         failureCount: open.failureCount,
         failureKinds: Object.fromEntries(open.kinds),
+        failureCauses: Object.fromEntries(open.causes),
         affectedSeriesCount: open.series.size,
         sample: open.sample,
         firstError: open.firstError,

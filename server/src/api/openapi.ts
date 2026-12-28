@@ -526,8 +526,10 @@ const OPERATIONS: readonly RouteOperation[] = [
       'check that found new chapters, listing them), favorites.digest (ONE summary per ' +
       'completed check sweep), failure.digest (per-SITE coalesced check failures — a dead site ' +
       'with 50 favorites produces ONE entry per 15-minute digest window, never 50) and ' +
-      'job.failed (terminal download failures, per-SITE coalesced in the same 15-minute window; ' +
-      'each failure also writes one structured `job_failed` log line). chapter.new and ' +
+      'job.failed (terminal download failures, per-SITE coalesced in the same 15-minute window, ' +
+      'counted per `failureKinds` and per typed source `failureCauses`, each sample carrying its ' +
+      '`failureCause` — `policy` = fmd-web\'s own outbound policy refused the hop; ' +
+      'each failure also writes one structured `job_failed` log line with the same `failureCause`). chapter.new and ' +
       'job.failed are also published on /ws as `notice` frames (not toggle-gated). Delivery is ' +
       'fire-and-forget with 2 retries then drop (logged) — advisory and lossy-tolerated; the ' +
       'inbox remains the source of truth. Persisted in app.db (app_settings `webhook.config`).',

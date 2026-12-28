@@ -509,12 +509,18 @@ FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191 \
       not 127.0.0.53). On cloud VMs it is often link-local, for example
       AWS `169.254.169.253` or GCP `169.254.169.254`. Without this
       exception every container on the network loses name resolution.
+    - `PROXY` is set only if the sidecar's proxy (a module or global
+      proxy, as `address:port`) runs on your LAN or on the Docker host itself,
+      for example Privoxy at `192.168.1.10:8118`. These rules drop that
+      path too, and every solve then fails closed (no direct fallback).
+      Leave it empty for a public proxy or a proxy container on `NET`.
 
     ```sh
     SRC=172.30.0.10/32          # the sidecar (or its sidecar-only network's subnet)
     NET=172.30.0.0/24           # the compose network it shares with app
     BRIDGE=br-0123456789ab      # that network's bridge interface
     DNS="192.168.1.1"           # host upstream resolver(s); AWS: 169.254.169.253
+    PROXY=""                    # LAN/host proxy as address:port, e.g. 192.168.1.10:8118; "" = none
 
     # 1) routed traffic (container -> LAN, other hosts, metadata): DOCKER-USER (FORWARD)
     iptables -N FMD-SIDECAR-FWD 2>/dev/null || iptables -F FMD-SIDECAR-FWD
@@ -525,6 +531,9 @@ FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191 \
       iptables -A FMD-SIDECAR-FWD -d "$r" -p udp --dport 53 -j RETURN
       iptables -A FMD-SIDECAR-FWD -d "$r" -p tcp --dport 53 -j RETURN
     done
+    if [ -n "$PROXY" ]; then                                    # the sidecar's LAN proxy
+      iptables -A FMD-SIDECAR-FWD -d "${PROXY%:*}" -p tcp --dport "${PROXY##*:}" -j RETURN
+    fi
     for dst in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 \
                192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4; do
       iptables -A FMD-SIDECAR-FWD -d "$dst" -j DROP
@@ -540,6 +549,9 @@ FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191 \
     # only if the upstream resolver runs ON the host (dnsmasq, a local unbound):
     # iptables -A FMD-SIDECAR-IN -p udp --dport 53 -j RETURN
     # iptables -A FMD-SIDECAR-IN -p tcp --dport 53 -j RETURN
+    if [ -n "$PROXY" ]; then                                    # ...or a proxy ON the host
+      iptables -A FMD-SIDECAR-IN -d "${PROXY%:*}" -p tcp --dport "${PROXY##*:}" -j RETURN
+    fi
     iptables -A FMD-SIDECAR-IN -j DROP
     iptables -C INPUT -i "$BRIDGE" -s "$SRC" -j FMD-SIDECAR-IN 2>/dev/null \
       || iptables -I INPUT -i "$BRIDGE" -s "$SRC" -j FMD-SIDECAR-IN
@@ -547,11 +559,24 @@ FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191 \
 
     If Docker IPv6 is enabled for that network (`enable_ipv6`), repeat
     the rules with `ip6tables`. Use the sidecar's IPv6 address or
-    subnet as `SRC`, any IPv6 resolvers in `DNS`, and these
-    destinations:
+    subnet as `SRC6`, any IPv6 resolvers in `DNS6`, and the destinations
+    below. The block is self-contained: it sets `BRIDGE` again, so it
+    also works in a fresh shell. Two IPv6 differences:
+    - IPv6 LAN hosts usually have global unicast (GUA) addresses from
+      your ISP's prefix as well as ULA/link-local ones. The fixed ranges
+      below do not cover a GUA LAN, so put your LAN's GUA prefix(es)
+      (`ip -6 route` on a LAN host, for example `2001:db8:1234::/56`)
+      in `LAN6`, or the LAN stays reachable over IPv6.
+    - Neighbour discovery (ICMPv6 neighbour/router solicitation and
+      advertisement) to the host and gateway is never `ESTABLISHED`.
+      Without the ICMPv6 exceptions the `INPUT` drop cuts the sidecar's
+      IPv6 completely, and Chromium falls back to IPv4.
 
     ```sh
     SRC6=fd00:30::10/128; NET6=fd00:30::/64; DNS6=""   # e.g. the router's ULA resolver
+    BRIDGE=br-0123456789ab      # the same bridge as in the IPv4 block
+    LAN6=""                     # your LAN's GUA prefix(es), e.g. "2001:db8:1234::/56"
+    PROXY6=""                   # LAN/host proxy as [addr]:port, e.g. [2001:db8:1234::10]:8118; "" = none
     ip6tables -N FMD-SIDECAR-FWD 2>/dev/null || ip6tables -F FMD-SIDECAR-FWD
     ip6tables -A FMD-SIDECAR-FWD -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
     ip6tables -A FMD-SIDECAR-FWD -d "$NET6" -j RETURN
@@ -559,13 +584,23 @@ FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191 \
       ip6tables -A FMD-SIDECAR-FWD -d "$r" -p udp --dport 53 -j RETURN
       ip6tables -A FMD-SIDECAR-FWD -d "$r" -p tcp --dport 53 -j RETURN
     done
-    for dst in fc00::/7 fe80::/10 fec0::/10 ff00::/8 ::ffff:0:0/96 ::/96 64:ff9b::/96; do
+    if [ -n "$PROXY6" ]; then
+      p6="${PROXY6%:*}"; p6="${p6#[}"; p6="${p6%]}"
+      ip6tables -A FMD-SIDECAR-FWD -d "$p6" -p tcp --dport "${PROXY6##*:}" -j RETURN
+    fi
+    for dst in fc00::/7 fe80::/10 fec0::/10 ff00::/8 ::ffff:0:0/96 ::/96 64:ff9b::/96 $LAN6; do
       ip6tables -A FMD-SIDECAR-FWD -d "$dst" -j DROP
     done
     ip6tables -C DOCKER-USER -s "$SRC6" -j FMD-SIDECAR-FWD 2>/dev/null \
       || ip6tables -I DOCKER-USER -s "$SRC6" -j FMD-SIDECAR-FWD
     ip6tables -N FMD-SIDECAR-IN 2>/dev/null || ip6tables -F FMD-SIDECAR-IN
     ip6tables -A FMD-SIDECAR-IN -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+    for t in neighbour-solicitation neighbour-advertisement router-solicitation; do
+      ip6tables -A FMD-SIDECAR-IN -p ipv6-icmp --icmpv6-type "$t" -j RETURN
+    done
+    if [ -n "$PROXY6" ]; then
+      ip6tables -A FMD-SIDECAR-IN -d "$p6" -p tcp --dport "${PROXY6##*:}" -j RETURN
+    fi
     ip6tables -A FMD-SIDECAR-IN -j DROP
     ip6tables -C INPUT -i "$BRIDGE" -s "$SRC6" -j FMD-SIDECAR-IN 2>/dev/null \
       || ip6tables -I INPUT -i "$BRIDGE" -s "$SRC6" -j FMD-SIDECAR-IN
