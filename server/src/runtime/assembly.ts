@@ -890,6 +890,17 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     libraryRoot,
     stagingRoot: finalizeStagingRoot(config.dataDir),
   });
+  // [portable-data-dir] the store's open converted the ledger to
+  // root-relative paths (a restored copy at a new path re-anchors).
+  const pathMigration = libraryStore.pathMigration;
+  if (pathMigration !== undefined && (pathMigration.converted > 0 || pathMigration.journalConverted > 0)) {
+    logger.info(
+      `[library-paths] converted=${String(pathMigration.converted)} journal=${String(pathMigration.journalConverted)} ` +
+        `leftAbsolute=${String(pathMigration.leftAbsolute)} conflicts=${String(pathMigration.conflicts)}` +
+        (pathMigration.inferredRoot !== undefined ? ` previousRoot=${pathMigration.inferredRoot}` : ''),
+      { event: 'library_path_migration' },
+    );
+  }
   // [fuzzy-javelin-pearls] the preferred-sites allowlist: ONE global
   // user-ordered list persisted in the app_settings kv row
   // `search.preferredSites` (order-preserving JSON — the canonical

@@ -159,6 +159,16 @@ semver (0.x = pre-1.0 development line).
   fixtures caught that loading state by accident before story 05
   stopped retrying typed 404s. Known x64 CI flake documented
   (nodejs/node#67556; docs/runbook.md).
+- **Portable data dir (story 22, `tsk-quixotic-tornado-weeds`)** —
+  library rows store paths relative to `<dataDir>/library`. A cold
+  copy of the data dir booted at another path now serves every file,
+  rescans clean, and puts new chapters in the existing series folder.
+  Before, files returned 403, the rescan showed them missing, and new
+  chapters went to a `<title> [<moduleId>]` duplicate (validated F11,
+  NEW-4). A v0.5 db converts on first boot in one transaction and
+  infers the old root when the copy moved. No file is moved. The
+  docs/runbook.md backup/restore section lists what is and isn't in
+  the data dir.
 
 - **Security (BREAKING): a reverse proxy is now required
   (`tsk-sappy-leopard-prosper`, owner ruling 2026-12-27)** — fmd-web

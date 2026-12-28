@@ -34,6 +34,12 @@ import type { LibraryLedgerRow } from './reconcile.js';
 import type { FinalizeRequest, FinalizeResult } from './finalize.js';
 import { LibraryFinalizer } from './finalize.js';
 import { resolveSaveToDir } from './save-to.js';
+import {
+  fromStoredLibraryPath,
+  migrateLibraryPathsToRelative,
+  toStoredLibraryPath,
+  type LibraryPathMigrationSummary,
+} from './portable-paths.js';
 
 /** §9 `downloaded_chapters` — set/read/delete + key (TDownloadedChaptersDB parity). */
 export interface DownloadedChaptersAccess {
@@ -460,9 +466,18 @@ export function ensureLibrarySchema(db: Database.Database): void {
 
 export class SqliteLibraryStore implements LibraryStore {
   private readonly finalizer: LibraryFinalizer | undefined;
+  /**
+   * [portable-data-dir] The one-time root-relative path conversion this
+   * open ran (portable-paths.ts) — undefined without a libraryRoot.
+   * Every path the store hands out stays ABSOLUTE (re-anchored on the
+   * current root); only the stored form is relative.
+   */
+  public readonly pathMigration: LibraryPathMigrationSummary | undefined;
 
   public constructor(private readonly options: SqliteLibraryStoreOptions) {
     ensureLibrarySchema(options.db);
+    this.pathMigration =
+      options.libraryRoot !== undefined ? migrateLibraryPathsToRelative(options.db, options.libraryRoot) : undefined;
     this.finalizer =
       options.libraryRoot !== undefined
         ? new LibraryFinalizer({
@@ -471,6 +486,16 @@ export class SqliteLibraryStore implements LibraryStore {
             ...(options.finalizeToken !== undefined ? { token: options.finalizeToken } : {}),
           })
         : undefined;
+  }
+
+  /** The ledger's stored form of an absolute path (portable-paths.ts). */
+  private stored(absPath: string): string {
+    return toStoredLibraryPath(this.options.libraryRoot, absPath);
+  }
+
+  /** The absolute form of a stored ledger path, on the CURRENT root. */
+  private resolved(storedPath: string): string {
+    return fromStoredLibraryPath(this.options.libraryRoot, storedPath);
   }
 
   public getDownloadedChapters(moduleId: string, link: string): string {
@@ -733,14 +758,14 @@ export class SqliteLibraryStore implements LibraryStore {
          ON CONFLICT(path) DO UPDATE SET module_id = excluded.module_id, manga_url = excluded.manga_url,
            created_at = excluded.created_at`,
       )
-      .run(target, owner.moduleId, owner.mangaUrl, Date.now());
+      .run(this.stored(target), owner.moduleId, owner.mangaUrl, Date.now());
     try {
       return this.finalizer.finalize({ ...rest, replaceExisting });
     } catch (error: unknown) {
       // Nothing was committed (the commit is the finalizer's last
       // fallible step): the intent must not outlive the attempt, or a
       // later retry could claim an operator file dropped there.
-      this.options.db.prepare('DELETE FROM library_pending_commit WHERE path = ?').run(target);
+      this.options.db.prepare('DELETE FROM library_pending_commit WHERE path = ?').run(this.stored(target));
       throw error;
     }
   }
@@ -749,8 +774,9 @@ export class SqliteLibraryStore implements LibraryStore {
    * Is the file at `path` the series' (module segment, url) own: its
    * recorded ledger row, or its own pending commit intent?
    */
-  private isOwnFile(path: string, moduleSegment: string, mangaUrl: string): boolean {
+  private isOwnFile(absPath: string, moduleSegment: string, mangaUrl: string): boolean {
     const moduleKeys = new Set([moduleSegment, sanitizeFileName(moduleSegment)]);
+    const path = this.stored(absPath);
     const row = this.options.db
       .prepare('SELECT module_id, manga_url FROM library_files WHERE path = ?')
       .get(path) as { readonly module_id: string; readonly manga_url: string | null } | undefined;
@@ -882,7 +908,7 @@ export class SqliteLibraryStore implements LibraryStore {
     if (existsSync(dirAbs)) {
       return false;
     }
-    const prefix = `${dirAbs}/`;
+    const prefix = `${this.stored(dirAbs)}/`;
     const foreignRow = this.options.db
       .prepare(
         `SELECT 1 FROM library_files
@@ -906,7 +932,8 @@ export class SqliteLibraryStore implements LibraryStore {
   public distinctModuleIdsUnderPath(dirAbs: string): string[] {
     // substr equality, not LIKE — folder names legitimately contain %
     // and _ after sanitization and must never act as wildcards.
-    const prefix = dirAbs.endsWith('/') ? dirAbs : `${dirAbs}/`;
+    const storedDir = this.stored(dirAbs);
+    const prefix = storedDir.endsWith('/') ? storedDir : `${storedDir}/`;
     const rows = this.options.db
       .prepare('SELECT DISTINCT module_id FROM library_files WHERE substr(path, 1, ?) = ?')
       .all(prefix.length, prefix) as Array<{ readonly module_id: string }>;
@@ -931,9 +958,9 @@ export class SqliteLibraryStore implements LibraryStore {
       const repointed = this.options.db.prepare('UPDATE library_files SET path = ?, manga = ? WHERE id = ?');
       for (const row of rows) {
         if (row.bytes !== undefined && row.mtimeMs !== undefined) {
-          moved.run(row.path, row.manga, row.bytes, now, row.mtimeMs, row.id);
+          moved.run(this.stored(row.path), row.manga, row.bytes, now, row.mtimeMs, row.id);
         } else {
-          repointed.run(row.path, row.manga, row.id);
+          repointed.run(this.stored(row.path), row.manga, row.id);
         }
       }
     });
@@ -955,7 +982,7 @@ export class SqliteLibraryStore implements LibraryStore {
       row_id: number;
       target: string;
     }>) {
-      moves.set(row.row_id, row.target);
+      moves.set(row.row_id, this.resolved(row.target));
     }
     return { series, moves };
   }
@@ -973,7 +1000,7 @@ export class SqliteLibraryStore implements LibraryStore {
       if (intent.move !== undefined) {
         this.options.db
           .prepare('INSERT OR REPLACE INTO library_layout_move (row_id, target) VALUES (?, ?)')
-          .run(intent.move.rowId, intent.move.target);
+          .run(intent.move.rowId, this.stored(intent.move.target));
       }
     });
     write();
@@ -1004,8 +1031,9 @@ export class SqliteLibraryStore implements LibraryStore {
     chapterLink?: string;
   }): LibraryFileRow {
     const now = entry.createdAt ?? Date.now();
+    const storedPath = this.stored(entry.path);
     // The commit is recorded: its pending intent is spent.
-    this.options.db.prepare('DELETE FROM library_pending_commit WHERE path = ?').run(entry.path);
+    this.options.db.prepare('DELETE FROM library_pending_commit WHERE path = ?').run(storedPath);
     // A recorded artifact was just committed by finalize — it is
     // stat-verified truth on arrival (state/verified_at/mtime seeded,
     // so lazy verification starts warm rather than null).
@@ -1029,7 +1057,7 @@ export class SqliteLibraryStore implements LibraryStore {
         entry.moduleId,
         entry.manga,
         entry.fileName,
-        entry.path,
+        storedPath,
         entry.bytes,
         now,
         entry.mangaUrl ?? null,
@@ -1039,7 +1067,7 @@ export class SqliteLibraryStore implements LibraryStore {
       );
     const row = this.options.db
       .prepare('SELECT id, module_id, manga, file, bytes, created_at FROM library_files WHERE path = ?')
-      .get(entry.path) as {
+      .get(storedPath) as {
       id: number;
       module_id: string;
       manga: string;
@@ -1059,7 +1087,7 @@ export class SqliteLibraryStore implements LibraryStore {
              FROM library_files ${where}`,
         )
         .all(...params) as LibraryLedgerDbRow[]
-    ).map(toLibraryLedgerRow);
+    ).map((row): LibraryLedgerRow => toLibraryLedgerRow({ ...row, path: this.resolved(row.path) }));
   }
 
   public listLibraryLedgerRows(opts?: { limit?: number; beforeId?: number }): LibraryLedgerRow[] {
@@ -1131,7 +1159,7 @@ export class SqliteLibraryStore implements LibraryStore {
       .prepare(
         "UPDATE library_files SET path = ?, bytes = ?, verified_at = ?, state = 'downloaded', mtime = ? WHERE id = ?",
       )
-      .run(path, bytes, verifiedAt, mtimeMs, id);
+      .run(this.stored(path), bytes, verifiedAt, mtimeMs, id);
   }
 
   public listLibraryFiles(opts?: { limit?: number; beforeId?: number }): LibraryFileRow[] {
@@ -1160,7 +1188,7 @@ export class SqliteLibraryStore implements LibraryStore {
     if (row === undefined) {
       return undefined;
     }
-    return { ...toLibraryFileRow(row), path: row.path };
+    return { ...toLibraryFileRow(row), path: this.resolved(row.path) };
   }
 
   /** Downloads parity (delete task + data): file + row at `path`. */
@@ -1188,7 +1216,7 @@ export class SqliteLibraryStore implements LibraryStore {
   public deleteLibraryFileByPath(path: string): boolean {
     const row = this.options.db
       .prepare('SELECT id FROM library_files WHERE path = ?')
-      .get(path) as { readonly id: number } | undefined;
+      .get(this.stored(path)) as { readonly id: number } | undefined;
     if (row === undefined) {
       return false;
     }

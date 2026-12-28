@@ -8,7 +8,9 @@ surface first, then the procedures.
   Layout: `app.db` (queue + library, WAL), `lua/` (synced module tree),
   `catalogs/<ID>.db` + `catalogs/<ID>.meta.json` (install receipts),
   `fts/<ID>.db` (FTS sidecars), `library/` (packed chapter artifacts),
-  `sync/` (batch state), `tmp/` (scratch, self-cleaning).
+  `sync-state.json` (module pin), `covers/` (cover cache), `downloads/` +
+  `staging/` (in-flight chapters), `sync/` (batch state), `tmp/`
+  (scratch, self-cleaning). Full table: Backup / restore.
 
 ## Health: /healthz vs /readyz (§10)
 
@@ -64,44 +66,91 @@ surface first, then the procedures.
 
 ## Backup / restore (§9)
 
-Backup = SQLite online backup (`sqlite3 .backup` / better-sqlite3
-`db.backup()`) for every `*.db` + plain file copy for everything else.
-Catalogs and app.db are NEVER mutated after install/write other than by
-the queue, so a mid-run backup is consistent (the backup API folds WAL
-and journal state into the snapshot).
+The data dir IS the backup: a cold copy of `<dataDir>` restores on the
+same host, on another host, or at a different path (process mode →
+Docker, a new mount, `/app/data` → `/srv/fmd/data`). Library paths are
+stored relative to `<dataDir>/library`, so a copy booted anywhere serves
+every file, rescans clean and keeps every series in its own folder (the
+rehearsed path: `server/test/runtime/portable-data-dir.test.ts`).
 
-In-code (the rehearsed path — `server/test/observability/backup-restore.test.ts`):
+### What is in the data dir
 
-```ts
-// server/src/observability/backup.ts (re-exported by server/src/observability/index.ts)
-import { backupDataDir, restoreDataDir } from '../observability/index.js';
-const report = await backupDataDir({ dataDir: '/app/data', backupDir: '/backups/2026-11-14' });
-const restore = restoreDataDir({ backupDir: '/backups/2026-11-14', dataDir: '/app/data' });
-// restore.valid === true  ⇔ §9 restore validation (app db answers,
-// catalogs attachable, lua tree present) — the same checks /readyz runs.
+| Path | What | Lose it and… |
+|---|---|---|
+| `app.db` (+ `-wal`/`-shm` while running) | job queue, library ledger, downloaded-chapters ledger, favorites, inbox, module accounts (sealed), every setting saved from the UI (API token, proxy, webhook, module settings, retention, output defaults) | everything above is gone — this is the file that matters |
+| `library/` | the packed chapters (what Komga/Kavita scan) | the files themselves |
+| `lua/` + `sync-state.json` | the synced module tree and the pin it came from | the next boot re-syncs modules (network only); without `sync-state.json` it re-syncs even if `lua/` is there |
+| `catalogs/` + `fts/` | installed catalog dbs + receipts, their search sidecars | re-downloaded by the bootstrap / `POST /api/sync/catalog/<ID>` |
+| `covers/` | cover image cache | refetched on demand |
+| `downloads/`, `staging/`, `sync/`, `tmp/` | in-flight chapter work dirs, finalize stages, sync batch state, scratch | an interrupted chapter starts over; nothing else |
+
+NOT in the data dir — carry these yourself: the environment
+(`FMD_WEB_SECRET`, an env-pinned `FMD_WEB_API_TOKEN`,
+`FMD_HTTP_ALLOW_HOSTS`, `FMD2_LUA_SHA`, every other variable in the README
+table), the compose file / reverse-proxy config, and the optional
+browser sidecar (FlareSolverr — stateless, recreated from compose).
+`FMD_WEB_SECRET` seals the module accounts stored in `app.db`: restore
+with a different secret and those accounts must be re-entered.
+
+### Cold copy (recommended)
+
+```sh
+docker compose stop app                       # or stop the process
+cp -a /app/data /backups/fmd-2026-11-14       # the WHOLE dir, -wal/-shm included if present
+docker compose start app
 ```
 
-Manual equivalent (while the server is STOPPED — simplest safe window):
+Copy the whole directory. After a clean stop the `-wal`/`-shm` sidecars
+are folded back into `app.db` (and usually gone); if they exist they
+belong to `app.db` and must travel WITH it — never copy `app.db`
+without them, and never copy any SQLite file of a RUNNING server
+(use the live path below).
+
+### Restore (same path or a new one)
+
+1. Stop the app (keep or replace the volume / bind mount).
+2. Put the copy where the new data dir lives — overwrite or a fresh
+   path: `cp -a /backups/fmd-2026-11-14 /srv/fmd/data`, then point
+   `FMD_WEB_DATA_DIR` (or the volume) at it. Restore the environment
+   (above) with it.
+3. Start and poll `/readyz` — 200 proves app db opens, catalogs
+   attachable, lua tree present.
+4. Library → Rescan: expect nothing missing and no orphans. A copy at
+   a new path needs nothing else — files are re-anchored on the new
+   root, and new chapters of an existing series land in its existing
+   folder.
+5. If `/readyz` names a specific catalog file, re-sync just that
+   catalog (`POST /api/sync/catalog/<ID>`) instead of a full restore.
+
+Upgrading a v0.5 data dir: its library rows hold absolute paths. The
+first boot of this version converts them to root-relative in one
+transaction (log event `library_path_migration`: `converted=…
+previousRoot=…`), inferring the old root from the rows when the copy
+moved. Nothing on disk is moved or renamed. Rows outside the library
+root (never written by current builds) keep their absolute path and
+the rescan reports them as `outsideRoot`. The last rescan report (Library
+"orphans" chip) is a snapshot from before the move until the next
+rescan.
+
+### Live backup (server running)
+
+SQLite online backup for every `*.db` + plain copy for the rest; the
+backup API folds WAL state into the snapshot, so it is consistent while
+the queue writes:
 
 ```sh
 mkdir -p /backups/2026-11-14
 sqlite3 /app/data/app.db ".backup '/backups/2026-11-14/app.db'"
-cp -a /app/data/catalogs /app/data/lua /app/data/library \
-      /app/data/sync /app/data/fts /backups/2026-11-14/
-# NEVER copy -wal/-journal/-shm sidecars: after a clean stop they are
-# folded back into the db; live, the online-backup API is the safe path.
+cp -a /app/data/catalogs /app/data/lua /app/data/sync-state.json /app/data/library \
+      /app/data/fts /backups/2026-11-14/
+# Here (live) NEVER copy -wal/-journal/-shm sidecars — a live sidecar is
+# a torn read; the .backup snapshot already contains their content.
 ```
 
-Restore procedure (used by the rehearsal test):
-
-1. Stop intake (compose: `docker compose stop app`); keep the volume.
-2. Copy the snapshot back over `<dataDir>` (overwrite matching paths).
-3. Validate BEFORE resuming traffic: start the container and poll
-   `/readyz` — 200 proves app db opens, catalogs attachable, lua tree
-   present. The in-code rehearsal runs the same checks without a
-   socket (`restoreDataDir(...).valid`).
-4. If /readyz reports a specific catalog file, re-sync just that
-   catalog (`POST /api/sync/catalog/<ID>`) instead of a full restore.
+In-code (`server/test/observability/backup-restore.test.ts`):
+`backupDataDir({ dataDir, backupDir })` / `restoreDataDir({ backupDir,
+dataDir }).valid` in `server/src/observability/backup.ts` — the same
+online backup plus the `/readyz` checks as restore validation.
 
 ## Release (tag push)
 
