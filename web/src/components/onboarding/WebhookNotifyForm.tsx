@@ -145,6 +145,11 @@ export function WebhookNotifyForm(props: {
           }}
         />
       </label>
+      {secretSet && url.trim() !== savedUrl && secret.trim() === '' && !clearSecret ? (
+        <p className="text-xs text-muted-foreground" data-testid={id('secret-url-hint')}>
+          Changing the URL removes the stored secret — enter it again to keep deliveries signed.
+        </p>
+      ) : null}
       {secretSet ? (
         <label htmlFor={id('secret-clear')} className="flex items-center gap-2 text-sm">
           <input

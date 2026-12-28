@@ -84,14 +84,25 @@ describe('write-only update semantics', (): void => {
     expect(h.settings.moduleProxyOverride(MODULE_A_ID)).toMatchObject({ port: '1081', pass: PASS });
   });
 
-  it('webhook: omitted secret keeps it (no silent wipe, M4); "" makes deliveries unsigned', async (): Promise<void> => {
+  it('webhook: omitted secret keeps it for the same url (no silent wipe, M4); "" makes deliveries unsigned', async (): Promise<void> => {
     const h = buildHarness();
     const put = (payload: Record<string, unknown>): Promise<unknown> =>
       h.app.inject({ method: 'PUT', url: '/api/settings/webhook', payload });
     await put({ url: 'https://hooks.example/x', secret: SECRET });
-    await put({ url: 'https://hooks.example/y', events: { failureDigest: false } });
-    expect(h.settings.getWebhookSettings()).toMatchObject({ url: 'https://hooks.example/y', secret: SECRET });
-    await put({ url: 'https://hooks.example/y', secret: '' });
+    await put({ url: 'https://hooks.example/x', events: { failureDigest: false } });
+    expect(h.settings.getWebhookSettings()).toMatchObject({ url: 'https://hooks.example/x', secret: SECRET });
+    await put({ url: 'https://hooks.example/x', secret: '' });
     expect(h.settings.getWebhookSettings().secret).toBe('');
+  });
+
+  it('webhook: a stored secret never follows a NEW url (PR #3 review note 1); a secret sent with the new url is kept', async (): Promise<void> => {
+    const h = buildHarness();
+    const put = (payload: Record<string, unknown>): Promise<unknown> =>
+      h.app.inject({ method: 'PUT', url: '/api/settings/webhook', payload });
+    await put({ url: 'https://hooks.example/x', secret: SECRET });
+    await put({ url: 'https://attacker.example/x' });
+    expect(h.settings.getWebhookSettings()).toMatchObject({ url: 'https://attacker.example/x', secret: '' });
+    await put({ url: 'https://hooks.example/z', secret: SECRET });
+    expect(h.settings.getWebhookSettings()).toMatchObject({ url: 'https://hooks.example/z', secret: SECRET });
   });
 });

@@ -352,7 +352,7 @@ export function toWebhookView(webhook: WebhookSettingsT): WebhookSettingsViewT {
  */
 export const WebhookSettingsUpdateRequestSchema = z.object({
   url: z.string().max(2000).default(''),
-  /** Omitted = keep the stored secret; '' = unsigned; a value replaces it. */
+  /** Omitted = keep the stored secret while `url` is unchanged (a new url clears it); '' = unsigned; a value replaces it. */
   secret: z.string().max(500).optional(),
   events: WebhookEventTogglesSchema.default(DEFAULT_WEBHOOK_EVENT_TOGGLES),
 }).superRefine(
@@ -381,7 +381,11 @@ export const WebhookSettingsUpdateRequestSchema = z.object({
 export type WebhookSettingsUpdateRequestT = z.infer<typeof WebhookSettingsUpdateRequestSchema>;
 
 export function mergeWebhookUpdate(update: WebhookSettingsUpdateRequestT, stored: WebhookSettingsT): WebhookSettingsT {
-  return { url: update.url, secret: update.secret ?? stored.secret, events: { ...update.events } };
+  // Like the proxy password: a stored signing secret never follows a
+  // NEW destination (PR #3 review note 1) — a changed url without a
+  // secret in the body means unsigned until one is set again.
+  const keep = update.url === stored.url;
+  return { url: update.url, secret: update.secret ?? (keep ? stored.secret : ''), events: { ...update.events } };
 }
 
 /**

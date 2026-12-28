@@ -17,6 +17,9 @@
  *    (X-Forwarded-Host from a TRUSTED proxy, else Host) must be one of
  *    FMD_PUBLIC_ORIGIN's hosts; a loopback peer talking directly must
  *    use a loopback name. X-Forwarded-* from any other peer is ignored.
+ *    FMD_PUBLIC_ORIGIN is mandatory once any proxy is trusted (boot
+ *    refusal otherwise), so the allowed host is never derived from a
+ *    client-controllable X-Forwarded-Host.
  * 3. Origin validation (CSRF / cross-site WebSocket hijacking). A
  *    state-changing request (any method but GET/HEAD/OPTIONS) and every
  *    WS upgrade must carry no Origin (a non-browser client) or the
@@ -40,7 +43,11 @@ export interface NetworkGuardConfig {
   readonly trustedProxyCidrs: readonly string[];
   /** Hostnames resolved at request time (e.g. the compose service `proxy`). */
   readonly trustedProxyHosts: readonly string[];
-  /** Normalized origins (`https://fmd.example.com`), empty = derived. */
+  /**
+   * Normalized origins (`https://fmd.example.com`). REQUIRED whenever a
+   * trusted proxy is configured ({@link assertPinnedWhenProxied}); empty
+   * only for loopback-only (and FMD_ALLOW_DIRECT test) deployments.
+   */
   readonly publicOrigins: readonly string[];
   /** FMD_ALLOW_DIRECT=1: any peer is admitted (testing only). */
   readonly allowDirect: boolean;
@@ -86,7 +93,26 @@ function parseTrustedEntry(entry: string): { cidr: string } | { host: string } {
         `FMD_TRUSTED_PROXIES: ${JSON.stringify(entry)} trusts every address — list your proxy's address instead (FMD_ALLOW_DIRECT=1 is the explicit test-only switch)`,
       );
     }
-    return { cidr: `${normalizePeer(addr)}/${String(prefix)}` };
+    // Peers are normalized (`::ffff:10.0.0.1` → `10.0.0.1`), so an
+    // IPv4-mapped entry becomes its IPv4 subnet; a mapped prefix below
+    // /96 spans non-mapped IPv6 space and is not a proxy list.
+    const normalized = normalizePeer(addr);
+    let effectivePrefix = prefix;
+    if (family === 6 && isIP(normalized) === 4) {
+      if (prefix < 96) {
+        throw new NetworkGuardConfigError(
+          `FMD_TRUSTED_PROXIES: ${JSON.stringify(entry)} — an IPv4-mapped prefix must be /96 or longer (write the IPv4 CIDR instead)`,
+        );
+      }
+      effectivePrefix = slash === -1 ? 32 : prefix - 96;
+    }
+    const cidr = `${normalized}/${String(effectivePrefix)}`;
+    try {
+      new BlockList().addSubnet(normalized, effectivePrefix, isIP(normalized) === 4 ? 'ipv4' : 'ipv6');
+    } catch {
+      throw new NetworkGuardConfigError(`FMD_TRUSTED_PROXIES: ${JSON.stringify(entry)} is not a valid CIDR`);
+    }
+    return { cidr };
   }
   if (slash === -1 && HOSTNAME_RE.test(entry)) {
     return { host: entry.toLowerCase() };
@@ -131,12 +157,35 @@ export function loadNetworkGuardConfig(env: Record<string, string | undefined>):
   if (direct !== '' && direct !== '0' && direct !== '1') {
     throw new NetworkGuardConfigError(`FMD_ALLOW_DIRECT must be 1 or 0 (unset = 0), got ${JSON.stringify(direct)}`);
   }
-  return {
+  const config: NetworkGuardConfig = {
     trustedProxyCidrs: cidrs,
     trustedProxyHosts: hosts,
     publicOrigins: origins,
     allowDirect: direct === '1',
   };
+  assertPinnedWhenProxied(config);
+  return config;
+}
+
+/**
+ * A trusted proxy REQUIRES FMD_PUBLIC_ORIGIN (PR #3 review, finding 2).
+ * Without a pinned origin the only notion of "our host" would be the
+ * X-Forwarded-Host the trusted peer sends — and when that peer address
+ * is shared with other software (loopback, a Docker bridge gateway), a
+ * DNS-rebound page reaching it can send any X-Forwarded-Host it likes,
+ * becoming same-origin with the app (token read + rotate). There is no
+ * header-only way to tell that page from the real proxy, so the boot
+ * refuses instead of guessing.
+ */
+export function assertPinnedWhenProxied(config: NetworkGuardConfig): void {
+  const proxies = [...config.trustedProxyCidrs, ...config.trustedProxyHosts];
+  if (proxies.length > 0 && config.publicOrigins.length === 0) {
+    throw new NetworkGuardConfigError(
+      `FMD_PUBLIC_ORIGIN is required when FMD_TRUSTED_PROXIES is set (${proxies.join(', ')}): set it to the URL people type, ` +
+        `e.g. FMD_PUBLIC_ORIGIN=https://fmd.example.com — without it a DNS-rebinding page that reaches the proxy address could ` +
+        `choose its own X-Forwarded-Host`,
+    );
+  }
 }
 
 /** `::ffff:10.0.0.1` → `10.0.0.1`; `fe80::1%eth0` → `fe80::1`; lower-case. */
@@ -286,6 +335,7 @@ export class NetworkGuard {
   private readonly inflight = new Map<string, Promise<ResolvedName>>();
 
   constructor(config: NetworkGuardConfig = STRICT_NETWORK_GUARD_CONFIG, options: NetworkGuardOptions = {}) {
+    assertPinnedWhenProxied(config);
     this.config = config;
     for (const cidr of config.trustedProxyCidrs) {
       const [addr = '', prefix = ''] = cidr.split('/');
@@ -315,7 +365,7 @@ export class NetworkGuard {
     const proxies = [...this.config.trustedProxyCidrs, ...this.config.trustedProxyHosts];
     return [
       `trusted proxies: ${proxies.length === 0 ? 'none (loopback only)' : proxies.join(', ')}`,
-      `public origin: ${this.config.publicOrigins.length === 0 ? 'derived from the proxy Host/X-Forwarded-Host (set FMD_PUBLIC_ORIGIN to pin it)' : this.config.publicOrigins.join(', ')}`,
+      `public origin: ${this.config.publicOrigins.length === 0 ? 'none (loopback names only)' : this.config.publicOrigins.join(', ')}`,
       `direct access: ${this.config.allowDirect ? 'ALLOWED (FMD_ALLOW_DIRECT=1)' : 'refused'}`,
     ].join('; ');
   }
@@ -401,7 +451,11 @@ export class NetworkGuard {
     // ── 2. host validation (DNS rebinding) ───────────────────────────
     const rawHost = firstHeader(req.headers.host);
     // X-Forwarded-* is honoured ONLY from a configured trusted proxy.
-    const forwardedHost = trusted ? firstHeader(req.headers['x-forwarded-host']) : undefined;
+    // (Construction guarantees a pinned origin whenever a proxy is
+    // trusted; the `pinned` guard keeps an unpinned XFH from EVER
+    // defining the allowed host, even if that invariant is bypassed.)
+    const forwardedHost =
+      trusted && this.publicAuthorities.size > 0 ? firstHeader(req.headers['x-forwarded-host']) : undefined;
     const effective = forwardedHost ?? rawHost;
     const effectiveParsed = effective === undefined ? undefined : parseAuthority(effective);
     const rawParsed = rawHost === undefined ? undefined : parseAuthority(rawHost);

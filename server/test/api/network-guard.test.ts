@@ -105,20 +105,21 @@ describe('T1 direct exposure — peer admission', (): void => {
   });
 
   it('admits loopback (v4, v6, v4-mapped) and configured proxies (CIDR + hostname)', async (): Promise<void> => {
-    const g = guard({ FMD_TRUSTED_PROXIES: `${PROXY_IP}, proxy` }, async (name) => (name === 'proxy' ? ['172.29.53.11'] : []));
+    const g = guard({ FMD_TRUSTED_PROXIES: `${PROXY_IP}, proxy`, FMD_PUBLIC_ORIGIN: PUBLIC }, async (name) => (name === 'proxy' ? ['172.29.53.11'] : []));
     for (const remoteAddress of ['127.0.0.1', '127.8.9.10', '::1', '::ffff:127.0.0.1']) {
       expect((await g.check(req({ remoteAddress }))).ok, remoteAddress).toBe(true);
     }
-    expect((await g.check(req({ remoteAddress: PROXY_IP }))).ok).toBe(true);
-    expect((await g.check(req({ remoteAddress: '::ffff:172.29.53.11' }))).ok).toBe(true);
-    refused(await g.check(req({ remoteAddress: '172.29.53.12' })));
+    const pub = { host: 'fmd.example.com' };
+    expect((await g.check(req({ remoteAddress: PROXY_IP, headers: pub }))).ok).toBe(true);
+    expect((await g.check(req({ remoteAddress: '::ffff:172.29.53.11', headers: pub }))).ok).toBe(true);
+    expect(refused(await g.check(req({ remoteAddress: '172.29.53.12', headers: pub }))).reason).toBe('untrusted_peer');
   });
 
   it('re-resolves a trusted hostname when the proxy container moves; an unresolvable name trusts nobody', async (): Promise<void> => {
     let now = 0;
     let address = '172.29.0.2';
     let failing = false;
-    const g = new NetworkGuard(loadNetworkGuardConfig({ FMD_TRUSTED_PROXIES: 'proxy' }), {
+    const g = new NetworkGuard(loadNetworkGuardConfig({ FMD_TRUSTED_PROXIES: 'proxy', FMD_PUBLIC_ORIGIN: PUBLIC }), {
       now: (): number => now,
       resolve: async (): Promise<readonly string[]> => {
         if (failing) {
@@ -127,13 +128,13 @@ describe('T1 direct exposure — peer admission', (): void => {
         return [address];
       },
     });
-    expect((await g.check(req({ remoteAddress: '172.29.0.2' }))).ok).toBe(true);
+    expect((await g.check(req({ remoteAddress: '172.29.0.2', headers: { host: 'fmd.example.com' } }))).ok).toBe(true);
     address = '172.29.0.9';
     now = 5_000; // past the miss-refresh throttle
-    expect((await g.check(req({ remoteAddress: '172.29.0.9' }))).ok).toBe(true);
+    expect((await g.check(req({ remoteAddress: '172.29.0.9', headers: { host: 'fmd.example.com' } }))).ok).toBe(true);
     failing = true;
     now = 60_000;
-    refused(await g.check(req({ remoteAddress: '172.29.0.9' })));
+    refused(await g.check(req({ remoteAddress: '172.29.0.9', headers: { host: 'fmd.example.com' } })));
   });
 
   it('keeps /healthz and /readyz reachable for probes from anywhere (GET/HEAD only)', async (): Promise<void> => {
@@ -203,12 +204,54 @@ describe('T3 DNS rebinding — Host validation', (): void => {
     expect(verdict.status).toBe(421);
   });
 
-  it('derived mode (no FMD_PUBLIC_ORIGIN) accepts the proxy-forwarded host', async (): Promise<void> => {
-    const g = guard({ FMD_TRUSTED_PROXIES: PROXY_IP });
-    expect((await g.check(req({ remoteAddress: PROXY_IP, headers: { host: 'fmd.example.com' } }))).ok).toBe(true);
+  it('PR #3 review finding 2: a trusted proxy without FMD_PUBLIC_ORIGIN refuses to boot (no derived host from X-Forwarded-Host)', (): void => {
+    for (const env of [
+      { FMD_TRUSTED_PROXIES: '127.0.0.1' },
+      { FMD_TRUSTED_PROXIES: '172.17.0.1' },
+      { FMD_TRUSTED_PROXIES: 'proxy' },
+      { FMD_TRUSTED_PROXIES: PROXY_IP, FMD_ALLOW_DIRECT: '1' },
+    ]) {
+      expect((): unknown => loadNetworkGuardConfig(env), JSON.stringify(env)).toThrow(NetworkGuardConfigError);
+      expect((): unknown => loadNetworkGuardConfig(env), JSON.stringify(env)).toThrow(
+        /FMD_PUBLIC_ORIGIN is required when FMD_TRUSTED_PROXIES is set .*e\.g\. FMD_PUBLIC_ORIGIN=https:\/\/fmd\.example\.com/,
+      );
+    }
+    // A hand-built config cannot bypass it either.
     expect(
-      (await g.check(req({ remoteAddress: PROXY_IP, headers: { host: 'app:3000', 'x-forwarded-host': 'fmd.example.com' } }))).ok,
-    ).toBe(true);
+      (): unknown => new NetworkGuard({ trustedProxyCidrs: ['127.0.0.1/32'], trustedProxyHosts: [], publicOrigins: [], allowDirect: false }),
+    ).toThrow(NetworkGuardConfigError);
+    // Loopback-only (no proxy) still needs no origin.
+    expect(loadNetworkGuardConfig({}).publicOrigins).toEqual([]);
+  });
+
+  it('PR #3 review finding 2 (regression): a rebound page on a trusted loopback peer cannot pick its own X-Forwarded-Host', async (): Promise<void> => {
+    // The review's live repro: loopback trusted, page at attacker.example
+    // rebound to 127.0.0.1, sends Host + XFH = attacker.example. With the
+    // origin now mandatory, both the read and the rotate are refused.
+    const g = guard({ FMD_TRUSTED_PROXIES: '127.0.0.1', FMD_PUBLIC_ORIGIN: 'http://localhost:8080' });
+    const rebound = { host: 'attacker.example:3120', 'x-forwarded-host': 'attacker.example:3120' };
+    expect(refused(await g.check(req({ url: '/api/settings/api-token', headers: rebound }))).status).toBe(421);
+    expect(
+      refused(
+        await g.check(
+          req({
+            method: 'POST',
+            url: '/api/settings/api-token/regenerate',
+            headers: { ...rebound, origin: 'http://attacker.example:3120', 'content-type': 'text/plain' },
+          }),
+        ),
+      ).status,
+    ).toBe(421);
+    // …and a rebound page that sets XFH to the REAL public host is still refused (raw Host check).
+    refused(await g.check(req({ headers: { host: 'attacker.example:3120', 'x-forwarded-host': 'localhost:8080' } })));
+    // The real local proxy is served.
+    expect((await g.check(req({ headers: { host: 'localhost:8080', 'x-forwarded-host': 'localhost:8080' } }))).ok).toBe(true);
+  });
+
+  it('a malformed IPv4-mapped CIDR fails with the config error, not a RangeError (review note 3)', (): void => {
+    expect((): unknown => loadNetworkGuardConfig({ FMD_TRUSTED_PROXIES: '::ffff:10.0.0.0/104', FMD_PUBLIC_ORIGIN: PUBLIC })).not.toThrow();
+    expect(loadNetworkGuardConfig({ FMD_TRUSTED_PROXIES: '::ffff:10.0.0.0/104', FMD_PUBLIC_ORIGIN: PUBLIC }).trustedProxyCidrs).toEqual(['10.0.0.0/8']);
+    expect((): unknown => loadNetworkGuardConfig({ FMD_TRUSTED_PROXIES: '::ffff:10.0.0.0/64', FMD_PUBLIC_ORIGIN: PUBLIC })).toThrow(NetworkGuardConfigError);
   });
 });
 
@@ -473,10 +516,23 @@ async function startRaw(g: NetworkGuard): Promise<RawServer> {
   };
 }
 
-function get(host: string, port: number, path: string, localAddress?: string): Promise<{ status: number; body: string }> {
+function get(
+  host: string,
+  port: number,
+  path: string,
+  localAddress?: string,
+  headers?: Record<string, string>,
+): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject): void => {
     const r = httpRequest(
-      { host, port, path, method: 'GET', ...(localAddress !== undefined ? { localAddress } : {}) },
+      {
+        host,
+        port,
+        path,
+        method: 'GET',
+        ...(localAddress !== undefined ? { localAddress } : {}),
+        ...(headers !== undefined ? { headers } : {}),
+      },
       (res): void => {
         const chunks: Buffer[] = [];
         res.on('data', (c: Buffer): void => {
@@ -492,9 +548,13 @@ function get(host: string, port: number, path: string, localAddress?: string): P
   });
 }
 
-function upgrade(url: string, opts: { origin?: string; localAddress?: string } = {}): Promise<{ opened: boolean; status?: number; body?: string }> {
+function upgrade(
+  url: string,
+  opts: { origin?: string; localAddress?: string; headers?: Record<string, string> } = {},
+): Promise<{ opened: boolean; status?: number; body?: string }> {
   return new Promise((resolve): void => {
     const ws = new WebSocket(url, {
+      ...(opts.headers !== undefined ? { headers: opts.headers } : {}),
       ...(opts.origin !== undefined ? { origin: opts.origin } : {}),
       ...(opts.localAddress !== undefined ? { localAddress: opts.localAddress } : {}),
     });
@@ -545,9 +605,15 @@ describe('real sockets — the bridge hands the TCP peer to the guard', (): void
   });
 
   it('the same peer listed in FMD_TRUSTED_PROXIES is admitted (HTTP + WS)', async (): Promise<void> => {
-    running = await startRaw(mappingGuard({ FMD_TRUSTED_PROXIES: SIMULATED_LAN_PEER }));
-    // Derived mode (no FMD_PUBLIC_ORIGIN): the proxy-forwarded Host is served.
-    expect((await get('127.0.0.1', running.port, '/api/settings', SIMULATED_LAN_SOURCE)).status).toBe(200);
-    expect((await upgrade(`ws://127.0.0.1:${String(running.port)}/ws`, { localAddress: SIMULATED_LAN_SOURCE })).opened).toBe(true);
+    running = await startRaw(mappingGuard({ FMD_TRUSTED_PROXIES: SIMULATED_LAN_PEER, FMD_PUBLIC_ORIGIN: PUBLIC }));
+    const viaProxy = { host: 'app:3000', 'x-forwarded-host': 'fmd.example.com' };
+    // The proxy keeps the public Host (Caddy/Traefik) — or rewrites it and sends XFH.
+    expect((await get('127.0.0.1', running.port, '/api/settings', SIMULATED_LAN_SOURCE, { host: 'fmd.example.com' })).status).toBe(200);
+    expect((await get('127.0.0.1', running.port, '/api/settings', SIMULATED_LAN_SOURCE, { host: '127.0.0.1:3000', 'x-forwarded-host': 'fmd.example.com' })).status).toBe(200);
+    // A rewritten non-loopback upstream Host is refused (nginx needs `proxy_set_header Host $host`).
+    expect((await get('127.0.0.1', running.port, '/api/settings', SIMULATED_LAN_SOURCE, viaProxy)).status).toBe(421);
+    expect(
+      (await upgrade(`ws://127.0.0.1:${String(running.port)}/ws`, { localAddress: SIMULATED_LAN_SOURCE, origin: PUBLIC, headers: { host: 'fmd.example.com' } })).opened,
+    ).toBe(true);
   });
 });

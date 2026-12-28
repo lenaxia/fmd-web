@@ -65,6 +65,26 @@ describe('write-only secrets in Settings', (): void => {
       expect(puts).toHaveLength(1);
     });
     expect(puts[0]).toEqual({ path: '/api/settings/proxy', body: { type: 'HTTP', host: 'p.lan', port: '8080', user: 'op' } });
+
+    // Typing then erasing the password does NOT clear it (review note 2)…
+    await userEvent.type(password, 'x');
+    await userEvent.clear(password);
+    await userEvent.click(within(editor).getByRole('button', { name: 'Save proxy' }));
+    await waitFor((): void => {
+      expect(puts).toHaveLength(2);
+    });
+    expect(puts[1]?.body).not.toHaveProperty('pass');
+    // …a new host warns that the stored password is dropped…
+    await userEvent.clear(within(editor).getByLabelText('Host'));
+    await userEvent.type(within(editor).getByLabelText('Host'), 'other.lan');
+    expect(screen.getByTestId('proxy-pass-moved-hint')).toBeVisible();
+    // …and the explicit checkbox is the only way to clear it.
+    await userEvent.click(within(editor).getByLabelText('Remove the stored password'));
+    await userEvent.click(within(editor).getByRole('button', { name: 'Save proxy' }));
+    await waitFor((): void => {
+      expect(puts).toHaveLength(3);
+    });
+    expect(puts[2]?.body).toMatchObject({ host: 'other.lan', pass: '' });
   });
 
   it('webhook: empty secret field keeps the stored secret; "Remove" sends an explicit empty secret', async (): Promise<void> => {
@@ -77,8 +97,10 @@ describe('write-only secrets in Settings', (): void => {
     expect(secret).toHaveValue('');
     expect(secret.getAttribute('placeholder')).toContain('A secret is stored');
     const url = screen.getByTestId('settings-webhook-url');
+    // Same url, nothing typed: not dirty. Change the url → the hint says the secret is dropped.
     await userEvent.clear(url);
     await userEvent.type(url, 'https://hooks.example/y');
+    expect(screen.getByTestId('settings-webhook-secret-url-hint')).toHaveTextContent('Changing the URL removes the stored secret');
     await userEvent.click(screen.getByTestId('settings-webhook-save'));
     await waitFor((): void => {
       expect(puts).toHaveLength(1);
