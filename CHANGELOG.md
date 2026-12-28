@@ -193,6 +193,44 @@ semver (0.x = pre-1.0 development line).
   engine thread it runs on, so with a low limit other sites' info and
   search requests can wait behind it (the module's Lua HTTP calls are
   synchronous).
+- **Fixed: favorites pipeline gaps found by the formal re-verification
+  (story 39, `tsk-pristine-snorkel-drills`)** — three real gaps the
+  TLA+ FavoritesPipe model found (story 31), plus a test flake:
+  - **F9, no re-download after a crash.** If the server stopped after
+    a chapter's file was finalized and recorded but before its job was
+    marked done, the recovered job downloaded the chapter again. The
+    lane now checks, before any traffic, for a library file recorded
+    after the job was created. If it finds one, it marks the job done
+    without downloading, re-applies the idempotent ledger write and
+    records the file path on the job. The check never uses the ledger,
+    because the engine writes it at enqueue time (F16). An explicit
+    redownload is unaffected: the file it replaces is older than its job.
+  - **F13, the digest no longer starves.** `favorites.digest` was sent
+    only when the scheduler went idle. With more favorites than one
+    interval can check (for example 1,000 favorites at the 1 h default),
+    it was never sent. A sweep now also ends after one pass over the
+    favorites that were due when it started. A scheduler that stays busy
+    sends one digest per full round of checks, never one per check.
+    Short sweeps behave as before.
+  - **F17, a truncated first check no longer floods.** On a favorite
+    from before 0.5, the first check after the upgrade seeds the
+    known-chapter list. If that check got a truncated but parseable
+    list, only part of the backlog was seeded, and the rest showed up
+    as new at the next check. If the list is shorter than the chapter
+    count 0.4.x stored, the links are merged and the seed stays pending,
+    so the next check seeds again. Each check stores its count, so a
+    series that really lost chapters clears the marker on the next
+    listing that agrees. An empty list leaves the stored count alone.
+    The log says when a seed is still pending.
+  - **Flake: hover-card timer after teardown.** A row click is a
+    pointer-enter plus a focus. Radix HoverCard scheduled two open
+    timers but kept only the second one's id, so the first was never
+    cleared. In the app, the card could open after the pointer had left.
+    In CI, the timer fired after `web/test/all-sites-search.test.tsx`
+    had torn down jsdom (`window is not defined`). The metadata popover
+    now lets only one open request through until the pointer leaves or
+    focus moves away. That file also gained a guard that fails any test
+    leaving a hover-card timer pending.
 
 ## [0.5.0] — 2026-12-28
 

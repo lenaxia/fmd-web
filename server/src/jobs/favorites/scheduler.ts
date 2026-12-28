@@ -57,12 +57,14 @@ export interface FavoriteSchedulerOptions {
   /** Failure sink — a failed check must never break the loop. */
   readonly onError?: (favorite: SchedulerFavorite, error: unknown) => void;
   /**
-   * Sweep-idle seam (webhook story, D1 §3 pipeline): fires when a
-   * check sweep ENDS — the running set just drained AND no favorite is
-   * due at the current clock time (a completion that immediately
-   * re-claims the next due favorite does NOT end the sweep; the
-   * contiguous busy period is the sweep). The favorites.digest
-   * consumer hangs off this; absent = no sweep boundary observed.
+   * Sweep-boundary seam (webhook story, D1 §3 pipeline): fires when a
+   * check sweep ENDS — one pass over the favorites that were due (or in
+   * flight) when the sweep opened has completed. A short sweep ends with
+   * the busy period (a completion that immediately re-claims the next
+   * due pass member does NOT end it); a sweep longer than the interval
+   * still ends after its pass (TLA+ FavoritesPipe F13). The
+   * favorites.digest consumer hangs off this; absent = no sweep
+   * boundary observed.
    */
   readonly onSweepIdle?: () => void;
 }
@@ -92,6 +94,12 @@ export class FavoriteScheduler {
 
   private readonly nextDue = new Map<string, number>();
   private readonly running = new Set<string>();
+  /**
+   * The open sweep's pass (TLA+ FavoritesPipe F13): the keys due or in
+   * flight when it opened that have not completed yet. undefined = no
+   * sweep open.
+   */
+  private sweep: Set<string> | undefined;
   private stopped = true;
   /** Set by stop(): the loop never restarts after dispose. */
   private disposed = false;
@@ -270,6 +278,33 @@ export class FavoriteScheduler {
     return true;
   }
 
+  /** Keys in flight or due (idle) at `now` — the pass a sweep opens with. */
+  private dueKeys(now: number): Set<string> {
+    const keys = new Set(this.running);
+    for (const [key, at] of this.nextDue) {
+      if (at <= now) {
+        keys.add(key);
+      }
+    }
+    return keys;
+  }
+
+  /**
+   * Whether the open sweep's pass is over: every member completed, or
+   * the rest is no longer scheduled (removed, disabled, interval <= 0).
+   */
+  private sweepPassDone(): boolean {
+    if (this.sweep === undefined) {
+      return false;
+    }
+    for (const key of this.sweep) {
+      if (this.running.has(key) || this.nextDue.has(key)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** interval + jitter — the next check lands in `[I, I+J)` after this one. */
   private nextDelayMs(favorite: SchedulerFavorite): number {
     const base = this.intervalFor(favorite);
@@ -310,6 +345,12 @@ export class FavoriteScheduler {
       return;
     }
     this.running.add(key);
+    if (this.sweep === undefined) {
+      // A sweep opens with the first claim: its pass is every favorite
+      // due or in flight right now.
+      this.sweep = this.dueKeys(startedAt);
+      this.sweep.add(key);
+    }
     void this.deps
       .check(favorite)
       .catch((error: unknown): void => {
@@ -317,6 +358,7 @@ export class FavoriteScheduler {
       })
       .then((): void => {
         this.running.delete(key);
+        this.sweep?.delete(key);
         // Next due = completion time + interval + jitter (:376 parity —
         // the check stamps lastCheck, the cadence counts from it).
         const delayMs = this.nextDelayMs(favorite);
@@ -325,22 +367,29 @@ export class FavoriteScheduler {
         } else {
           this.nextDue.delete(key);
         }
+        // Sweep boundary (webhook story, D1 §3): the contiguous busy
+        // period ends here — nothing in flight AND nothing due at the
+        // clock (a completion with the next favorite still due does NOT
+        // end the sweep; the re-dispatch below claims it). TLA+
+        // FavoritesPipe F13: once favorites ÷ maxConcurrent × the check
+        // time outgrows the interval, early favorites are due again
+        // before the rest were checked and the busy period never ends —
+        // favorites.digest starved forever. So a sweep ALSO ends after
+        // one pass over the favorites due when it opened; a still-busy
+        // scheduler then opens the next pass over every scheduled
+        // favorite (one digest per full round, never one per check).
+        const idle = this.running.size === 0 && this.nothingDueNow();
+        if (idle || this.sweepPassDone()) {
+          try {
+            this.onSweepIdle();
+          } catch {
+            // a digest seam must never break the loop
+          }
+          this.sweep = idle ? undefined : new Set([...this.running, ...this.nextDue.keys()]);
+        }
         const resolveDrain = this.drained;
-        if (this.running.size === 0) {
-          // Sweep boundary (webhook story, D1 §3): the contiguous busy
-          // period ends here — nothing in flight AND nothing due at the
-          // clock (a completion with the next favorite still due does
-          // NOT end the sweep; the re-dispatch below claims it).
-          if (this.nothingDueNow()) {
-            try {
-              this.onSweepIdle();
-            } catch {
-              // a digest seam must never break the loop
-            }
-          }
-          if (resolveDrain !== undefined) {
-            resolveDrain();
-          }
+        if (this.running.size === 0 && resolveDrain !== undefined) {
+          resolveDrain();
         }
         this.dispatch();
       });

@@ -478,6 +478,72 @@ describe('FavoriteScheduler — onSweepIdle (the favorites.digest boundary)', ()
     expect(started.length).toBe(4);
     scheduler.stop();
   });
+
+  it('F13: a sweep that outlasts the interval still ends after one pass (favorites.digest is never starved)', async (): Promise<void> => {
+    // 3 favorites × 30 min per check on one slot = a 90 min sweep
+    // against a 60 min interval: the first favorite is due again before
+    // the pass ends, so the scheduler never goes idle (TLA+
+    // FavoritesPipe live_digest_starve). Each completed pass is a sweep.
+    const HOUR = 60 * 60_000;
+    const clock = new FakeClock();
+    const sweepsAt: number[] = [];
+    const checks: string[] = [];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => favorites('a', 'b', 'c'),
+      check: async (favorite): Promise<void> => {
+        checks.push(favorite.mangaKey);
+        await clock.delay(HOUR / 2);
+      },
+      onSweepIdle: (): void => {
+        sweepsAt.push(clock.now());
+      },
+      clock,
+      maxConcurrent: 1,
+      intervalMs: HOUR,
+      jitterMs: 0,
+    });
+    scheduler.start();
+    await clock.advance(10 * HOUR);
+    // the scheduler never idled: back to back the whole time (20 done, the 21st in flight)
+    expect(checks).toHaveLength(21);
+    // one digest per completed round of the 3 favorites (never one per check)
+    expect(sweepsAt).toHaveLength(6);
+    expect(sweepsAt[0]).toBe(1.5 * HOUR);
+    for (let i = 1; i < sweepsAt.length; i += 1) {
+      expect((sweepsAt[i] ?? 0) - (sweepsAt[i - 1] ?? 0)).toBe(1.5 * HOUR);
+    }
+    scheduler.stop();
+  });
+
+  it('F13: a favorite removed mid-pass does not hold the sweep open', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const gated = new GatedChecks();
+    let live = ['a', 'b', 'c'];
+    let sweeps = 0;
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => favorites(...live),
+      check: (favorite): Promise<void> => gated.run(favorite),
+      onSweepIdle: (): void => {
+        sweeps += 1;
+      },
+      clock,
+      maxConcurrent: 1,
+      intervalMs: 60 * 60_000,
+      jitterMs: 0,
+    });
+    scheduler.start();
+    await settle();
+    expect(gated.started).toEqual(['a']);
+    live = ['a', 'b'];
+    gated.release('a');
+    await settle();
+    expect(gated.started).toEqual(['a', 'b']);
+    expect(sweeps).toBe(0);
+    gated.release('b');
+    await settle();
+    expect(sweeps).toBe(1);
+    scheduler.stop();
+  });
 });
 
 describe('FavoriteScheduler lifecycle (start mode, poke, final stop)', (): void => {

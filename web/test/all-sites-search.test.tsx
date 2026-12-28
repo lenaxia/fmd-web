@@ -8,12 +8,50 @@
  * manga context.
  * @vitest-environment jsdom
  */
-import { describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BrowsePage } from '../src/pages/BrowsePage';
 import { autoCleanup, mockFetch, renderWithProviders, type MockRoute } from './helpers';
 import { CATALOG_ID, entryFixture, moduleFixture } from './fixtures';
+
+// Leak guard (story 39): a Radix hover-card timer still pending after a
+// test's cleanup fires later — after the jsdom teardown when this file
+// ends — and react-dom throws "window is not defined" (the intermittent
+// CI failure). The row click below used to orphan one (pointer-enter +
+// focus each scheduled an open; Radix kept only the second id). Every
+// hover-card timer must be settled or cleared once the tree unmounts.
+const pendingHoverCardTimers = new Set<ReturnType<typeof setTimeout>>();
+const realSetTimeout = globalThis.setTimeout;
+const realClearTimeout = globalThis.clearTimeout;
+beforeAll((): void => {
+  globalThis.setTimeout = ((handler: () => void, ms?: number): ReturnType<typeof setTimeout> => {
+    if (!(new Error().stack ?? '').includes('react-hover-card')) {
+      return realSetTimeout(handler, ms);
+    }
+    const id: ReturnType<typeof setTimeout> = realSetTimeout((): void => {
+      pendingHoverCardTimers.delete(id);
+      handler();
+    }, ms);
+    pendingHoverCardTimers.add(id);
+    return id;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id?: ReturnType<typeof setTimeout>): void => {
+    if (id !== undefined) {
+      pendingHoverCardTimers.delete(id);
+    }
+    realClearTimeout(id);
+  }) as typeof clearTimeout;
+});
+afterAll((): void => {
+  globalThis.setTimeout = realSetTimeout;
+  globalThis.clearTimeout = realClearTimeout;
+});
+// Registered BEFORE autoCleanup: after-hooks run in reverse, so this
+// one sees the tree already unmounted.
+afterEach((): void => {
+  expect(pendingHoverCardTimers.size, 'hover-card timers left pending after unmount').toBe(0);
+});
 
 autoCleanup();
 

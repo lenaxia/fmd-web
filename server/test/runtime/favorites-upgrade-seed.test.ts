@@ -390,4 +390,46 @@ describe('[upgrade-seed] marker scope (store + engine over the fixture and a fre
     expect(h.queued).toEqual([chapter(target, 6)]);
     h.db.close();
   });
+
+  it('F17: a truncated first listing (shorter than the 0.4.x count) seeds what it has and KEEPS the marker; the full list then seeds the rest silently', async (): Promise<void> => {
+    const h = openEngine();
+    // BADGE was checked on 0.4.4 (3 chapters stored), its list is empty.
+    expect(h.store.getFavorite(keyOf(BADGE))).toMatchObject({ knownSeedPending: true, currentChapter: 3 });
+    h.info.links = chapters(BADGE, 1);
+    const truncated = await h.engine.checkFavorite(keyOf(BADGE));
+    expect(truncated.newChapters).toEqual([]);
+    expect(storedList(BADGE)).toEqual(chapters(BADGE, 1));
+
+    // the full list next: the 2 chapters the truncated page lacked are
+    // NOT new (they used to flood the inbox here)
+    h.info.links = chapters(BADGE, 3);
+    const full = await h.engine.checkFavorite(keyOf(BADGE));
+    expect(full.newChapters.map((c) => c.link)).toEqual([]);
+    expect(h.store.getFavorite(keyOf(BADGE))?.knownSeedPending).toBeUndefined();
+    expect(storedList(BADGE)).toEqual(chapters(BADGE, 3));
+    expect(h.store.getFavorite(keyOf(BADGE))?.newChapterCount).toBe(0);
+
+    h.info.links = chapters(BADGE, 4);
+    const next = await h.engine.checkFavorite(keyOf(BADGE));
+    expect(next.newChapters.map((c) => c.link)).toEqual([chapter(BADGE, 4)]);
+    h.db.close();
+  });
+
+  it('F17: the marker survives a short or empty listing, and a series that really shrank clears it on the next listing that agrees (never pinned)', async (): Promise<void> => {
+    const h = openEngine();
+    h.info.links = chapters(BADGE, 2);
+    await h.engine.checkFavorite(keyOf(BADGE));
+    expect(h.store.getFavorite(keyOf(BADGE))).toMatchObject({ knownSeedPending: true, currentChapter: 2 });
+    // an empty scrape in between neither clears the marker nor lowers the bar
+    h.info.links = [];
+    await h.engine.checkFavorite(keyOf(BADGE));
+    expect(h.store.getFavorite(keyOf(BADGE))).toMatchObject({ knownSeedPending: true, currentChapter: 2 });
+    h.info.links = chapters(BADGE, 2);
+    await h.engine.checkFavorite(keyOf(BADGE));
+    expect(h.store.getFavorite(keyOf(BADGE))?.knownSeedPending).toBeUndefined();
+    h.info.links = chapters(BADGE, 3);
+    const next = await h.engine.checkFavorite(keyOf(BADGE));
+    expect(next.newChapters.map((c) => c.link)).toEqual([chapter(BADGE, 3)]);
+    h.db.close();
+  });
 });
