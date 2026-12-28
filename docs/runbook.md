@@ -121,18 +121,32 @@ docker compose start app
 
 1. Stop the app and wait for it to exit (keep or replace the volume /
    bind mount).
-2. Put the copy where the new data dir lives — overwrite or a fresh
+2. **Same host, new path: move the ORIGINAL data dir out of the way
+   first** — stop the app that used it, then rename it
+   (`mv /app/data /app/data.old`) or unmount it, BEFORE the first boot
+   of the copy. Why: a v0.5 db records absolute paths of the original;
+   the copy's first boot converts a row only when that original path is
+   GONE and the same file sits in the copy. While the original is still
+   there, every row keeps pointing at it — the copy answers 403 for those
+   files, the rescan reports them `outsideRoot`/`orphans`, and deletes
+   refuse (`outside_library_root`; nothing outside the copy's own
+   library is ever touched). Once the original is moved away, the next
+   boot converts them. A restore to another host, or onto the same path,
+   needs nothing here.
+3. Put the copy where the new data dir lives — overwrite or a fresh
    path: `cp -a /backups/fmd-2026-11-14 /srv/fmd/data`, then point
    `FMD_WEB_DATA_DIR` (or the volume) at it. Restore the environment
    (above) with it.
-3. Start and poll `/readyz` — 200 proves app db opens, catalogs
-   attachable, lua tree present.
-4. Library → Rescan: expect nothing missing and no orphans. A copy at
-   a new path needs nothing else — files are re-anchored on the new
-   root, new chapters of an existing series land in its existing
-   folder, and Downloads → Delete job + data still removes the files of
-   jobs that finished before the move.
-5. If `/readyz` names a specific catalog file, re-sync just that
+4. Start and poll `/readyz` — 200 proves app db opens, catalogs
+   attachable, lua tree present. The boot log line
+   `library_path_migration` (when present) reports `converted=…` and
+   `unconfirmed=…`; `unconfirmed > 0` after a same-host restore means
+   step 2 was skipped.
+5. Library → Rescan: expect nothing missing and no orphans. Files are
+   re-anchored on the new root, new chapters of an existing series land
+   in its existing folder, and Downloads → Delete job + data still
+   removes the files of jobs that finished before the move.
+6. If `/readyz` names a specific catalog file, re-sync just that
    catalog (`POST /api/sync/catalog/<ID>`) instead of a full restore.
 
 ### Upgrading a v0.5 data dir — ONE-WAY; keep a pre-upgrade copy
@@ -147,7 +161,7 @@ file and its rescan reports every file as an orphan. So:
    rollback.**
 2. Upgrade (same path, or restore the copy to a new path as above) and
    boot. The log event `library_path_migration` reports `converted=…`,
-   plus `previousRoot=…` when the copy moved.
+   plus `relocatedFrom=…` when the copy moved.
 3. Rollback: stop the new version, wait for it to exit, put
    `/backups/fmd-pre-upgrade` back AT THE PATH v0.5 RAN AT (v0.5 is
    path-bound), and start v0.5. Everything the new version did after
@@ -156,15 +170,21 @@ file and its rescan reports every file as an orphan. So:
 What converts (nothing on disk is ever moved or renamed):
 - A row under the current library root always converts.
 - A row from a previous location converts only when the disk proves the
-  move for that row: the recorded path is gone, and a file of the
-  recorded size sits at the same place under the new root.
-- The previous location is the root this db last ran on, or the one root
-  inferred from the rows. Two candidate roots are ambiguous: nothing
-  converts (`ambiguousRoots=…` in the log).
+  move for THAT row: the recorded path is gone, and a file with the
+  recorded size and mtime (± 5 s — `cp -a` and tar keep it) sits at the
+  same place under the new root. Rows are judged one by one, so a dir
+  that already moved more than once (rows naming several earlier roots)
+  converts fully. The log line reports `relocatedFrom=…`.
+- A row proven at two places at once (nested candidate roots) is
+  ambiguous (`ambiguous=…` in the log) and does not convert.
 - Every other row keeps its absolute path, and the rescan reports it as
   `outsideRoot` (or missing) — a decision for you, never a guess. This
   covers a saveTo that once escaped to `/mnt/nas/library/…`, a copy whose
-  original still exists, and a file whose size changed.
+  original still exists (see Restore step 2), and a file whose size or
+  mtime changed. Deletes never follow such a row: every delete (Library
+  → delete, Downloads → Delete job + data) is realpath-clamped to the
+  CURRENT library root and refuses (`403 path_outside_library_root` /
+  `dataNotDeletedReason: outside_library_root`) instead.
 - A row left unconverted because the original still existed converts at
   a later boot, once the original is gone.
 - The last rescan report (the Library "orphans" chip) is a snapshot from

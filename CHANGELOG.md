@@ -167,10 +167,12 @@ semver (0.x = pre-1.0 development line).
   chapters went to a `<title> [<moduleId>]` duplicate (validated F11,
   NEW-4). A v0.5 db converts on first boot in one transaction. A row
   from a previous location converts only when the disk proves the move
-  for that row; anything ambiguous keeps its absolute path and shows up
-  in the rescan. No file is moved. Delete job + data also works for
+  for that row (size and mtime); anything unproven or ambiguous keeps its
+  absolute path and shows up in the rescan. No file is moved, and every
+  delete is realpath-clamped to the current library root. On a same-host
+  restore, move the original data dir away before the copy's first boot. Delete job + data also works for
   jobs that finished before a move, and reports why when it removes
-  nothing (`dataNotDeletedReason`). **The conversion is one-way: v0.5
+  nothing (`dataNotDeletedReason`, also shown on the Downloads page). **The conversion is one-way: v0.5
   cannot read a converted data dir. Take a cold copy before upgrading;
   that copy is your rollback.** The docs/runbook.md backup/restore
   section covers what is and isn't in the data dir, the cold copy (the
