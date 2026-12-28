@@ -79,7 +79,9 @@ COMPOSE_CHECK_STRICT=1
 if [[ "$MODE" != "compose" ]]; then
   COMPOSE_CHECK_STRICT=0
 fi
-COMPOSE_CHECK_STRICT=$COMPOSE_CHECK_STRICT bash scripts/compose-check.sh "$ART"
+# (runs after the fixture prep below: the e2e overlay's env_file is
+# e2e/.tmp/fixtures/upstream/e2e.env, which prep.mjs writes — on a clean
+# checkout `compose config` cannot render before it exists.)
 
 # Pre-flight: the scenario owns ports 3000 (app) and 8091 (mock host
 # mapping) — a stale server from an earlier run would silently skunk the
@@ -108,6 +110,8 @@ fi
 log "preparing fixture upstream tree (crafted catalog .7z + fixture zipball; mock base $MOCK_BASE)"
 node e2e/prep.mjs --out "$TMP/fixtures/upstream" --mock-base "$MOCK_BASE"
 cp "$TMP/fixtures/upstream/manifest.json" "$ART/fixture-manifest.json"
+
+COMPOSE_CHECK_STRICT=$COMPOSE_CHECK_STRICT bash scripts/compose-check.sh "$ART"
 
 MOCK_LOG="$LOGS/mock.log"
 APP_LOG="$LOGS/app.log"
