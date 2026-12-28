@@ -1,6 +1,39 @@
 name: fmd-web
 
+# fmd-web REQUIRES a reverse proxy (owner ruling 2026-12-27,
+# docs/REVERSE-PROXY.md): the app performs no user auth and refuses any
+# peer that is not loopback or in FMD_TRUSTED_PROXIES. This file ships
+# the proxy (Caddy, automatic TLS) in front of the app; the app's port
+# is NOT published — it is reachable only on this compose network.
+#
+#   FMD_SITE_ADDRESS=fmd.example.com docker compose -f docker/compose.yml up -d
+#
+# (default http://localhost: plain HTTP on the Docker host only). Behind
+# an EXISTING proxy instead, drop the `proxy` service and follow
+# docs/REVERSE-PROXY.md §Behind an existing proxy.
+
 services:
+  proxy:
+    # Digest-pinned (docs/docker-pinning.md; index digest resolved from
+    # Docker Hub 2026-12-28).
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    depends_on:
+      - app
+    ports:
+      - "${FMD_HTTP_PORT:-80}:80"
+      - "${FMD_HTTPS_PORT:-443}:443"
+      - "${FMD_HTTPS_PORT:-443}:443/udp"
+    environment:
+      # A DNS name → automatic HTTPS (Let's Encrypt/ZeroSSL); `http://…`
+      # → plain HTTP. Caddy serves ONLY this host (anti-rebinding).
+      FMD_SITE_ADDRESS: ${FMD_SITE_ADDRESS:-http://localhost}
+    volumes:
+      # Edit docker/Caddyfile to enable SSO (forward_auth examples inside).
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
   app:
     build:
       context: ..
@@ -16,10 +49,19 @@ services:
     # (then `up -d --no-build`).
     image: ${FMD_WEB_IMAGE:-fmd-web}:${FMD_WEB_IMAGE_TAG:-local}
     init: true
-    ports:
-      - "3000:3000"
+    # NO `ports:` — the app is reachable only through `proxy`. Publishing
+    # 3000 here would be refused anyway (403: the peer is not a trusted
+    # proxy) unless FMD_ALLOW_DIRECT=1 — testing only, never production.
+    expose:
+      - "3000"
     environment:
       PORT: "3000"
+      # Required reverse proxy (api/network-guard.ts): only the `proxy`
+      # service (resolved by name on this network) may forward requests.
+      FMD_TRUSTED_PROXIES: ${FMD_TRUSTED_PROXIES:-proxy}
+      # The browser-facing origin, e.g. https://fmd.example.com. Pins the
+      # Host/Origin checks (recommended); empty = derived from the proxy.
+      FMD_PUBLIC_ORIGIN: ${FMD_PUBLIC_ORIGIN:-}
       NODE_ENV: production
       FMD_WEB_DATA_DIR: /app/data
       # Live site traffic (operator F1): `*` = any PUBLIC host for module
@@ -36,7 +78,8 @@ services:
       FMD_WEB_BROWSER_SIDECAR_URL: ${FMD_WEB_BROWSER_SIDECAR_URL:-}
       # FMD_WEB_SECRET: set in production (account encryption, §8)
       # Auth: token-only (R4 API key) — the app performs no user auth;
-      # front it with Authelia/Authentik/PocketID via reverse proxy.
+      # the proxy owns it: Authelia/Authentik/PocketID via forward_auth
+      # in docker/Caddyfile (docs/REVERSE-PROXY.md).
       # FMD_WEB_API_TOKEN: pin the script key in the environment.
     volumes:
       - app-data:/app/data
@@ -77,3 +120,5 @@ services:
 
 volumes:
   app-data:
+  caddy-data:
+  caddy-config:

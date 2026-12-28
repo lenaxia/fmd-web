@@ -45,6 +45,16 @@ services:
       start_period: 90s
       retries: 5
 
+  # The e2e leg goes through the bundled proxy exactly like a real
+  # install (the app port stays unpublished): Caddy listens on :3000
+  # for ANY host so the host-side specs keep http://localhost:3000.
+  proxy:
+    restart: "no"
+    ports: !override
+      - "3000:3000"
+    environment:
+      FMD_SITE_ADDRESS: "http://:3000"
+
   e2e-mock:
     # Digest-pinned base (DESIGN §3); see docs/docker-pinning.md.
     image: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f

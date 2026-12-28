@@ -149,15 +149,18 @@ describe('compose contract (structural)', (): void => {
   const composePath = new URL('../../docker/compose.yml', import.meta.url);
   const composeText = readFileSync(composePath, 'utf8');
 
-  it('parses as YAML with exactly the app service active (extras are profile-gated)', (): void => {
+  it('parses as YAML with exactly app + the required reverse proxy active (extras are profile-gated)', (): void => {
     const compose = parse(composeText) as {
       services?: Record<string, { profiles?: string[] } | unknown>;
     };
     const services = compose.services ?? {};
     expect(services['app']).toBeDefined();
-    // every NON-app service must carry profiles (nothing extra starts by default)
+    // Story 20: the reverse proxy is REQUIRED, so it starts by default.
+    expect(services['proxy']).toBeDefined();
+    expect((services['proxy'] as { profiles?: string[] }).profiles).toBeUndefined();
+    // every other service must carry profiles (nothing extra starts by default)
     for (const [name, service] of Object.entries(services)) {
-      if (name === 'app') {
+      if (name === 'app' || name === 'proxy') {
         continue;
       }
       const profiles = (service as { profiles?: string[] }).profiles ?? [];

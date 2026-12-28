@@ -14,6 +14,15 @@ Authentik or PocketID** in front via your reverse proxy — see
 [docs/API.md](docs/API.md) (§ *Upgrading from password auth* for the
 BREAKING migration note).
 
+**A reverse proxy is REQUIRED (BREAKING, v0.5):** fmd-web accepts
+connections only from loopback and from the proxies listed in
+`FMD_TRUSTED_PROXIES`; any other peer gets a 403 naming that setting.
+It also refuses foreign `Host` headers (DNS rebinding) and cross-origin
+writes and WebSockets (CSRF), forbids framing, and never returns stored
+secrets. `docker/compose.yml` ships Caddy in front (automatic TLS, app
+port unpublished). Caddy, Traefik, nginx and SSO setups are in
+[docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md).
+
 Authoritative design: [`DESIGN.md`](DESIGN.md) (v5, review-converged —
 revisions driven by `docs/REVIEW-001-design-review.md`,
 `docs/REVIEW-002-design-review.md`, `docs/REVIEW-003-design-review.md`,
@@ -32,13 +41,26 @@ needed to pull). Run it:
 
 ```sh
 docker pull ghcr.io/lenaxia/fmd-web:latest   # or pin an exact release: v0.3.2
-docker run -d --name fmd-web --init -p 3000:3000 \
+docker network create fmd-web
+# the app: NO published port — only the proxy container may reach it
+docker run -d --name fmd-web --network fmd-web --init \
   -v fmd-web-data:/app/data --restart unless-stopped \
-  -e FMD_HTTP_ALLOW_HOSTS='*' \
+  -e FMD_HTTP_ALLOW_HOSTS='*' -e FMD_TRUSTED_PROXIES=fmd-web-proxy \
   ghcr.io/lenaxia/fmd-web:latest
+# the required reverse proxy (Caddy): a DNS name gets automatic HTTPS;
+# `--from http://localhost` = plain HTTP on this machine only
+docker run -d --name fmd-web-proxy --network fmd-web --restart unless-stopped \
+  -p 80:80 -p 443:443 -v fmd-web-caddy:/data \
+  caddy:2.11.9-alpine caddy reverse-proxy --from http://localhost --to fmd-web:3000
 # first boot performs the D20 bootstrap (module+catalog sync);
 # /readyz flips to 200 when done — the UI shows the progress banner.
 ```
+
+Swap `http://localhost` for your DNS name (e.g. `fmd.example.com`) to
+serve it with TLS, and set `-e FMD_PUBLIC_ORIGIN=https://fmd.example.com`
+on the app. Already running a proxy? Put the app on its network and set
+`FMD_TRUSTED_PROXIES` to it — [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md)
+§ *Behind an existing proxy*.
 
 `FMD_HTTP_ALLOW_HOSTS` is the live-site switch: without it module HTTP
 is loopback-only and every site call fails with `loopback transport
@@ -49,24 +71,36 @@ bound to their module's domain); older tags need the `-e` above. Narrow
 it to a csv of site hosts (`-e FMD_HTTP_ALLOW_HOSTS=mangapill.com,…`)
 to pin egress — a site's off-domain image CDN then needs its own entry.
 
-Or the compose form (mirrors `docker/compose.yml`'s `app` service —
-`init`, port, data volume, restart policy; the repo compose accepts
-the same image via env overrides):
+Or the compose form (mirrors `docker/compose.yml` — the Caddy `proxy`
+in front, the `app` port unpublished; the repo compose accepts the same
+image via env overrides and mounts `docker/Caddyfile`, which carries the
+SSO `forward_auth` examples):
 
 ```yaml
 # docker-compose.yml (install form)
 name: fmd-web
 services:
+  proxy:
+    image: caddy:2.11.9-alpine
+    # a DNS name (fmd.example.com) gets automatic HTTPS
+    command: caddy reverse-proxy --from http://localhost --to app:3000
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+    restart: unless-stopped
   app:
     image: ghcr.io/lenaxia/fmd-web:latest   # pin releases: v0.3.2
     init: true
-    ports:
-      - "3000:3000"
+    # no `ports:` — reachable only through `proxy`
     environment:
       PORT: "3000"
       NODE_ENV: production
       FMD_WEB_DATA_DIR: /app/data
       FMD_HTTP_ALLOW_HOSTS: "*"   # live site traffic (csv of hosts to narrow)
+      FMD_TRUSTED_PROXIES: proxy  # required reverse proxy (docs/REVERSE-PROXY.md)
+      # FMD_PUBLIC_ORIGIN: https://fmd.example.com   (recommended)
       # FMD_WEB_API_TOKEN: pin the script key in the environment
       # FMD_WEB_SECRET: set in production (account encryption, §8)
     volumes:
@@ -74,6 +108,7 @@ services:
     restart: unless-stopped
 volumes:
   app-data:
+  caddy-data:
 ```
 
 …or point the repo's own compose at the published image (env
@@ -81,21 +116,23 @@ overrides — no file edits):
 
 ```sh
 export FMD_WEB_IMAGE=ghcr.io/lenaxia/fmd-web FMD_WEB_IMAGE_TAG=v0.3.2
-docker compose -f docker/compose.yml pull app
-docker compose -f docker/compose.yml up -d --no-build
+docker compose -f docker/compose.yml pull app proxy
+FMD_SITE_ADDRESS=fmd.example.com FMD_PUBLIC_ORIGIN=https://fmd.example.com \
+  docker compose -f docker/compose.yml up -d --no-build
 ```
 
 ### Build from source
 
 ```sh
-# 1. run the stack (builds the image, serves the SPA on :3000)
+# 1. run the stack (builds the image; Caddy serves it on http://localhost —
+#    set FMD_SITE_ADDRESS=fmd.example.com for automatic HTTPS)
 docker compose -f docker/compose.yml up --build
 #    (compose.yml defaults FMD_HTTP_ALLOW_HOSTS='*' — live site traffic)
 #    first boot performs the D20 bootstrap (module+catalog sync);
 #    /readyz flips to 200 when done — the UI shows the progress banner.
 
 # 2. open the app
-xdg-open http://localhost:3000     # Browse → search → manga → download
+xdg-open http://localhost          # Browse → search → manga → download
 
 # 3. tag a locally built image
 FMD_WEB_IMAGE_TAG=v0.3.2 docker compose -f docker/compose.yml build app
@@ -110,6 +147,9 @@ PORT=3000 FMD_STATIC_DIR=web/dist-web FMD_WEB_DATA_DIR=./data \
   FMD_HTTP_ALLOW_HOSTS='*' node server/dist/src/runtime-entry.js
 # (the process twin has NO egress default — without the allow-list every
 #  live site call is refused; the boot log says so: `egress: …`)
+# open http://localhost:3000 on THIS machine — other machines are refused
+# (403) until a reverse proxy fronts it: FMD_TRUSTED_PROXIES=127.0.0.1
+# for a proxy on the same host (docs/REVERSE-PROXY.md)
 ```
 
 Docs: product direction for the post-v0.3.2 batch ("pipe with an
@@ -225,7 +265,7 @@ Add `--workspace @fmd/<pkg>` to scope any script to one package.
 
 ```sh
 docker compose -f docker/compose.yml up --build
-# then: curl http://localhost:3000/healthz
+# then: curl http://localhost/healthz   (through the bundled Caddy proxy)
 ```
 
 - Multi-stage build (deps+build → runtime), non-root `USER node`,
@@ -296,6 +336,9 @@ everything runs on the built-in `GITHUB_TOKEN`. The weekly
 |---|---|---|
 | `FMD_WEB_DATA_DIR` (alias `FMD_DATA_DIR`) | `./data` (container: `/app/data`) | Data-dir root: `app.db`, `lua/`, `catalogs/`, `fts/`, `library/`, `sync/`, `tmp/` |
 | `PORT` | `3000` | HTTP listen port |
+| `FMD_TRUSTED_PROXIES` | empty = loopback only (`docker/compose.yml`: `proxy`) | Required reverse proxy: IPs, CIDRs or hostnames allowed to connect and send `X-Forwarded-*`; every other peer gets 403 (docs/REVERSE-PROXY.md) |
+| `FMD_PUBLIC_ORIGIN` | empty = derived from the proxy | The browser-facing origin (e.g. `https://fmd.example.com`, csv for several): pins the Host and Origin checks (anti-DNS-rebinding / anti-CSRF). Recommended |
+| `FMD_ALLOW_DIRECT` | `0` | `1` admits any peer — testing only, loudly logged at boot |
 | `FMD2_REPO` / `FMD2_LUA_SHA` / `FMD2_CODELOAD_URL` | pinned defaults (D9) | Module-tree sync pin; bumping is a deployment act (see runbook) |
 | `FMD_LUA_DIR` | unset | Dev-only: stage+install this local lua tree, skipping the fetch |
 | `FMD_DB_URL` / `FMD_DB_API_BASE` | pinned repo | FMD2-DB catalog upstream override (§6) |

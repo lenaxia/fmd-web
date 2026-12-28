@@ -17,6 +17,42 @@ semver (0.x = pre-1.0 development line).
   stopped retrying typed 404s. Known x64 CI flake documented
   (nodejs/node#67556; docs/runbook.md).
 
+- **Security (BREAKING): a reverse proxy is now required
+  (`tsk-sappy-leopard-prosper`, owner ruling 2026-12-27)** — fmd-web
+  performs no user auth, yet the documented deployment published port
+  3000 on every interface, so anyone on the LAN had full control and any
+  website the operator visited could change it: a cross-site
+  `text/plain` POST rotated the API token and a cross-site multipart
+  FMD2 import set the global egress proxy (validated findings S1, S2,
+  S3, NEW-1, NEW-4). The app now enforces the deployment its design
+  assumes (`server/src/api/network-guard.ts`, every request and every
+  `/ws` upgrade):
+  connections are accepted only from loopback and `FMD_TRUSTED_PROXIES`
+  (IPs, CIDRs or hostnames — 403 naming the setting otherwise;
+  `/healthz` and `/readyz` stay open for probes); the Host the browser
+  used must be `FMD_PUBLIC_ORIGIN`'s, or a loopback name for local
+  clients (421 — DNS rebinding), with `X-Forwarded-*` honoured only from
+  trusted proxies; state-changing requests and WebSocket upgrades with a
+  foreign or `null` Origin, or a cross-site `Sec-Fetch-Site`, are
+  refused (403 — whatever the content type); every response carries
+  `frame-ancestors 'none'` + `X-Frame-Options: DENY`.
+  `FMD_ALLOW_DIRECT=1` is a test-only escape hatch with a boot WARNING.
+  `docker/compose.yml` now ships Caddy (digest-pinned, automatic TLS via
+  `FMD_SITE_ADDRESS`) in front of the app, whose port is no longer
+  published; the README quickstarts follow, and the new
+  `docs/REVERSE-PROXY.md` covers Caddy, Traefik, nginx, Authelia,
+  Authentik and PocketID, plus running behind an existing proxy.
+  **Upgrading:** behind your own proxy, set `FMD_TRUSTED_PROXIES` to
+  its address or container name and `FMD_PUBLIC_ORIGIN` to your URL;
+  scripts keep working through the proxy (they send no Origin).
+  **Behavior change for API scripts:** `GET /api/settings` and
+  `/api/modules` no longer return the proxy password or the webhook
+  secret — they report `proxy.passSet` / `webhook.secretSet`. On `PUT`,
+  an omitted `pass` / `secret` keeps the stored value (`""` clears it;
+  a proxy password is kept only while host and user are unchanged), so
+  a webhook PUT without `secret` no longer silently unsigns deliveries
+  (M4). New error codes: `forbidden`, `misdirected_request`.
+
 - **Fixed: the weekly site-liveness check runs again
   (`tsk-usable-quadrant-slogs`)** —
   `.github/workflows/site-liveness.yml` failed every run since

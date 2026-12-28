@@ -29,7 +29,7 @@ interface ComposeService {
 }
 
 function appEnv(file: string): Record<string, string> {
-  const doc = parse(readFileSync(root(file), 'utf8')) as { services?: Record<string, ComposeService> };
+  const doc = parse(readFileSync(root(file), 'utf8'), { customTags: [{ tag: '!override', collection: 'seq', resolve: (v: unknown): unknown => v }] }) as { services?: Record<string, ComposeService> };
   const env: unknown = doc.services?.['app']?.environment ?? {};
   if (Array.isArray(env)) {
     return Object.fromEntries(

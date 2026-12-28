@@ -65,11 +65,12 @@ def fail(msg):
     print(f"[compose-check] FAIL: {msg}", file=sys.stderr)
     sys.exit(1)
 
-if set(services) != {"app", "e2e-mock"}:
-    fail(f"merged services must be app + e2e-mock, got {sorted(services)}")
+if set(services) != {"proxy", "app", "e2e-mock"}:
+    fail(f"merged services must be proxy + app + e2e-mock, got {sorted(services)}")
 
 app = services["app"]
 mock = services["e2e-mock"]
+proxy = services["proxy"]
 
 # app: mock ordering, drain budget, clean stop, published port, data volume
 deps = (app.get("depends_on") or {}).get("e2e-mock", {})
@@ -79,10 +80,17 @@ if app.get("stop_grace_period") != "30s":
     fail(f"app stop_grace_period must be 30s (drain budget), got {app.get('stop_grace_period')}")
 if app.get("restart") not in ("no", None):
     fail(f"app restart must be 'no' in the e2e leg, got {app.get('restart')}")
-ports = app.get("ports") or []
-published = {p.get("published") for p in ports if isinstance(p, dict)}
-if "3000" not in published:
-    fail(f"app must publish 3000, got {ports}")
+# Required reverse proxy (story 20): the APP publishes nothing; the e2e
+# leg reaches it through the bundled proxy on host port 3000 (the base
+# file's 80/443 are !override-replaced, so the e2e host binds only 3000).
+if app.get("ports"):
+    fail(f"app must NOT publish a port (reverse proxy required), got {app.get('ports')}")
+proxy_ports = proxy.get("ports") or []
+proxy_published = sorted(str(p.get("published")) for p in proxy_ports if isinstance(p, dict))
+if proxy_published != ["3000"] or not any(str(p.get("target")) == "3000" for p in proxy_ports):
+    fail(f"e2e proxy must map exactly host 3000 -> 3000, got {proxy_ports}")
+if (proxy.get("environment") or {}).get("FMD_SITE_ADDRESS") != "http://:3000":
+    fail(f"e2e proxy must serve http://:3000, got {(proxy.get('environment') or {}).get('FMD_SITE_ADDRESS')!r}")
 vols = app.get("volumes") or []
 if not any(v.get("target") == "/app/data" for v in vols):
     fail(f"app must mount a volume at /app/data, got {vols}")
@@ -97,6 +105,7 @@ required_env = {
     "FMD_STATIC_DIR": "/app/web/dist-web",
     "FMD_WEB_DATA_DIR": "/app/data",
     "PORT": "3000",
+    "FMD_TRUSTED_PROXIES": "proxy",
 }
 for key, expected in required_env.items():
     if env.get(key) != expected:
@@ -129,7 +138,7 @@ for v in mock.get("volumes") or []:
     if v.get("type") != "bind":
         fail(f"e2e-mock mount must be a bind mount, got {v}")
 
-print("[compose-check] merged config asserts OK (app env/depends_on/drain budget/ports/volume, mock pin/profile/mounts)")
+print("[compose-check] merged config asserts OK (app env/depends_on/drain budget/unpublished port/volume, proxy on 3000, mock pin/profile/mounts)")
 PY
 
 # ── Dockerfile contract (what the compose build produces) ──────────────
@@ -209,6 +218,32 @@ allow = app_env.get("FMD_HTTP_ALLOW_HOSTS")
 if os.environ.get("FMD_HTTP_ALLOW_HOSTS") is None and allow != "*":
     fail(f"docker/compose.yml app must default FMD_HTTP_ALLOW_HOSTS to '*' (live site traffic), got {allow!r}")
 print("[compose-check] §5.11 browser profile OK (digest-pinned flaresolverr + healthcheck + sidecar env pass-through)")
+
+# Required reverse proxy (story 20) — the user-facing standalone render:
+# the app publishes NO port and trusts only the bundled proxy; the proxy
+# is the digest-pinned Caddy, publishes 80/443, mounts the Caddyfile and
+# forwards to app:3000.
+app = services.get("app") or {}
+if app.get("ports"):
+    fail(f"docker/compose.yml app must NOT publish a port (reverse proxy required), got {app.get('ports')}")
+if os.environ.get("FMD_TRUSTED_PROXIES") is None and app_env.get("FMD_TRUSTED_PROXIES") != "proxy":
+    fail(f"docker/compose.yml app must default FMD_TRUSTED_PROXIES to 'proxy', got {app_env.get('FMD_TRUSTED_PROXIES')!r}")
+proxy = services.get("proxy")
+if proxy is None:
+    fail("docker/compose.yml must ship the bundled reverse proxy service `proxy`")
+CADDY_PIN = "caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+if proxy.get("image") != CADDY_PIN:
+    fail(f"proxy image must be digest-pinned {CADDY_PIN}, got {proxy.get('image')}")
+published = sorted({str(p.get("published")) for p in proxy.get("ports") or [] if isinstance(p, dict)})
+if os.environ.get("FMD_HTTP_PORT") is None and os.environ.get("FMD_HTTPS_PORT") is None and published != ["443", "80"]:
+    fail(f"proxy must publish 80 + 443, got {published}")
+mounts = proxy.get("volumes") or []
+caddyfile = [m for m in mounts if m.get("target") == "/etc/caddy/Caddyfile"]
+if not caddyfile or not os.path.isfile(caddyfile[0].get("source", "")):
+    fail(f"proxy must bind-mount docker/Caddyfile at /etc/caddy/Caddyfile, got {mounts}")
+if "reverse_proxy app:3000" not in open(caddyfile[0]["source"]).read():
+    fail("docker/Caddyfile must reverse_proxy to app:3000")
+print("[compose-check] reverse proxy OK (app unpublished + FMD_TRUSTED_PROXIES=proxy, pinned Caddy on 80/443 with docker/Caddyfile)")
 PY
 
 log "PASS — compose leg validated with the real docker compose implementation"

@@ -225,7 +225,8 @@ story there is.
    ("Revokes the current key immediately — update your scripts").
    The value only ever travels on `GET /api/settings/api-token`
    (readable by whoever can reach the app — exactly *arr's auth-None
-   semantics, front it with a reverse proxy if that matters).
+   semantics; the REQUIRED reverse proxy decides who that is, see
+   docs/REVERSE-PROXY.md).
 3. **Regeneration / immediate revocation** — rotation replaces the ONE
    value in place; the old key stops authenticating its presenter on
    the very NEXT request (constant-time compare against the live
@@ -248,15 +249,25 @@ story there is.
 - The R4 token is ACCEPTED wherever presented (scripts use it as a
   Bearer key; `fmd_http_requests_total{auth="token",…}` labels those
   requests) and never demanded anywhere.
-- `/healthz` + `/readyz` are plain reads (Docker healthchecks).
+- `/healthz` + `/readyz` are plain reads (Docker healthchecks), reachable
+  from any peer.
+- **A reverse proxy is REQUIRED** (owner ruling 2026-12-27): only loopback
+  and `FMD_TRUSTED_PROXIES` peers are admitted, the Host must be
+  `FMD_PUBLIC_ORIGIN`'s (or a loopback name for local clients), and
+  cross-origin writes / WebSocket upgrades are refused. Refusals are
+  403/421 envelopes naming the setting, logged once per peer per minute
+  (`fmd: network guard: refused …`). `FMD_ALLOW_DIRECT=1` disables the
+  peer check for tests (boot WARNING). Full reference:
+  [REVERSE-PROXY.md](REVERSE-PROXY.md).
 - The startup log states the auth posture (never the value):
-  `fmd: auth: api key only (api token on; no user auth — front with a reverse proxy when needed)`.
+  `fmd: auth: api key only (api token on; no user auth — the required reverse proxy owns it, docs/REVERSE-PROXY.md)`
+  followed by `fmd: network guard: trusted proxies: …; public origin: …; direct access: refused`.
 - Metrics: `fmd_http_requests_total{auth="none|token",…}`.
-- Reverse-proxy recipe (authelia/authentik/PocketID/nginx basic-auth):
-  let the proxy authenticate humans, hand scripts the token
-  (Settings → API or `GET /api/settings/api-token` from inside the
-  network). The proxy gate covers the token read too — nothing inside
-  the container re-authenticates.
+- Reverse-proxy recipes (Caddy/Traefik/nginx + Authelia/Authentik/PocketID
+  forward auth): docs/REVERSE-PROXY.md. Let the proxy authenticate
+  humans; the proxy gate covers the token read too — nothing inside the
+  container re-authenticates. Never bypass SSO on "an Authorization
+  header is present": a wrong token is served as anonymous.
 
 ### Upgrading a password-mode instance (BREAKING)
 
