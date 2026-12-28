@@ -283,6 +283,13 @@ for the local mock-server integration tests).
   re-attached. Set-Cookie from a foreign hop is still stored (the jar is per module,
   FMD2 parity). The next request the module makes to A carries the jar as before.
   Pinned by `server/test/engine/shims/http-pipeline-redirect-cookies.test.ts`.
+  **Known limitation:** without a PSL, *private* public suffixes are not recognised,
+  so every host under one collapses to a single site — `blogspot.com` and `github.io`
+  (the corpus has `datgarscanlation.blogspot.com` and `enchiladascan.github.io`): a
+  redirect from such a module to `evil.blogspot.com` / `evil.github.io` keeps the
+  cookies (FMD2 behaviour, no worse). Unlisted ICANN multi-part suffixes such as
+  `org.es` collapse the same way. The `MULTIPART_SECOND_LEVEL` list in `http-site.ts`
+  is the seam to extend.
 - **Accept-Encoding omits zstd** (D13) — the Pascal `ResetBasic` advertises
   `gzip, deflate, br, zstd`; the shim advertises `gzip, deflate, br` unless a
   zstd decoder is enabled. Decompression still honors a zstd response header
