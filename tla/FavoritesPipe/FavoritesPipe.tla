@@ -94,7 +94,8 @@ CONSTANTS
   \* FIX flags (proposed code changes; FALSE = faithful code)
   FixStartAfterBoot, FixPoke, FixSingleFlight, FixFreshRow, FixAnnounce,
   FixLaneBootGate, FixFinalizeIdem, FixReAddSeed, FixAtomicEnqueue,
-  FixLiveJobGuard,
+  FixLiveJobGuard, FixUpgradeSeed,
+  InitUpgraded,                  \* the InitFavs rows come from a pre-0.5 data dir (empty list, marked)
   \* MUTATION flags (remove a guard the code relies on; TLC must find a violation)
   MutPacerCap2, MutNoSlotCap, MutDiffByLabel, MutInboxNoIgnore, MutNoDualWrite
 
@@ -110,7 +111,9 @@ Min(a, b) == IF a < b THEN a ELSE b
 SeqRemove(s, x) == SelectSeq(s, LAMBDA y : y # x)
 Range(s) == {s[i] : i \in DOMAIN s}
 
-NoRow == [ex |-> FALSE, en |-> FALSE, au |-> FALSE, li |-> {}]
+\* sp = known_seed_pending (the story-34 upgrade marker, a favorite column);
+\* sl = ghost: the links that the upgrade seed marked known
+NoRow == [ex |-> FALSE, en |-> FALSE, au |-> FALSE, li |-> {}, sp |-> FALSE, sl |-> {}]
 Idle  == [pc |-> "idle", f |-> FavSeq[1], kind |-> "check", snap |-> NoRow, add |-> {}]
 
 VARIABLES
@@ -181,7 +184,8 @@ Dec(field) == bud' = [bud EXCEPT ![field] = @ - 1]
 Init ==
   /\ \E a \in [Favs -> AutoChoices] :
         /\ fav = [f \in Favs |-> IF f \in InitFavs
-                                 THEN [ex |-> TRUE, en |-> TRUE, au |-> a[f], li |-> {}]
+                                 THEN [ex |-> TRUE, en |-> TRUE, au |-> a[f], li |-> {},
+                                       sp |-> FixUpgradeSeed /\ InitUpgraded, sl |-> {}]
                                  ELSE NoRow]
         /\ userAu = [f \in Favs |-> a[f]]
   /\ site = [f \in Favs |-> [c \in Links |-> IF c \in InitSite THEN 0 ELSE -1]]
@@ -262,7 +266,7 @@ Dispatch ==
 \* Time passes: the oldest waiting stamps become due; a pending wake timer
 \* fires (arm() :341-346: armedAt=undefined; if !stopped dispatch()).
 \* AssumeSweepFits: no interval elapses while a scheduled check runs, i.e. a
-\* sweep (MaxConc slots x per-check time x favorites) is shorter than the
+\* sweep (favorites / MaxConc slots x per-check time) is shorter than the
 \* interval. Without it a stamp can expire during every check and the
 \* scheduler is never idle (README F13).
 Tick ==
@@ -449,6 +453,19 @@ Commit1(p, live) ==
   IF FixFreshRow /\ ~cur.ex
   THEN /\ Fin(p, TRUE, FALSE)                         \* fix: vanished row -> skip
        /\ UNCHANGED <<pv, bOn, bq, bCancel, pacv, up, booted, preBootJobFail>>
+  \* FixUpgradeSeed (story 34, engine.ts:189-221): a favorite still marked
+  \* known_seed_pending is SEEDED by its next successful check, not diffed: the
+  \* fetched list is merged into the known list and the marker cleared; no
+  \* inbox row, no download. An empty fetched list keeps the marker. Only
+  \* checkFavorite does this (checkMissing ignores the marker).
+  ELSE IF FixUpgradeSeed /\ chk[p].kind = "check" /\ cur.sp
+  THEN /\ fav' = IF live = {} THEN fav
+                 ELSE [fav EXCEPT ![f] = [cur EXCEPT !.li = cur.li \cup live, !.sp = FALSE,
+                                                     !.sl = {q[1] : q \in live}]]
+       /\ Fin(p, TRUE, FALSE)
+       /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn,
+                      startup, deleted, userEn, userAu, bOn, bq, bCancel, pacv, up, booted,
+                      preBootJobFail>>
   ELSE IF chk[p].kind = "missing"
   THEN \* engine.ts:245-254 checkMissing: upsert of the snapshot row, report only
        /\ fav' = [fav EXCEPT ![f] = [base EXCEPT !.ex = TRUE]]
@@ -588,7 +605,7 @@ Add(f, au) ==
   /\ UserPre /\ ~fav[f].ex
   /\ FixReAddSeed => booted
   /\ Dec("user")
-  /\ fav' = [fav EXCEPT ![f] = [ex |-> TRUE, en |-> TRUE, au |-> au,
+  /\ fav' = [fav EXCEPT ![f] = [ex |-> TRUE, en |-> TRUE, au |-> au, sp |-> FALSE, sl |-> {},
                                 li |-> IF FixReAddSeed THEN SiteList(f) ELSE {}]]
   /\ deleted' = [deleted EXCEPT ![f] = FALSE]
   /\ userEn' = [userEn EXCEPT ![f] = TRUE]
@@ -836,6 +853,11 @@ NoStrandedFavorite ==
   (up /\ ~stopped /\ Free /\ intervalOn /\ (\E f \in Favs : Live(f) /\ f \notin running))
     => (timer \/ running # {})
 
+\* story 34: the backlog listed when a pre-0.5 data dir is upgraded is never
+\* fed to the inbox or downloaded (it is seeded as known instead)
+NoUpgradeFlood == InitUpgraded =>
+  \A f \in InitFavs, c \in InitSite : engN[f][c] = 0 /\ inboxN[f][c] = 0
+
 TypeOK ==
   /\ lockK \in {"free", "dispatch", "proc"}
   /\ running \subseteq Favs
@@ -853,13 +875,14 @@ L_Checked == \A f \in Favs : (<>[]Stable(f)) => ([]<>okBit[f] /\ []<>~okBit[f])
 L_Digest == tally ~> ~tally
 \* a listed chapter of a stable favorite reaches the inbox
 L_Inboxed == \A f \in Favs, c \in Links :
-               (<>[](Stable(f) /\ site[f][c] >= 0)) => <>(inbox[f][c] # "none")
+               (<>[](Stable(f) /\ site[f][c] >= 0 /\ c \notin fav[f].sl)) => <>(inbox[f][c] # "none")
 \* a listed chapter of a stable auto-download favorite is eventually downloaded
 \* (an artifact is finalized). Story 31: this used to read `c \in ledger[f]`,
 \* but the engine's dual-write puts a chapter in the ledger when it is QUEUED
 \* (FMD2 timing), so a job burned before boot (F10) still satisfied it.
 L_Delivered == \A f \in Favs, c \in Links :
-               (<>[](Stable(f) /\ fav[f].au /\ site[f][c] >= 0)) => <>(finN[f][c] > 0)
+               (<>[](Stable(f) /\ fav[f].au /\ site[f][c] >= 0 /\ c \notin fav[f].sl))
+                 => <>(finN[f][c] > 0)
 
 (* ======================= REACHABILITY WITNESSES ========================= *)
 \* each must be VIOLATED by TLC (MC_witness_*.cfg)
@@ -867,6 +890,8 @@ W_Inboxed     == ~(\E f \in Favs, c \in Links : inbox[f][c] = "unseen")
 W_Downloaded  == ~(\E f \in Favs, c \in Links :
                      c \in ledger[f] /\ inbox[f][c] # "none" /\ c \notin InitSite
                      /\ \E j \in 1..Len(jobs) : jobs[j].st = "done" /\ jobs[j].c = c)
+\* an upgraded favorite was seeded and later downloaded a new chapter
+W_UpgradeDl   == ~(\E f \in Favs, c \in Links : fav[f].sl # {} /\ c \notin fav[f].sl /\ finN[f][c] > 0)
 W_Parallel    == ~(Cardinality(running) = 2)
 W_BothChecked == ~(\A f \in Favs : okBit[f])
 \* action witnesses (PROPERTY [][~Event]_vars must be violated)

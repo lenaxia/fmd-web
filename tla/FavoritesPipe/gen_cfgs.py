@@ -18,7 +18,7 @@ BASE = dict(
     FixStartAfterBoot='FALSE', FixPoke='FALSE', FixSingleFlight='FALSE',
     FixFreshRow='FALSE', FixAnnounce='FALSE', FixLaneBootGate='FALSE',
     FixFinalizeIdem='FALSE', FixReAddSeed='FALSE', FixAtomicEnqueue='FALSE',
-    FixLiveJobGuard='FALSE',
+    FixLiveJobGuard='FALSE', FixUpgradeSeed='FALSE', InitUpgraded='FALSE',
     MutPacerCap2='FALSE', MutNoSlotCap='FALSE', MutDiffByLabel='FALSE',
     MutInboxNoIgnore='FALSE', MutNoDualWrite='FALSE',
 )
@@ -31,7 +31,7 @@ BASE = dict(
 ALLFIX = dict(FixStartAfterBoot='TRUE', FixPoke='TRUE', FixSingleFlight='TRUE',
               FixFreshRow='TRUE', FixAnnounce='TRUE', FixLaneBootGate='TRUE',
               FixFinalizeIdem='FALSE', FixReAddSeed='TRUE', FixAtomicEnqueue='FALSE',
-              FixLiveJobGuard='TRUE')
+              FixLiveJobGuard='TRUE', FixUpgradeSeed='TRUE')
 # the shipped fixes plus the proposed (unshipped) F9 fix
 F9FIX = dict(ALLFIX, FixFinalizeIdem='TRUE')
 # the shipped fixes without the queue guard (story 12): shows which mutants
@@ -129,6 +129,20 @@ CFGS = {
     'f9fix_crash_finalize': (m(AUTO, F9FIX, B_Crash=1), SAFETY_ALL, []),
     'f9fix_crash_preboot_job': (m(AUTO, F9FIX, B_Crash=1), SAFETY_ALL, []),
     'f9fix_hardcrash_enqueue': (m(AUTO, F9FIX, B_Hard=1), SAFETY_ALL, []),
+    # story 34 upgrade seed: the InitFavs rows come from a pre-0.5 data dir
+    # (empty known list, marked by the schema step)
+    'upgrade_seed': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', B_Site=1, B_Crash=1, B_Net=1,
+                       B_Manual=1), SAFETY_ALL + ['NoUpgradeFlood'], []),
+    'upgrade_seed_f9fix': (m(AUTO, TWOLINKS, F9FIX, InitUpgraded='TRUE', B_Site=1, B_Crash=1, B_Net=1,
+                             B_Manual=1), SAFETY_ALL + ['NoUpgradeFlood'], []),
+    'upgrade_seed_partial': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', InitSite='{"c1", "c2"}',
+                               B_Partial=1), ['NoUpgradeFlood'], []),
+    'upgrade_flood_faithful': (m(AUTO, TWOLINKS, InitUpgraded='TRUE', InitSite='{"c1", "c2"}'),
+                               ['NoUpgradeFlood'], []),
+    'live_upgrade_fixed': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', B_Crash=1, B_Site=1, B_Net=1),
+                           ['TypeOK', 'NoPreBootJobFail', 'NoUpgradeFlood'],
+                           ['L_Delivered', 'L_Inboxed', 'L_Checked']),
+    'witness_upgrade_dl': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', B_Site=1), ['W_UpgradeDl'], []),
     # checkMissing is not single-flighted: it can fetch alongside a check
     'fix_missing_singleflight': (m(ALLFIX, B_Manual=1, AllowMissing='TRUE'), ['SingleFlight'], []),
     # ---------------- mutants (each MUST be violated) ----------------------

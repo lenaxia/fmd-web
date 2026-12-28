@@ -13,7 +13,7 @@ fix_hardcrash_enqueue VIOLATED(Invariant_NoReDownload_is_violated) distinct=449 
 fix_inbox_purge PASS distinct=79 depth=24 trace=0 time=1s
 fix_missing_singleflight VIOLATED(Invariant_SingleFlight_is_violated) distinct=12 depth=5 trace=5 time=0s
 fix_partial_race PASS distinct=19344 depth=49 trace=0 time=3s
-fix_race_dupjob PASS distinct=1043 depth=33 trace=0 time=1s
+fix_race_dupjob PASS distinct=1043 depth=33 trace=0 time=5s
 fix_race_dupjob_batch PASS distinct=2743 depth=35 trace=0 time=1s
 fix_race_lostupdate PASS distinct=374 depth=32 trace=0 time=1s
 fix_race_missing_resurrect PASS distinct=168 depth=19 trace=0 time=0s
@@ -40,6 +40,7 @@ live_fixed_1fav PASS distinct=64576 depth=40 trace=0 time=24s
 live_fixed_digest PASS distinct=677010 depth=59 trace=0 time=379s
 live_fixed_nopoke VIOLATED(Temporal_property_L_Checked_was_violated) distinct=389 depth=32 trace=5 time=2s
 live_orphan_faithful VIOLATED(Temporal_property_L_Checked_was_violated) distinct=8 depth=5 trace=6 time=1s
+live_upgrade_fixed PASS distinct=2790 depth=53 trace=0 time=10s
 mutant_inbox_x VIOLATED(Invariant_NoDupInbox_is_violated) distinct=35 depth=14 trace=14 time=1s
 mutant_label PASS distinct=466 depth=31 trace=0 time=1s
 mutant_label_noguard VIOLATED(Invariant_NoDupEngineJob_is_violated) distinct=166 depth=18 trace=18 time=1s
@@ -62,11 +63,15 @@ race_singleflight VIOLATED(Invariant_SingleFlight_is_violated) distinct=6 depth=
 readd_redownload VIOLATED(Invariant_NoReDownload_is_violated) distinct=9576 depth=32 trace=32 time=3s
 strand_disable_faithful VIOLATED(Invariant_NoStrandedFavorite_is_violated) distinct=67 depth=7 trace=7 time=1s
 strand_faithful VIOLATED(Invariant_NoStrandedFavorite_is_violated) distinct=5 depth=4 trace=4 time=1s
+upgrade_flood_faithful VIOLATED(Invariant_NoUpgradeFlood_is_violated) distinct=12 depth=7 trace=7 time=5s
+upgrade_seed VIOLATED(Invariant_NoReDownload_is_violated) distinct=7059 depth=29 trace=29 time=5s
+upgrade_seed_f9fix PASS distinct=14956 depth=52 trace=0 time=5s
+upgrade_seed_partial VIOLATED(Invariant_NoUpgradeFlood_is_violated) distinct=57 depth=14 trace=14 time=5s
 witness_batchdone VIOLATED(Action_property_W_BatchDone_is_violated) distinct=40 depth=7 trace=7 time=1s
 witness_bothchecked VIOLATED(Invariant_W_BothChecked_is_violated) distinct=132 depth=12 trace=12 time=1s
 witness_digest VIOLATED(Action_property_W_Digest_is_violated) distinct=12 depth=7 trace=7 time=0s
 witness_downloaded VIOLATED(Invariant_W_Downloaded_is_violated) distinct=318 depth=17 trace=17 time=2s
-witness_fixed_downloaded VIOLATED(Invariant_W_Downloaded_is_violated) distinct=247 depth=18 trace=18 time=1s
+witness_fixed_downloaded VIOLATED(Invariant_W_Downloaded_is_violated) distinct=247 depth=18 trace=18 time=5s
 witness_inboxed VIOLATED(Invariant_W_Inboxed_is_violated) distinct=12 depth=7 trace=7 time=0s
 witness_parallel VIOLATED(Invariant_W_Parallel_is_violated) distinct=3 depth=3 trace=3 time=1s
 witness_purged VIOLATED(Action_property_W_Purged_is_violated) distinct=26 depth=10 trace=10 time=1s
@@ -74,3 +79,4 @@ witness_recovery VIOLATED(Action_property_W_Recovery_is_violated) distinct=37 de
 witness_renamenoop VIOLATED(Action_property_W_RenameNoop_is_violated) distinct=180 depth=17 trace=17 time=1s
 witness_restartok VIOLATED(Action_property_W_RestartOk_is_violated) distinct=41 depth=10 trace=10 time=1s
 witness_retrydone VIOLATED(Action_property_W_RetryDone_is_violated) distinct=216 depth=21 trace=21 time=1s
+witness_upgrade_dl VIOLATED(Invariant_W_UpgradeDl_is_violated) distinct=168 depth=23 trace=23 time=5s
