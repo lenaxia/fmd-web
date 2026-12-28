@@ -893,11 +893,19 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // [portable-data-dir] the store's open converted the ledger to
   // root-relative paths (a restored copy at a new path re-anchors).
   const pathMigration = libraryStore.pathMigration;
-  if (pathMigration !== undefined && (pathMigration.converted > 0 || pathMigration.journalConverted > 0)) {
+  if (
+    pathMigration !== undefined &&
+    (pathMigration.converted > 0 ||
+      pathMigration.journalConverted > 0 ||
+      pathMigration.unconfirmed > 0 ||
+      pathMigration.ambiguousRoots !== undefined)
+  ) {
     logger.info(
       `[library-paths] converted=${String(pathMigration.converted)} journal=${String(pathMigration.journalConverted)} ` +
-        `leftAbsolute=${String(pathMigration.leftAbsolute)} conflicts=${String(pathMigration.conflicts)}` +
-        (pathMigration.inferredRoot !== undefined ? ` previousRoot=${pathMigration.inferredRoot}` : ''),
+        `leftAbsolute=${String(pathMigration.leftAbsolute)} unconfirmed=${String(pathMigration.unconfirmed)} ` +
+        `conflicts=${String(pathMigration.conflicts)}` +
+        (pathMigration.inferredRoot !== undefined ? ` previousRoot=${pathMigration.inferredRoot}` : '') +
+        (pathMigration.ambiguousRoots !== undefined ? ` ambiguousRoots=${pathMigration.ambiguousRoots.join(',')}` : ''),
       { event: 'library_path_migration' },
     );
   }

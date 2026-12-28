@@ -648,7 +648,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a download job row (FMD2 delete task | delete task + data)
-         * @description Removes the job row in ANY state (a running chapter aborts first). `?data=true` (miDownloadDeleteTaskData parity) ALSO removes the finalized artifact the job recorded at done — the library file and its `library_files` row; the default (miDownloadDeleteTask) keeps the download on disk. The response echoes the removed snapshot plus `dataDeleted`.
+         * @description Removes the job row in ANY state (a running chapter aborts first). `?data=true` (miDownloadDeleteTaskData parity) ALSO removes the finalized artifact the job recorded at done — the library file and its `library_files` row; the default (miDownloadDeleteTask) keeps the download on disk. The response echoes the removed snapshot plus `dataDeleted`; when `?data=true` removed nothing, `dataNotDeletedReason` says why (`no_artifact`: the job never recorded a file; `not_in_library`: no library row matches it — already deleted, or unresolvable after the data dir moved). A file recorded before a restore to a new path resolves to its library row.
          */
         delete: operations["deleteJob"];
         options?: never;
@@ -3638,6 +3638,8 @@ export interface operations {
                     "application/json": {
                         job: components["schemas"]["Job"];
                         dataDeleted: boolean;
+                        /** @enum {string} */
+                        dataNotDeletedReason?: "no_artifact" | "not_in_library";
                     };
                 };
             };

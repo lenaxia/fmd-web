@@ -53,6 +53,7 @@ import {
   JobActionRequestSchema,
   JobActionResponseSchema,
   JobDeleteQuerySchema,
+  JobDataNotDeletedReasonSchema,
   JobBulkActionRequestSchema,
   JobBulkActionResponseSchema,
   LibraryFileSchema,
@@ -969,11 +970,21 @@ const OPERATIONS: readonly RouteOperation[] = [
       'Removes the job row in ANY state (a running chapter aborts first). `?data=true` ' +
       '(miDownloadDeleteTaskData parity) ALSO removes the finalized artifact the job recorded ' +
       'at done — the library file and its `library_files` row; the default (miDownloadDeleteTask) ' +
-      'keeps the download on disk. The response echoes the removed snapshot plus `dataDeleted`.',
+      'keeps the download on disk. The response echoes the removed snapshot plus `dataDeleted`; when ' +
+      '`?data=true` removed nothing, `dataNotDeletedReason` says why (`no_artifact`: the job never ' +
+      'recorded a file; `not_in_library`: no library row matches it — already deleted, or unresolvable ' +
+      'after the data dir moved). A file recorded before a restore to a new path resolves to its library row.',
     tags: ['jobs'],
     query: JobDeleteQuerySchema,
     responses: {
-      200: { description: 'The removed job snapshot + artifact outcome', schema: z.object({ job: JobSchema, dataDeleted: z.boolean() }) },
+      200: {
+        description: 'The removed job snapshot + artifact outcome',
+        schema: z.object({
+          job: JobSchema,
+          dataDeleted: z.boolean(),
+          dataNotDeletedReason: JobDataNotDeletedReasonSchema.optional(),
+        }),
+      },
       ...errors(validation(), notFound('Job'), internal()),
     },
   },

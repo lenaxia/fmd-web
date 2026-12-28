@@ -8,7 +8,7 @@
  * restored pre-claim series resolves (its own folder — never the
  * `<title> [<module>]` duplicate).
  */
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -17,11 +17,14 @@ import { SqliteLibraryStore, ensureLibrarySchema } from '../../../src/jobs/libra
 import { downloadedChaptersKey } from '../../../src/jobs/library/merge.js';
 import {
   LIBRARY_PATHS_MARKER_KEY,
+  LIBRARY_PREVIOUS_ROOTS_KEY,
   fromStoredLibraryPath,
-  inferPreviousLibraryRoot,
   migrateLibraryPathsToRelative,
+  previousRootCandidates,
+  readPreviousLibraryRoots,
   toStoredLibraryPath,
 } from '../../../src/jobs/library/portable-paths.js';
+import { removeJobArtifact } from '../../../src/api/services.js';
 
 const MODULE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const URL = 'https://ex.org/manga/naruto';
@@ -83,23 +86,38 @@ describe('stored-path helpers', (): void => {
     expect(fromStoredLibraryPath('/new/library', '/elsewhere/0001.cbz')).toBe('/elsewhere/0001.cbz');
   });
 
-  it('infers the previous root from rows matching their own components (same basename, majority)', (): void => {
-    const row = (id: number, path: string, manga: string, file: string): { id: number; path: string; module_id: string; manga: string; file: string } => ({
-      id, path, module_id: MODULE, manga, file,
+  it('Windows-style stored values are absolute — never re-anchored inside the root', (): void => {
+    expect(fromStoredLibraryPath('/new/library', 'C:\\lib\\x.cbz')).toBe('C:\\lib\\x.cbz');
+    expect(fromStoredLibraryPath('/new/library', '\\\\nas\\share\\x.cbz')).toBe('\\\\nas\\share\\x.cbz');
+  });
+
+  it("previous-root candidates: implied by the rows' own components, same basename, never the current root", (): void => {
+    const row = (path: string, manga: string, file: string): { path: string; module_id: string; manga: string; file: string } => ({
+      path, module_id: MODULE, manga, file,
     });
     expect(
-      inferPreviousLibraryRoot(
+      previousRootCandidates(
         [
-          row(1, '/old/data/library/Naruto/1.cbz', 'Naruto', '1.cbz'),
-          row(2, `/old/data/library/${MODULE}/Bleach/2.cbz`, 'Bleach', '2.cbz'),
-          row(3, '/mnt/x/library/One/3.cbz', 'One', '3.cbz'),
-          row(4, '/tmp/escape/Two/4.cbz', 'Two', '4.cbz'),
-          row(5, '/old/data/library/custom/deep/5.cbz', 'Five', '5.cbz'),
+          row('/old/data/library/Naruto/1.cbz', 'Naruto', '1.cbz'),
+          row(`/old/data/library/${MODULE}/Bleach/2.cbz`, 'Bleach', '2.cbz'),
+          row('/mnt/x/library/One/3.cbz', 'One', '3.cbz'),
+          row('/tmp/escape/Two/4.cbz', 'Two', '4.cbz'),
+          row('/old/data/library/custom/deep/5.cbz', 'Five', '5.cbz'),
+          row('/new/data/library/Six/6.cbz', 'Six', '6.cbz'),
         ],
         '/new/data/library',
-      ),
-    ).toBe('/old/data/library');
-    expect(inferPreviousLibraryRoot([row(1, '/tmp/escape/Two/4.cbz', 'Two', '4.cbz')], '/new/data/library')).toBeUndefined();
+      ).sort(),
+    ).toEqual(['/mnt/x/library', '/old/data/library']);
+  });
+
+  it('removeJobArtifact never answers a silent false', (): void => {
+    expect(removeJobArtifact(undefined, (): boolean => true)).toEqual({ dataDeleted: false, dataNotDeletedReason: 'no_artifact' });
+    expect(removeJobArtifact({ stage: 'pages' }, (): boolean => true)).toEqual({ dataDeleted: false, dataNotDeletedReason: 'no_artifact' });
+    expect(removeJobArtifact({ libraryPath: '/x/1.cbz' }, (): boolean => false)).toEqual({
+      dataDeleted: false,
+      dataNotDeletedReason: 'not_in_library',
+    });
+    expect(removeJobArtifact({ libraryPath: '/x/1.cbz' }, (): boolean => true)).toEqual({ dataDeleted: true });
   });
 });
 
@@ -146,7 +164,10 @@ describe('migrateLibraryPathsToRelative — a v0.5 db with absolute paths', (): 
     const root = join(base, 'data', 'library');
     // The restored copy: files exist under the NEW root only.
     touch(join(root, 'Naruto', '0001 Chapter 1.cbz'));
+    touch(join(root, MODULE, 'Bleach', '0001 Chapter 1.cbz'));
     touch(join(root, 'custom', 'deep', 'Special.cbz'));
+    touch(join(root, 'Naruto', '0003 Chapter 3.cbz'));
+    touch(join(root, 'Bleach', '0001 Chapter 1.cbz'));
     const db = v05Db(join(base, 'app.db'), [
       { path: `${oldRoot}/Naruto/0001 Chapter 1.cbz`, manga: 'Naruto', file: '0001 Chapter 1.cbz' },
       { path: `${oldRoot}/${MODULE}/Bleach/0001 Chapter 1.cbz`, manga: 'Bleach', file: '0001 Chapter 1.cbz', url: null },
@@ -166,9 +187,11 @@ describe('migrateLibraryPathsToRelative — a v0.5 db with absolute paths', (): 
       converted: 3,
       journalConverted: 2,
       leftAbsolute: 1,
+      unconfirmed: 0,
       conflicts: 0,
       inferredRoot: oldRoot,
     });
+    expect(readPreviousLibraryRoots(db)).toEqual([oldRoot]);
     expect(storedPaths(db)).toEqual([
       'Naruto/0001 Chapter 1.cbz',
       `${MODULE}/Bleach/0001 Chapter 1.cbz`,
@@ -223,7 +246,7 @@ describe('migrateLibraryPathsToRelative — a v0.5 db with absolute paths', (): 
     expect(storedPaths(db)).toEqual(['Naruto/1.cbz', 'Naruto/2.cbz', 'Naruto/3.cbz']);
   });
 
-  it('after the marker: a row an older binary wrote absolute under the root converts; an outside-root row is never re-read as a restore', (): void => {
+  it('after the marker: a row an older binary wrote absolute under the root converts; an unproven outside-root row stays', (): void => {
     const base = tmp();
     const root = join(base, 'library');
     const db = v05Db(join(base, 'app.db'), []);
@@ -234,7 +257,7 @@ describe('migrateLibraryPathsToRelative — a v0.5 db with absolute paths', (): 
     insert.run(MODULE, '1.cbz', join(root, 'Naruto', '1.cbz'));
     insert.run(MODULE, '2.cbz', '/mnt/other/library/Naruto/2.cbz');
     const store = new SqliteLibraryStore({ db, libraryRoot: root });
-    expect(store.pathMigration).toMatchObject({ alreadyMigrated: true, converted: 1, leftAbsolute: 1 });
+    expect(store.pathMigration).toMatchObject({ alreadyMigrated: true, converted: 1, leftAbsolute: 1, unconfirmed: 1 });
     expect(storedPaths(db)).toEqual(['Naruto/1.cbz', '/mnt/other/library/Naruto/2.cbz']);
   });
 
@@ -267,5 +290,109 @@ describe('migrateLibraryPathsToRelative — a v0.5 db with absolute paths', (): 
     touch(moved);
     expect(store.deleteLibraryFileByPath(moved)).toBe(true);
     expect(storedPaths(db)).toEqual([]);
+  });
+
+  it('review F1 — same-path upgrade with a saveTo row on a NAS `…/library/<manga>/<file>` + an unrelated same-named operator file: nothing is repointed, served or deleted', (): void => {
+    const base = tmp();
+    const root = join(base, 'data', 'library');
+    const nas = join(base, 'nas', 'library', 'Naruto', '0001 Chapter 1.cbz');
+    const operator = join(root, 'Naruto', '0001 Chapter 1.cbz');
+    const own = join(root, 'Bleach', '0001 Chapter 1.cbz');
+    touch(nas);
+    touch(own);
+    touch(operator); // same name AND same size as the NAS file
+    const db = v05Db(join(base, 'app.db'), [
+      { path: own, manga: 'Bleach', file: '0001 Chapter 1.cbz', url: 'https://ex.org/manga/bleach' },
+      { path: nas, manga: 'Naruto', file: '0001 Chapter 1.cbz' },
+    ]);
+    const store = new SqliteLibraryStore({ db, libraryRoot: root });
+    expect(store.pathMigration).toMatchObject({ converted: 1, leftAbsolute: 1, unconfirmed: 1 });
+    expect(store.pathMigration?.inferredRoot).toBeUndefined();
+    expect(storedPaths(db)).toEqual(['Bleach/0001 Chapter 1.cbz', nas]);
+    expect(readPreviousLibraryRoots(db)).toEqual([]);
+    // The NAS row still names the NAS file — never the operator's file.
+    expect(store.getLibraryFile('2')?.path).toBe(nas);
+    expect(store.findLibraryFileByRecordedPath(operator)).toBeUndefined();
+    expect(store.deleteLibraryFileByPath(operator)).toBe(false);
+    expect(existsSync(operator)).toBe(true);
+
+    // The NAS unmounted at a later boot (its file gone): still no guess
+    // when the library file there is not the recorded size.
+    rmSync(nas);
+    writeFileSync(operator, 'an operator file of another size');
+    const again = new SqliteLibraryStore({ db, libraryRoot: root });
+    expect(again.pathMigration).toMatchObject({ converted: 0, leftAbsolute: 1, unconfirmed: 1 });
+    expect(storedPaths(db)).toEqual(['Bleach/0001 Chapter 1.cbz', nas]);
+  });
+
+  it('review F1 — two candidate roots each confirmed by the disk are a tie: nothing relocates, whatever the row order', (): void => {
+    for (const order of [['a', 'b'], ['b', 'a']] as const) {
+      const base = tmp();
+      const root = join(base, 'data', 'library');
+      touch(join(root, 'Naruto', '1.cbz'));
+      touch(join(root, 'Bleach', '2.cbz'));
+      const rowFor = (host: 'a' | 'b'): { path: string; manga: string; file: string } =>
+        host === 'a'
+          ? { path: `/srv/a/library/Naruto/1.cbz`, manga: 'Naruto', file: '1.cbz' }
+          : { path: `/srv/b/library/Bleach/2.cbz`, manga: 'Bleach', file: '2.cbz' };
+      const db = v05Db(join(base, 'app.db'), order.map(rowFor));
+      const store = new SqliteLibraryStore({ db, libraryRoot: root });
+      expect(store.pathMigration).toMatchObject({
+        converted: 0,
+        leftAbsolute: 2,
+        unconfirmed: 2,
+        ambiguousRoots: ['/srv/a/library', '/srv/b/library'],
+      });
+      expect(store.pathMigration?.inferredRoot).toBeUndefined();
+      expect(storedPaths(db).sort()).toEqual(['/srv/a/library/Naruto/1.cbz', '/srv/b/library/Bleach/2.cbz']);
+      db.close();
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('a relocated row converts only with disk proof: a size mismatch stays absolute; an original still present stays until it is gone', (): void => {
+    const base = tmp();
+    const oldRoot = join(base, 'old', 'library');
+    const root = join(base, 'data', 'library');
+    touch(join(oldRoot, 'Naruto', '1.cbz')); // the original still exists (a copy, not a move)
+    touch(join(root, 'Naruto', '1.cbz'));
+    mkdirSync(join(root, 'Naruto'), { recursive: true });
+    writeFileSync(join(root, 'Naruto', '2.cbz'), 'not the recorded size');
+    const db = v05Db(join(base, 'app.db'), [
+      { path: join(oldRoot, 'Naruto', '1.cbz'), manga: 'Naruto', file: '1.cbz' },
+      { path: join(oldRoot, 'Naruto', '2.cbz'), manga: 'Naruto', file: '2.cbz' },
+    ]);
+    const first = new SqliteLibraryStore({ db, libraryRoot: root });
+    expect(first.pathMigration).toMatchObject({ converted: 0, leftAbsolute: 2, unconfirmed: 2 });
+    // The original goes away: the next open proves and converts row 1;
+    // row 2's size still differs, so it stays absolute (rescan truth).
+    rmSync(join(base, 'old'), { recursive: true, force: true });
+    const second = new SqliteLibraryStore({ db, libraryRoot: root });
+    expect(second.pathMigration).toMatchObject({ converted: 1, leftAbsolute: 1, unconfirmed: 1, inferredRoot: oldRoot });
+    expect(storedPaths(db)).toEqual(['Naruto/1.cbz', join(oldRoot, 'Naruto', '2.cbz')]);
+    expect(readPreviousLibraryRoots(db)).toEqual([oldRoot]);
+  });
+
+  it('a data dir that moved after conversion: the last-opened root resolves paths recorded before the move (job delete-with-data)', (): void => {
+    const base = tmp();
+    const rootA = join(base, 'a', 'library');
+    const rootB = join(base, 'b', 'library');
+    const db = v05Db(join(base, 'app.db'), []);
+    const atA = new SqliteLibraryStore({ db, libraryRoot: rootA });
+    const fileA = join(rootA, 'Naruto', '1.cbz');
+    touch(fileA);
+    atA.recordLibraryFile({ moduleId: MODULE, manga: 'Naruto', fileName: '1.cbz', path: fileA, bytes: 3, mangaUrl: URL });
+    // Move the library (rows are relative already) and reopen at B.
+    touch(join(rootB, 'Naruto', '1.cbz'));
+    rmSync(join(base, 'a'), { recursive: true, force: true });
+    const atB = new SqliteLibraryStore({ db, libraryRoot: rootB });
+    expect(readPreviousLibraryRoots(db)).toEqual([rootA]);
+    expect(atB.findLibraryFileByRecordedPath(fileA)?.path).toBe(join(rootB, 'Naruto', '1.cbz'));
+    expect(atB.deleteLibraryFileByPath(fileA)).toBe(true);
+    expect(existsSync(join(rootB, 'Naruto', '1.cbz'))).toBe(false);
+    expect(storedPaths(db)).toEqual([]);
+    expect(db.prepare('SELECT value FROM app_settings WHERE key = ?').get(LIBRARY_PREVIOUS_ROOTS_KEY)).toEqual({
+      value: JSON.stringify([rootA]),
+    });
   });
 });

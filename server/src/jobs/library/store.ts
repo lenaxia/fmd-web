@@ -37,6 +37,7 @@ import { resolveSaveToDir } from './save-to.js';
 import {
   fromStoredLibraryPath,
   migrateLibraryPathsToRelative,
+  readPreviousLibraryRoots,
   toStoredLibraryPath,
   type LibraryPathMigrationSummary,
 } from './portable-paths.js';
@@ -272,7 +273,9 @@ export interface LibraryStore extends DownloadedChaptersAccess {
   /**
    * Downloads parity (delete task + data): remove the artifact recorded
    * at `path` — the file on disk (when present) plus its `library_files`
-   * row. Returns whether a recorded row existed and was removed.
+   * row. Returns whether a recorded row existed and was removed. A path
+   * recorded before a restore to a new location resolves through the
+   * confirmed previous root (portable-paths.ts).
    */
   deleteLibraryFileByPath(path: string): boolean;
   /** app_settings kv read (undefined when the key is absent). */
@@ -1213,19 +1216,45 @@ export class SqliteLibraryStore implements LibraryStore {
     return row !== undefined;
   }
 
+  /**
+   * [portable-data-dir] The ledger row a recorded absolute path names —
+   * also one recorded BEFORE a restore to a new path (a job's
+   * `progress.libraryPath` keeps the old absolute path): the path's
+   * stored form on the current root, the literal (an outside-root row),
+   * else its relative form under a previous root the path conversion
+   * confirmed by disk (`library.previousRoots`). Only an existing ledger
+   * row is ever returned — never a guess onto an unrecorded file.
+   */
+  public findLibraryFileByRecordedPath(path: string): { readonly id: number; readonly path: string } | undefined {
+    const lookup = this.options.db.prepare('SELECT id, path FROM library_files WHERE path = ?');
+    const candidates = [this.stored(path), path];
+    for (const previous of readPreviousLibraryRoots(this.options.db)) {
+      const rel = lexicalRelFromRoot(previous, path);
+      if (rel !== undefined) {
+        candidates.push(rel);
+      }
+    }
+    for (const candidate of candidates) {
+      const row = lookup.get(candidate) as { readonly id: number; readonly path: string } | undefined;
+      if (row !== undefined) {
+        return { id: row.id, path: this.resolved(row.path) };
+      }
+    }
+    return undefined;
+  }
+
   public deleteLibraryFileByPath(path: string): boolean {
-    const row = this.options.db
-      .prepare('SELECT id FROM library_files WHERE path = ?')
-      .get(this.stored(path)) as { readonly id: number } | undefined;
+    const row = this.findLibraryFileByRecordedPath(path);
     if (row === undefined) {
       return false;
     }
     // Remove the artifact when it is still on disk (a re-download may
     // have replaced it; a wiped dir is not an error). Regular files
-    // only — never follow a path that mutated into something else.
+    // only — never follow a path that mutated into something else. The
+    // ROW's path (re-anchored on the current root), not the caller's.
     try {
-      if (statSync(path).isFile()) {
-        rmSync(path);
+      if (statSync(row.path).isFile()) {
+        rmSync(row.path);
       }
     } catch {
       // Missing file (or unreachable) — the row removal still stands.

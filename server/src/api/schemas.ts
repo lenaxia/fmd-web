@@ -1275,9 +1275,20 @@ export {
 } from '@fmd/contract';
 
 /** DELETE /api/jobs/:id response — the removed row + artifact outcome. */
+/**
+ * Why `?data=true` removed no artifact: `no_artifact` — the job never
+ * recorded one (it did not finish); `not_in_library` — no library row
+ * matches the job's recorded file (already deleted, or the data dir
+ * moved and the file could not be resolved to a library row).
+ */
+export const JobDataNotDeletedReasonSchema = z.enum(['no_artifact', 'not_in_library']);
+export type JobDataNotDeletedReasonT = z.infer<typeof JobDataNotDeletedReasonSchema>;
+
 export const JobDeletedResponseSchema = z.object({
   job: JobSchema,
   dataDeleted: z.boolean(),
+  /** Present when `?data=true` was asked and nothing was removed. */
+  dataNotDeletedReason: JobDataNotDeletedReasonSchema.optional(),
 });
 export type JobDeletedResponseT = z.infer<typeof JobDeletedResponseSchema>;
 

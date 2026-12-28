@@ -25,7 +25,11 @@ import * as path from 'node:path';
 import Database from 'better-sqlite3';
 import { FixtureMangaSite } from '../jobs/download/fixture-site.js';
 import { downloadedChaptersKey } from '../../src/jobs/library/merge.js';
-import { LIBRARY_PATHS_MARKER_KEY } from '../../src/jobs/library/portable-paths.js';
+import {
+  LIBRARY_PATHS_MARKER_KEY,
+  LIBRARY_PREVIOUS_ROOTS_KEY,
+  LIBRARY_ROOT_KEY,
+} from '../../src/jobs/library/portable-paths.js';
 import { SCRIPTED_MODULE_ID, bootScriptedRuntime, pageHooks, until, type ScriptedBoot } from './scripted-runtime.js';
 
 const MANGA_URL = 'https://scripted.example/manga/portable';
@@ -60,7 +64,7 @@ describe('portable data dir: a copy booted at a new path just works', (): void =
     boot = undefined;
   }
 
-  async function download(chapter: number): Promise<void> {
+  async function download(chapter: number): Promise<string> {
     const res = await boot!.runtime.app.inject({
       method: 'POST',
       url: '/api/jobs/download',
@@ -79,6 +83,39 @@ describe('portable data dir: a copy booted at a new path just works', (): void =
       const job = await boot!.runtime.app.inject({ method: 'GET', url: `/api/jobs/${id}` });
       return (job.json().job as { state: string }).state === 'done';
     }, 8000);
+    return id;
+  }
+
+  /**
+   * Review finding 2: "Delete job + data" on jobs that finished BEFORE the
+   * move (their progress.libraryPath is the old absolute path) removes the
+   * file at its new location and its row; a job whose file is already gone
+   * from the library says why instead of a silent false.
+   */
+  async function assertPreMoveJobDelete(dataDirB: string, jobIds: readonly string[]): Promise<void> {
+    const [first, second] = jobIds;
+    const job = await boot!.runtime.app.inject({ method: 'GET', url: `/api/jobs/${first!}` });
+    const recorded = (job.json().job as { progress?: { libraryPath?: string } }).progress?.libraryPath ?? '';
+    expect(recorded).not.toContain(dataDirB);
+    const file = path.join(dataDirB, 'library', TITLE, '0001 Chapter 1.cbz');
+    expect(fs.existsSync(file)).toBe(true);
+    const deleted = await boot!.runtime.app.inject({ method: 'DELETE', url: `/api/jobs/${first!}?data=true` });
+    expect(deleted.statusCode).toBe(200);
+    expect(deleted.json()).toMatchObject({ dataDeleted: true });
+    expect(deleted.json().dataNotDeletedReason).toBeUndefined();
+    expect(fs.existsSync(file)).toBe(false);
+    expect(await libraryIds()).toHaveLength(2);
+
+    // Chapter 2's library entry is removed first; its job then reports why.
+    const rows = (await boot!.runtime.app.inject({ method: 'GET', url: '/api/library' })).json().files as Array<{
+      id: string;
+      fileName: string;
+    }>;
+    const ch2 = rows.find((row): boolean => row.fileName === '0002 Chapter 2.cbz');
+    expect((await boot!.runtime.app.inject({ method: 'DELETE', url: `/api/library/${ch2!.id}` })).statusCode).toBe(200);
+    const again = await boot!.runtime.app.inject({ method: 'DELETE', url: `/api/jobs/${second!}?data=true` });
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toMatchObject({ dataDeleted: false, dataNotDeletedReason: 'not_in_library' });
   }
 
   async function libraryIds(): Promise<string[]> {
@@ -99,7 +136,9 @@ describe('portable data dir: a copy booted at a new path just works', (): void =
     try {
       const root = path.join(dataDir, 'library');
       db.prepare("UPDATE library_files SET path = ? || '/' || path WHERE substr(path, 1, 1) != '/'").run(root);
-      db.prepare('DELETE FROM app_settings WHERE key = ?').run(LIBRARY_PATHS_MARKER_KEY);
+      for (const key of [LIBRARY_PATHS_MARKER_KEY, LIBRARY_ROOT_KEY, LIBRARY_PREVIOUS_ROOTS_KEY]) {
+        db.prepare('DELETE FROM app_settings WHERE key = ?').run(key);
+      }
       db.prepare('DELETE FROM library_series_folder').run();
       db.prepare('INSERT INTO favorite (manga_key, module_id, url, title) VALUES (?, ?, ?, ?)').run(
         downloadedChaptersKey(SCRIPTED_MODULE_ID, MANGA_URL),
@@ -164,14 +203,14 @@ describe('portable data dir: a copy booted at a new path just works', (): void =
     const dataDirB = path.join(parent, 'b', 'elsewhere', 'data');
     fs.mkdirSync(dataDirA, { recursive: true });
     await start(dataDirA);
-    await download(1);
-    await download(2);
+    const jobs = [await download(1), await download(2)];
     await stop();
 
     fs.mkdirSync(path.dirname(dataDirB), { recursive: true });
     relocate(dataDirA, dataDirB);
     await start(dataDirB);
     await assertPortable(dataDirB);
+    await assertPreMoveJobDelete(dataDirB, jobs);
   });
 
   it('a v0.5 data dir (absolute rows, pre-claim favorite series) restored to B converts on first boot and never splits the series', async (): Promise<void> => {
@@ -179,8 +218,7 @@ describe('portable data dir: a copy booted at a new path just works', (): void =
     const dataDirB = path.join(parent, 'b', 'elsewhere', 'data');
     fs.mkdirSync(dataDirA, { recursive: true });
     await start(dataDirA);
-    await download(1);
-    await download(2);
+    const jobs = [await download(1), await download(2)];
     await stop();
     downgradeToV05(dataDirA);
 
@@ -188,5 +226,6 @@ describe('portable data dir: a copy booted at a new path just works', (): void =
     relocate(dataDirA, dataDirB);
     await start(dataDirB);
     await assertPortable(dataDirB);
+    await assertPreMoveJobDelete(dataDirB, jobs);
   });
 });
