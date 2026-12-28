@@ -214,10 +214,17 @@ semver (0.x = pre-1.0 development line).
   network (`server/src/engine/shims/private-address.ts`). Private IP
   literals are also refused in every WHATWG spelling (`http://167772161/`,
   `0xa9.254.169.254`, `::ffff:a9fe:a9fe`), and the range table adds
-  CGNAT, multicast, reserved and IPv4-mapped IPv6. Unchanged by design:
-  `localhost`/`127.x` reach loopback, and a host or CIDR named exactly
-  in the allow-list may resolve privately; `*` never admits a private
-  address. The GitHub module-tree sync and the FMD2-DB catalog sync now
+  CGNAT, multicast, reserved, IPv4-mapped and IPv4-compatible (::/96)
+  IPv6. Unchanged by design: `localhost` and 127/8 / `::1` IP literals
+  reach loopback, and a host or CIDR named exactly in the allow-list may
+  resolve privately; `*` never admits a private address. Loopback is
+  decided on the parsed address: a DNS name that only starts with
+  `127.` (`127.0.0.1.nip.io`) gets no exemption under `*` or a narrow
+  list. Every URL handed to the FlareSolverr sidecar now passes the
+  same policy (allow-list, literal and resolved-address checks, no
+  loopback exemption) before it is sent; the sidecar's own DNS and
+  in-browser redirects stay outside the check. SOCKS proxies on page
+  images and covers resolve names at the proxy (socks5h / socks4a). The GitHub module-tree sync and the FMD2-DB catalog sync now
   use the global proxy and fail closed: with a dead proxy they fail with
   `proxy request failed via …` and nothing goes direct (story 07
   follow-up). The FlareSolverr sidecar gets the module's effective proxy

@@ -117,7 +117,10 @@ function fakeSocksRequest(): ClientRequest {
  * performs the SOCKS handshake and the TLS upgrade for https endpoints.
  */
 export function createSocksDispatcher(options: SocksOptions): Dispatcher {
-  const scheme = options.type === 4 ? 'socks4' : 'socks5';
+  // socks4a / socks5h: the PROXY resolves the origin name (no local
+  // lookup — no DNS leak, and the proxy is the egress resolver, as on
+  // the transport worker's SOCKS path)
+  const scheme = options.type === 4 ? 'socks4a' : 'socks5h';
   const auth = options.userId !== '' ? `${encodeURIComponent(options.userId)}:${encodeURIComponent(options.password)}@` : '';
   const agent = new SocksProxyAgent(`${scheme}://${auth}${options.host}:${options.port}`);
   return new UndiciAgent({

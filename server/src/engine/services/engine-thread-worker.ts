@@ -283,8 +283,11 @@ function bypassFor(deps: EngineThreadDeps): FlareSolverrBypassExecutor | undefin
   if (deps.bypassUrl === undefined || deps.bypassUrl === '') {
     return undefined;
   }
-  return bypasses.get(deps.bypassUrl, (): FlareSolverrBypassExecutor =>
-    new FlareSolverrBypassExecutor({ baseUrl: deps.bypassUrl as string }), (b): void => { b.dispose(); });
+  // keyed by the allow-list too: every solve target is checked against
+  // the op's FMD_HTTP_ALLOW_HOSTS before the sidecar sees it
+  return bypasses.get(JSON.stringify([deps.bypassUrl, deps.allowedHosts]), (): FlareSolverrBypassExecutor =>
+    new FlareSolverrBypassExecutor({ baseUrl: deps.bypassUrl as string, allowedHosts: [...deps.allowedHosts] }),
+  (b): void => { b.dispose(); });
 }
 
 /** The live-scrape per-host gate (re-created here from its plain config;

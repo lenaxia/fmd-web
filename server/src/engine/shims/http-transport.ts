@@ -1,6 +1,6 @@
 import { Worker } from 'node:worker_threads';
 import { firstCrlfIndex } from './http-headers.js';
-import { PRIVATE_SUBNETS, privateAddressRefusal } from './private-address.js';
+import { isLoopbackName, PRIVATE_SUBNETS, privateAddressRefusal } from './private-address.js';
 
 /**
  * Transport port (DESIGN §5.4): one HTTP hop — no redirects, no
@@ -278,11 +278,13 @@ const LOOPBACK_WORKER_SCRIPT = `
     }, (err) => callback(err, ''));
   }
 
+  // isLoopbackName mirror: an IP LITERAL in 127/8 (or ::1), never a
+  // DNS name that merely starts with '127.' (127.0.0.1.nip.io)
   function isLoopbackHost(h) {
-    const s = String(h).toLowerCase();
+    const s = bareIp(String(h).toLowerCase());
     return (
       s === 'localhost' || s.endsWith('.localhost') ||
-      s.startsWith('127.') || s === '::1' || s === '[::1]'
+      (net.isIP(s) === 4 && s.startsWith('127.')) || s === '::1'
     );
   }
 
@@ -718,14 +720,7 @@ const LOOPBACK_WORKER_SCRIPT = `
 `;
 
 function isLoopbackHost(host: string): boolean {
-  const s = host.toLowerCase();
-  return (
-    s === 'localhost' ||
-    s.endsWith('.localhost') ||
-    s.startsWith('127.') ||
-    s === '::1' ||
-    s === '[::1]'
-  );
+  return isLoopbackName(host);
 }
 
 export interface LoopbackTransportOptions {

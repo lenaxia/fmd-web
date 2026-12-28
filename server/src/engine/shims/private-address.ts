@@ -19,7 +19,8 @@ import { buildConnector } from 'undici';
  * the whole hostname (a mixed answer is the classic rebinding probe).
  *
  * By design (documented exemptions, unchanged from the literal guard):
- * - loopback NAMES (`localhost`, `*.localhost`, `127.x`, `::1`) may
+ * - loopback NAMES (`localhost`, `*.localhost`, a 127/8 or `::1` IP
+ *   LITERAL — never a DNS name that merely starts with `127.`) may
  *   resolve to loopback ADDRESSES — the hermetic posture (DESIGN §13:
  *   the offline suite and local mock servers live on loopback);
  * - a host the operator names EXACTLY in FMD_HTTP_ALLOW_HOSTS (a compose
@@ -30,7 +31,8 @@ import { buildConnector } from 'undici';
  * Boundaries (documented, not guarded here): a proxied hop is resolved
  * by the proxy (SOCKS5 domain CONNECT / HTTP CONNECT) — the operator's
  * proxy is the egress point and its resolver is its own; the proxy host
- * itself is operator configuration and is not range-checked. NAT64
+ * itself is operator configuration and is not range-checked. IPv4-
+ * compatible ::a.b.c.d (::/96) is refused outright. NAT64
  * (64:ff9b::/96) and 6to4 (2002::/16) embeddings are not unwrapped:
  * they route through a gateway/relay, never to this host's own network.
  */
@@ -49,6 +51,7 @@ export const PRIVATE_SUBNETS: ReadonlyArray<readonly [string, number, 'ipv4' | '
   ['224.0.0.0', 4, 'ipv4'], // multicast
   ['240.0.0.0', 4, 'ipv4'], // reserved + broadcast
   ['::', 128, 'ipv6'], // unspecified
+  ['::', 96, 'ipv6'], // IPv4-compatible ::a.b.c.d (deprecated; ::7f00:1 = 127.0.0.1)
   ['::1', 128, 'ipv6'], // loopback
   ['fc00::', 7, 'ipv6'], // ULA
   ['fe80::', 10, 'ipv6'], // link-local
@@ -98,10 +101,16 @@ function isLoopbackAddress(address: string): boolean {
   return family !== undefined && LOOPBACK.check(ip, family);
 }
 
-/** Loopback by NAME (the hermetic posture's hosts). */
+/**
+ * Loopback by NAME (the hermetic posture's hosts): `localhost`,
+ * `*.localhost`, or an IP LITERAL in 127/8 / `::1`. Decided by parsing,
+ * never by text prefix — `127.0.0.1.nip.io` / `127.evil.test` are
+ * ordinary DNS names whose answer is attacker-controlled (PR #8 review
+ * finding 1), so they get no loopback exemption.
+ */
 export function isLoopbackName(host: string): boolean {
-  const s = host.toLowerCase();
-  return s === 'localhost' || s.endsWith('.localhost') || s.startsWith('127.') || s === '::1' || s === '[::1]';
+  const s = bare(host.toLowerCase());
+  return s === 'localhost' || s.endsWith('.localhost') || (isIP(s) === 4 && s.startsWith('127.')) || s === '::1';
 }
 
 /** The refusal text (carries the stable `outbound refused` prefix). */

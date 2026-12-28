@@ -2,6 +2,7 @@ import { Agent as UndiciAgent, fetch as undiciFetch, type Dispatcher, type Respo
 import { EgressPolicy } from './http-egress.js';
 import {
   guardedConnector,
+  isLoopbackName,
   PrivateAddressRefusedError,
   systemResolveAll,
   type ResolveAll,
@@ -90,15 +91,9 @@ export class OutboundRefusedError extends Error {
   }
 }
 
+/** Loopback by name or IP literal ({@link isLoopbackName}: parsed, never a text prefix). */
 export function isLoopbackHost(host: string): boolean {
-  const s = host.toLowerCase();
-  return (
-    s === 'localhost' ||
-    s.endsWith('.localhost') ||
-    s.startsWith('127.') ||
-    s === '::1' ||
-    s === '[::1]'
-  );
+  return isLoopbackName(host);
 }
 
 /** Rule 1 (LoopbackHttpTransport parity). */

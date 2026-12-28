@@ -175,6 +175,16 @@ describe('OutboundPolicy.fetch (async: page images, covers)', (): void => {
     await policies.dispose();
   });
 
+  it('SOCKS5 resolves the origin name at the PROXY (socks5h semantics): no local lookup, no DNS leak', async (): Promise<void> => {
+    const policies = new OutboundPolicies({ allowedHosts: [], proxyFor: () => socks5(proxy.port) });
+    const response = await policies.forModule('m').fetch(`http://localhost:${String(origin.port)}/img/remote-dns.png`);
+    expect(response.status).toBe(200);
+    await response.arrayBuffer();
+    // DOMAINNAME CONNECT: the proxy got the name, not a locally resolved IP
+    expect(proxy.targets()).toContain(`localhost:${String(origin.port)}`);
+    await policies.dispose();
+  });
+
   it('every redirect hop is re-checked: an off-list target is refused', async (): Promise<void> => {
     const policy = new OutboundPolicy({ allowedHosts: [] });
     const target = encodeURIComponent('http://cdn.offlist.test/img/1.png');

@@ -1,9 +1,15 @@
 import net from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { OutboundPolicy, OutboundRefusedError } from '../../../src/engine/shims/outbound-policy.js';
+import {
+  hostAllowed,
+  isLoopbackHost,
+  OutboundPolicy,
+  OutboundRefusedError,
+} from '../../../src/engine/shims/outbound-policy.js';
 import { LoopbackHttpTransport, type RawHttpRequest } from '../../../src/engine/shims/http-transport.js';
 import {
   checkResolvedAddress,
+  isLoopbackName,
   isPrivateAddress,
   type ResolveAll,
 } from '../../../src/engine/shims/private-address.js';
@@ -302,5 +308,73 @@ describe('image fetches (OutboundPolicy.fetch, direct) under allow-list `*`', ()
       await expect(policy.fetch(url), url).rejects.toBeInstanceOf(OutboundRefusedError);
     }
     await policy.close();
+  });
+});
+
+describe('loopback is decided by the parsed address, never by a `127.` text prefix (PR #8 review finding 1)', (): void => {
+  /** Public DNS names whose answer is loopback (127.0.0.1.nip.io-style; stubbed resolver, no real DNS). */
+  const PREFIXED_NAMES: readonly string[] = ['127.0.0.1.nip.io', '127.evil.test'];
+
+  it('a 127.-prefixed NAME is not a loopback name; real 127/8 / ::1 literals and localhost still are', (): void => {
+    for (const name of PREFIXED_NAMES) {
+      expect(isLoopbackName(name), name).toBe(false);
+      expect(isLoopbackHost(name), name).toBe(false);
+      expect(hostAllowed(name, []), name).toBe(false);
+      expect(checkResolvedAddress(name, '127.0.0.1', ['*']), name).toContain(
+        `outbound refused: ${name} resolved to private/link-local address 127.0.0.1`,
+      );
+    }
+    for (const host of ['127.0.0.1', '127.8.9.10', '::1', '[::1]', 'localhost', 'a.localhost']) {
+      expect(isLoopbackName(host), host).toBe(true);
+    }
+    expect(checkResolvedAddress('127.0.0.1', '127.0.0.1', [])).toBeUndefined();
+    // IPv4-compatible ::a.b.c.d (::/96) is in the range table
+    expect(isPrivateAddress('::7f00:1')).toBe(true);
+    expect(isPrivateAddress('::a00:1')).toBe(true);
+  });
+
+  it('module transport: a 127.-prefixed name resolving to 127.0.0.1 is refused under `*` and by a narrow allow-list', (): void => {
+    const resolveOverrides = Object.fromEntries(PREFIXED_NAMES.map((n): [string, string[][]] => [n, [['127.0.0.1']]]));
+    const wide = new LoopbackHttpTransport({ allowedHosts: ['*'], resolveOverrides });
+    const narrow = new LoopbackHttpTransport({ allowedHosts: [], resolveOverrides });
+    try {
+      const before = threaded.connections();
+      for (const name of PREFIXED_NAMES) {
+        const url = `http://${name}:${String(threaded.port)}/img/secret.png`;
+        const w = wide.send(req(url));
+        expect(w.ok, name).toBe(false);
+        expect(w.error, name).toContain(`outbound refused: ${name} resolved to private/link-local address 127.0.0.1`);
+        const n = narrow.send(req(url));
+        expect(n.ok, name).toBe(false);
+        expect(n.error, name).toContain(`refuses non-loopback host: ${name}`);
+      }
+      expect(threaded.connections()).toBe(before);
+      // control: the real loopback literal stays admitted by design
+      expect(narrow.send(req(`http://127.0.0.1:${String(threaded.port)}/img/ok.png`)).status).toBe(200);
+    } finally {
+      wide.dispose();
+      narrow.dispose();
+    }
+  });
+
+  it('image/cover fetches: a 127.-prefixed name resolving to 127.0.0.1 is refused under `*` and by a narrow allow-list', async (): Promise<void> => {
+    const answers = Object.fromEntries(PREFIXED_NAMES.map((n): [string, string[][]] => [n, [['127.0.0.1']]]));
+    const wide = new OutboundPolicy({ allowedHosts: ['*'], resolveAll: scripted(answers) });
+    const narrow = new OutboundPolicy({ allowedHosts: [], resolveAll: scripted(answers) });
+    try {
+      const before = origin.connections();
+      for (const name of PREFIXED_NAMES) {
+        const url = `http://${name}:${String(origin.port)}/img/secret.png`;
+        await expect(wide.fetch(url), name).rejects.toThrow(
+          `outbound refused: ${name} resolved to private/link-local address 127.0.0.1`,
+        );
+        expect(narrow.check(url).allowed, name).toBe(false);
+        await expect(narrow.fetch(url), name).rejects.toBeInstanceOf(OutboundRefusedError);
+      }
+      expect(origin.connections()).toBe(before);
+    } finally {
+      await wide.close();
+      await narrow.close();
+    }
   });
 });

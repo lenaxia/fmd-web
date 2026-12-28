@@ -754,7 +754,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     preferredLookup,
   );
   const bypass = browserProfileEnabled
-    ? new FlareSolverrBypassExecutor({ baseUrl: config.browserSidecarUrl })
+    ? new FlareSolverrBypassExecutor({ baseUrl: config.browserSidecarUrl, allowedHosts: config.httpAllowedHosts })
     : undefined;
   const settings = new InMemorySettingsService(moduleService, config.browserSidecarUrl);
   platformProxy.of = (): ProxyConfig | undefined => {

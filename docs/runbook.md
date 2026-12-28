@@ -333,6 +333,20 @@ FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191 \
   address. FlareSolverr's `request.get` cannot authenticate to a proxy:
   with proxy credentials configured, sidecar solves are REFUSED (fail
   closed) rather than sent without the proxy.
+- Outbound policy: every URL handed to the sidecar is checked BEFORE it
+  is sent (`FMD_HTTP_ALLOW_HOSTS`, http/https only, private/link-local
+  IP literals refused, and the name is resolved here with EVERY address
+  range-checked — a host, IP or CIDR named exactly in the list may be
+  private, `*` never admits one). There is no loopback exemption on
+  this path: `localhost`/`127.x` would be the sidecar's own loopback.
+  A refused solve makes `RunCommandHide` return false with the
+  `outbound refused: …` reason; the sidecar sees nothing. Boundaries:
+  FlareSolverr re-resolves the name with its own resolver and follows
+  redirects inside Chromium, so its DNS answers and redirect hops are
+  not range-checked (it has no host-network access beyond the compose
+  network; do not attach it to other networks); with a proxy on the
+  solve the proxy resolves the name, so only the allow-list and literal
+  checks apply.
 - The flaresolverr image is digest-pinned (`docs/docker-pinning.md`);
   `scripts/compose-check.sh` validates the profile render (service
   present only with `--profile browser`, pin, healthcheck) on hosts
@@ -583,10 +597,14 @@ A green run leaves no trace artifacts (retained on failure only).
   in any spelling AND hostnames whose DNS answer holds any private,
   loopback, link-local, CGNAT, ULA or multicast address (checked at
   connect time on the address the socket actually dials, so DNS
-  rebinding cannot slip past). By design: `localhost`/`127.x` may reach
-  loopback, and a host named EXACTLY in the list (a LAN site, a compose
+  rebinding cannot slip past). By design: `localhost` and 127/8 / `::1`
+  IP literals may reach loopback (a DNS name that merely starts with
+  `127.`, such as `127.0.0.1.nip.io`, is an ordinary name and refused), and a host named EXACTLY in the list (a LAN site, a compose
   container) may resolve privately; `*` never admits a private address.
-  Proxied hops are resolved by the proxy. The transport re-checks the
+  Proxied hops are resolved by the proxy (SOCKS5 uses remote resolution,
+  socks5h; SOCKS4 is socks4a). The browser sidecar's targets are
+  checked the same way before they are sent (Browser sidecar profile,
+  above). The transport re-checks the
   same set. Code default empty = loopback-only;
   the image ENV and `docker/compose.yml` ship `*`, the e2e overlay pins
   `e2e-mock`. The boot log states the posture (`egress: …`) and a

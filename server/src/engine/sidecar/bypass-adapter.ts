@@ -1,5 +1,7 @@
 import { Worker } from 'node:worker_threads';
 import type { ProxyConfig } from '../shims/http-proxy.js';
+import { ALLOW_HOSTS_FIX_HINT } from '../shims/http-transport.js';
+import { PRIVATE_SUBNETS, privateAddressRefusal } from '../shims/private-address.js';
 
 /**
  * BypassExecutor sidecar adapter (DESIGN.md §5.11, D2): routes
@@ -16,6 +18,19 @@ import type { ProxyConfig } from '../shims/http-proxy.js';
  *   touching `/v1` ({@link BypassUnavailableError}) so a dead sidecar
  *   cannot silently degrade a module run — the §5.10 known-broken flag
  *   boundary stays truthful.
+ * - **Outbound-policy-gated** (outbound hardening II, PR #8 review
+ *   finding 2) — FlareSolverr fetches whatever URL it is handed, from
+ *   inside the compose network, so every solve target passes the module
+ *   outbound policy BEFORE `/v1`: http(s) only, the FMD_HTTP_ALLOW_HOSTS
+ *   allow-list, the private-range table on IP literals and on EVERY
+ *   address the name resolves to here (a host / IP / CIDR named exactly
+ *   in the allow-list may be private, `*` never admits one). There is no
+ *   loopback exemption on this path: `localhost` / 127.x would be the
+ *   SIDECAR's own loopback, never a hermetic mock of this app.
+ *   Boundaries (documented): the sidecar re-resolves the name with its
+ *   own resolver and follows redirects inside Chromium — neither is
+ *   pinned or range-checked here; with a proxy on the solve the proxy
+ *   resolves the name, so only the allow-list and literal checks apply.
  *
  * Two client surfaces share ONE pump worker (the concurrency, timeout
  * and health state lives there exactly once):
@@ -69,6 +84,8 @@ export class BypassUnavailableError extends Error {}
 export class BypassTimeoutError extends Error {}
 /** FlareSolverr answered with an error outcome (challenge unsolved …). */
 export class BypassUpstreamError extends Error {}
+/** The solve target failed the outbound policy — /v1 was never called. */
+export class BypassRefusedError extends Error {}
 
 export interface BypassExecutorPort {
   /** One health probe refresh (GET /health → boolean). */
@@ -89,6 +106,14 @@ export interface BypassExecutorPort {
 export interface BypassExecutorOptions {
   /** FlareSolverr base URL (compose: http://flaresolverr:8191). */
   readonly baseUrl: string;
+  /**
+   * FMD_HTTP_ALLOW_HOSTS (exact hosts, IP literals, CIDRs, or `*`): every
+   * solve target is checked against it before `/v1`. Required — there is
+   * no unguarded executor.
+   */
+  readonly allowedHosts: readonly string[];
+  /** Test seam: host → its resolved addresses (skips the system resolver). */
+  readonly resolveOverrides?: Readonly<Record<string, readonly string[]>>;
   /** Per-call budget (§5.11: 60 s). */
   readonly timeoutMs?: number;
   /** In-flight execution cap (§5.11: 2). */
@@ -101,7 +126,7 @@ export const BYPASS_DEFAULT_TIMEOUT_MS = 60_000;
 export const BYPASS_MAX_CONCURRENCY = 2;
 export const BYPASS_HEALTH_TTL_MS = 5_000;
 
-type PumpErrorType = 'unavailable' | 'timeout' | 'upstream';
+type PumpErrorType = 'unavailable' | 'timeout' | 'upstream' | 'refused';
 
 interface PumpPayload {
   readonly kind: 'health' | 'solve';
@@ -133,7 +158,85 @@ interface SyncChannel {
 const PUMP_SCRIPT = `
 (async () => {
   const { workerData, parentPort } = await import('node:worker_threads');
+  const net = await import('node:net');
+  const dns = await import('node:dns');
   const { baseUrl, maxConcurrency, timeoutMs, healthTtlMs } = workerData;
+
+  // ── outbound policy on the solve target (private-address.ts mirror) ──
+  const allowedHosts = new Set(workerData.allowedHosts.map((h) => String(h).toLowerCase()));
+  const allowAnyHost = allowedHosts.has('*');
+  const bareIp = (a) => (String(a).startsWith('[') && String(a).endsWith(']') ? String(a).slice(1, -1) : String(a));
+  const famOf = (a) => (net.isIP(a) === 4 ? 'ipv4' : net.isIP(a) === 6 ? 'ipv6' : null);
+  const privateList = new net.BlockList();
+  for (const [a, p, f] of workerData.privateSubnets) privateList.addSubnet(a, p, f);
+  const allowedRanges = new net.BlockList();
+  for (const entry of allowedHosts) {
+    const slash = entry.indexOf('/');
+    if (slash === -1) continue;
+    const addr = bareIp(entry.slice(0, slash));
+    const prefix = Number(entry.slice(slash + 1));
+    const fam = famOf(addr);
+    if (fam === null || !Number.isInteger(prefix) || prefix < 0 || prefix > (fam === 'ipv4' ? 32 : 128)) continue;
+    allowedRanges.addSubnet(addr, prefix, fam);
+  }
+  const fill = (template, host, addr) => String(template).split('%HOST%').join(host).split('%ADDR%').join(addr || '');
+  const resolveOverrides = new Map(Object.entries(workerData.resolveOverrides || {})
+    .map(([h, answer]) => [String(h).toLowerCase(), [...answer]]));
+
+  function resolveAll(hostname) {
+    const pinned = resolveOverrides.get(hostname);
+    if (pinned !== undefined) return Promise.resolve(pinned);
+    return new Promise((resolve, reject) => {
+      dns.lookup(hostname, { all: true, verbatim: true }, (err, addrs) => {
+        if (err) reject(err); else resolve(addrs.map((x) => x.address));
+      });
+    });
+  }
+
+  function addressRefusal(host, address) {
+    const ip = bareIp(address);
+    const fam = famOf(ip);
+    if (fam === null || !privateList.check(ip, fam)) return null;
+    const lower = ip.toLowerCase();
+    if (allowedHosts.has(host) || allowedHosts.has(lower) || allowedHosts.has('[' + lower + ']')) return null;
+    if (allowedRanges.check(ip, fam)) return null;
+    return fill(workerData.privateRefusalTemplate, host, ip);
+  }
+
+  async function targetRefusal(payload) {
+    let u;
+    try {
+      u = new URL(String(payload.url));
+    } catch {
+      return 'outbound refused: not an absolute url: ' + String(payload.url);
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      return 'outbound refused: scheme ' + u.protocol + ' is not http(s)';
+    }
+    // the WHATWG-normalized host (http://2130706433/ is 127.0.0.1)
+    const host = bareIp(u.hostname).toLowerCase();
+    if (!allowAnyHost && !allowedHosts.has(host) && !allowedHosts.has('[' + host + ']')) {
+      return fill(workerData.allowListRefusalTemplate, host);
+    }
+    let addresses;
+    if (net.isIP(host) !== 0) {
+      addresses = [host];
+    } else if (payload.proxy) {
+      return null; // the proxy resolves the name (documented boundary)
+    } else {
+      try {
+        addresses = (await resolveAll(host)).map(bareIp).filter((a) => famOf(a) !== null);
+      } catch (e) {
+        return 'outbound refused: ' + host + ' did not resolve (' + String((e && e.code) || (e && e.message) || e) + ')';
+      }
+      if (addresses.length === 0) return 'outbound refused: ' + host + ' did not resolve';
+    }
+    for (const a of addresses) {
+      const refusal = addressRefusal(host, a);
+      if (refusal !== null) return refusal;
+    }
+    return null;
+  }
   let inFlight = 0;
   const queue = [];
   let healthy = false;
@@ -182,6 +285,10 @@ const PUMP_SCRIPT = `
   }
 
   async function doSolve(payload) {
+    const refusal = await targetRefusal(payload);
+    if (refusal !== null) {
+      return { ok: false, error: { type: 'refused', message: 'browser sidecar: ' + refusal } };
+    }
     const gate = await probeHealth(false);
     if (!gate) {
       return { ok: false, error: { type: 'unavailable', message: 'browser sidecar health gate failed (' + baseUrl + ')' } };
@@ -281,6 +388,9 @@ function unwrapResult(result: PumpResult): BypassSolution {
   if (error.type === 'unavailable') {
     throw new BypassUnavailableError(error.message);
   }
+  if (error.type === 'refused') {
+    throw new BypassRefusedError(error.message);
+  }
   throw new BypassUpstreamError(error.message);
 }
 
@@ -308,6 +418,11 @@ export class FlareSolverrBypassExecutor implements BypassExecutorPort {
         maxConcurrency: this.maxConcurrency,
         timeoutMs: this.timeoutMs,
         healthTtlMs: healthTtl,
+        allowedHosts: [...options.allowedHosts],
+        resolveOverrides: options.resolveOverrides ?? {},
+        privateSubnets: PRIVATE_SUBNETS.map((e): [string, number, string] => [e[0], e[1], e[2]]),
+        privateRefusalTemplate: privateAddressRefusal('%HOST%', '%ADDR%'),
+        allowListRefusalTemplate: `outbound refused: browser sidecar target %HOST% is not allow-listed — ${ALLOW_HOSTS_FIX_HINT}`,
       },
     });
     this.worker.unref();
