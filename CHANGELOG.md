@@ -19,8 +19,11 @@ semver (0.x = pre-1.0 development line).
   skipping a job "already in the ledger" would skip every auto-download.
   New, not fixed here: the favorites digest webhook is never sent while a
   sweep takes longer than the check interval, and check-missing can fetch
-  alongside a scheduled check of the same favorite. No product code
-  changes.
+  alongside a scheduled check of the same favorite. The catalog sync's
+  shipped fixes hold, and the large two-catalog config ran as a bounded
+  check. The TLC run scripts now keep their state under `/tmp/opencode`,
+  refuse a disk that is more than 75% full, and stop a run past 1 GB of
+  state. No product code changes.
 
 - **v0.5 audit follow-ups: engine redirects keep credentials on-site,
   web/dist-web is a build output, PR CI builds the image and runs the
