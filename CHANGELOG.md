@@ -6,16 +6,22 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
-- **CI: the V8 wasm crash in the offline test gate is mitigated (story
-  40, `tsk-amber-parsley-refrains`)**. On amd64, about 1 gate run in 16
-  died inside `module-cookies.e2e.test.ts` with no failing assertion. The
-  log showed `Check failed: jit_page.has_value()` or abseil `Mutex
-  corrupt`, then `ERR_IPC_CHANNEL_CLOSED` (nodejs/node#67556). Both are
-  the same V8 path, wasm→JS wrapper tier-up freeing dead wasm code.
-  Vitest forks now start with `--wasm-wrapper-tiering-budget=2147483647`.
-  In a 600-run amd64 repro the crash count went from 8 to 0. No retry was
-  added. docs/runbook.md "Known CI flake" has the numbers and the exit
-  criteria.
+- **V8 wasm crash mitigated in the server and in the test gate (story
+  40, `tsk-amber-parsley-refrains`)**. On Node 24 x64, a process running
+  wasmoon could abort with `Check failed: jit_page.has_value()` or abseil
+  `Mutex corrupt` (nodejs/node#67556). In CI, 5 of 73 gate runs on
+  2026-12-28 died inside `module-cookies.e2e.test.ts` with no failing
+  assertion. The production server builds a new Lua engine per module
+  call, the same pattern, so a busy server could crash and restart
+  mid-download. All three stack paths enter through wasm→JS wrapper
+  tier-up, which then frees dead wasm code. The server now sets
+  `--wasm-wrapper-tiering-budget=2147483647` at startup (via
+  `v8.setFlagsFromString`, since NODE_OPTIONS rejects it) and logs
+  `fmd: v8: wasm-wrapper-tiering-budget=2147483647`. Vitest forks get the
+  same flag. In a 600-run amd64 repro the crash count went from 8 to 0
+  (Fisher one-sided p ≈ 0.0038). Cost: about 10% on wasm↔JS calls only;
+  pure Lua is unaffected. No retry was added. docs/runbook.md has the
+  census, the exit criterion and the production setting.
 
 - **Security: outbound hardening II — DNS-resolved private addresses,
   platform sync and FlareSolverr through the policy
