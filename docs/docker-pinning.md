@@ -8,10 +8,11 @@ document is the procedure + the currently recorded pins.
 
 | Image | Tag (Dockerfile) | Multi-arch index digest | linux/amd64 digest |
 |---|---|---|---|
-| `library/node` | `24-bookworm-slim` | `sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f` | `sha256:8e12e31d005d7c14673383bdc64449a483168ec397230792c493fce5c28013e8` |
+| `library/node` | `24-bookworm-slim` | `sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202` | `sha256:1e2a191da7ef812346099744c3eabe9206ad21fdde53e9c2f5d2eaa76aeb60e0` |
 
 The release workflow's GATES job additionally runs the battery inside
-`node:24-bookworm@sha256:cc20f01f…` (the row above): Debian 12/bookworm
+`node:24-bookworm@sha256:cc20f01f…` (the gates-container row below — a
+different tag, deliberately NOT refreshed with the app base): Debian 12/bookworm
 is the dev-sandbox OS the zero-threshold visual fixtures were captured
 under (freetype 2.12.1 / fontconfig 2.14.1) — the ubuntu-latest VM
 rasterizes text differently and fails every fixture, so the gate
@@ -38,7 +39,7 @@ curl -sI -H "Authorization: Bearer $TOKEN" \
 ```
 
 Both digests were resolved from `registry-1.docker.io` at
-2026-11-13 (token-authenticated manifest fetch of the tag; the index
+2026-12-28 (re-pinned for 0.5.0; token-authenticated manifest fetch of the tag; the index
 digest covers every platform, the amd64 digest pins one). Verify:
 
 ```sh
@@ -51,16 +52,25 @@ curl -sI -H "Authorization: Bearer $TOKEN" \
 ```
 
 - **App image** (`docker/Dockerfile`): `FROM
-  node:24-bookworm-slim@sha256:1c18d9ab…` — digest-pinned
+  node:24-bookworm-slim@sha256:57701ab7…` — digest-pinned
   directly (both stages), so local builds are byte-deterministic and
-  the release workflow builds exactly this file. Drift detection is
-  gate-time, not CI-time magic: `scripts/compose-check.sh` (the e2e
-  leg of `scripts/ci.sh`, and therefore the release workflow's gates
-  job) re-resolves the registry digest for `24-bookworm-slim` and
-  FAILS the battery when it no longer matches the recorded pin — which
-  covers the Dockerfile pin too (both pin the same tag+digest).
+  the release workflow builds exactly this file. Drift detection:
+  `scripts/compose-check.sh` (the e2e leg of `scripts/ci.sh`)
+  re-resolves the registry digest for `24-bookworm-slim` and FAILS when
+  it no longer matches the recorded pin — which covers the Dockerfile
+  pin too (both pin the same tag+digest). **It runs only where a docker
+  CLI exists** (a docker host, or the vendored static CLI below). The
+  PR CI and release gates run inside the `node:24-bookworm` container,
+  which has no docker CLI, so there `e2e.sh` picks process mode and the
+  compose check prints `SKIPPED`: no gate builds the image, renders the
+  compose files or checks this pin. The release workflow's `image` job
+  is the first image build. Before tagging, run `scripts/compose-check.sh`
+  with a docker CLI (or the curl above) and re-pin on drift.
+  `server/test/docker/base-image-pin.test.ts` (offline suite) checks
+  that the Dockerfile, the e2e mock, compose-check.sh and this table
+  carry the same digest.
 - **Mock container** (`docker/compose.e2e.yml`): pinned by digest
-  directly (`node:24-bookworm-slim@sha256:1c18d9ab…`) — the e2e
+  directly (`node:24-bookworm-slim@sha256:57701ab7…`) — the e2e
   fixture container must be byte-reproducible without a custom image.
 
 ## Digest recording (per build — scripts/e2e.sh does this)

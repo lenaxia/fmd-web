@@ -86,14 +86,18 @@ Run the SSO service itself as described in §Single sign-on below.
 |---|---|---|
 | `FMD_SITE_ADDRESS` | `http://localhost` (public overlay: **required**) | The Caddy site address. A bare DNS name gets automatic HTTPS; `http://name` serves plain HTTP. Caddy serves **only** this host. |
 | `FMD_PUBLIC_ORIGIN` | `http://localhost:8080` (public overlay: **required**) | Passed to the app. Must be the URL people type (scheme, host and non-default port). |
-| `FMD_AUTH` | `none` (public overlay: **required**, and `none` is refused) | Forward-auth snippet: `authelia`, `authentik` or `oauth2-proxy` (PocketID or any OIDC IdP). Lives in [`docker/caddy-auth/`](../docker/caddy-auth/). |
+| `FMD_AUTH` | `none` (public overlay: **required**, and `none` is refused) | Forward-auth snippet: `authelia`, `authentik` or `oauth2-proxy` (PocketID or any OIDC IdP). Lives in [`docker/caddy-auth/`](../docker/caddy-auth/). Any other value (a typo, a glob such as `x*`) answers every request with 403. |
 | `FMD_AUTH_UPSTREAM` | the snippet's default (`authelia:9091`, `authentik-server:9000`, `oauth2-proxy:4180`) | The SSO service address as seen from the proxy container. |
 | `FMD_HTTP_PORT` / `FMD_HTTPS_PORT` | `8080` (loopback) / public overlay `80` / `443` | Host ports the proxy publishes. |
 | `FMD_BIND_ADDRESS` | public overlay only: `0.0.0.0` | Restrict the exposed bind to one LAN address. |
 
 The proxy configuration is [`docker/Caddyfile`](../docker/Caddyfile). It
-contains one site block whose `route` first imports
-`docker/caddy-auth/$FMD_AUTH.caddy` and then forwards to `app:3000`.
+contains one site block whose `route` first refuses (403) any `FMD_AUTH`
+value other than `none`, `authelia`, `authentik` or `oauth2-proxy`, then
+imports `docker/caddy-auth/$FMD_AUTH.caddy` and forwards to `app:3000`.
+The check exists because Caddy reads the import argument as a glob: a
+value that matched no file used to import nothing, which dropped both the
+SSO and the public overlay's 403.
 
 The same default with plain `docker run` (no compose):
 

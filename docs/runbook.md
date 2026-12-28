@@ -105,7 +105,7 @@ Restore procedure (used by the rehearsal test):
 
 ## Release (tag push)
 
-Releases are tag pushes: pushing `v*` (e.g. `v0.3.2`) triggers
+Releases are tag pushes: pushing `v*` (e.g. `v0.5.0`) triggers
 `.github/workflows/release.yml` — the full gate battery (`scripts/ci.sh`)
 re-runs at the tagged commit, then the image (digest-pinned base,
 `docker/Dockerfile`) is built and pushed to

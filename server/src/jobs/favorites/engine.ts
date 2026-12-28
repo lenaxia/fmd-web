@@ -93,6 +93,12 @@ export interface FavoritesEngineDeps {
    * retries it). Absent = silently skipped (hermetic tests).
    */
   readonly onEnqueueError?: (favorite: FavoriteRow, chapterLink: string, error: unknown) => void;
+  /**
+   * [upgrade-seed] A pre-0.5 favorite's first successful check stored
+   * the live list as known (`chapters` links) instead of reporting it as
+   * new. Absent = silent (hermetic tests); the assembly logs it.
+   */
+  readonly onKnownSeed?: (favorite: FavoriteRow, chapters: number) => void;
   /** Wall/fake clock (epoch ms). */
   readonly now?: () => number;
 }
@@ -179,6 +185,38 @@ export class FavoritesEngine {
     const favorite = this.deps.store.getFavorite(mangaKey);
     if (favorite === undefined) {
       return { favorite: snapshot, outcome: 'skipped', newChapters: [], queuedDownloads: 0, transferIngest: false };
+    }
+    // [upgrade-seed] A favorite carried over from a pre-0.5 data dir with
+    // an empty known list (marked once by the schema step) is SEEDED by
+    // this check, not diffed: the live list becomes known, exactly what
+    // FMD2's add stores (uFavoritesManager.pas:1213-1232) and what 0.5's
+    // add path does — no inbox rows, no new chapters, no downloads. The
+    // links already on the list (a completion merged before this check)
+    // stay. An empty live list (a scrape that returned nothing) leaves
+    // the marker in place, so the next real list still seeds.
+    if (favorite.knownSeedPending === true) {
+      const seeded = live.chapterLinks.length > 0;
+      this.deps.store.recordFavoriteCheck(mangaKey, {
+        currentChapter: live.chapterLinks.length,
+        status: live.status,
+        lastCheck: this.now(),
+        newChapterCount: 0,
+        ...(seeded
+          ? {
+              downloadedChapterList: mergeCaseInsensitive(
+                favorite.downloadedChapterList ?? '',
+                linesToText([...live.chapterLinks]),
+              ),
+              knownSeedPending: false,
+            }
+          : {}),
+        ...(live.coverLink !== '' ? { coverLink: live.coverLink } : {}),
+      });
+      const updated = this.deps.store.getFavorite(mangaKey) ?? favorite;
+      if (seeded) {
+        this.deps.onKnownSeed?.(updated, live.chapterLinks.length);
+      }
+      return { favorite: updated, outcome: 'checked', newChapters: [], queuedDownloads: 0, transferIngest: false };
     }
     // [seed-known] The ledger is read AFTER the live fetch: a concurrent
     // check of the same favorite that enqueued (and dual-wrote) while
@@ -482,6 +520,11 @@ export class FavoritesEngine {
       // carries over verbatim (`dc := DownloadedChapterList`).
       this.deps.store.deleteFavorite(id);
       this.deps.store.upsertFavorite(seed);
+      if (favorite.knownSeedPending === true) {
+        // [upgrade-seed] the carried-over list is still the unseeded
+        // pre-0.5 one — the marker moves with it to the new key.
+        this.deps.store.recordFavoriteCheck(seed.mangaKey, { knownSeedPending: true });
+      }
       return seed;
     }
     // Clear-and-reload (frmTransferFavorites.pas:237-240 `dc := ''`,
@@ -589,6 +632,11 @@ export class FavoritesEngine {
     const before = existing;
     if (seed !== undefined) {
       this.deps.store.upsertFavorite(candidate);
+      if (existing?.knownSeedPending === true && seedList !== undefined) {
+        // [upgrade-seed] the FMD2 file's downloaded list IS the known set
+        // (MD_ImportToFavorites parity) — the unseeded marker is moot.
+        this.deps.store.recordFavoriteCheck(mangaKey, { knownSeedPending: false });
+      }
       if (seed.ledgerChapters !== undefined && seed.ledgerChapters !== '') {
         // SetChapters parity: new row stores as-is, existing merges
         // case-insensitively (store-level semantics).
@@ -659,6 +707,10 @@ export class FavoritesEngine {
           : outcome.downloadedChapterList,
     };
     this.deps.store.upsertFavorite(updated);
+    if (current?.knownSeedPending === true) {
+      // [upgrade-seed] the transfer branch just stored every live chapter.
+      this.deps.store.recordFavoriteCheck(mangaKey, { knownSeedPending: false });
+    }
     return {
       favorite: updated,
       outcome: 'checked',

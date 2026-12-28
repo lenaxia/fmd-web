@@ -5,14 +5,16 @@
 #
 # Base image is pinned to an exact Node LTS minor BY INDEX DIGEST
 # (DESIGN.md §3 reproducibility, docs/docker-pinning.md): the same
-# sha256:1c18d9ab… multi-arch index digest docker/compose.e2e.yml pins
-# for the e2e mock container, so scripts/compose-check.sh (the e2e leg
-# of scripts/ci.sh) re-resolves it against the registry at gate time
-# and a drifted base fails the battery BEFORE any release publishes
-# (the release workflow builds this file verbatim). Exact-minor bump
+# sha256:57701ab7… multi-arch index digest docker/compose.e2e.yml pins
+# for the e2e mock container. scripts/compose-check.sh re-resolves it
+# against the registry and fails on drift — on hosts WITH a docker CLI
+# only: the CI/release gates container has none, so there it skips
+# (re-pin by hand before a release; docs/docker-pinning.md). Bump
 # procedure: resolve the new digest (docs/docker-pinning.md), update
-# BOTH FROM lines here, the e2e mock pin, and the recorded table.
-FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS build
+# BOTH FROM lines here, the e2e mock pin, compose-check.sh and the
+# recorded table (server/test/docker/base-image-pin.test.ts checks all
+# five agree).
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
 
 WORKDIR /app
 
@@ -44,7 +46,7 @@ RUN npm run build \
 ARG FMD_WEB_VERSION=""
 RUN node -e "const want = process.argv[1]; const have = require('./package.json').version; if (want !== '' && want !== have) { console.error('FMD_WEB_VERSION=' + want + ' != package.json version ' + have + ' (bump package.json before tagging)'); process.exit(1); } console.log('version stamp OK:', want === '' ? 'local build (package.json ' + have + ')' : have);" "$FMD_WEB_VERSION"
 
-FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS runtime
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS runtime
 
 # Release stamp: OCI image label + the composed fmd-web:<tag> name
 # (compose.yml FMD_WEB_IMAGE_TAG, default `local`). The version is NOT

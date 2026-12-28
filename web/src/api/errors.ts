@@ -102,6 +102,27 @@ export function isAppErrorCode(code: string): code is AppErrorCode {
 }
 
 /**
+ * The message a user sees for an envelope. A `validation_error` names
+ * only the body that failed ("invalid favorite update body"); the
+ * actionable reason is the first zod issue in `details.issues` (e.g.
+ * "saveTo must be a folder RELATIVE to the library root …"), so that
+ * one renders when present.
+ */
+function envelopeMessage(envelope: ApiErrorEnvelopeT): string {
+  if (envelope.error.code !== 'validation_error') {
+    return envelope.error.message;
+  }
+  const details: unknown = envelope.error.details;
+  if (typeof details !== 'object' || details === null) {
+    return envelope.error.message;
+  }
+  const issues: unknown = (details as { issues?: unknown }).issues;
+  const first: unknown = Array.isArray(issues) ? (issues as unknown[])[0] : undefined;
+  const message: unknown = typeof first === 'object' && first !== null ? (first as { message?: unknown }).message : undefined;
+  return typeof message === 'string' && message !== '' ? message : envelope.error.message;
+}
+
+/**
  * Flatten a wire error envelope into an ApiError (thrown). An
  * app-shaped envelope wins at EVERY status — a 502 `upstream_error`
  * means the fmd-web server answered and the SITE failed, so its
@@ -115,7 +136,7 @@ export function isAppErrorCode(code: string): code is AppErrorCode {
  */
 export function throwEnvelope(error: unknown, status: number): never {
   if (isApiErrorEnvelope(error) && (!isServerUnreachableStatus(status) || isAppErrorCode(error.error.code))) {
-    throw new ApiError(error.error.message, error.error.code, status);
+    throw new ApiError(envelopeMessage(error), error.error.code, status);
   }
   throw unreachableResponseError(status);
 }

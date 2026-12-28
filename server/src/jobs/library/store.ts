@@ -85,6 +85,15 @@ export interface FavoriteRow {
    * same-origin proxy without a per-row GetInfo fan-out.
    */
   readonly coverLink?: string;
+  /**
+   * [upgrade-seed] A favorite carried over from a pre-0.5 data dir with
+   * an EMPTY known-chapter list (0.4.x added favorites unseeded): its
+   * next successful check stores the live chapter list as known instead
+   * of diffing it (FMD2 seeds every add, uFavoritesManager.pas:1213-1232).
+   * Set only by the one-time schema step; engine-owned (written through
+   * {@link FavoriteCheckUpdate}, never by the whole-row upsert).
+   */
+  readonly knownSeedPending?: boolean;
 }
 
 /**
@@ -100,8 +109,10 @@ export interface FavoriteCheckUpdate {
   readonly lastUpdated?: number;
   readonly newChapterCount?: number;
   readonly coverLink?: string;
-  /** Replace the stored list (the tag-100 transfer branch only). */
+  /** Replace the stored list (the tag-100 transfer and upgrade-seed branches). */
   readonly downloadedChapterList?: string;
+  /** [upgrade-seed] Set (transfer carry-over) or clear (seeded) the marker. */
+  readonly knownSeedPending?: boolean;
 }
 
 export interface ChapterCompletionRequest {
@@ -367,6 +378,24 @@ export function ensureLibrarySchema(db: Database.Database): void {
   if (!favoriteColumns.has('announced_chapter_list')) {
     db.exec('ALTER TABLE favorite ADD COLUMN announced_chapter_list TEXT');
   }
+  // [upgrade-seed] One-time upgrade step (v0.5.0 release audit GAP 1):
+  // pre-0.5 add paths stored an EMPTY known list, so a carried-over
+  // favorite's first check reported its whole backlog as new (inbox
+  // flood, digest, one download per chapter with auto-download on).
+  // Every row that is empty at the moment this column appears is marked;
+  // its next successful check seeds the live list as known. The column's
+  // existence is the migration record: later boots never mark again, so
+  // a favorite seeded (or created) on 0.5+ is never silenced. Same
+  // transaction as the ALTER — a crash cannot add the column unmarked.
+  if (!favoriteColumns.has('known_seed_pending')) {
+    db.transaction((): void => {
+      db.exec('ALTER TABLE favorite ADD COLUMN known_seed_pending INTEGER NOT NULL DEFAULT 0');
+      db.exec(
+        `UPDATE favorite SET known_seed_pending = 1, new_chapter_count = 0
+          WHERE TRIM(COALESCE(downloaded_chapter_list, ''), char(10) || char(13) || ' ') = ''`,
+      );
+    })();
+  }
   // Library file-state story (additive, same guarded-ALTER pattern):
   // verified_at = the stat-verified truth stamp (lazy verify); manga_url
   // + chapter_link = the download-lane provenance that keys per-title
@@ -542,7 +571,7 @@ export class SqliteLibraryStore implements LibraryStore {
       .prepare(
         `SELECT manga_key, module_id, url, title, status, current_chapter, last_check,
                 last_updated, auto_download, new_chapter_count, downloaded_chapter_list,
-                save_to, enabled, date_added, cover_link, library_folder
+                save_to, enabled, date_added, cover_link, library_folder, known_seed_pending
            FROM favorite WHERE manga_key = ?`,
       )
       .get(mangaKey) as FavoriteDbRow | undefined;
@@ -554,7 +583,7 @@ export class SqliteLibraryStore implements LibraryStore {
       .prepare(
         `SELECT manga_key, module_id, url, title, status, current_chapter, last_check,
                 last_updated, auto_download, new_chapter_count, downloaded_chapter_list,
-                save_to, enabled, date_added, cover_link, library_folder
+                save_to, enabled, date_added, cover_link, library_folder, known_seed_pending
            FROM favorite ORDER BY rowid`,
       )
       .all() as FavoriteDbRow[];
@@ -575,6 +604,9 @@ export class SqliteLibraryStore implements LibraryStore {
     if (update.coverLink !== undefined) columns.push(['cover_link', update.coverLink]);
     if (update.downloadedChapterList !== undefined) {
       columns.push(['downloaded_chapter_list', update.downloadedChapterList]);
+    }
+    if (update.knownSeedPending !== undefined) {
+      columns.push(['known_seed_pending', update.knownSeedPending ? 1 : 0]);
     }
     if (columns.length === 0) {
       return this.getFavorite(mangaKey) !== undefined;
@@ -1248,6 +1280,7 @@ interface FavoriteDbRow {
   readonly date_added: number | null;
   readonly cover_link: string | null;
   readonly library_folder: string | null;
+  readonly known_seed_pending: number | null;
 }
 
 function toFavoriteRow(row: FavoriteDbRow): FavoriteRow {
@@ -1270,6 +1303,7 @@ function toFavoriteRow(row: FavoriteDbRow): FavoriteRow {
     ...(row.date_added !== null ? { dateAdded: row.date_added } : {}),
     ...(row.cover_link !== null ? { coverLink: row.cover_link } : {}),
     ...(row.library_folder !== null ? { libraryFolder: row.library_folder } : {}),
+    ...(row.known_seed_pending === 1 ? { knownSeedPending: true } : {}),
   };
 }
 

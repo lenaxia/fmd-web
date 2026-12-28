@@ -18,10 +18,13 @@ name: release
 #     write by definition (there is no separate releases permission);
 #     it is granted to this job ONLY.
 #
-# The base image is digest-pinned IN docker/Dockerfile (the same index
-# digest scripts/compose-check.sh re-resolves during the gates); the
-# e2e leg of the battery also builds the image once — a broken image
-# build fails the gates before anything publishes.
+# The base image is digest-pinned IN docker/Dockerfile (the index digest
+# scripts/compose-check.sh re-resolves on hosts with a docker CLI). The
+# gates job does NOT build the image: its container has no docker CLI,
+# so the e2e legs run the process-mode twin and compose-check skips. The
+# `image` job below is the first image build; a broken build fails there,
+# before its push step completes and before the release job runs
+# (docs/docker-pinning.md).
 
 on:
   push:
@@ -30,7 +33,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to re-release (e.g. v0.3.2)'
+        description: 'Existing tag to re-release (e.g. v0.5.0)'
         required: true
         type: string
 

@@ -1355,6 +1355,12 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
         { event: 'favorite_enqueue_failed' },
       );
     },
+    // [upgrade-seed] a pre-0.5 favorite's one-time seed is visible in the log.
+    onKnownSeed: (favorite, chapters): void => {
+      log(
+        `favorites: known-chapter seed for ${favorite.mangaKey} (favorite from before 0.5.0): ${String(chapters)} chapter(s) marked known, none reported as new`,
+      );
+    },
     // [pipe-health] every live favorites fetch (scheduler sweep, manual
     // check-now, batch check, missing-chapter check) is paced per host.
     pacer: hostPacer,

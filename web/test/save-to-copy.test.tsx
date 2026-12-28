@@ -9,6 +9,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { SaveToDialog } from '../src/components/favorites/SaveToDialog';
 import { DEFAULT_ENQUEUE_EXTRAS, EnqueueOptions } from '../src/components/manga/EnqueueOptions';
 import { autoCleanup, mockFetch, renderWithProviders } from './helpers';
@@ -43,5 +44,34 @@ describe('save-to inputs say the value is relative to the library root', (): voi
     expect(input.getAttribute('placeholder')).toMatch(/^relative to library\//);
     expect(input.getAttribute('placeholder')).not.toContain('<site>');
     expect(input.getAttribute('title')).toContain('relative to the library root (library/)');
+  });
+});
+
+describe('v0.5.0 audit GAP 8: a refused save-to shows the server\'s reason, not the body name', (): void => {
+  it('absolute path → the dialog alert carries the saveTo rule from details.issues', async (): Promise<void> => {
+    const reason = 'saveTo must be a folder RELATIVE to the library root that stays inside it (no absolute path, no escaping "..")';
+    const { fetch } = mockFetch([
+      {
+        method: 'PUT',
+        match: (url): boolean => url.pathname.startsWith('/api/favorites/'),
+        respond: () => ({
+          status: 400,
+          body: {
+            error: {
+              code: 'validation_error',
+              message: 'invalid favorite update body',
+              details: { issues: [{ path: 'saveTo', code: 'custom', message: reason }] },
+            },
+          },
+        }),
+      },
+    ]);
+    renderWithProviders(<SaveToDialog open favorite={favoriteFixture()} onClose={(): void => undefined} />, { fetch });
+    await userEvent.clear(screen.getByTestId('saveto-input'));
+    await userEvent.type(screen.getByTestId('saveto-input'), '/etc');
+    await userEvent.click(screen.getByTestId('saveto-save'));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(reason);
+    expect(alert.textContent).not.toContain('invalid favorite update body');
   });
 });

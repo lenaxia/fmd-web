@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -94,12 +94,40 @@ describe('docker/compose.yml — the bundled reverse proxy', (): void => {
       '{$FMD_SITE_ADDRESS:http://localhost} {',
       '\tencode zstd gzip',
       '\troute {',
+      '\t\t@fmd_auth_unsupported not expression `{env.FMD_AUTH} in ["", "none", "authelia", "authentik", "oauth2-proxy"]`',
+      '\t\trespond @fmd_auth_unsupported "fmd-web: unsupported FMD_AUTH value — use none, authelia, authentik or oauth2-proxy (docs/REVERSE-PROXY.md)" 403',
       '\t\timport /etc/caddy/auth/{$FMD_AUTH:none}.caddy',
       '\t\treverse_proxy app:3000',
       '\t}',
       '}',
     ]);
     expect(caddyfile).toContain('UNTESTED AGAINST A LIVE IdP');
+  });
+
+  it('v0.5.0 audit GAP 5: FMD_AUTH is whitelisted — a glob or unknown value answers 403 before any snippet, so it cannot drop the SSO or the overlay refusal', (): void => {
+    const caddyfile = readFileSync(root('docker/Caddyfile'), 'utf8');
+    const lines = caddyfile
+      .split('\n')
+      .map((line): string => line.trim())
+      .filter((line): boolean => !line.startsWith('#') && line !== '');
+    const guard = lines.find((line): boolean => line.startsWith('@fmd_auth_unsupported '));
+    const allowed = [...(guard ?? '').matchAll(/"([^"]*)"/g)].map((m): string => m[1] ?? '');
+    // Exactly the shipped snippet names (refuse.caddy is the overlay's mount
+    // source, not a value) plus '' (unset → the {$FMD_AUTH:none} default).
+    const snippets = readdirSync(root('docker/caddy-auth'))
+      .filter((file): boolean => file.endsWith('.caddy') && file !== 'refuse.caddy')
+      .map((file): string => file.replace(/\.caddy$/, ''));
+    expect([...allowed].sort()).toEqual(['', ...snippets].sort());
+    expect(guard).toMatch(/^@fmd_auth_unsupported not expression `\{env\.FMD_AUTH\} in \[/);
+    // The guard runs FIRST inside route{} (written order) and terminates.
+    const routeStart = lines.indexOf('route {');
+    expect(lines[routeStart + 1]).toBe(guard);
+    expect(lines[routeStart + 2]).toMatch(/^respond @fmd_auth_unsupported ".*" 403$/);
+    expect(lines[routeStart + 3]).toBe('import /etc/caddy/auth/{$FMD_AUTH:none}.caddy');
+    // Every value the docs and compose name is on the list.
+    for (const value of ['none', 'authelia', 'authentik', 'oauth2-proxy']) {
+      expect(allowed).toContain(value);
+    }
   });
 
   it('every SSO snippet is marked untested against a live IdP; Authentik follows the official route{} order', (): void => {

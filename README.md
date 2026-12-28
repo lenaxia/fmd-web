@@ -40,7 +40,7 @@ commit, and lands on `ghcr.io/lenaxia/fmd-web` (public — no login
 needed to pull). Run it:
 
 ```sh
-docker pull ghcr.io/lenaxia/fmd-web:latest   # or pin an exact release: v0.3.2
+docker pull ghcr.io/lenaxia/fmd-web:latest   # or pin an exact release: v0.5.0
 docker network create fmd-web
 # the app: NO published port — only the proxy container may reach it
 docker run -d --name fmd-web --network fmd-web --init \
@@ -96,7 +96,7 @@ services:
       - caddy-data:/data
     restart: unless-stopped
   app:
-    image: ghcr.io/lenaxia/fmd-web:latest   # pin releases: v0.3.2
+    image: ghcr.io/lenaxia/fmd-web:latest   # pin releases: v0.5.0
     init: true
     # no `ports:` — reachable only through `proxy`
     environment:
@@ -120,7 +120,7 @@ volumes:
 overrides — no file edits):
 
 ```sh
-export FMD_WEB_IMAGE=ghcr.io/lenaxia/fmd-web FMD_WEB_IMAGE_TAG=v0.3.2
+export FMD_WEB_IMAGE=ghcr.io/lenaxia/fmd-web FMD_WEB_IMAGE_TAG=v0.5.0
 docker compose -f docker/compose.yml pull app proxy
 docker compose -f docker/compose.yml up -d --no-build          # http://localhost:8080
 # LAN/internet: DNS name + public origin + SSO are all required (Compose ≥ 2.24.4)
@@ -142,7 +142,7 @@ docker compose -f docker/compose.yml up --build
 xdg-open http://localhost:8080     # Browse → search → manga → download
 
 # 3. tag a locally built image
-FMD_WEB_IMAGE_TAG=v0.3.2 docker compose -f docker/compose.yml build app
+FMD_WEB_IMAGE_TAG=v0.5.0 docker compose -f docker/compose.yml build app
 ```
 
 No Docker? The process twin is the same app without the container:
@@ -187,7 +187,7 @@ inbox" — the decision record every batch story is chartered by) →
 ```
 fmd-web/
 ├── docker/            Dockerfile (multi-stage, non-root, healthcheck, ships the
-│                      SPA) · compose.yml (app; `browser` = commented placeholder)
+│                      SPA) · compose.yml (Caddy `proxy` + app; opt-in `browser` profile)
 │                      · compose.e2e.yml (test profile: mock upstream + app env)
 ├── server/            @fmd/server — API server + module engine + jobs + sync + db
 │   ├── src/api/       Fastify routes, WS hub + backfill, auth (API key)  (placeholder)
@@ -296,18 +296,21 @@ docker compose -f docker/compose.yml up --build
   queued-job flush, closes catalog stores, disposes engines, exits 0.
 - Base image pinned by exact Node LTS minor AND index digest
   (`FROM …@sha256:…`, DESIGN.md §3 — the recorded pin + freshness check
-  live in `docs/docker-pinning.md`; the e2e leg of the battery
-  re-resolves it against the registry at gate time).
-- The `browser` profile (FlareSolverr + Chromium, §5.11) ships as a
-  **commented placeholder** in `docker/compose.yml`; opt in later with
-  `docker compose --profile browser up`.
+  live in `docs/docker-pinning.md`; `scripts/compose-check.sh`
+  re-resolves it against the registry on hosts with a docker CLI — the
+  CI gates container has none, so CI does not check it).
+- The `browser` profile (FlareSolverr + Chromium, §5.11) ships as an
+  opt-in compose profile in `docker/compose.yml`: start it with
+  `docker compose --profile browser up` and set
+  `FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191`.
 - Note: the enforcement tests structurally verify Dockerfile/compose
   (multi-stage, non-root, healthcheck, single active service); an actual
-  image build needs a Docker host and is exercised in CI.
+  image build needs a Docker host — the release workflow's `image` job
+  is the first one (PR CI does not build the image).
 
 ## Release process
 
-A release is a **tag push** — pushing `v*` (e.g. `v0.3.2`) to the repo
+A release is a **tag push** — pushing `v*` (e.g. `v0.5.0`) to the repo
 triggers `.github/workflows/release.yml`:
 
 1. **gates** — the FULL battery re-runs in CI at the tagged commit via
@@ -360,6 +363,8 @@ everything runs on the built-in `GITHUB_TOKEN`. The weekly
 | `FMD_STATIC_DIR` | image: `/app/web/dist-web` | SPA dist dir served at `/` (explicit value always wins; unset = the image's bundle dir when that path exists, else API-only) |
 | `FMD_WEB_BROWSER_SIDECAR_URL` | empty | §5.11 browser sidecar (FlareSolverr) — enables the `browser` profile wiring |
 | `FMD_FAVORITE_THREADS` / `FMD_FAVORITE_INTERVAL_MS` / `FMD_FAVORITE_JITTER_MS` | scheduler defaults | §7.2 favorites scheduler bounds |
+| `FMD_CATALOG_LIVE_CONCURRENCY` | `2` | §6.8 live-scrape walks that run at once (browse of a site without a catalog); values above `4` are clamped to `4` |
+| `FMD_CATALOG_LIVE_HOST_LIMIT` / `FMD_CATALOG_LIVE_TTL_MS` | `4` / 6 h | §6.8 per-host connection limit for scrape page fetches / live-scrape cache lifetime |
 
 Full operational detail: `docs/runbook.md`.
 

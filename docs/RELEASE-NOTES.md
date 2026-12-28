@@ -7,7 +7,9 @@ the release audit) · **Commits:** `v0.4.4..` → `8991b66` (PR #1: the 17
 v0.5 correctness fixes) → `f5920d6` (PR #2: pull-request CI) →
 `795a582` (PR #6: e2e import race) → `8fe6a9a` (PR #3: required reverse
 proxy) → `da6a18d` (PR #4: favorites correctness sweep) → the
-release-prep commit (release head)
+release-prep commit → the release-audit fixes (story 34: upgraded
+favorites, `FMD_AUTH` whitelist, base-image re-pin, these notes) (release
+head)
 
 The "safe and correct unattended" release. Six TLA+ models (now in
 `tla/`) and a UX/API/operator review battery found the ways the pipe
@@ -46,7 +48,9 @@ shape (details: [`docs/REVERSE-PROXY.md`](REVERSE-PROXY.md)):
   gets automatic TLS), `FMD_PUBLIC_ORIGIN` (the URL people type) and
   `FMD_AUTH` (`authelia`, `authentik` or `oauth2-proxy`, snippets in
   `docker/caddy-auth/`). The overlay refuses to start without all
-  three, and `FMD_AUTH=none` answers 403. It needs Docker Compose
+  three, and `FMD_AUTH=none` answers 403. Any value other than `none`,
+  `authelia`, `authentik` or `oauth2-proxy` (a typo, a glob such as
+  `x*`) also answers every request with 403. It needs Docker Compose
   ≥ 2.24.4, because it uses `ports: !override`. Optional: `FMD_BIND_ADDRESS`, `FMD_HTTP_PORT`,
   `FMD_HTTPS_PORT`.
 - **Behind your own proxy (Traefik, nginx, Caddy, k8s ingress).** Stop
@@ -129,9 +133,13 @@ token. These responses changed:
   If you left it unset on 0.4.x to keep module traffic loopback-only,
   set it explicitly to a host list.
 - The global proxy and `FMD_HTTP_ALLOW_HOSTS` now apply to every
-  outbound path, page images and covers included, and a dead proxy fails
-  the request instead of going direct. A site whose images come from an
-  off-list CDN needs that CDN in a narrowed allow-list.
+  **site request**: series info, chapter and page lists, logins, page
+  images and covers. A dead proxy fails those requests instead of going
+  direct. A site whose images come from an off-list CDN needs that CDN
+  in a narrowed allow-list. **Not covered yet** (they connect directly,
+  ignoring both settings; see Known issues): module and catalog sync
+  (GitHub and the catalog API), the FlareSolverr sidecar, and webhook
+  deliveries.
 - Favorites with an absolute save-to: their downloads now fail with a
   clear reason in Attention. Edit the save-to to a path relative to the
   library root, then Retry: a favorite's auto-download retries with the
@@ -143,6 +151,23 @@ token. These responses changed:
 
 **4. One-time effects on the first 0.5.0 boot.**
 
+- **Favorites added on 0.4.x are seeded on their first 0.5.0 check.**
+  0.4.x stored no known chapters for a new favorite, so the first check
+  of such a favorite reported its whole backlog as new (a 1219-chapter
+  series: 1219 inbox rows, a digest announcing them and, with
+  auto-download on, one download per chapter). On the first 0.5.0 boot,
+  every favorite whose known-chapter list is empty is marked once. Its
+  next successful check stores the site's current chapter list as known
+  and reports 0 new: no inbox rows, no downloads, and the digest does
+  not count them. This is what FMD2 and 0.5.0 store when you add a
+  favorite. The log shows `favorites: known-chapter seed for …`.
+  Chapters that appear after that check are new as usual. Favorites
+  that already have known chapters are not touched. Side effect: a
+  favorite whose badge showed new chapters on 0.4.x (auto-download off,
+  never downloaded) drops to 0 new. Inbox rows 0.4.x already wrote stay,
+  and nothing is deleted. To download that backlog, select the
+  chapters on the series page, or use **Download all chapters** in the
+  browse row menu (chapters already downloaded are skipped).
 - Proxy, output defaults and per-module settings are saved in `app.db`
   from now on. Settings an earlier version lost on restart must be set
   once more.
@@ -160,8 +185,10 @@ token. These responses changed:
 
 - **Required reverse proxy** — network guard, write-only secrets,
   bundled Caddy, `docs/REVERSE-PROXY.md` (Caddy, Traefik, nginx,
-  Authelia, Authentik, PocketID). Cross-origin redirects no longer
-  forward `Cookie` or `Authorization`.
+  Authelia, Authentik, PocketID). A page-image or cover fetch that is
+  redirected to another origin no longer forwards `Cookie`,
+  `Authorization` or `Proxy-Authorization`. Module requests still do
+  (see Known issues).
 - **Jobs** — deleting a running job never crashes the server; cancel,
   pause and delete win in every window of a download; one live job per
   chapter; a SIGTERM drain leaves the job resumable.
@@ -188,7 +215,8 @@ token. These responses changed:
 - **Errors and triage** — a site failure says what failed instead of
   "server unreachable"; Attention shows site names and separates site
   bugs from fmd-web faults.
-- **Outbound** — fail-closed proxy and allow-list on every path;
+- **Outbound** — fail-closed proxy and allow-list on every site request
+  (sync, FlareSolverr and webhooks are not covered yet: Known issues);
   quickstart installs reach live sites; the first-run bootstrap retries
   with backoff until it succeeds.
 - **Versioning and license** — `/healthz`, Settings → About and the
@@ -197,7 +225,8 @@ token. These responses changed:
 - **CI and tests** — every PR into main runs the full 14-gate battery on
   amd64 (`.github/workflows/ci.yml`, the same `gates.yml` as the release
   workflow); flaky tests were fixed and retries reduced; the weekly
-  site-liveness check runs again.
+  site-liveness workflow builds the workspace before it runs, on Node 24
+  (no scheduled run has happened since the fix was merged).
 - **TLA+ models** — `tla/` (index: `tla/README.md`): JobLifecycle,
   EngineState, FavoritesPipe, LibraryLayout, SyncInstall, WsBackfill.
 
@@ -229,6 +258,27 @@ token. These responses changed:
 - With `FMD_HTTP_ALLOW_HOSTS=*`, a public hostname that resolves to a
   private address is not refused (only IP literals are). Narrow the
   allow-list if that matters for your network.
+- **Some outbound paths do not use the proxy or the allow-list yet.**
+  Module and catalog sync (`server/src/sync/`), the FlareSolverr sidecar
+  and webhook deliveries connect directly. With a dead global proxy, a
+  module sync still succeeds by going direct. Planned for 0.6.
+- **Module requests carry their cookies across a redirect to another
+  origin.** When a site's request (info, chapter or page list, login)
+  is redirected to a different host, the engine re-sends the module's
+  headers and its cookie jar to that host. FMD2 does the same
+  (`httpsendthread.pas:642-674`). Only page-image and cover fetches drop
+  credentials on a cross-origin redirect. Planned for 0.6.
+- The FlareSolverr sidecar (`--profile browser`) publishes port 8191 on
+  every host interface. Its API can fetch any URL, so firewall it or
+  remove the `ports:` entry if the host is reachable from the LAN (the
+  app reaches it on the compose network without it).
+- Deleting a running download leaves its work folder under
+  `staging/work/` until the next restart, which removes it.
+- The CI and release gates do not build the image or render the compose
+  files: their container has no docker CLI, so the e2e legs run the
+  process-mode twin and `scripts/compose-check.sh` skips. The release
+  workflow's `image` job is the first image build
+  (`docs/docker-pinning.md`).
 
 ### Version string
 

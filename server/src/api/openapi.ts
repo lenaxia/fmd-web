@@ -497,7 +497,9 @@ const OPERATIONS: readonly RouteOperation[] = [
       'adapters") — one generic JSON POST destination; translating events into any chat/push ' +
       'service is the receiving operator\'s business, never adapter code in this app. `url` is ' +
       'the OFF state when empty (default); a non-empty url must be http(s) (typed 400 otherwise). ' +
-      '`secret` is write-only: omitted keeps the stored secret, `""` makes deliveries unsigned; ' +
+      '`secret` is write-only: omitted keeps the stored secret only while `url` is unchanged ' +
+      '(a new url without a secret clears it, so the old key is never sent to a new receiver), ' +
+      '`""` makes deliveries unsigned; ' +
       'responses report only `webhook.secretSet`. ' +
       'A non-empty `secret` HMAC-SHA256-signs every delivery: X-FMD-Signature: sha256=<hex> over ' +
       'the exact request body. `events` toggles the three runtime classes independently: ' +

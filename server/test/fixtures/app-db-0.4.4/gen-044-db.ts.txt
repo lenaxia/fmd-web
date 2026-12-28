@@ -1,0 +1,76 @@
+// One-shot generator: boots the REAL v0.4.4 runtime (6f6231f) on a stub
+// substrate and writes the favorites a 0.4.4 user can have into app.db.
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { NormalizedInfo } from '@fmd/contract';
+import { buildRuntime } from '../../src/runtime/assembly.js';
+import { BootGatedStub, STUB_MODULE_ID, bootGateConfig } from './boot-gated-stub.js';
+
+const NEVER = 'https://boot-gate.example/manga/never-checked';
+const CHECKED_AUTO = 'https://boot-gate.example/manga/checked-auto';
+const CHECKED_BADGE = 'https://boot-gate.example/manga/checked-badge';
+
+const chapters = (url: string, n: number): string[] =>
+  Array.from({ length: n }, (_, i) => `${url}/ch/${String(i + 1)}`);
+
+class PerUrlStub extends BootGatedStub {
+  override createInfoService(): ReturnType<BootGatedStub['createInfoService']> {
+    return {
+      getInfo: async (_moduleId: string, url: string): Promise<NormalizedInfo> => {
+        const links = chapters(url, 3);
+        return {
+          title: url.split('/').pop() ?? '',
+          altTitles: '', authors: '', artists: '', genres: '',
+          status: 'Ongoing', summary: '', coverLink: '', url, link: url,
+          chapterLinks: links,
+          chapterNames: links.map((_, i) => `Chapter ${String(i + 1)}`),
+          numChapter: links.length,
+        };
+      },
+      dispose: async (): Promise<void> => undefined,
+    };
+  }
+}
+
+async function main(): Promise<void> {
+  const dataDir = process.argv[2];
+  if (dataDir === undefined) throw new Error('usage: gen-044-db <dataDir>');
+  fs.rmSync(dataDir, { recursive: true, force: true });
+  const stub = new PerUrlStub(() => 'http://127.0.0.1:9', { registryReleased: true });
+  const rt = await buildRuntime({
+    config: bootGateConfig(dataDir),
+    log: (m: string): void => { console.log(`[0.4.4] ${m}`); },
+    version: '0.4.4',
+    substrate: stub,
+  });
+  await rt.bootstrap.run();
+  const inject = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: Record<string, unknown>): Promise<unknown> => {
+    const res = await rt.app.inject({ method, url, ...(payload !== undefined ? { payload } : {}) });
+    console.log(`${method} ${url} -> ${String(res.statusCode)}`);
+    if (res.statusCode >= 400) throw new Error(res.body);
+    return res.body === '' ? undefined : JSON.parse(res.body);
+  };
+  // Default scheduler settings: 0.4.4 never schedules a favorite added after boot (story 03 F2).
+  const add = async (url: string, autoDownload: boolean): Promise<string> => {
+    const body = (await inject('POST', '/api/favorites', { moduleId: STUB_MODULE_ID, url, autoDownload })) as { favorite: { id: string } };
+    return body.favorite.id;
+  };
+  await add(NEVER, true);
+  const auto = await add(CHECKED_AUTO, true);
+  const badge = await add(CHECKED_BADGE, false);
+  // A 0.4.4 check-now: auto-download dual-writes the list, badge-only keeps it empty.
+  await inject('POST', `/api/favorites/${encodeURIComponent(auto)}/check`);
+  await inject('POST', `/api/favorites/${encodeURIComponent(badge)}/check`);
+  // Drop the jobs 0.4.4 queued for the backlog (the user cancelled the flood).
+  const jobs = (await inject('GET', '/api/jobs')) as { jobs: Array<{ id: string }> };
+  for (const job of jobs.jobs) {
+    await inject('DELETE', `/api/jobs/${job.id}`);
+  }
+  await rt.dispose();
+  console.log(`wrote ${path.join(dataDir, 'app.db')}`);
+}
+
+main().catch((error: unknown) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -8,6 +8,47 @@ semver (0.x = pre-1.0 development line).
 
 ## [0.5.0] — 2026-12-28
 
+- **Fixed: release-audit gaps (story 34, `tsk-tranquil-kelp-tints`)** —
+  the pre-tag audit (`AUDIT: FAIL`) found these, and they ship in 0.5.0:
+  - **Favorites added on 0.4.x no longer flood their backlog.** 0.4.x
+    stored an empty known-chapter list for a new favorite, so its first
+    0.5.0 check reported every chapter as new (inbox rows, the digest
+    count and, with auto-download on, one download per chapter). The
+    store now marks every favorite whose list is empty once, in the same
+    transaction that adds the marker column (`known_seed_pending`). That
+    favorite's next successful check stores the live list as known (FMD2
+    seeds every add, `uFavoritesManager.pas:1213-1232`) and reports 0 new.
+    Later boots never mark again, so favorites created or seeded on 0.5
+    keep reporting genuinely new chapters. An empty live list or a failed
+    check keeps the marker, and a website transfer carries it. Regression
+    test on a real 0.4.4 `app.db` (`server/test/fixtures/app-db-0.4.4/`,
+    written by the v0.4.4 runtime).
+  - **`FMD_AUTH` is whitelisted.** Caddy reads the snippet `import` as a
+    glob, so a value such as `x*` matched nothing and silently dropped
+    both the SSO and the public overlay's 403. `docker/Caddyfile` now
+    answers 403 for any value other than `none`, `authelia`, `authentik`
+    or `oauth2-proxy`, before any snippet runs.
+  - **Base image re-pinned.** `node:24-bookworm-slim` is now
+    `sha256:57701ab7…` in the Dockerfile, the e2e mock, compose-check
+    and `docs/docker-pinning.md`. The old pin had drifted, and
+    `scripts/compose-check.sh` failed on any host with a docker CLI. A
+    new offline test keeps the five copies in agreement. The release
+    workflow comment and the docs no longer claim that the gates build
+    the image: the gates container has no docker CLI.
+  - **Release notes say exactly what is covered.** The proxy and
+    allow-list cover site requests, not sync, FlareSolverr or webhooks.
+    Cookie and `Authorization` stripping on cross-origin redirects
+    applies to page-image and cover fetches, not to module requests
+    (FMD2 parity, `httpsendthread.pas:642-674`). Both gaps are listed as
+    known issues, along with the FlareSolverr port and the work folder a
+    deleted running job leaves.
+  - Smaller fixes: a refused save-to shows the server's reason (the
+    first validation issue) instead of "invalid favorite update body".
+    The OpenAPI text says a webhook secret is kept only while the URL is
+    unchanged. README gains the `FMD_CATALOG_LIVE_*` rows, its layout
+    tree and browser-profile text match `docker/compose.yml`, and the
+    examples pin v0.5.0. `web/dist-web` is rebuilt from this tree.
+
 - **Release prep: version 0.5.0, upgrade notes, TLA+ models in the repo
   (story 21, `tsk-profane-ironwood-hauls`)** — the root `package.json`
   (and the workspace mirrors) read 0.5.0, so `/healthz`, the boot log and
