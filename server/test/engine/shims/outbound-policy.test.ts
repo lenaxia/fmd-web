@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createServer as createHttpServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import {
   OUTBOUND_REFUSED,
   OutboundPolicies,
@@ -174,6 +176,42 @@ describe('OutboundPolicy.fetch (async: page images, covers)', (): void => {
     const policy = new OutboundPolicy({ allowedHosts: [] });
     const target = encodeURIComponent('http://cdn.offlist.test/img/1.png');
     await expect(policy.fetch(`${origin.base}/redirect?to=${target}`)).rejects.toBeInstanceOf(OutboundRefusedError);
+  });
+
+  it('a cross-origin redirect drops Cookie/Authorization; a same-origin one keeps them (PR #1 review note 1)', async (): Promise<void> => {
+    const seen: { path: string; headers: Record<string, string | string[] | undefined> }[] = [];
+    const server = createHttpServer((req, res): void => {
+      seen.push({ path: req.url ?? '', headers: { ...req.headers } });
+      const port = (server.address() as AddressInfo).port;
+      if (req.url === '/start') {
+        res.writeHead(302, { location: `http://127.0.0.1:${String(port)}/same` }).end();
+      } else if (req.url === '/same') {
+        // 127.0.0.1 → localhost: same server, DIFFERENT origin.
+        res.writeHead(302, { location: `http://localhost:${String(port)}/cross` }).end();
+      } else {
+        res.writeHead(200).end('ok');
+      }
+    });
+    await new Promise<void>((resolve): void => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const response = await new OutboundPolicy().fetch(`http://127.0.0.1:${String(port)}/start`, {
+        headers: { Cookie: 'session=site-a', Authorization: 'Basic eDp5', Referer: 'https://site-a.example/', 'User-Agent': 'fmd' },
+      });
+      expect(response.status).toBe(200);
+      const byPath = Object.fromEntries(seen.map((entry) => [entry.path, entry.headers]));
+      expect(byPath['/same']?.['cookie']).toBe('session=site-a');
+      expect(byPath['/same']?.['authorization']).toBe('Basic eDp5');
+      expect(byPath['/cross']?.['cookie']).toBeUndefined();
+      expect(byPath['/cross']?.['authorization']).toBeUndefined();
+      expect(byPath['/cross']?.['user-agent']).toBe('fmd');
+    } finally {
+      await new Promise<void>((resolve): void => {
+        server.close((): void => resolve());
+      });
+    }
   });
 
   it('redirects are capped at FMD2 FMaxRedirect (5)', async (): Promise<void> => {
