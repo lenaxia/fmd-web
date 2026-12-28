@@ -1160,12 +1160,21 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
       limit: query.limit,
     };
 
+    // the cache answers only for the catalog + registry state it was
+    // filled over, and never stores while the bootstrap is still
+    // installing catalogs (a first-run empty answer must not outlive
+    // the ready flip — ux-desktop D-10)
+    searchCache.observeEpoch(
+      `${String(services.catalogs.revision?.() ?? 0)}:${String(services.modules.revision?.() ?? 0)}`,
+    );
     const cached: AllSitesSearchResponseT | undefined = searchCache.get(input);
     if (cached !== undefined) {
       return cached;
     }
     const parsed = AllSitesSearchResponseSchema.parse(await unionSearch.search(input));
-    searchCache.put(input, parsed);
+    if (services.readiness?.().ready !== false) {
+      searchCache.put(input, parsed);
+    }
     return parsed;
   });
 

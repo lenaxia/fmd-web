@@ -476,7 +476,21 @@ export class RefreshableModuleService implements ModuleService {
     );
   }
 
+  /** Bumped on every registry reload and every patch (see revision()). */
+  private registryRevision = 0;
+
+  /**
+   * Registry revision: changes whenever the set of sites, or a site's
+   * enabled state, may have changed — a module sync reload or a patch.
+   * The /api/search cache keys on it (a reload must not serve a union
+   * computed over the previous registry).
+   */
+  revision(): number {
+    return this.registryRevision;
+  }
+
   refresh(rows: readonly RegistrationRecord[]): void {
+    this.registryRevision += 1;
     this.current = new InMemoryModuleService(
       rows,
       this.browserProfileEnabled,
@@ -509,6 +523,7 @@ export class RefreshableModuleService implements ModuleService {
       proxy?: import('../api/schemas.js').ProxySettingsT | null;
     },
   ): ModuleSummaryT {
+    this.registryRevision += 1;
     return this.current.update(id, patch);
   }
 

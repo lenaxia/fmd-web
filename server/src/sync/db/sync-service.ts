@@ -29,7 +29,6 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type {
-  CatalogStore,
   CatalogSyncResult,
   CatalogSyncService,
   CatalogUpdateCheck,
@@ -108,7 +107,7 @@ interface CommitRow {
 }
 
 export class CatalogSync implements CatalogSyncService {
-  readonly store: CatalogStore;
+  readonly store: CatalogFileStore;
 
   private readonly dataDir: string;
   private readonly dbUrl: string;

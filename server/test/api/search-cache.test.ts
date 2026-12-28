@@ -72,6 +72,21 @@ describe('SearchResponseCache', () => {
     expect(cache.get(input({ q: 'beta' }))).toBeUndefined();
   });
 
+  it('observeEpoch(): a changed data epoch orphans every cached page; the same epoch keeps them (story 29)', () => {
+    const cache = new SearchResponseCache({ clock: fakeClock() });
+    cache.observeEpoch('0:1');
+    cache.put(input(), page('before-install'));
+    cache.observeEpoch('0:1');
+    expect(cache.get(input())?.nextCursor).toBe('before-install');
+    // a catalog landed (install revision 0 → 1): the empty-era answer must not serve
+    cache.observeEpoch('1:1');
+    expect(cache.get(input())).toBeUndefined();
+    cache.put(input(), page('after-install'));
+    // a module sync reload (registry revision 1 → 2)
+    cache.observeEpoch('1:2');
+    expect(cache.get(input())).toBeUndefined();
+  });
+
   it('LRU-evicts the least-recently-used entry at capacity', () => {
     const cache = new SearchResponseCache({ maxEntries: 2, clock: fakeClock() });
     cache.put(input({ q: 'a' }), page('a'));
