@@ -1215,15 +1215,32 @@ export class SqliteLibraryStore implements LibraryStore {
    * downloaded" probe — the finished state, not the enqueue-time ledger.
    */
   public hasLibraryFileForChapter(moduleId: string, mangaUrl: string, chapterLink: string, sinceMs?: number): boolean {
+    return this.libraryFilePathForChapter(moduleId, mangaUrl, chapterLink, sinceMs) !== undefined;
+  }
+
+  /**
+   * The ABSOLUTE path (on the current root, portable-data-dir) of the
+   * newest library file `hasLibraryFileForChapter` would count, or
+   * undefined.
+   */
+  public libraryFilePathForChapter(
+    moduleId: string,
+    mangaUrl: string,
+    chapterLink: string,
+    sinceMs?: number,
+  ): string | undefined {
     const row = this.options.db
       .prepare(
-        `SELECT 1 AS hit FROM library_files
+        `SELECT path FROM library_files
           WHERE module_id IN (?, ?) AND manga_url = ? AND lower(chapter_link) = lower(?)
             AND (state IS NULL OR state <> 'missing') AND created_at > ?
+          ORDER BY created_at DESC, id DESC
           LIMIT 1`,
       )
-      .get(moduleId, sanitizeFileName(moduleId), mangaUrl, chapterLink, sinceMs ?? Number.NEGATIVE_INFINITY) as { hit: number } | undefined;
-    return row !== undefined;
+      .get(moduleId, sanitizeFileName(moduleId), mangaUrl, chapterLink, sinceMs ?? Number.NEGATIVE_INFINITY) as
+      | { path: string }
+      | undefined;
+    return row === undefined ? undefined : this.resolved(row.path);
   }
 
   /**

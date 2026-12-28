@@ -57,12 +57,15 @@ export interface FavoriteSchedulerOptions {
   /** Failure sink — a failed check must never break the loop. */
   readonly onError?: (favorite: SchedulerFavorite, error: unknown) => void;
   /**
-   * Sweep-idle seam (webhook story, D1 §3 pipeline): fires when a
+   * Sweep-boundary seam (webhook story, D1 §3 pipeline): fires when a
    * check sweep ENDS — the running set just drained AND no favorite is
    * due at the current clock time (a completion that immediately
    * re-claims the next due favorite does NOT end the sweep; the
-   * contiguous busy period is the sweep). The favorites.digest
-   * consumer hangs off this; absent = no sweep boundary observed.
+   * contiguous busy period is the sweep). A busy period that never
+   * ends (the sweep outgrew the interval) is cut into rounds: a sweep
+   * also ends when a favorite it already checked is due again (TLA+
+   * FavoritesPipe F13). The favorites.digest consumer hangs off this;
+   * absent = no sweep boundary observed.
    */
   readonly onSweepIdle?: () => void;
 }
@@ -92,6 +95,11 @@ export class FavoriteScheduler {
 
   private readonly nextDue = new Map<string, number>();
   private readonly running = new Set<string>();
+  /**
+   * Favorites whose check completed in the current sweep (TLA+
+   * FavoritesPipe F13): one of them due again means the round wrapped.
+   */
+  private readonly sweepChecked = new Set<string>();
   private stopped = true;
   /** Set by stop(): the loop never restarts after dispose. */
   private disposed = false;
@@ -270,6 +278,18 @@ export class FavoriteScheduler {
     return true;
   }
 
+  /** True when a favorite already checked in this sweep is due again. */
+  private sweepWrapped(): boolean {
+    const now = this.clock.now();
+    for (const key of this.sweepChecked) {
+      const at = this.nextDue.get(key);
+      if (at !== undefined && at <= now) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** interval + jitter — the next check lands in `[I, I+J)` after this one. */
   private nextDelayMs(favorite: SchedulerFavorite): number {
     const base = this.intervalFor(favorite);
@@ -317,6 +337,7 @@ export class FavoriteScheduler {
       })
       .then((): void => {
         this.running.delete(key);
+        this.sweepChecked.add(key);
         // Next due = completion time + interval + jitter (:376 parity —
         // the check stamps lastCheck, the cadence counts from it).
         const delayMs = this.nextDelayMs(favorite);
@@ -325,22 +346,29 @@ export class FavoriteScheduler {
         } else {
           this.nextDue.delete(key);
         }
+        // Sweep boundary (webhook story, D1 §3): the contiguous busy
+        // period ends here — nothing in flight AND nothing due at the
+        // clock (a completion with the next favorite still due does NOT
+        // end the sweep; the re-dispatch below claims it). TLA+
+        // FavoritesPipe F13: once favorites ÷ maxConcurrent × the check
+        // time outgrows the interval, early favorites are due again
+        // before the rest were checked and the busy period never ends —
+        // favorites.digest starved forever. So a busy sweep ALSO ends
+        // when a favorite it already checked is due again (the round
+        // wrapped): one digest per round in overload, and a short busy
+        // period still ends exactly once, at idle.
+        const idle = this.running.size === 0 && this.nothingDueNow();
+        if (idle || this.sweepWrapped()) {
+          try {
+            this.onSweepIdle();
+          } catch {
+            // a digest seam must never break the loop
+          }
+          this.sweepChecked.clear();
+        }
         const resolveDrain = this.drained;
-        if (this.running.size === 0) {
-          // Sweep boundary (webhook story, D1 §3): the contiguous busy
-          // period ends here — nothing in flight AND nothing due at the
-          // clock (a completion with the next favorite still due does
-          // NOT end the sweep; the re-dispatch below claims it).
-          if (this.nothingDueNow()) {
-            try {
-              this.onSweepIdle();
-            } catch {
-              // a digest seam must never break the loop
-            }
-          }
-          if (resolveDrain !== undefined) {
-            resolveDrain();
-          }
+        if (this.running.size === 0 && resolveDrain !== undefined) {
+          resolveDrain();
         }
         this.dispatch();
       });

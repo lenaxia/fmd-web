@@ -97,8 +97,11 @@ export interface FavoritesEngineDeps {
    * [upgrade-seed] A pre-0.5 favorite's first successful check stored
    * the live list as known (`chapters` links) instead of reporting it as
    * new. Absent = silent (hermetic tests); the assembly logs it.
+   * `pendingBelow` is set when the live list was shorter than the
+   * stored 0.4.x count: the links were merged but the marker stays
+   * (TLA+ FavoritesPipe F17).
    */
-  readonly onKnownSeed?: (favorite: FavoriteRow, chapters: number) => void;
+  readonly onKnownSeed?: (favorite: FavoriteRow, chapters: number, pendingBelow?: number) => void;
   /** Wall/fake clock (epoch ms). */
   readonly now?: () => number;
 }
@@ -194,27 +197,39 @@ export class FavoritesEngine {
     // links already on the list (a completion merged before this check)
     // stay. An empty live list (a scrape that returned nothing) leaves
     // the marker in place, so the next real list still seeds.
+    // TLA+ FavoritesPipe F17: a truncated but parseable list (a site
+    // that paged out, a half-rendered page) seeded only part of the
+    // backlog and the rest flooded the inbox at the next check. So the
+    // marker also stays while the live list is SHORTER than the chapter
+    // count the 0.4.x check stored: those links are merged (seeding is
+    // additive and idempotent) and the next check merges again. Each
+    // check writes its count, so the bar is "not shorter than the last
+    // listing": a series that really lost chapters clears on the next
+    // check that agrees, and the marker can never pin a favorite.
     if (favorite.knownSeedPending === true) {
       const seeded = live.chapterLinks.length > 0;
+      const storedCount = favorite.currentChapter ?? 0;
+      const complete = seeded && live.chapterLinks.length >= storedCount;
       this.deps.store.recordFavoriteCheck(mangaKey, {
-        currentChapter: live.chapterLinks.length,
         status: live.status,
         lastCheck: this.now(),
         newChapterCount: 0,
+        // An empty list keeps the stored count too: it must not lower the bar.
         ...(seeded
           ? {
+              currentChapter: live.chapterLinks.length,
               downloadedChapterList: mergeCaseInsensitive(
                 favorite.downloadedChapterList ?? '',
                 linesToText([...live.chapterLinks]),
               ),
-              knownSeedPending: false,
+              ...(complete ? { knownSeedPending: false } : {}),
             }
           : {}),
         ...(live.coverLink !== '' ? { coverLink: live.coverLink } : {}),
       });
       const updated = this.deps.store.getFavorite(mangaKey) ?? favorite;
       if (seeded) {
-        this.deps.onKnownSeed?.(updated, live.chapterLinks.length);
+        this.deps.onKnownSeed?.(updated, live.chapterLinks.length, complete ? undefined : storedCount);
       }
       return { favorite: updated, outcome: 'checked', newChapters: [], queuedDownloads: 0, transferIngest: false };
     }
