@@ -40,6 +40,7 @@ import {
   ALLOW_HOSTS_FIX_HINT,
   DEFAULT_TIMEOUT_MS,
   DEFAULT_USER_AGENT,
+  isLoopbackHost,
   OutboundPolicy,
 } from '../engine/facade.js';
 
@@ -75,17 +76,6 @@ export const COVER_MAX_AGE_FLOOR_SECONDS = 3600;
 export const COVER_MAX_AGE_CAP_SECONDS = 86_400;
 const DEFAULT_MAX_CACHE_BYTES = 256 * 1024 * 1024;
 const DEFAULT_MAX_IMAGE_BYTES = 16 * 1024 * 1024;
-
-function isLoopbackHost(host: string): boolean {
-  const s = host.toLowerCase();
-  return (
-    s === 'localhost' ||
-    s.endsWith('.localhost') ||
-    s.startsWith('127.') ||
-    s === '::1' ||
-    s === '[::1]'
-  );
-}
 
 /** Registrable domain of a hostname (last two labels; three under a
  * known multi-part second level). Single-label hosts are themselves. */

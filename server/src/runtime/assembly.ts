@@ -53,6 +53,7 @@ import {
   ModuleStateService,
   OutboundPolicies,
   SyncHostGate,
+  createProxiedFetch,
   normalizeProxyConfig,
   setDefaultRequestTimeoutMs,
   type ModuleRuntime,
@@ -65,6 +66,7 @@ import {
 import type { ModuleSummaryT, OptionValueT, ProxySettingsT } from '../api/schemas.js';
 import { DEFAULT_WEBHOOK_EVENT_TOGGLES, ProxySettingsSchema } from '../api/schemas.js';
 import { createModuleSyncService } from '../sync/modules/service.js';
+import { CodeloadArchiveFetcher } from '../sync/modules/fetch.js';
 import { FileSyncStateStore } from '../sync/modules/state.js';
 import { recoverModuleTree } from '../sync/modules/swap.js';
 import { ModuleTreeGuard, singleFlight } from '../sync/modules/tree-guard.js';
@@ -607,7 +609,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     config.httpAllowedHosts.length === 0
       ? `egress: FMD_HTTP_ALLOW_HOSTS unset — module HTTP is loopback-only, every live site call will be refused; ${ALLOW_HOSTS_FIX_HINT}`
       : `egress: module HTTP allow-list FMD_HTTP_ALLOW_HOSTS=${config.httpAllowedHosts.join(',')}` +
-          ' (private/link-local IP literals stay refused unless listed)',
+          ' (private/link-local targets — IP literals and DNS answers — stay refused unless listed)',
   );
   const egress = new EgressPolicy({
     allow: [...config.httpAllowedHosts, '127.0.0.1', 'localhost', '::1'],
@@ -640,7 +642,19 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // serialized (F4a), and concurrent module syncs join the in-flight
   // one (NEW-3) — the second caller gets the same result.
   const treeGuard = new ModuleTreeGuard();
-  const moduleSyncService = createModuleSyncService(config.moduleSync, { hostFactory: luaHostFactory });
+  // [outbound-dns] platform sync traffic (GitHub module tree, FMD2-DB
+  // catalogs) rides the operator's GLOBAL proxy when one is set — fail
+  // closed, no direct fallback (story 07 follow-up: both used to go
+  // direct). LATE-BOUND: the settings service is constructed further
+  // down; the getter reads it at request time, so a proxy PUT applies to
+  // the next sync request. Until bound (no sync can run before the
+  // listener exists) it reads "no proxy".
+  const platformProxy: { of: () => ProxyConfig | undefined } = { of: (): ProxyConfig | undefined => undefined };
+  const platformFetch = createProxiedFetch((): ProxyConfig | undefined => platformProxy.of());
+  const moduleSyncService = createModuleSyncService(config.moduleSync, {
+    hostFactory: luaHostFactory,
+    fetcher: new CodeloadArchiveFetcher({ fetchImpl: platformFetch.fetch }),
+  });
   const moduleSync = {
     sync: singleFlight(() => treeGuard.exclusive(() => moduleSyncService.sync())),
   };
@@ -657,6 +671,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     dataDir: config.dataDir,
     ...(config.dbUrl !== undefined ? { dbUrl: config.dbUrl } : {}),
     ...(config.dbApiBase !== undefined ? { apiBase: config.dbApiBase } : {}),
+    fetchImpl: platformFetch.fetch,
     // The update check re-verifies every catalog this instance holds —
     // the bootstrap list AND user-installed ones (NEW-2).
     knownCatalogIds: (): readonly string[] => catalogIdsToRefresh(),
@@ -739,9 +754,15 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     preferredLookup,
   );
   const bypass = browserProfileEnabled
-    ? new FlareSolverrBypassExecutor({ baseUrl: config.browserSidecarUrl })
+    ? new FlareSolverrBypassExecutor({ baseUrl: config.browserSidecarUrl, allowedHosts: config.httpAllowedHosts })
     : undefined;
   const settings = new InMemorySettingsService(moduleService, config.browserSidecarUrl);
+  platformProxy.of = (): ProxyConfig | undefined => {
+    const global = settings.get().proxy;
+    return global.type === ''
+      ? undefined
+      : normalizeProxyConfig(global.type, global.host, global.port, global.user, global.pass);
+  };
   const proxyFor = (moduleId: string): ProxyConfig | undefined => {
     const effective = settings.effectiveProxy(moduleId);
     return effective === undefined
@@ -1792,6 +1813,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       bypass?.dispose();
       transport.dispose();
       await outboundPolicies.dispose();
+      await platformFetch.close();
       engineThread?.dispose();
       walkThread?.dispose();
       (catalogSync.store as CatalogFileStore).closeAll();

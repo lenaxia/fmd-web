@@ -211,6 +211,10 @@ if not any("8191/health" in str(part) for part in hc):
 profiles = fl.get("profiles") or []
 if "browser" not in profiles:
     fail("flaresolverr must carry profiles: [browser]")
+if fl.get("ports"):
+    fail(f"flaresolverr must NOT publish a host port (unauthenticated fetch-anything API; compose network only), got {fl.get('ports')}")
+if fl.get("network_mode") == "host":
+    fail("flaresolverr must not run with network_mode: host")
 app_env = (services.get("app") or {}).get("environment") or {}
 sidecar = app_env.get("FMD_WEB_BROWSER_SIDECAR_URL")
 if sidecar is None:
@@ -220,7 +224,7 @@ if sidecar is None:
 allow = app_env.get("FMD_HTTP_ALLOW_HOSTS")
 if os.environ.get("FMD_HTTP_ALLOW_HOSTS") is None and allow != "*":
     fail(f"docker/compose.yml app must default FMD_HTTP_ALLOW_HOSTS to '*' (live site traffic), got {allow!r}")
-print("[compose-check] §5.11 browser profile OK (digest-pinned flaresolverr + healthcheck + sidecar env pass-through)")
+print("[compose-check] §5.11 browser profile OK (digest-pinned flaresolverr + healthcheck + unpublished port + sidecar env pass-through)")
 
 # Required reverse proxy (story 20) — the user-facing standalone render:
 # the app publishes NO port and trusts only the bundled proxy; the proxy

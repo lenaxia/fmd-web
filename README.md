@@ -73,7 +73,9 @@ Put the app on its network and set `FMD_TRUSTED_PROXIES` and
 is loopback-only and every site call fails with `loopback transport
 refuses non-loopback host: <host> — set FMD_HTTP_ALLOW_HOSTS …`. Images
 built after 0.4.4 and `docker/compose.yml` default it to `*` (any
-public host; private/link-local IP literals stay refused, covers stay
+public host; private/link-local targets stay refused — IP literals and
+hostnames that resolve to them, also for URLs handed to the FlareSolverr
+sidecar — covers stay
 bound to their module's domain); older tags need the `-e` above. Narrow
 it to a csv of site hosts (`-e FMD_HTTP_ALLOW_HOSTS=mangapill.com,…`)
 to pin egress — a site's off-domain image CDN then needs its own entry.
@@ -376,7 +378,7 @@ everything runs on the built-in `GITHUB_TOKEN`. The weekly
 | `FMD_BOOTSTRAP_DELAY_MS` | `0` | D20 minimum stage wall time (demo/e2e observability; leave 0 in production) |
 | `FMD_BOOTSTRAP_DISABLE` | unset | D20 disable switch: `1` skips the first-run module+catalog sync ENTIRELY (bootstrap short-circuits to done, `/readyz` stays green, the lua-tree readiness check is dropped — the operator owns provisioning) |
 | `FMD_NORMALIZE_PATHS` | unset | D5 opt-out: `1` (or the `--normalize-paths` CLI alias) switches filename resolution from the default Windows-desktop parity (tail truncation over `CurrentMaxFileNameLength`) to sanitized Linux-normalized paths — same sanitization, control units deleted, NO tail truncation |
-| `FMD_HTTP_ALLOW_HOSTS` | empty (image + `docker/compose.yml`: `*`) | Non-loopback hosts module HTTP, page images and covers may reach over http/https (csv; `*` = any public host — required for live site traffic; TLS-verified, SNI set); loopback is always allowed; private/link-local IP literals stay refused even under `*`; with an explicit csv, a site's off-domain image CDN needs its own entry. Unset/empty = loopback-only: every site call fails `loopback transport refuses non-loopback host: <host> — set FMD_HTTP_ALLOW_HOSTS …` (502 on `/api/info`) |
+| `FMD_HTTP_ALLOW_HOSTS` | empty (image + `docker/compose.yml`: `*`) | Non-loopback hosts module HTTP, page images and covers may reach over http/https (csv; `*` = any public host — required for live site traffic; TLS-verified, SNI set); loopback is always allowed; private/link-local targets stay refused even under `*` (IP literals and hostnames whose DNS answer is private — checked on the dialed address, and on every URL sent to the FlareSolverr sidecar before it is sent; a name like `127.0.0.1.nip.io` is not loopback; name a LAN host exactly to admit it); with an explicit csv, a site's off-domain image CDN needs its own entry. Unset/empty = loopback-only: every site call fails `loopback transport refuses non-loopback host: <host> — set FMD_HTTP_ALLOW_HOSTS …` (502 on `/api/info`) |
 | `FMD_STATIC_DIR` | image: `/app/web/dist-web` | SPA dist dir served at `/` (explicit value always wins; unset = the image's bundle dir when that path exists, else API-only) |
 | `FMD_WEB_BROWSER_SIDECAR_URL` | empty | §5.11 browser sidecar (FlareSolverr) — enables the `browser` profile wiring |
 | `FMD_FAVORITE_THREADS` / `FMD_FAVORITE_INTERVAL_MS` / `FMD_FAVORITE_JITTER_MS` | scheduler defaults | §7.2 favorites scheduler bounds |

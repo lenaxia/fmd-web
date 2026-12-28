@@ -149,6 +149,9 @@ export {
   OutboundPolicies,
   OutboundRefusedError,
   OUTBOUND_REFUSED,
+  createProxiedFetch,
+  isLoopbackHost,
+  type PlatformFetch,
 } from './shims/outbound-policy.js';
 export { SyncHostGate, type HostGatePort } from './shims/http-hostgate.js';
 export { setDefaultRequestTimeoutMs } from './shims/http-pipeline.js';

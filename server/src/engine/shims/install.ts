@@ -16,7 +16,7 @@ import {
 } from './http-shim.js';
 import type { ProxyConfig } from './http-proxy.js';
 import { withEnforcedProxy } from './outbound-policy.js';
-import type { BypassExecutorPort } from '../sidecar/bypass-adapter.js';
+import { withBypassProxy, type BypassExecutorPort } from '../sidecar/bypass-adapter.js';
 import { installRequireShim } from './lua-require.js';
 // The ONE sanctioned src-side import of the migration module (D4): it
 // supplies the FMD2 EncryptString key to the fmd.crypto Lua surface
@@ -116,6 +116,7 @@ export function installShims(
   options: InstallShimsOptions,
 ): InstalledShims {
   const luaRoot = options.luaRoot ?? FMD2_LUA_ROOT;
+  const initialProxy = options.initialProxy ?? undefined;
   const documents = new Map<number, HttpDocument>();
 
   // Facade identity marker (additive, no facade.ts edit): wrap
@@ -151,14 +152,18 @@ export function installShims(
     documents,
     // §5.11 browser sidecar adapter → the fmd.subprocess stub routes
     // RunCommandHide to it (absent = denied stub, §5.10 known-broken)
-    ...(options.bypass !== undefined ? { bypass: options.bypass } : {}),
+    // The module's effective proxy rides every sidecar solve too
+    // (outbound hardening II): FlareSolverr fetches the site itself, so
+    // without it the browser path went direct (bypass-adapter.ts
+    // withBypassProxy / sidecarProxyParam — fail closed where
+    // FlareSolverr cannot honor the proxy).
+    ...(options.bypass !== undefined ? { bypass: withBypassProxy(options.bypass, initialProxy) } : {}),
   });
 
   // The settings proxy reaches every HTTP object (operator review F4:
   // it used to be dropped here, so every module hop went direct) and is
   // pinned on the transport, so a configured proxy can never fall back
   // to a direct hop (outbound-policy.ts).
-  const initialProxy = options.initialProxy ?? undefined;
   const transport =
     options.transport !== undefined ? withEnforcedProxy(options.transport, initialProxy) : undefined;
   let lastHandle: ReturnType<typeof makeHttpShim> | undefined;

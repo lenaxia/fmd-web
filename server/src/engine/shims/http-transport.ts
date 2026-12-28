@@ -1,5 +1,6 @@
 import { Worker } from 'node:worker_threads';
 import { firstCrlfIndex } from './http-headers.js';
+import { isLoopbackName, PRIVATE_SUBNETS, privateAddressRefusal } from './private-address.js';
 
 /**
  * Transport port (DESIGN §5.4): one HTTP hop — no redirects, no
@@ -194,13 +195,96 @@ const LOOPBACK_WORKER_SCRIPT = `
   const tlsCa = (workerData.tlsCa || []).map((p) => String(p));
   const tlsVerify = workerData.tlsVerify !== false;
   const ALLOW_HOSTS_FIX_HINT = ${JSON.stringify(ALLOW_HOSTS_FIX_HINT)};
+  const dns = await import('node:dns');
   let lastSeq = 0;
 
+  // ── resolve-then-connect guard (private-address.ts, mirrored) ──────
+  // The direct socket's OWN lookup hook resolves once, range-checks
+  // EVERY address, and hands the socket only those addresses: what was
+  // checked is what is connected to (no second, rebindable lookup).
+  const privateList = new net.BlockList();
+  for (const [a, p, f] of workerData.privateSubnets) privateList.addSubnet(a, p, f);
+  const loopbackList = new net.BlockList();
+  loopbackList.addSubnet('127.0.0.0', 8, 'ipv4');
+  loopbackList.addSubnet('::1', 128, 'ipv6');
+  const refusalTemplate = String(workerData.privateRefusalTemplate);
+  // allow-list CIDR entries re-admit their range (EgressPolicy parity)
+  const allowedRanges = new net.BlockList();
+  for (const entry of allowedHosts) {
+    const slash = entry.indexOf('/');
+    if (slash === -1) continue;
+    const head = entry.slice(0, slash);
+    const addr = head.startsWith('[') && head.endsWith(']') ? head.slice(1, -1) : head;
+    const prefix = Number(entry.slice(slash + 1));
+    const fam = net.isIP(addr) === 4 ? 'ipv4' : net.isIP(addr) === 6 ? 'ipv6' : null;
+    if (fam === null || !Number.isInteger(prefix) || prefix < 0 || prefix > (fam === 'ipv4' ? 32 : 128)) continue;
+    allowedRanges.addSubnet(addr, prefix, fam);
+  }
+  // test seam: host → successive answers (the last one repeats)
+  const resolveOverrides = new Map(Object.entries(workerData.resolveOverrides || {})
+    .map(([h, answers]) => [String(h).toLowerCase(), answers.map((a) => [...a])]));
+  const bareIp = (a) => (String(a).startsWith('[') && String(a).endsWith(']') ? String(a).slice(1, -1) : String(a));
+  const famOf = (a) => (net.isIP(a) === 4 ? 'ipv4' : net.isIP(a) === 6 ? 'ipv6' : null);
+
+  function resolvedRefusal(host, address) {
+    const ip = bareIp(address);
+    const fam = famOf(ip);
+    if (fam === null || !privateList.check(ip, fam)) return null;
+    const name = bareIp(host).toLowerCase();
+    if (isLoopbackHost(name) && loopbackList.check(ip, fam)) return null;
+    if (allowedHosts.has(name) || allowedHosts.has(ip.toLowerCase()) || allowedHosts.has('[' + ip.toLowerCase() + ']')) return null;
+    if (allowedRanges.check(ip, fam)) return null;
+    return refusalTemplate.split('%HOST%').join(String(host)).split('%ADDR%').join(ip);
+  }
+
+  function resolveAll(hostname) {
+    const key = String(hostname).toLowerCase();
+    const queue = resolveOverrides.get(key);
+    if (queue !== undefined) {
+      const answer = queue.length > 1 ? queue.shift() : queue[0];
+      return Promise.resolve(answer || []);
+    }
+    return new Promise((resolve, reject) => {
+      dns.lookup(hostname, { all: true, verbatim: true }, (err, addrs) => {
+        if (err) reject(err); else resolve(addrs.map((x) => x.address));
+      });
+    });
+  }
+
+  function guardedLookup(hostname, options, callback) {
+    resolveAll(hostname).then((answer) => {
+      const addrs = answer.map(bareIp).filter((a) => famOf(a) !== null);
+      for (const a of addrs) {
+        const refusal = resolvedRefusal(hostname, a);
+        if (refusal !== null) {
+          const e = new Error(refusal);
+          e.code = 'EOUTBOUNDREFUSED';
+          callback(e, '');
+          return;
+        }
+      }
+      const want = options && (options.family === 4 || options.family === 'IPv4') ? 4
+        : options && (options.family === 6 || options.family === 'IPv6') ? 6 : 0;
+      const pinned = addrs.map((a) => ({ address: a, family: net.isIP(a) }))
+        .filter((x) => want === 0 || x.family === want);
+      if (pinned.length === 0) {
+        const e = new Error('getaddrinfo ENOTFOUND ' + hostname);
+        e.code = 'ENOTFOUND';
+        callback(e, '');
+        return;
+      }
+      if (options && options.all) callback(null, pinned);
+      else callback(null, pinned[0].address, pinned[0].family);
+    }, (err) => callback(err, ''));
+  }
+
+  // isLoopbackName mirror: an IP LITERAL in 127/8 (or ::1), never a
+  // DNS name that merely starts with '127.' (127.0.0.1.nip.io)
   function isLoopbackHost(h) {
-    const s = String(h).toLowerCase();
+    const s = bareIp(String(h).toLowerCase());
     return (
       s === 'localhost' || s.endsWith('.localhost') ||
-      s.startsWith('127.') || s === '::1' || s === '[::1]'
+      (net.isIP(s) === 4 && s.startsWith('127.')) || s === '::1'
     );
   }
 
@@ -396,6 +480,17 @@ const LOOPBACK_WORKER_SCRIPT = `
       return;
     }
     const proxy = req.proxy || null;
+    // literal half, worker side: an IP-literal target never reaches the
+    // lookup hook, so it is range-checked here (WHATWG-normalized —
+    // http://2130706433/ arrives as 127.0.0.1). Applies to proxied hops
+    // too: the literal is known before any proxy sees it.
+    if (net.isIP(bareIp(u.hostname)) !== 0) {
+      const refusal = resolvedRefusal(u.hostname, u.hostname);
+      if (refusal !== null) {
+        writeResult(seq, { ok: false, error: refusal, status: 0, statusText: '', headers: [], setCookie: [], bodyB64: '' });
+        return;
+      }
+    }
     if (proxy !== null && !isAllowedHost(proxy.host)) {
       writeResult(seq, { ok: false, error: 'loopback transport refuses non-loopback proxy host: ' + proxy.host + ' — ' + ALLOW_HOSTS_FIX_HINT, status: 0, statusText: '', headers: [], setCookie: [], bodyB64: '', refused: true });
       return;
@@ -463,7 +558,10 @@ const LOOPBACK_WORKER_SCRIPT = `
       });
       return tlsSock;
     };
-    const issueRequest = (targetHost, targetPort, requestPath, requestHeaders, tunnel, secureHop) => {
+    // guardTarget: a DIRECT hop to the origin (the socket resolves the
+    // origin's name → the guarded lookup). A forward-proxy hop connects
+    // to the operator's proxy, which is configuration, not site input.
+    const issueRequest = (targetHost, targetPort, requestPath, requestHeaders, tunnel, secureHop, guardTarget) => {
       const lib = secureHop ? https : http;
       const upstream = lib.request(
         {
@@ -481,6 +579,7 @@ const LOOPBACK_WORKER_SCRIPT = `
           // only when no agent is set); the tunnel is per-request
           // already, so freshness holds there by construction.
           ...(tunnel ? { createConnection: () => tunnel } : { agent: false }),
+          ...(!tunnel && guardTarget ? { lookup: guardedLookup } : {}),
           // direct https: node does the TLS here, so the trust roots and
           // the verify toggle must ride the request options (tunneled
           // https already has its TLS from wrapTls)
@@ -531,7 +630,7 @@ const LOOPBACK_WORKER_SCRIPT = `
 
     if (proxy === null) {
       if (body.length > 0) headers['Content-Length'] = body.length;
-      issueRequest(u.hostname, originPort, u.pathname + u.search, headers, null, secure);
+      issueRequest(u.hostname, originPort, u.pathname + u.search, headers, null, secure, true);
       return;
     }
     const proxyPort = Number(proxy.port) || (proxy.type === 'HTTP' ? 8080 : 1080);
@@ -546,7 +645,7 @@ const LOOPBACK_WORKER_SCRIPT = `
           pheaders['Proxy-Authorization'] = 'Basic ' +
             Buffer.from(proxy.user + ':' + proxy.pass, 'utf8').toString('base64');
         }
-        issueRequest(proxy.host, proxyPort, req.url, pheaders, null, false);
+        issueRequest(proxy.host, proxyPort, req.url, pheaders, null, false, false);
         return;
       }
       // https through an HTTP forward proxy: CONNECT tunnel, then TLS
@@ -621,14 +720,7 @@ const LOOPBACK_WORKER_SCRIPT = `
 `;
 
 function isLoopbackHost(host: string): boolean {
-  const s = host.toLowerCase();
-  return (
-    s === 'localhost' ||
-    s.endsWith('.localhost') ||
-    s.startsWith('127.') ||
-    s === '::1' ||
-    s === '[::1]'
-  );
+  return isLoopbackName(host);
 }
 
 export interface LoopbackTransportOptions {
@@ -654,6 +746,13 @@ export interface LoopbackTransportOptions {
    * test servers only.
    */
   readonly tlsVerify?: boolean;
+  /**
+   * TEST SEAM (hermetic DNS): hostname → successive resolver answers
+   * for the resolve-then-connect guard; each connection's lookup
+   * consumes the next answer and the last one repeats. Production
+   * leaves it unset (the system resolver).
+   */
+  readonly resolveOverrides?: Readonly<Record<string, ReadonlyArray<readonly string[]>>>;
 }
 
 /**
@@ -672,6 +771,7 @@ export class LoopbackHttpTransport implements HttpTransportPort {
   private readonly allowedHosts: readonly string[];
   private readonly tlsCa: readonly string[];
   private readonly tlsVerify: boolean;
+  private readonly resolveOverrides: Readonly<Record<string, ReadonlyArray<readonly string[]>>>;
   private seq = 0;
   private worker: Worker | null = null;
   private readonly maxWaitMs: number;
@@ -681,6 +781,7 @@ export class LoopbackHttpTransport implements HttpTransportPort {
     this.allowedHosts = (options.allowedHosts ?? []).map((h) => h.toLowerCase());
     this.tlsCa = options.ca ?? [];
     this.tlsVerify = options.tlsVerify ?? true;
+    this.resolveOverrides = options.resolveOverrides ?? {};
     const controlBuf = new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT);
     this.control = new Int32Array(controlBuf);
     this.reqBuf = new SharedArrayBuffer(REQ_BUF_BYTES);
@@ -705,6 +806,9 @@ export class LoopbackHttpTransport implements HttpTransportPort {
           allowedHosts: [...this.allowedHosts],
           tlsCa: [...this.tlsCa],
           tlsVerify: this.tlsVerify,
+          privateSubnets: PRIVATE_SUBNETS.map((s): [string, number, string] => [s[0], s[1], s[2]]),
+          privateRefusalTemplate: privateAddressRefusal('%HOST%', '%ADDR%'),
+          resolveOverrides: this.resolveOverrides,
         },
       });
       // Lifecycle (audit F-1): a worker that dies (uncaught fault, OOM,

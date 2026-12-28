@@ -301,7 +301,7 @@ Opt in — set the sidecar URL AND start the profile:
 ```sh
 FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191 \
   docker compose --profile browser up -d
-# verify: curl -s http://localhost:8191/health   → {"status":"ok"}
+# verify: docker compose exec flaresolverr python3 -c "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8191/health').read())"   → {"status":"ok"}
 ```
 
 - The compose default for `FMD_WEB_BROWSER_SIDECAR_URL` is EMPTY, so a
@@ -320,6 +320,151 @@ FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191 \
 - The subprocess stub (`fmd.subprocess`) routes `RunCommandHide` to the
   adapter only while the profile is enabled; without it the denied stub
   returns nil (§5.7 contract row).
+- FlareSolverr's port is NOT published on the host: it is an
+  unauthenticated fetch-anything browser API, reachable only on the
+  compose network (`http://flaresolverr:8191`). Do not add a `ports:`
+  mapping; if you must reach it from the host, use
+  `docker compose exec` as above.
+- Proxy: the module's effective proxy (module override, else global)
+  is forwarded on every solve as FlareSolverr's `request.get` `proxy`
+  parameter (`http://`, `socks4://`, `socks5://`). It is resolved and
+  dialed FROM the flaresolverr container, so `127.0.0.1` there means the
+  sidecar's own loopback — use a compose service name or a routable
+  address. FlareSolverr's `request.get` cannot authenticate to a proxy:
+  with proxy credentials configured, sidecar solves are REFUSED (fail
+  closed) rather than sent without the proxy.
+- Outbound policy: every URL handed to the sidecar is checked BEFORE it
+  is sent (`FMD_HTTP_ALLOW_HOSTS`, http/https only, private/link-local
+  IP literals refused, and the name is resolved here with EVERY address
+  range-checked — a host, IP or CIDR named exactly in the list may be
+  private, `*` never admits one). This path is stricter than module
+  HTTP, with or without a proxy (Chromium sends `localhost` names and
+  loopback literals direct even when it has a proxy):
+  - `localhost`, `*.localhost` and any name or literal that is or
+    resolves to a loopback address are always refused, even if listed:
+    there they would be the sidecar's own loopback (its API,
+    chromedriver);
+  - a bare single-label name (`app`, `db`, `flaresolverr` — compose
+    service names the sidecar resolves on the compose network even when
+    the app's resolver does not) is refused unless it is named exactly
+    in `FMD_HTTP_ALLOW_HOSTS`; `*` never admits one;
+  - with a proxy on the solve the name is still resolved by the app and
+    checked; only a name the app cannot resolve is left to the proxy
+    (the price is a local DNS query for the target name).
+  A refused solve makes `RunCommandHide` return false with the
+  `outbound refused: …` reason; the sidecar sees nothing.
+- What fmd-web does NOT check on this path: FlareSolverr resolves the
+  name again with its own resolver, and Chromium follows redirects,
+  meta refreshes and sub-resource loads on its own. A site can answer
+  with a 302 to `http://192.168.1.1/` or `http://169.254.169.254/`, and
+  the browser follows it. A container on a Docker bridge network can
+  reach everything the host routes (NAT): the host's LAN, other hosts
+  and, on a cloud VM, the instance metadata service. If that matters
+  for your host, contain the sidecar at the network layer:
+  - run the `browser` profile only while you need it
+    (`docker compose --profile browser up -d flaresolverr`, then
+    `docker compose stop flaresolverr`);
+  - or give the sidecar a proxy as its only exit (set a module/global
+    proxy; with the sidecar on an `internal: true` network shared only
+    with the app and the proxy container, it has no direct route out);
+  - or drop its private-range traffic on the host with a firewall.
+    **Example only, not a supported feature:** fmd-web does not install,
+    test or maintain these rules. Adapt them to your firewall (hosts
+    managed by firewalld, ufw or native nftables need the equivalent
+    there) and test them before you rely on them.
+
+    Assumptions:
+    - Docker's iptables integration is on (the default), so the
+      `DOCKER-USER` chain exists. Run the commands as root on the
+      Docker host. They do not survive a reboot: persist them with your
+      distribution's tool (`netfilter-persistent save`,
+      `iptables-save > /etc/iptables/rules.v4`, …).
+    - `SRC` is the sidecar ONLY. Either pin its address (a compose
+      network with an `ipam` subnet and `ipv4_address` on the
+      flaresolverr service) or give it a network of its own shared only
+      with `app`, and use that network's subnet. If you use the default
+      compose network's subnet instead, the rules also cut every other
+      container on it (including `app`) off from LAN sites.
+    - `BRIDGE` is that network's Linux bridge (`br-<network id prefix>`).
+      Find it with `docker network inspect <project>_<network> -f
+      '{{.Id}}'` and `ip -br link | grep br-`.
+    - `DNS` is the upstream resolver Docker's embedded DNS forwards to.
+      Inside the container the resolver is 127.0.0.11 and never leaves
+      the container, but Docker forwards the query from the container's
+      network namespace to the host's upstream resolvers, so that path
+      crosses these rules. Take the addresses from the host's
+      `/etc/resolv.conf` (with systemd-resolved: `resolvectl status`,
+      not 127.0.0.53). On cloud VMs it is often link-local, for example
+      AWS `169.254.169.253` or GCP `169.254.169.254`. Without this
+      exception every container on the network loses name resolution.
+
+    ```sh
+    SRC=172.30.0.10/32          # the sidecar (or its sidecar-only network's subnet)
+    NET=172.30.0.0/24           # the compose network it shares with app
+    BRIDGE=br-0123456789ab      # that network's bridge interface
+    DNS="192.168.1.1"           # host upstream resolver(s); AWS: 169.254.169.253
+
+    # 1) routed traffic (container -> LAN, other hosts, metadata): DOCKER-USER (FORWARD)
+    iptables -N FMD-SIDECAR-FWD 2>/dev/null || iptables -F FMD-SIDECAR-FWD
+    # replies to connections opened TO the network (LAN / Tailscale users) keep working
+    iptables -A FMD-SIDECAR-FWD -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+    iptables -A FMD-SIDECAR-FWD -d "$NET" -j RETURN            # app <-> sidecar
+    for r in $DNS; do                                           # DNS to the upstream resolver
+      iptables -A FMD-SIDECAR-FWD -d "$r" -p udp --dport 53 -j RETURN
+      iptables -A FMD-SIDECAR-FWD -d "$r" -p tcp --dport 53 -j RETURN
+    done
+    for dst in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 \
+               192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4; do
+      iptables -A FMD-SIDECAR-FWD -d "$dst" -j DROP
+    done
+    iptables -C DOCKER-USER -s "$SRC" -j FMD-SIDECAR-FWD 2>/dev/null \
+      || iptables -I DOCKER-USER -s "$SRC" -j FMD-SIDECAR-FWD
+
+    # 2) the Docker host itself (its LAN IP, the bridge gateway, published
+    #    ports): this traffic is delivered locally, so it goes through INPUT,
+    #    not DOCKER-USER, and step 1 does not stop it
+    iptables -N FMD-SIDECAR-IN 2>/dev/null || iptables -F FMD-SIDECAR-IN
+    iptables -A FMD-SIDECAR-IN -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+    # only if the upstream resolver runs ON the host (dnsmasq, a local unbound):
+    # iptables -A FMD-SIDECAR-IN -p udp --dport 53 -j RETURN
+    # iptables -A FMD-SIDECAR-IN -p tcp --dport 53 -j RETURN
+    iptables -A FMD-SIDECAR-IN -j DROP
+    iptables -C INPUT -i "$BRIDGE" -s "$SRC" -j FMD-SIDECAR-IN 2>/dev/null \
+      || iptables -I INPUT -i "$BRIDGE" -s "$SRC" -j FMD-SIDECAR-IN
+    ```
+
+    If Docker IPv6 is enabled for that network (`enable_ipv6`), repeat
+    the rules with `ip6tables`. Use the sidecar's IPv6 address or
+    subnet as `SRC`, any IPv6 resolvers in `DNS`, and these
+    destinations:
+
+    ```sh
+    SRC6=fd00:30::10/128; NET6=fd00:30::/64; DNS6=""   # e.g. the router's ULA resolver
+    ip6tables -N FMD-SIDECAR-FWD 2>/dev/null || ip6tables -F FMD-SIDECAR-FWD
+    ip6tables -A FMD-SIDECAR-FWD -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+    ip6tables -A FMD-SIDECAR-FWD -d "$NET6" -j RETURN
+    for r in $DNS6; do
+      ip6tables -A FMD-SIDECAR-FWD -d "$r" -p udp --dport 53 -j RETURN
+      ip6tables -A FMD-SIDECAR-FWD -d "$r" -p tcp --dport 53 -j RETURN
+    done
+    for dst in fc00::/7 fe80::/10 fec0::/10 ff00::/8 ::ffff:0:0/96 ::/96 64:ff9b::/96; do
+      ip6tables -A FMD-SIDECAR-FWD -d "$dst" -j DROP
+    done
+    ip6tables -C DOCKER-USER -s "$SRC6" -j FMD-SIDECAR-FWD 2>/dev/null \
+      || ip6tables -I DOCKER-USER -s "$SRC6" -j FMD-SIDECAR-FWD
+    ip6tables -N FMD-SIDECAR-IN 2>/dev/null || ip6tables -F FMD-SIDECAR-IN
+    ip6tables -A FMD-SIDECAR-IN -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+    ip6tables -A FMD-SIDECAR-IN -j DROP
+    ip6tables -C INPUT -i "$BRIDGE" -s "$SRC6" -j FMD-SIDECAR-IN 2>/dev/null \
+      || ip6tables -I INPUT -i "$BRIDGE" -s "$SRC6" -j FMD-SIDECAR-IN
+    ```
+
+    (The IPv6 `DOCKER-USER` chain exists only when the daemon manages
+    ip6tables, which is the default since Docker 27. Otherwise insert
+    the jumps into `FORWARD`.) Then check that the sidecar still solves
+    a public challenge, and that a LAN address now times out from
+    inside it:
+    `docker compose exec flaresolverr python3 -c "import urllib.request; urllib.request.urlopen('http://192.168.1.1/', timeout=3)"`
 - The flaresolverr image is digest-pinned (`docs/docker-pinning.md`);
   `scripts/compose-check.sh` validates the profile render (service
   present only with `--profile browser`, pin, healthcheck) on hosts
@@ -430,13 +575,20 @@ failed: …` / `proxy request failed via SOCKS5 proxy …`); nothing ever
 falls back to a direct connection. The operator's proxy is pinned on
 the transport, so a module's own `SetProxy` call cannot bypass it (no
 bundled module calls it; FMD2 `httpsendthread.pas:838-874`).
-Not proxied (operator infrastructure, not site traffic): the lua-tree
-and catalog sync from GitHub, the webhook receiver and the FlareSolverr
-sidecar (the sidecar fetches the site itself, with its own network).
+The GLOBAL proxy also carries the platform sync traffic — the lua-tree
+sync from GitHub (codeload zipball + api tarball fallback) and the
+FMD2-DB catalog sync (commits API + blobs) — fail closed the same way:
+with a dead proxy `POST /api/sync/modules` / `/api/sync/catalog/:id`
+fail with `proxy request failed via …` and nothing goes direct. The
+FlareSolverr sidecar fetches the site itself: the module's effective
+proxy is forwarded on every solve (Browser sidecar profile, above).
+Not proxied (operator infrastructure, not site traffic): the webhook
+receiver and the app → sidecar request itself (compose network).
 
 - Page images and covers obey the same `FMD_HTTP_ALLOW_HOSTS` list as
   module HTTP (loopback always allowed; exact host or `*`; private /
-  link-local IP literals refused even under `*`), re-checked on every
+  link-local addresses refused even under `*` — IP literals AND
+  hostnames whose DNS answer is private), re-checked on every
   redirect hop (at most 5, FMD2 `FMaxRedirect`). Narrowing the list to
   a site's own host therefore also blocks its off-domain image CDN —
   add the CDN host too.
@@ -559,8 +711,19 @@ A green run leaves no trace artifacts (retained on failure only).
   below), `FMD_HTTP_ALLOW_HOSTS` (non-loopback hosts module HTTP may
   reach over http/https — csv, `*` = any public host; live site traffic
   requires it; TLS-verified with SNI; loopback is always allowed;
-  private/link-local IP literals stay refused even under `*`; the
-  transport re-checks the same set. Code default empty = loopback-only;
+  private/link-local targets stay refused even under `*` — IP literals
+  in any spelling AND hostnames whose DNS answer holds any private,
+  loopback, link-local, CGNAT, ULA or multicast address (checked at
+  connect time on the address the socket actually dials, so DNS
+  rebinding cannot slip past). By design: `localhost` and 127/8 / `::1`
+  IP literals may reach loopback (a DNS name that merely starts with
+  `127.`, such as `127.0.0.1.nip.io`, is an ordinary name and refused), and a host named EXACTLY in the list (a LAN site, a compose
+  container) may resolve privately; `*` never admits a private address.
+  Proxied hops are resolved by the proxy (SOCKS5 uses remote resolution,
+  socks5h; SOCKS4 is socks4a). The browser sidecar's targets are
+  checked the same way before they are sent (Browser sidecar profile,
+  above). The transport re-checks the
+  same set. Code default empty = loopback-only;
   the image ENV and `docker/compose.yml` ship `*`, the e2e overlay pins
   `e2e-mock`. The boot log states the posture (`egress: …`) and a
   refusal names the variable and the fix), `FMD_STATIC_DIR` (SPA dist),
