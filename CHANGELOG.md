@@ -221,9 +221,11 @@ semver (0.x = pre-1.0 development line).
   decided on the parsed address: a DNS name that only starts with
   `127.` (`127.0.0.1.nip.io`) gets no exemption under `*` or a narrow
   list. Every URL handed to the FlareSolverr sidecar now passes the
-  same policy (allow-list, literal and resolved-address checks, no
-  loopback exemption) before it is sent; the sidecar's own DNS and
-  in-browser redirects stay outside the check. SOCKS proxies on page
+  same policy (allow-list, literal and resolved-address checks) before
+  it is sent, proxy or not; on that path `localhost` names and loopback
+  answers are always refused, and single-label (compose service) names
+  need an exact allow-list entry. The sidecar's own DNS and in-browser
+  redirects stay outside the check (runbook: how to contain it). SOCKS proxies on page
   images and covers resolve names at the proxy (socks5h / socks4a). The GitHub module-tree sync and the FMD2-DB catalog sync now
   use the global proxy and fail closed: with a dead proxy they fail with
   `proxy request failed via …` and nothing goes direct (story 07

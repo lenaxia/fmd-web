@@ -24,13 +24,18 @@ import { PRIVATE_SUBNETS, privateAddressRefusal } from '../shims/private-address
  *   outbound policy BEFORE `/v1`: http(s) only, the FMD_HTTP_ALLOW_HOSTS
  *   allow-list, the private-range table on IP literals and on EVERY
  *   address the name resolves to here (a host / IP / CIDR named exactly
- *   in the allow-list may be private, `*` never admits one). There is no
- *   loopback exemption on this path: `localhost` / 127.x would be the
- *   SIDECAR's own loopback, never a hermetic mock of this app.
- *   Boundaries (documented): the sidecar re-resolves the name with its
- *   own resolver and follows redirects inside Chromium — neither is
- *   pinned or range-checked here; with a proxy on the solve the proxy
- *   resolves the name, so only the allow-list and literal checks apply.
+ *   in the allow-list may be private, `*` never admits one). Stricter
+ *   than the module path, proxy or not (Chromium sends localhost names
+ *   and loopback literals DIRECT even with --proxy-server):
+ *   `localhost` / `*.localhost` and any loopback answer are always
+ *   refused (the SIDECAR's own loopback — its API, chromedriver); a bare
+ *   single-label name (a compose service such as `app`) needs an EXACT
+ *   allow-list entry, `*` never admits one. With a proxy on the solve
+ *   the name is still resolved here and checked; only a name this
+ *   resolver cannot answer is left to the proxy.
+ *   Boundaries (documented, runbook): the sidecar re-resolves the name
+ *   with its own resolver and follows redirects inside Chromium —
+ *   neither is pinned or range-checked here.
  *
  * Two client surfaces share ONE pump worker (the concurrency, timeout
  * and health state lives there exactly once):
@@ -169,6 +174,10 @@ const PUMP_SCRIPT = `
   const famOf = (a) => (net.isIP(a) === 4 ? 'ipv4' : net.isIP(a) === 6 ? 'ipv6' : null);
   const privateList = new net.BlockList();
   for (const [a, p, f] of workerData.privateSubnets) privateList.addSubnet(a, p, f);
+  const loopbackList = new net.BlockList();
+  loopbackList.addSubnet('127.0.0.0', 8, 'ipv4');
+  loopbackList.addSubnet('::1', 128, 'ipv6');
+  loopbackList.addSubnet('::', 96, 'ipv6');
   const allowedRanges = new net.BlockList();
   for (const entry of allowedHosts) {
     const slash = entry.indexOf('/');
@@ -213,25 +222,52 @@ const PUMP_SCRIPT = `
     if (u.protocol !== 'http:' && u.protocol !== 'https:') {
       return 'outbound refused: scheme ' + u.protocol + ' is not http(s)';
     }
-    // the WHATWG-normalized host (http://2130706433/ is 127.0.0.1)
-    const host = bareIp(u.hostname).toLowerCase();
+    // the WHATWG-normalized host (http://2130706433/ is 127.0.0.1); a
+    // trailing root dot (LOCALHOST.) names the same host
+    const host = bareIp(u.hostname).toLowerCase().replace(/\\.$/, '');
+    const literal = net.isIP(host) !== 0;
+    // Chromium sends localhost / *.localhost / loopback literals DIRECT
+    // even with --proxy-server: on this path they are always the
+    // sidecar's own loopback (its API, chromedriver) — never allowed,
+    // whatever the allow-list or proxy says
+    if (host === 'localhost' || host.endsWith('.localhost')) {
+      return 'outbound refused: browser sidecar target ' + host + ' is a loopback name (the sidecar own loopback)';
+    }
     if (!allowAnyHost && !allowedHosts.has(host) && !allowedHosts.has('[' + host + ']')) {
       return fill(workerData.allowListRefusalTemplate, host);
     }
+    // a bare single-label name (compose service: app, flaresolverr, db)
+    // resolves inside the compose network from the sidecar even when
+    // this resolver does not know it — only an EXACT allow-list entry
+    // admits one (the wildcard never does)
+    if (!literal && !host.includes('.') && !allowedHosts.has(host)) {
+      return 'outbound refused: browser sidecar target ' + host +
+        ' is a single-label (internal / compose service) name — name it exactly in FMD_HTTP_ALLOW_HOSTS to allow it';
+    }
     let addresses;
-    if (net.isIP(host) !== 0) {
+    if (literal) {
       addresses = [host];
-    } else if (payload.proxy) {
-      return null; // the proxy resolves the name (documented boundary)
     } else {
       try {
         addresses = (await resolveAll(host)).map(bareIp).filter((a) => famOf(a) !== null);
       } catch (e) {
+        // proxied: the proxy may be the only resolver that knows the
+        // name (a VPN-only DNS) — a name WE cannot resolve is the
+        // proxy's to resolve; a name we CAN resolve is checked below
+        if (payload.proxy) return null;
         return 'outbound refused: ' + host + ' did not resolve (' + String((e && e.code) || (e && e.message) || e) + ')';
       }
-      if (addresses.length === 0) return 'outbound refused: ' + host + ' did not resolve';
+      if (addresses.length === 0) {
+        if (payload.proxy) return null;
+        return 'outbound refused: ' + host + ' did not resolve';
+      }
     }
     for (const a of addresses) {
+      const ip = bareIp(a);
+      const fam = famOf(ip);
+      if (fam !== null && loopbackList.check(ip, fam)) {
+        return fill(workerData.privateRefusalTemplate, host, ip) + ' — loopback is the sidecar own on this path';
+      }
       const refusal = addressRefusal(host, a);
       if (refusal !== null) return refusal;
     }
@@ -295,7 +331,8 @@ const PUMP_SCRIPT = `
     }
     const body = {
       cmd: payload.method === 'post' ? 'request.post' : 'request.get',
-      url: payload.url,
+      // the normalized href: what was checked is exactly what is sent
+      url: new URL(String(payload.url)).href,
       maxTimeout: timeoutMs,
       ...(payload.session ? { session: payload.session } : {}),
       ...(payload.proxy ? { proxy: { url: payload.proxy.url } } : {}),

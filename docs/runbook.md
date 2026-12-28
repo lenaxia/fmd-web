@@ -337,16 +337,51 @@ FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191 \
   is sent (`FMD_HTTP_ALLOW_HOSTS`, http/https only, private/link-local
   IP literals refused, and the name is resolved here with EVERY address
   range-checked — a host, IP or CIDR named exactly in the list may be
-  private, `*` never admits one). There is no loopback exemption on
-  this path: `localhost`/`127.x` would be the sidecar's own loopback.
+  private, `*` never admits one). This path is stricter than module
+  HTTP, with or without a proxy (Chromium sends `localhost` names and
+  loopback literals direct even when it has a proxy):
+  - `localhost`, `*.localhost` and any name or literal that is or
+    resolves to a loopback address are always refused, even if listed:
+    there they would be the sidecar's own loopback (its API,
+    chromedriver);
+  - a bare single-label name (`app`, `db`, `flaresolverr` — compose
+    service names the sidecar resolves on the compose network even when
+    the app's resolver does not) is refused unless it is named exactly
+    in `FMD_HTTP_ALLOW_HOSTS`; `*` never admits one;
+  - with a proxy on the solve the name is still resolved by the app and
+    checked; only a name the app cannot resolve is left to the proxy
+    (the price is a local DNS query for the target name).
   A refused solve makes `RunCommandHide` return false with the
-  `outbound refused: …` reason; the sidecar sees nothing. Boundaries:
-  FlareSolverr re-resolves the name with its own resolver and follows
-  redirects inside Chromium, so its DNS answers and redirect hops are
-  not range-checked (it has no host-network access beyond the compose
-  network; do not attach it to other networks); with a proxy on the
-  solve the proxy resolves the name, so only the allow-list and literal
-  checks apply.
+  `outbound refused: …` reason; the sidecar sees nothing.
+- What fmd-web does NOT check on this path: FlareSolverr resolves the
+  name again with its own resolver, and Chromium follows redirects,
+  meta refreshes and sub-resource loads on its own. A site can answer
+  with a 302 to `http://192.168.1.1/` or `http://169.254.169.254/`, and
+  the browser follows it. A container on a Docker bridge network can
+  reach everything the host routes (NAT): the host's LAN, other hosts
+  and, on a cloud VM, the instance metadata service. If that matters
+  for your host, contain the sidecar at the network layer:
+  - run the `browser` profile only while you need it
+    (`docker compose --profile browser up -d flaresolverr`, then
+    `docker compose stop flaresolverr`);
+  - or give the sidecar a proxy as its only exit (set a module/global
+    proxy; with the sidecar on an `internal: true` network shared only
+    with the app and the proxy container, it has no direct route out);
+  - or drop its private-range traffic on the host. Example for the
+    default compose bridge (find the subnet with
+    `docker network inspect <project>_default`):
+
+    ```sh
+    SUBNET=172.18.0.0/16   # the compose network
+    for dst in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10; do
+      iptables -I DOCKER-USER -s "$SUBNET" -d "$dst" -j DROP
+    done
+    # keep the compose network itself reachable (app <-> sidecar)
+    iptables -I DOCKER-USER -s "$SUBNET" -d "$SUBNET" -j ACCEPT
+    ```
+
+    (this applies to every container on that network; put the sidecar
+    on its own network if the app must reach a LAN site).
 - The flaresolverr image is digest-pinned (`docs/docker-pinning.md`);
   `scripts/compose-check.sh` validates the profile render (service
   present only with `--profile browser`, pin, healthcheck) on hosts

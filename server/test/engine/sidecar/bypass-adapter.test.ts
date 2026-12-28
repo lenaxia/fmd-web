@@ -464,7 +464,7 @@ describe('every solve target passes the outbound policy before /v1 (PR #8 review
     const shim = makeSubprocessShim({ bypass: executor, logger: null, moduleId: 'm' });
     const returned = shim.RunCommandHide('python', 'cloudflare.py', 'http://app:3000/api/settings');
     expect([...returned!][0]).toBe(false);
-    expect(String([...returned!][2])).toMatch(/outbound refused: app resolved to private\/link-local address 172\.18\.0\.3/);
+    expect(String([...returned!][2])).toMatch(/outbound refused: browser sidecar target app is a single-label/);
     expect((await h.stats()).v1Calls).toBe(before);
     // a public answer still solves
     await executor.solve({ url: 'https://example.org/ok' });
@@ -482,7 +482,7 @@ describe('every solve target passes the outbound policy before /v1 (PR #8 review
     const before = (await h.stats()).v1Calls;
     await expect(narrow.solve({ url: 'http://127.0.0.1.nip.io/' })).rejects.toThrow(/is not allow-listed/);
     await expect(narrow.solve({ url: 'https://other.example/' })).rejects.toThrow(/is not allow-listed/);
-    await expect(narrow.solve({ url: 'http://localhost/' })).rejects.toThrow(/is not allow-listed/);
+    await expect(narrow.solve({ url: 'http://localhost/' })).rejects.toThrow(/is a loopback name/);
     expect((await h.stats()).v1Calls).toBe(before);
     await narrow.solve({ url: 'http://app:3000/page' });
     await narrow.solve({ url: 'https://example.org/page' });
@@ -506,6 +506,86 @@ describe('every solve target passes the outbound policy before /v1 (PR #8 review
     const stats = await h.stats();
     expect(stats.v1Calls).toBe(before + 1);
     expect(stats.lastBody['url']).toBe('https://empty.example/');
+    executor.dispose();
+  });
+});
+
+describe('the sidecar path refuses loopback and internal names even with a proxy on the solve (PR #8 round-2 finding 1)', () => {
+  afterAll(async () => {
+    await harness?.close();
+    harness = undefined;
+  });
+
+  const socks = { type: 'SOCKS5', host: 'gluetun', port: '1080', user: '', pass: '' };
+  const resolveOverrides = {
+    'example.org': ['93.184.215.14'],
+    '127.0.0.1.nip.io': ['127.0.0.1'],
+    'private.example': ['192.168.1.1'],
+    'listed-loop.example': ['127.0.0.1'],
+    'listed-lan.example': ['192.168.1.5'],
+  };
+
+  it('with a SOCKS5 proxy under `*`: localhost names, loopback answers, private answers, literals and compose service names never reach /v1', async () => {
+    const h = harness ?? (harness = await startHarness());
+    const executor = new FlareSolverrBypassExecutor({ baseUrl: h.baseUrl, allowedHosts: ['*'], resolveOverrides });
+    const before = (await h.stats()).v1Calls;
+    const cases: ReadonlyArray<readonly [string, RegExp]> = [
+      ['http://localhost:8191/v1', /localhost is a loopback name/],
+      ['http://a.localhost/', /a\.localhost is a loopback name/],
+      ['http://LOCALHOST./', /localhost is a loopback name/],
+      ['http://127.0.0.1.nip.io/', /127\.0\.0\.1\.nip\.io resolved to private\/link-local address 127\.0\.0\.1/],
+      ['http://private.example/', /private\.example resolved to private\/link-local address 192\.168\.1\.1/],
+      ['http://app:3000/api/settings', /app is a single-label/],
+      ['http://flaresolverr:8191/v1', /flaresolverr is a single-label/],
+      ['http://127.0.0.1:9222/json', /resolved to private/],
+      ['http://[::1]/', /resolved to private/],
+      ['http://169.254.169.254/latest/meta-data/', /resolved to private/],
+    ];
+    for (const [url, reason] of cases) {
+      const error = await executor.solve({ url, proxy: socks }).catch((e: unknown): unknown => e);
+      expect(error, url).toBeInstanceOf(BypassRefusedError);
+      expect(String((error as Error).message), url).toMatch(reason);
+    }
+    // the blocking fmd.subprocess path (withBypassProxy pins the proxy)
+    const shim = makeSubprocessShim({ bypass: withBypassProxy(executor, socks), logger: null, moduleId: 'm' });
+    for (const url of ['http://localhost:8191/', 'http://app:3000/api/settings', 'http://127.0.0.1.nip.io/']) {
+      const returned = [...shim.RunCommandHide('python', 'cloudflare.py', url)!];
+      expect(returned[0], url).toBe(false);
+      expect(String(returned[2]), url).toContain('outbound refused');
+    }
+    expect((await h.stats()).v1Calls).toBe(before);
+    // control: a public name still rides the proxy
+    await executor.solve({ url: 'https://example.org/ok', proxy: socks });
+    const stats = await h.stats();
+    expect(stats.v1Calls).toBe(before + 1);
+    expect(stats.lastBody['proxy']).toEqual({ url: 'socks5://gluetun:1080' });
+    executor.dispose();
+  });
+
+  it('without a proxy: an unknown single-label name is refused as internal; localhost / a loopback answer are refused even when listed exactly', async () => {
+    const h = harness ?? (harness = await startHarness());
+    const executor = new FlareSolverrBypassExecutor({
+      baseUrl: h.baseUrl,
+      allowedHosts: ['*', 'localhost', 'listed-loop.example', 'listed-lan.example', 'app'],
+      resolveOverrides: { ...resolveOverrides, app: ['172.18.0.3'] },
+    });
+    const before = (await h.stats()).v1Calls;
+    await expect(executor.solve({ url: 'http://db:5432/' })).rejects.toThrow(/db is a single-label/);
+    await expect(executor.solve({ url: 'http://localhost/' })).rejects.toThrow(/is a loopback name/);
+    await expect(executor.solve({ url: 'http://listed-loop.example/' })).rejects.toThrow(/loopback is the sidecar own/);
+    expect((await h.stats()).v1Calls).toBe(before);
+    // an exactly-listed LAN name / compose service stays admitted (operator choice)
+    await executor.solve({ url: 'http://listed-lan.example/' });
+    await executor.solve({ url: 'http://app:3000/page' });
+    expect((await h.stats()).v1Calls).toBe(before + 2);
+    executor.dispose();
+  });
+
+  it('the URL sent to /v1 is the normalized href that was checked', async () => {
+    const h = harness ?? (harness = await startHarness());
+    const executor = new FlareSolverrBypassExecutor({ baseUrl: h.baseUrl, allowedHosts: ['*'], resolveOverrides });
+    await executor.solve({ url: 'https://EXAMPLE.org/a b' });
+    expect((await h.stats()).lastBody['url']).toBe('https://example.org/a%20b');
     executor.dispose();
   });
 });
