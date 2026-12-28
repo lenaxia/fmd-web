@@ -1,3 +1,6 @@
+// FIRST import, before anything that can compile wasm: the process-wide
+// V8 flag that keeps wasm↔JS wrappers generic (nodejs/node#67556).
+import { WASM_WRAPPER_TIERING_BUDGET_FLAG } from './runtime/v8-flags.js';
 import { pathToFileURL } from 'node:url';
 import { createServer, type Server } from 'node:http';
 import { buildRuntime, loadRuntimeConfig } from './runtime/assembly.js';
@@ -37,6 +40,7 @@ async function main(): Promise<void> {
     throw error;
   }
   log(`starting fmd-web ${SERVER_VERSION} (data dir ${config.dataDir}, port ${String(config.port)})`);
+  log(`v8: ${WASM_WRAPPER_TIERING_BUDGET_FLAG.slice(2)} (nodejs/node#67556 mitigation)`);
 
   const runtime = await buildRuntime({
     config,
