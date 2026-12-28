@@ -175,6 +175,9 @@ const OUTPUT = {
   removeMangaName: true,
 } as const;
 const MODULE_PROXY = { type: 'HTTP', host: 'proxy.lan', port: '3128', user: '', pass: '' } as const;
+/** The wire projection (story 20: the password is write-only — `passSet`). */
+const MODULE_PROXY_VIEW = { type: 'HTTP', host: 'proxy.lan', port: '3128', user: '', passSet: false } as const;
+const GLOBAL_PROXY_VIEW = { type: 'SOCKS5', host: '10.0.0.9', port: '1080', user: 'op', passSet: true } as const;
 const MODULE_OPTIONS = { showscangroup: true, suffix: 'x', pages: 4, lang: 2 } as const;
 const MODULE_COOKIES = 'cf_clearance=abc;session=xyz';
 
@@ -206,7 +209,9 @@ describe('settings survive dispose + reboot on the same data dir (F3, NEW-2)', (
         proxy: unknown;
         output: unknown;
       };
-      expect(settings.proxy).toEqual(GLOBAL_PROXY);
+      expect(settings.proxy).toEqual(GLOBAL_PROXY_VIEW);
+      // The password itself survived the reboot (internal seam only — never on the wire).
+      expect(second.services.settings?.get().proxy).toEqual(GLOBAL_PROXY);
       expect(settings.output).toEqual(OUTPUT);
 
       const modules = (await second.app.inject({ method: 'GET', url: '/api/modules' })).json().modules as {
@@ -222,7 +227,7 @@ describe('settings survive dispose + reboot on the same data dir (F3, NEW-2)', (
       expect(a?.proxy).toBeNull();
       expect(b?.enabled).toBe(true);
       expect(b?.optionValues).toBeUndefined();
-      expect(b?.proxy).toEqual(MODULE_PROXY);
+      expect(b?.proxy).toEqual(MODULE_PROXY_VIEW);
       // The PUT cookie string is not on the wire projection; read it at the service seam.
       expect(second.services.modules).toBeInstanceOf(RefreshableModuleService);
       const registry = second.services.modules as RefreshableModuleService;
@@ -270,7 +275,7 @@ describe('a module re-sync does not reset per-module settings (NEW-1)', (): void
     // The exact swap POST /api/sync/modules performs (assembly syncModules).
     service.refresh([registration(MODULE_A, 'Alpha'), registration(MODULE_B, 'Beta')]);
     expect(service.get(MODULE_A)).toMatchObject({ enabled: false, optionValues: MODULE_OPTIONS, proxy: null });
-    expect(service.get(MODULE_B)).toMatchObject({ enabled: true, proxy: MODULE_PROXY });
+    expect(service.get(MODULE_B)).toMatchObject({ enabled: true, proxy: MODULE_PROXY_VIEW });
     expect(service.getProxyOverride(MODULE_B)).toEqual(MODULE_PROXY);
     expect(service.getCookies(MODULE_B)).toBe(MODULE_COOKIES);
 
@@ -288,7 +293,7 @@ describe('a module re-sync does not reset per-module settings (NEW-1)', (): void
     // …and a later tree that brings both back restores every value.
     service.refresh([registration(MODULE_A, 'Alpha'), registration(MODULE_B, 'Beta')]);
     expect(service.get(MODULE_A)?.optionValues).toEqual(MODULE_OPTIONS);
-    expect(service.get(MODULE_B)?.proxy).toEqual(MODULE_PROXY);
+    expect(service.get(MODULE_B)?.proxy).toEqual(MODULE_PROXY_VIEW);
     expect(service.getCookies(MODULE_B)).toBe(MODULE_COOKIES);
     // refresh itself never writes (nothing changed).
     expect(writes).toHaveLength(2);

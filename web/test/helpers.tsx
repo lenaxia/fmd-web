@@ -177,7 +177,7 @@ export function autoCleanup(): void {
  * regenerated client types demand.
  */
 export const FULL_SETTINGS = {
-  proxy: { type: '', host: '', port: '', user: '', pass: '' },
+  proxy: { type: '', host: '', port: '', user: '', passSet: false },
   output: {
     format: 'cbz',
     chapterNameTemplate: '%NUMBERING% %CHAPTER%',
@@ -191,7 +191,7 @@ export const FULL_SETTINGS = {
   retention: { days: 30 },
   filenamePolicy: { normalizePaths: false },
   diagnostics: { logEnabled: true, logLevel: 'info' },
-  webhook: { url: '', secret: '', events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true } },
+  webhook: { url: '', secretSet: false, events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true } },
   onboarding: { completed: true },
   browser: { enabled: false, url: '' },
 } as const;

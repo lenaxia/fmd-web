@@ -14,32 +14,40 @@
  */
 import { useState, type FormEvent, type ReactElement } from 'react';
 import { ChevronDown, Globe } from 'lucide-react';
-import { useSettings, useUpdateProxy, type ProxySettingsT } from '../api/hooks';
+import { proxyUpdateFromView, useSettings, useUpdateProxy, type ProxySettingsUpdateT } from '../api/hooks';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/patterns/NativeSelect';
 import { ErrorBanner } from '@/components/patterns/ErrorBanner';
 
-const EMPTY_PROXY: ProxySettingsT = { type: '', host: '', port: '', user: '', pass: '' };
+const EMPTY_PROXY: ProxySettingsUpdateT = { type: '', host: '', port: '', user: '' };
 
 export function ProxySettingsSection(): ReactElement {
   const settings = useSettings();
   const update = useUpdateProxy();
-  const [draft, setDraft] = useState<ProxySettingsT | undefined>(undefined);
+  const [draft, setDraft] = useState<ProxySettingsUpdateT | undefined>(undefined);
   const [open, setOpen] = useState(false);
 
-  const current = draft ?? settings.data?.proxy ?? EMPTY_PROXY;
+  // The stored password is write-only: the editor never sees it. An
+  // omitted `pass` keeps it (same host + user); typing replaces it.
+  const stored = settings.data?.proxy;
+  const current: ProxySettingsUpdateT = draft ?? (stored !== undefined ? proxyUpdateFromView(stored) : EMPTY_PROXY);
+  const passSet: boolean = stored?.passSet ?? false;
   const browser = settings.data?.browser;
 
   const setType = (type: string): void => {
     // switching to "none" clears the whole config (SetNoProxy parity)
-    setDraft(type === '' ? EMPTY_PROXY : { ...current, type: type as ProxySettingsT['type'] });
+    setDraft(type === '' ? EMPTY_PROXY : { ...current, type: type as ProxySettingsUpdateT['type'] });
   };
 
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    update.mutate(current);
+    update.mutate(current, {
+      onSuccess: (): void => {
+        setDraft(undefined);
+      },
+    });
   };
 
   const summary: string =
@@ -143,7 +151,9 @@ export function ProxySettingsSection(): ReactElement {
               <Input
                 id="proxy-pass"
                 type="password"
-                value={current.pass}
+                autoComplete="new-password"
+                placeholder={passSet ? 'stored — leave empty to keep' : ''}
+                value={current.pass ?? ''}
                 disabled={current.type === ''}
                 onChange={(e): void => {
                   setDraft({ ...current, pass: e.target.value });

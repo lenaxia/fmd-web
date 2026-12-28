@@ -80,6 +80,11 @@ export const ApiErrorEnvelopeSchema = z.object({
       // [parity-sweep] M14 open-by-URL host resolution failures.
       'no_site_match',
       'ambiguous_site',
+      'path_outside_library_root',
+      // Required reverse proxy (api/network-guard.ts): untrusted peer /
+      // cross-origin write (403) and a foreign Host (421).
+      'forbidden',
+      'misdirected_request',
     ]),
     message: z.string(),
     details: z.unknown().optional(),
@@ -126,6 +131,61 @@ export const ProxySettingsSchema = z
     message: 'host is required when a proxy type is set',
   });
 export type ProxySettingsT = z.infer<typeof ProxySettingsSchema>;
+
+/**
+ * The proxy config as the API RETURNS it (story 20, finding S3): the
+ * password is write-only — `passSet` says whether one is stored, the
+ * value never leaves the app (GET /api/settings, /api/modules).
+ */
+export const ProxySettingsViewSchema = z.object({
+  type: z.enum(['', 'HTTP', 'SOCKS4', 'SOCKS5']),
+  host: z.string(),
+  port: z.string(),
+  user: z.string(),
+  /** True when a proxy password is stored (the value is never returned). */
+  passSet: z.boolean(),
+});
+export type ProxySettingsViewT = z.infer<typeof ProxySettingsViewSchema>;
+
+/**
+ * A proxy config as the API ACCEPTS it: `pass` is optional — omitted
+ * keeps the stored password when host and user are unchanged (so a
+ * stored credential is never silently sent to a different proxy), `''`
+ * clears it, any other value replaces it. The empty type clears all.
+ */
+export const ProxySettingsUpdateSchema = z
+  .object({
+    type: z.enum(['', 'HTTP', 'SOCKS4', 'SOCKS5']),
+    host: z.string(),
+    port: z.string(),
+    user: z.string(),
+    pass: z.string().optional(),
+  })
+  .refine((p) => p.type === '' || p.host !== '', {
+    message: 'host is required when a proxy type is set',
+  });
+export type ProxySettingsUpdateT = z.infer<typeof ProxySettingsUpdateSchema>;
+
+/** Stored → wire (password redacted). */
+export function toProxyView(proxy: ProxySettingsT): ProxySettingsViewT {
+  return { type: proxy.type, host: proxy.host, port: proxy.port, user: proxy.user, passSet: proxy.pass !== '' };
+}
+
+/** Wire update + the stored config → the config to store (see {@link ProxySettingsUpdateSchema}). */
+export function mergeProxyUpdate(update: ProxySettingsUpdateT, stored: ProxySettingsT | null | undefined): ProxySettingsT {
+  if (update.type === '') {
+    return { type: '', host: '', port: '', user: '', pass: '' };
+  }
+  const keep =
+    stored !== null && stored !== undefined && stored.host === update.host && stored.user === update.user;
+  return {
+    type: update.type,
+    host: update.host,
+    port: update.port,
+    user: update.user,
+    pass: update.pass ?? (keep ? stored.pass : ''),
+  };
+}
 
 /**
  * Output defaults (FMD2 Save-to options parity, additive — the
@@ -272,12 +332,30 @@ export const WebhookSettingsSchema = z.object({
 });
 export type WebhookSettingsT = z.infer<typeof WebhookSettingsSchema>;
 
+/** The webhook group as the API RETURNS it: the HMAC secret is write-only (`secretSet`). */
+export const WebhookSettingsViewSchema = z.object({
+  url: z.string(),
+  /** True when a signing secret is stored (the value is never returned). */
+  secretSet: z.boolean(),
+  events: WebhookEventTogglesSchema,
+});
+export type WebhookSettingsViewT = z.infer<typeof WebhookSettingsViewSchema>;
+
+export function toWebhookView(webhook: WebhookSettingsT): WebhookSettingsViewT {
+  return { url: webhook.url, secretSet: webhook.secret !== '', events: { ...webhook.events } };
+}
+
 /**
  * PUT /api/settings/webhook request — full replacement of the webhook
  * group. A non-empty url must parse as http(s) with a host (the typed
  * 400 otherwise); the OFF state is the empty url, never an invalid one.
  */
-export const WebhookSettingsUpdateRequestSchema = WebhookSettingsSchema.superRefine(
+export const WebhookSettingsUpdateRequestSchema = z.object({
+  url: z.string().max(2000).default(''),
+  /** Omitted = keep the stored secret; '' = unsigned; a value replaces it. */
+  secret: z.string().max(500).optional(),
+  events: WebhookEventTogglesSchema.default(DEFAULT_WEBHOOK_EVENT_TOGGLES),
+}).superRefine(
   (value, ctx): void => {
     if (value.url === '') {
       return;
@@ -301,6 +379,10 @@ export const WebhookSettingsUpdateRequestSchema = WebhookSettingsSchema.superRef
   },
 );
 export type WebhookSettingsUpdateRequestT = z.infer<typeof WebhookSettingsUpdateRequestSchema>;
+
+export function mergeWebhookUpdate(update: WebhookSettingsUpdateRequestT, stored: WebhookSettingsT): WebhookSettingsT {
+  return { url: update.url, secret: update.secret ?? stored.secret, events: { ...update.events } };
+}
 
 /**
  * POST /api/settings/webhook/test — the test-send action's honest
@@ -345,8 +427,12 @@ export const OnboardingStatusSchema = z.object({
 });
 export type OnboardingStatusT = z.infer<typeof OnboardingStatusSchema>;
 
-/** GET /api/settings — global proxy + output defaults + §5.11 browser profile state. */
-export const SettingsResponseSchema = z.object({
+/**
+ * The settings service's INTERNAL state (secrets included — the
+ * engine, the notifier and the import need them). Never serialized:
+ * routes render {@link SettingsResponseSchema} via {@link toSettingsResponse}.
+ */
+export const SettingsStateSchema = z.object({
   proxy: ProxySettingsSchema,
   output: OutputDefaultsSchema,
   favorites: FavoriteSchedulerSettingsSchema,
@@ -374,7 +460,27 @@ export const SettingsResponseSchema = z.object({
     url: z.string(),
   }),
 });
+export type SettingsStateT = z.infer<typeof SettingsStateSchema>;
+
+/**
+ * GET /api/settings — global proxy + output defaults + §5.11 browser
+ * profile state. Secrets are write-only (story 20, S3): the proxy
+ * password and the webhook secret are reported as `passSet` /
+ * `secretSet` booleans; the API token is not part of it either.
+ */
+export const SettingsResponseSchema = SettingsStateSchema.extend({
+  proxy: ProxySettingsViewSchema,
+  webhook: WebhookSettingsViewSchema,
+});
 export type SettingsResponseT = z.infer<typeof SettingsResponseSchema>;
+
+export function toSettingsResponse(state: SettingsStateT): SettingsResponseT {
+  return SettingsResponseSchema.parse({
+    ...state,
+    proxy: toProxyView(state.proxy),
+    webhook: toWebhookView(state.webhook),
+  });
+}
 
 /**
  * PUT /api/settings/onboarding — the ONE write: complete. The flag is
@@ -394,7 +500,7 @@ export const WebhookSettingsUpdateResponseSchema = SettingsResponseSchema;
 export type WebhookSettingsUpdateResponseT = z.infer<typeof WebhookSettingsUpdateResponseSchema>;
 
 /** PUT /api/settings/proxy — replaces the global proxy config. */
-export const ProxyUpdateRequestSchema = ProxySettingsSchema;
+export const ProxyUpdateRequestSchema = ProxySettingsUpdateSchema;
 export type ProxyUpdateRequestT = z.infer<typeof ProxyUpdateRequestSchema>;
 export const ProxyUpdateResponseSchema = SettingsResponseSchema;
 export type ProxyUpdateResponseT = z.infer<typeof ProxyUpdateResponseSchema>;
@@ -531,7 +637,7 @@ export const ModuleSummarySchema = z.object({
    * HTTP objects (a module's own SetProxy call still overrides at
    * runtime).
    */
-  proxy: ProxySettingsSchema.nullable(),
+  proxy: ProxySettingsViewSchema.nullable(),
   /**
    * [fuzzy-javelin-pearls] Preferred-sites membership joined LIVE from
    * the allowlist store (D1 §2 ENTER — the user-ordered list of sites
@@ -576,7 +682,7 @@ export const ModuleUpdateRequestSchema = z.object({
    * Per-module proxy override: a config sets it, explicit null clears
    * it back to "inherit the global proxy" (§9/§10 settings).
    */
-  proxy: ProxySettingsSchema.nullable().optional(),
+  proxy: ProxySettingsUpdateSchema.nullable().optional(),
 });
 export type ModuleUpdateRequestT = z.infer<typeof ModuleUpdateRequestSchema>;
 

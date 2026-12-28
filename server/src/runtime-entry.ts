@@ -5,6 +5,7 @@ import { registerStatic } from './runtime/static.js';
 import { respondAsync } from './main.js';
 import { SERVER_VERSION } from './main.js';
 import { attachWebSocketHub, type WsAttachment } from './api/ws/attach.js';
+import { NetworkGuardConfigError, wsAdmission } from './api/network-guard.js';
 import { installProcessSafetyNet } from './runtime/process-safety.js';
 
 /**
@@ -25,7 +26,16 @@ function log(message: string): void {
 }
 
 async function main(): Promise<void> {
-  const config = loadRuntimeConfig();
+  let config: ReturnType<typeof loadRuntimeConfig>;
+  try {
+    config = loadRuntimeConfig();
+  } catch (error: unknown) {
+    if (error instanceof NetworkGuardConfigError) {
+      log(`FATAL: ${error.message} (docs/REVERSE-PROXY.md)`);
+      process.exit(2);
+    }
+    throw error;
+  }
   log(`starting fmd-web ${SERVER_VERSION} (data dir ${config.dataDir}, port ${String(config.port)})`);
 
   const runtime = await buildRuntime({
@@ -43,12 +53,22 @@ async function main(): Promise<void> {
     void respondAsync(runtime.app, req, res);
   });
 
+  // Required reverse proxy (owner ruling 2026-12-27): the posture is
+  // logged once at boot; the escape hatch is impossible to miss.
+  log(`network guard: ${runtime.networkGuard.describe()}`);
+  if (runtime.networkGuard.config.allowDirect) {
+    log('WARNING: FMD_ALLOW_DIRECT=1 — the reverse-proxy requirement is OFF. ANY host that can reach this port can change');
+    log('WARNING: settings, read and rotate the API token and start downloads. Use it for throwaway tests only (docs/REVERSE-PROXY.md).');
+  }
+
   // §10/D19: `/ws` upgrades bypass the respondAsync bridge entirely —
   // the hub owns them on the raw server (backfill + live job events).
-  // Open hub: the optional-password credential wall was removed (owner
-  // decision 2026-11) — browser live tiles connect with no credentials;
-  // the R4 token is accepted wherever presented but never gates.
-  const ws: WsAttachment = attachWebSocketHub(server, runtime.wsHub);
+  // No credential wall (the R4 token is accepted wherever presented
+  // but never gates); the network guard admits peer + Host + Origin
+  // first, the same posture as the HTTP onRequest hook.
+  const ws: WsAttachment = attachWebSocketHub(server, runtime.wsHub, {
+    admit: wsAdmission(runtime.networkGuard, runtime.onGuardRefusal),
+  });
 
   let draining = false;
   // A crash-initiated drain (uncaughtException) leaves non-zero even if

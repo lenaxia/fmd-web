@@ -134,6 +134,12 @@ function readBody(req: IncomingMessage): Promise<Buffer | undefined> {
   });
 }
 
+/** The bridged request's TCP peer; never empty (see respondAsync). */
+export function peerAddressOf(req: IncomingMessage): string {
+  const address = req.socket.remoteAddress;
+  return address === undefined || address === '' ? 'unknown-peer' : address;
+}
+
 /**
  * Raw-http → Fastify bridge: every request (healthcheck included) runs
  * through the same app the inject tests cover. The body stays BYTES:
@@ -151,6 +157,11 @@ export async function respondAsync(app: ReturnType<typeof buildApp>, req: Incomi
     method: injected.method as 'GET',
     url: injected.url,
     headers: { ...req.headers } as Record<string, string>,
+    // The REAL TCP peer, for the network guard (api/network-guard.ts).
+    // light-my-request substitutes 127.0.0.1 for a missing/empty value,
+    // which would make every bridged request look loopback — a socket
+    // with no address gets a non-IP sentinel the guard refuses instead.
+    remoteAddress: peerAddressOf(req),
     ...(injected.body !== undefined
       ? { payload: injected.body }
       : {}),

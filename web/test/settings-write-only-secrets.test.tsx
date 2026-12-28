@@ -1,0 +1,95 @@
+// @vitest-environment jsdom
+/**
+ * Story 20 (S3): the proxy password and the webhook signing secret are
+ * write-only. The Settings UI never receives them (`passSet` /
+ * `secretSet` only), shows that one is stored, and a save that leaves
+ * the field empty OMITS it (the server keeps the stored value); the
+ * webhook's explicit "Remove" sends '' (unsigned).
+ */
+import { describe, expect, it } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { SettingsPage } from '../src/pages/SettingsPage';
+import { autoCleanup, FULL_SETTINGS, mockFetch, renderWithProviders, type MockRoute } from './helpers';
+import { moduleFixture } from './fixtures';
+
+autoCleanup();
+
+const STORED = {
+  ...FULL_SETTINGS,
+  proxy: { type: 'HTTP', host: 'p.lan', port: '3128', user: 'op', passSet: true },
+  webhook: {
+    url: 'https://hooks.example/x',
+    secretSet: true,
+    events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true },
+  },
+};
+
+function routes(puts: { path: string; body: unknown }[]): MockRoute[] {
+  return [
+    {
+      method: 'GET',
+      match: (url): boolean => url.pathname === '/api/modules',
+      respond: (): { body: object } => ({ body: { modules: [moduleFixture({ id: '1'.repeat(32), name: 'Alpha' })], count: 1 } }),
+    },
+    {
+      method: 'GET',
+      match: (url): boolean => url.pathname === '/api/settings',
+      respond: (): { body: object } => ({ body: STORED }),
+    },
+    {
+      method: 'PUT',
+      match: (url): boolean => url.pathname.startsWith('/api/settings/'),
+      respond: (url, body): { body: object } => {
+        puts.push({ path: url.pathname, body });
+        return { body: STORED };
+      },
+    },
+  ];
+}
+
+describe('write-only secrets in Settings', (): void => {
+  it('global proxy: a stored password is indicated, never prefilled, and omitted when left empty', async (): Promise<void> => {
+    const puts: { path: string; body: unknown }[] = [];
+    renderWithProviders(<SettingsPage />, { fetch: mockFetch(routes(puts)).fetch });
+    const section = await screen.findByTestId('proxy-section');
+    await userEvent.click(within(section).getByTestId('proxy-toggle'));
+    const editor = await screen.findByTestId('proxy-editor');
+    const password = within(editor).getByLabelText('Password');
+    expect(password).toHaveValue('');
+    expect(password).toHaveAttribute('placeholder', 'stored — leave empty to keep');
+    await userEvent.clear(within(editor).getByLabelText('Port'));
+    await userEvent.type(within(editor).getByLabelText('Port'), '8080');
+    await userEvent.click(within(editor).getByRole('button', { name: 'Save proxy' }));
+    await waitFor((): void => {
+      expect(puts).toHaveLength(1);
+    });
+    expect(puts[0]).toEqual({ path: '/api/settings/proxy', body: { type: 'HTTP', host: 'p.lan', port: '8080', user: 'op' } });
+  });
+
+  it('webhook: empty secret field keeps the stored secret; "Remove" sends an explicit empty secret', async (): Promise<void> => {
+    const puts: { path: string; body: unknown }[] = [];
+    renderWithProviders(<SettingsPage />, { fetch: mockFetch(routes(puts)).fetch });
+    const secret = await screen.findByTestId('settings-webhook-secret');
+    await waitFor((): void => {
+      expect(secret).toBeEnabled();
+    });
+    expect(secret).toHaveValue('');
+    expect(secret.getAttribute('placeholder')).toContain('A secret is stored');
+    const url = screen.getByTestId('settings-webhook-url');
+    await userEvent.clear(url);
+    await userEvent.type(url, 'https://hooks.example/y');
+    await userEvent.click(screen.getByTestId('settings-webhook-save'));
+    await waitFor((): void => {
+      expect(puts).toHaveLength(1);
+    });
+    expect(puts[0]?.body).toEqual({ url: 'https://hooks.example/y', events: STORED.webhook.events });
+
+    await userEvent.click(screen.getByTestId('settings-webhook-secret-clear'));
+    await userEvent.click(screen.getByTestId('settings-webhook-save'));
+    await waitFor((): void => {
+      expect(puts).toHaveLength(2);
+    });
+    expect(puts[1]?.body).toMatchObject({ secret: '' });
+  });
+});

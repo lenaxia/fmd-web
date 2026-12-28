@@ -56,9 +56,10 @@ import type {
   FilenamePolicySettingsT,
   DiagnosticsSettingsT,
   ProxySettingsT,
-  SettingsResponseT,
+  SettingsStateT,
   WebhookSettingsT,
 } from './schemas.js';
+import { toProxyView } from './schemas.js';
 import { ApiError } from './errors.js';
 import { decodeCursor, encodeCursor } from './cursor.js';
 import { downloadedChaptersKey } from '../jobs/library/merge.js';
@@ -145,7 +146,8 @@ function toSummary(
         : { name: o.name, kind: o.kind, defaultValue: o.defaultValue, items: [...o.items] },
     ),
     ...(Object.keys(optionValues).length > 0 ? { optionValues } : {}),
-    proxy,
+    // Write-only password on the wire (story 20): `passSet`, never the value.
+    proxy: proxy === null ? null : toProxyView(proxy),
     catalogInstalled: catalogInstalled(row.id),
     availability: availability(row.id),
     preferred: preferred(row.id),
@@ -474,19 +476,19 @@ export class InMemoryModuleService implements ModuleService {
  * → none) and seeds the HTTP shim's initial SetProxy state.
  */
 export interface SettingsService {
-  get(): SettingsResponseT;
+  get(): SettingsStateT;
   /** Replace the global proxy config (PUT /api/settings/proxy). */
-  setProxy(proxy: ProxySettingsT): SettingsResponseT;
+  setProxy(proxy: ProxySettingsT): SettingsStateT;
   /** Replace the output defaults (PUT /api/settings/output, additive). */
-  setOutput(output: OutputDefaultsT): SettingsResponseT;
+  setOutput(output: OutputDefaultsT): SettingsStateT;
   /** [parity-sweep] M10: replace the Performance group (PUT /api/settings/performance). */
-  setPerformance(performance: PerformanceSettingsT): SettingsResponseT;
+  setPerformance(performance: PerformanceSettingsT): SettingsStateT;
   /** [parity-sweep] M2: replace job-history retention (PUT /api/settings/retention). */
-  setRetention(retention: RetentionSettingsT): SettingsResponseT;
+  setRetention(retention: RetentionSettingsT): SettingsStateT;
   /** [parity-sweep] M4: replace the filename policy (PUT /api/settings/filename-policy). */
-  setFilenamePolicy(policy: FilenamePolicySettingsT): SettingsResponseT;
+  setFilenamePolicy(policy: FilenamePolicySettingsT): SettingsStateT;
   /** [parity-sweep] M13: replace diagnostics settings (PUT /api/settings/diagnostics). */
-  setDiagnostics(diagnostics: DiagnosticsSettingsT): SettingsResponseT;
+  setDiagnostics(diagnostics: DiagnosticsSettingsT): SettingsStateT;
   /** The effective proxy for one module: override → global → undefined. */
   effectiveProxy(moduleId: string): ProxySettingsT | undefined;
   /** §5.11: the compose `browser` profile is wired (flags flip). */
@@ -496,7 +498,7 @@ export interface SettingsService {
   /** Favorites scheduler settings (Options → Updates parity). */
   getFavoritesSettings(): FavoriteSchedulerSettingsT;
   /** Replace the favorites scheduler settings (PUT /api/settings/favorites). */
-  setFavoritesSettings(settings: FavoriteSchedulerSettingsT): SettingsResponseT;
+  setFavoritesSettings(settings: FavoriteSchedulerSettingsT): SettingsStateT;
   /**
    * R4 single app-wide API token: the STORED settings value (null when
    * nothing is stored). The env pin (FMD_WEB_API_TOKEN) hides the
@@ -516,7 +518,7 @@ export interface SettingsService {
    */
   getWebhookSettings(): WebhookSettingsT;
   /** Replace the webhook group (PUT /api/settings/webhook). */
-  setWebhookSettings(settings: WebhookSettingsT): SettingsResponseT;
+  setWebhookSettings(settings: WebhookSettingsT): SettingsStateT;
   /**
    * First-run onboarding status ([salted-pintail-shines]): the ONE
    * completion flag. `completeOnboarding` is deliberately one-way —
@@ -525,7 +527,7 @@ export interface SettingsService {
    */
   getOnboardingStatus(): OnboardingStatusT;
   /** Set the flag (PUT /api/settings/onboarding). Idempotent. */
-  completeOnboarding(): SettingsResponseT;
+  completeOnboarding(): SettingsStateT;
 }
 
 export class InMemorySettingsService implements SettingsService {
@@ -590,7 +592,7 @@ export class InMemorySettingsService implements SettingsService {
     }
   }
 
-  get(): SettingsResponseT {
+  get(): SettingsStateT {
     return {
       proxy: { ...this.proxy },
       output: { ...this.output },
@@ -608,13 +610,13 @@ export class InMemorySettingsService implements SettingsService {
     };
   }
 
-  setProxy(proxy: ProxySettingsT): SettingsResponseT {
+  setProxy(proxy: ProxySettingsT): SettingsStateT {
     this.proxy = { ...proxy };
     this.proxySink?.(this.proxy);
     return this.get();
   }
 
-  setOutput(output: OutputDefaultsT): SettingsResponseT {
+  setOutput(output: OutputDefaultsT): SettingsStateT {
     this.output = { ...output };
     this.outputSink?.(this.output);
     return this.get();
@@ -630,25 +632,25 @@ export class InMemorySettingsService implements SettingsService {
     this.proxySink = sink;
   }
  
-  setPerformance(performance: PerformanceSettingsT): SettingsResponseT {
+  setPerformance(performance: PerformanceSettingsT): SettingsStateT {
     this.performance = { ...performance };
     this.performanceSink?.(this.performance);
     return this.get();
   }
 
-  setRetention(retention: RetentionSettingsT): SettingsResponseT {
+  setRetention(retention: RetentionSettingsT): SettingsStateT {
     this.retention = { ...retention };
     this.retentionSink?.(this.retention);
     return this.get();
   }
 
-  setFilenamePolicy(policy: FilenamePolicySettingsT): SettingsResponseT {
+  setFilenamePolicy(policy: FilenamePolicySettingsT): SettingsStateT {
     this.filenamePolicy = { ...policy };
     this.filenamePolicySink?.(this.filenamePolicy);
     return this.get();
   }
 
-  setDiagnostics(diagnostics: DiagnosticsSettingsT): SettingsResponseT {
+  setDiagnostics(diagnostics: DiagnosticsSettingsT): SettingsStateT {
     this.diagnostics = { ...diagnostics };
     this.diagnosticsSink?.(this.diagnostics);
     return this.get();
@@ -728,7 +730,7 @@ export class InMemorySettingsService implements SettingsService {
     return { ...this.favorites };
   }
 
-  setFavoritesSettings(settings: FavoriteSchedulerSettingsT): SettingsResponseT {
+  setFavoritesSettings(settings: FavoriteSchedulerSettingsT): SettingsStateT {
     this.favorites = { ...settings };
     this.favoritesSink?.(settings);
     return this.get();
@@ -776,7 +778,7 @@ export class InMemorySettingsService implements SettingsService {
     return { url: this.webhook.url, secret: this.webhook.secret, events: { ...this.webhook.events } };
   }
 
-  setWebhookSettings(webhook: WebhookSettingsT): SettingsResponseT {
+  setWebhookSettings(webhook: WebhookSettingsT): SettingsStateT {
     this.webhook = { url: webhook.url, secret: webhook.secret, events: { ...webhook.events } };
     this.webhookSink?.(this.webhook);
     return this.get();
@@ -799,7 +801,7 @@ export class InMemorySettingsService implements SettingsService {
     return { completed: this.onboardingCompleted };
   }
 
-  completeOnboarding(): SettingsResponseT {
+  completeOnboarding(): SettingsStateT {
     this.onboardingCompleted = true;
     this.onboardingSink?.();
     return this.get();

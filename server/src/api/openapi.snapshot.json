@@ -3,7 +3,7 @@
   "info": {
     "title": "fmd-web API",
     "version": "0.4.4",
-    "description": "fmd-web server API (DESIGN.md §10). Contract-based: every schema here is generated from the zod source of truth (server/src/api/schemas.ts); the committed snapshot (server/src/api/openapi.snapshot.json) fails CI on unintended drift. Errors use one typed envelope: { error: { code, message, details? } }."
+    "description": "fmd-web server API (DESIGN.md §10). Contract-based: every schema here is generated from the zod source of truth (server/src/api/schemas.ts); the committed snapshot (server/src/api/openapi.snapshot.json) fails CI on unintended drift. Errors use one typed envelope: { error: { code, message, details? } }. Every route sits behind the network guard (a reverse proxy is REQUIRED — docs/REVERSE-PROXY.md): a peer that is neither loopback nor in FMD_TRUSTED_PROXIES gets 403 `forbidden` (details.reason `untrusted_peer`), a Host / X-Forwarded-Host that is not FMD_PUBLIC_ORIGIN gets 421 `misdirected_request`, and a state-changing request whose Origin is not the app's own gets 403 `forbidden` (details.reason `cross_origin`). Scripts send no Origin header and are unaffected. GET/HEAD /healthz and /readyz are exempt."
   },
   "servers": [
     {
@@ -192,7 +192,7 @@
                   "proxy": {
                     "anyOf": [
                       {
-                        "$ref": "#/components/schemas/ProxySettings"
+                        "$ref": "#/components/schemas/ProxySettingsUpdate"
                       },
                       {
                         "type": "null"
@@ -700,7 +700,7 @@
       "get": {
         "operationId": "getSettings",
         "summary": "Global proxy config + output defaults + browser sidecar profile state",
-        "description": "The §9/§10 settings projection: the global proxy (SetProxy five-string semantics, httpsendthread.pas:838-874 — type HTTP|SOCKS4|SOCKS5, the empty type is \"no proxy\"), the output defaults (FMD2 Save-to parity subset: default archive format zip/cbz/pdf/epub + chapter filename template, honored on NEW download jobs) and the §5.11 browser profile state (enabled ⇒ the D2 sidecar is wired and the satisfied §5.10 known-broken flags are dropped from /api/modules).",
+        "description": "The §9/§10 settings projection: the global proxy (SetProxy five-string semantics, httpsendthread.pas:838-874 — type HTTP|SOCKS4|SOCKS5, the empty type is \"no proxy\"), the output defaults (FMD2 Save-to parity subset: default archive format zip/cbz/pdf/epub + chapter filename template, honored on NEW download jobs) and the §5.11 browser profile state (enabled ⇒ the D2 sidecar is wired and the satisfied §5.10 known-broken flags are dropped from /api/modules). Secrets are write-only: the proxy password and the webhook signing secret are never returned — `proxy.passSet` / `webhook.secretSet` report whether one is stored; the API token is not part of this snapshot.",
         "tags": [
           "settings"
         ],
@@ -732,7 +732,7 @@
       "put": {
         "operationId": "updateProxy",
         "summary": "Replace the global proxy config",
-        "description": "Full replacement with SetProxy semantics: a config with a non-empty type requires a host; the all-empty config is the SetNoProxy path. Per-module overrides (PUT /api/modules/{id} proxy) take precedence for their module.",
+        "description": "Full replacement with SetProxy semantics: a config with a non-empty type requires a host; the all-empty config is the SetNoProxy path. `pass` is write-only: omitted keeps the stored password when host and user are unchanged (otherwise it is cleared), `\"\"` clears it. Per-module overrides (PUT /api/modules/{id} proxy) take precedence for their module.",
         "tags": [
           "settings"
         ],
@@ -773,7 +773,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ProxySettings"
+                "$ref": "#/components/schemas/ProxySettingsUpdate"
               }
             }
           }
@@ -1174,7 +1174,7 @@
       "put": {
         "operationId": "updateWebhookSettings",
         "summary": "Replace the outbound webhook config (url + secret + event toggles)",
-        "description": "THE outbound webhook (DESIGN-NORTHSTAR §3 Pipeline: \"at most one webhook, zero channel adapters\") — one generic JSON POST destination; translating events into any chat/push service is the receiving operator's business, never adapter code in this app. `url` is the OFF state when empty (default); a non-empty url must be http(s) (typed 400 otherwise). A non-empty `secret` HMAC-SHA256-signs every delivery: X-FMD-Signature: sha256=<hex> over the exact request body. `events` toggles the three runtime classes independently: chapter.downloaded (individual, per finalized chapter), favorites.digest (ONE summary per completed check sweep) and failure.digest (per-SITE coalesced check failures — a dead site with 50 favorites produces ONE entry per 15-minute digest window, never 50). Delivery is fire-and-forget with 2 retries then drop (logged) — advisory and lossy-tolerated; the inbox remains the source of truth. Persisted in app.db (app_settings `webhook.config`).",
+        "description": "THE outbound webhook (DESIGN-NORTHSTAR §3 Pipeline: \"at most one webhook, zero channel adapters\") — one generic JSON POST destination; translating events into any chat/push service is the receiving operator's business, never adapter code in this app. `url` is the OFF state when empty (default); a non-empty url must be http(s) (typed 400 otherwise). `secret` is write-only: omitted keeps the stored secret, `\"\"` makes deliveries unsigned; responses report only `webhook.secretSet`. A non-empty `secret` HMAC-SHA256-signs every delivery: X-FMD-Signature: sha256=<hex> over the exact request body. `events` toggles the three runtime classes independently: chapter.downloaded (individual, per finalized chapter), favorites.digest (ONE summary per completed check sweep) and failure.digest (per-SITE coalesced check failures — a dead site with 50 favorites produces ONE entry per 15-minute digest window, never 50). Delivery is fire-and-forget with 2 retries then drop (logged) — advisory and lossy-tolerated; the inbox remains the source of truth. Persisted in app.db (app_settings `webhook.config`).",
         "tags": [
           "settings"
         ],
@@ -6682,7 +6682,10 @@
                   "upstream_error",
                   "internal_error",
                   "no_site_match",
-                  "ambiguous_site"
+                  "ambiguous_site",
+                  "path_outside_library_root",
+                  "forbidden",
+                  "misdirected_request"
                 ]
               },
               "message": {
@@ -6896,19 +6899,25 @@
         "type": "object",
         "properties": {
           "type": {
-            "$ref": "#/components/schemas/ModuleSummary0"
+            "type": "string",
+            "enum": [
+              "",
+              "HTTP",
+              "SOCKS4",
+              "SOCKS5"
+            ]
           },
           "host": {
-            "$ref": "#/components/schemas/ModuleSummary1"
+            "type": "string"
           },
           "port": {
-            "$ref": "#/components/schemas/ModuleSummary2"
+            "type": "string"
           },
           "user": {
-            "$ref": "#/components/schemas/ModuleSummary3"
+            "type": "string"
           },
-          "pass": {
-            "$ref": "#/components/schemas/ModuleSummary4"
+          "passSet": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -6916,29 +6925,8 @@
           "host",
           "port",
           "user",
-          "pass"
+          "passSet"
         ]
-      },
-      "ModuleSummary0": {
-        "type": "string",
-        "enum": [
-          "",
-          "HTTP",
-          "SOCKS4",
-          "SOCKS5"
-        ]
-      },
-      "ModuleSummary1": {
-        "type": "string"
-      },
-      "ModuleSummary2": {
-        "type": "string"
-      },
-      "ModuleSummary3": {
-        "type": "string"
-      },
-      "ModuleSummary4": {
-        "type": "string"
       },
       "TriageJob": {
         "type": "object",
@@ -7119,6 +7107,86 @@
           "seenAt"
         ]
       },
+      "ProxySettingsUpdate": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/ProxySettingsUpdate0"
+          },
+          "host": {
+            "$ref": "#/components/schemas/ProxySettingsUpdate1"
+          },
+          "port": {
+            "$ref": "#/components/schemas/ProxySettingsUpdate2"
+          },
+          "user": {
+            "$ref": "#/components/schemas/ProxySettingsUpdate3"
+          },
+          "pass": {
+            "$ref": "#/components/schemas/ProxySettingsUpdate4"
+          }
+        },
+        "required": [
+          "type",
+          "host",
+          "port",
+          "user"
+        ]
+      },
+      "ProxySettingsUpdate0": {
+        "type": "string",
+        "enum": [
+          "",
+          "HTTP",
+          "SOCKS4",
+          "SOCKS5"
+        ]
+      },
+      "ProxySettingsUpdate1": {
+        "type": "string"
+      },
+      "ProxySettingsUpdate2": {
+        "type": "string"
+      },
+      "ProxySettingsUpdate3": {
+        "type": "string"
+      },
+      "ProxySettingsUpdate4": {
+        "type": "string"
+      },
+      "WebhookSettings": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "secretSet": {
+            "type": "boolean"
+          },
+          "events": {
+            "type": "object",
+            "properties": {
+              "chapterDownloaded": {
+                "default": true,
+                "type": "boolean"
+              },
+              "favoritesDigest": {
+                "default": true,
+                "type": "boolean"
+              },
+              "failureDigest": {
+                "default": true,
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "required": [
+          "url",
+          "secretSet",
+          "events"
+        ]
+      },
       "OutputDefaults": {
         "type": "object",
         "properties": {
@@ -7262,41 +7330,7 @@
             ]
           },
           "webhook": {
-            "type": "object",
-            "properties": {
-              "url": {
-                "default": "",
-                "type": "string",
-                "maxLength": 2000
-              },
-              "secret": {
-                "default": "",
-                "type": "string",
-                "maxLength": 500
-              },
-              "events": {
-                "default": {
-                  "chapterDownloaded": true,
-                  "favoritesDigest": true,
-                  "failureDigest": true
-                },
-                "type": "object",
-                "properties": {
-                  "chapterDownloaded": {
-                    "default": true,
-                    "type": "boolean"
-                  },
-                  "favoritesDigest": {
-                    "default": true,
-                    "type": "boolean"
-                  },
-                  "failureDigest": {
-                    "default": true,
-                    "type": "boolean"
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/schemas/WebhookSettings"
           },
           "onboarding": {
             "type": "object",
@@ -7337,27 +7371,6 @@
           "onboarding",
           "browser"
         ]
-      },
-      "SettingsResponse0": {
-        "type": "string",
-        "enum": [
-          "",
-          "HTTP",
-          "SOCKS4",
-          "SOCKS5"
-        ]
-      },
-      "SettingsResponse1": {
-        "type": "string"
-      },
-      "SettingsResponse2": {
-        "type": "string"
-      },
-      "SettingsResponse3": {
-        "type": "string"
-      },
-      "SettingsResponse4": {
-        "type": "string"
       },
       "ApiTokenResponse": {
         "type": "object",
@@ -8059,48 +8072,6 @@
         "type": "string",
         "pattern": "^\\d+$"
       },
-      "ListModules200Response0": {
-        "type": "string",
-        "enum": [
-          "",
-          "HTTP",
-          "SOCKS4",
-          "SOCKS5"
-        ]
-      },
-      "ListModules200Response1": {
-        "type": "string"
-      },
-      "ListModules200Response2": {
-        "type": "string"
-      },
-      "ListModules200Response3": {
-        "type": "string"
-      },
-      "ListModules200Response4": {
-        "type": "string"
-      },
-      "UpdateModule200Response0": {
-        "type": "string",
-        "enum": [
-          "",
-          "HTTP",
-          "SOCKS4",
-          "SOCKS5"
-        ]
-      },
-      "UpdateModule200Response1": {
-        "type": "string"
-      },
-      "UpdateModule200Response2": {
-        "type": "string"
-      },
-      "UpdateModule200Response3": {
-        "type": "string"
-      },
-      "UpdateModule200Response4": {
-        "type": "string"
-      },
       "UpdateModuleBody0": {
         "type": "string",
         "enum": [
@@ -8122,72 +8093,9 @@
       "UpdateModuleBody4": {
         "type": "string"
       },
-      "BulkUpdateModules200Response0": {
-        "type": "string",
-        "enum": [
-          "",
-          "HTTP",
-          "SOCKS4",
-          "SOCKS5"
-        ]
-      },
-      "BulkUpdateModules200Response1": {
-        "type": "string"
-      },
-      "BulkUpdateModules200Response2": {
-        "type": "string"
-      },
-      "BulkUpdateModules200Response3": {
-        "type": "string"
-      },
-      "BulkUpdateModules200Response4": {
-        "type": "string"
-      },
       "BulkUpdateModulesBody0": {
         "type": "string",
         "pattern": "^[0-9a-f]{32}$"
-      },
-      "GetSettings200Response0": {
-        "type": "string",
-        "enum": [
-          "",
-          "HTTP",
-          "SOCKS4",
-          "SOCKS5"
-        ]
-      },
-      "GetSettings200Response1": {
-        "type": "string"
-      },
-      "GetSettings200Response2": {
-        "type": "string"
-      },
-      "GetSettings200Response3": {
-        "type": "string"
-      },
-      "GetSettings200Response4": {
-        "type": "string"
-      },
-      "UpdateProxy200Response0": {
-        "type": "string",
-        "enum": [
-          "",
-          "HTTP",
-          "SOCKS4",
-          "SOCKS5"
-        ]
-      },
-      "UpdateProxy200Response1": {
-        "type": "string"
-      },
-      "UpdateProxy200Response2": {
-        "type": "string"
-      },
-      "UpdateProxy200Response3": {
-        "type": "string"
-      },
-      "UpdateProxy200Response4": {
-        "type": "string"
       },
       "UpdateProxyBody0": {
         "type": "string",
@@ -8210,160 +8118,12 @@
       "UpdateProxyBody4": {
         "type": "string"
       },
-      "UpdateOutputDefaults200Response0": {
-        "type": "string",
-        "enum": [
-          "",
-          "HTTP",
-          "SOCKS4",
-          "SOCKS5"
-        ]
-      },
-      "UpdateOutputDefaults200Response1": {
-        "type": "string"
-      },
-      "UpdateOutputDefaults200Response2": {
-        "type": "string"
-      },
-      "UpdateOutputDefaults200Response3": {
-        "type": "string"
-      },
-      "UpdateOutputDefaults200Response4": {
-        "type": "string"
-      },
-      "UpdatePerformanceSettings200Response0": {
-        "type": "string",
-        "enum": [
-          "",
-          "HTTP",
-          "SOCKS4",
-          "SOCKS5"
-        ]
-      },
-      "UpdatePerformanceSettings200Response1": {
-        "type": "string"
-      },
-      "UpdatePerformanceSettings200Response2": {
-        "type": "string"
-      },
-      "UpdatePerformanceSettings200Response3": {
-        "type": "string"
-      },
-      "UpdatePerformanceSettings200Response4": {
-        "type": "string"
-      },
-      "UpdateRetentionSettings200Response0": {
-        "type": "string",
-        "enum": [
-          "",
-          "HTTP",
-          "SOCKS4",
-          "SOCKS5"
-        ]
-      },
-      "UpdateRetentionSettings200Response1": {
-        "type": "string"
-      },
-      "UpdateRetentionSettings200Response2": {
-        "type": "string"
-      },
-      "UpdateRetentionSettings200Response3": {
-        "type": "string"
-      },
-      "UpdateRetentionSettings200Response4": {
-        "type": "string"
-      },
-      "UpdateFilenamePolicySettings200Response0": {
-        "type": "string",
-        "enum": [
-          "",
-          "HTTP",
-          "SOCKS4",
-          "SOCKS5"
-        ]
-      },
-      "UpdateFilenamePolicySettings200Response1": {
-        "type": "string"
-      },
-      "UpdateFilenamePolicySettings200Response2": {
-        "type": "string"
-      },
-      "UpdateFilenamePolicySettings200Response3": {
-        "type": "string"
-      },
-      "UpdateFilenamePolicySettings200Response4": {
-        "type": "string"
-      },
-      "UpdateDiagnosticsSettings200Response0": {
-        "type": "string",
-        "enum": [
-          "",
-          "HTTP",
-          "SOCKS4",
-          "SOCKS5"
-        ]
-      },
-      "UpdateDiagnosticsSettings200Response1": {
-        "type": "string"
-      },
-      "UpdateDiagnosticsSettings200Response2": {
-        "type": "string"
-      },
-      "UpdateDiagnosticsSettings200Response3": {
-        "type": "string"
-      },
-      "UpdateDiagnosticsSettings200Response4": {
-        "type": "string"
-      },
-      "UpdateFavoritesSettings200Response0": {
-        "type": "string",
-        "enum": [
-          "",
-          "HTTP",
-          "SOCKS4",
-          "SOCKS5"
-        ]
-      },
-      "UpdateFavoritesSettings200Response1": {
-        "type": "string"
-      },
-      "UpdateFavoritesSettings200Response2": {
-        "type": "string"
-      },
-      "UpdateFavoritesSettings200Response3": {
-        "type": "string"
-      },
-      "UpdateFavoritesSettings200Response4": {
-        "type": "string"
-      },
-      "UpdateWebhookSettings200Response0": {
-        "type": "string",
-        "enum": [
-          "",
-          "HTTP",
-          "SOCKS4",
-          "SOCKS5"
-        ]
-      },
-      "UpdateWebhookSettings200Response1": {
-        "type": "string"
-      },
-      "UpdateWebhookSettings200Response2": {
-        "type": "string"
-      },
-      "UpdateWebhookSettings200Response3": {
-        "type": "string"
-      },
-      "UpdateWebhookSettings200Response4": {
-        "type": "string"
-      },
       "UpdateWebhookSettingsBody0": {
         "default": "",
         "type": "string",
         "maxLength": 2000
       },
       "UpdateWebhookSettingsBody1": {
-        "default": "",
         "type": "string",
         "maxLength": 500
       },
@@ -8388,27 +8148,6 @@
             "type": "boolean"
           }
         }
-      },
-      "CompleteOnboarding200Response0": {
-        "type": "string",
-        "enum": [
-          "",
-          "HTTP",
-          "SOCKS4",
-          "SOCKS5"
-        ]
-      },
-      "CompleteOnboarding200Response1": {
-        "type": "string"
-      },
-      "CompleteOnboarding200Response2": {
-        "type": "string"
-      },
-      "CompleteOnboarding200Response3": {
-        "type": "string"
-      },
-      "CompleteOnboarding200Response4": {
-        "type": "string"
       },
       "CatalogSearchQuery0": {
         "type": "string",

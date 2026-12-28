@@ -47,7 +47,15 @@ export type RescanReportT = components['schemas']['RescanReport'];
 export type LibraryFilterT = 'all' | 'missing' | 'orphans';
 export type ModuleListT = operations['listModules']['responses'][200]['content']['application/json'];
 export type SettingsT = operations['getSettings']['responses'][200]['content']['application/json'];
+/** The proxy config as the API returns it: the password is write-only (`passSet`). */
 export type ProxySettingsT = components['schemas']['ProxySettings'];
+/** The proxy config as the API accepts it: omitted `pass` keeps the stored one (same host+user), '' clears it. */
+export type ProxySettingsUpdateT = components['schemas']['ProxySettingsUpdate'];
+
+/** A returned config → the update that leaves its stored password alone. */
+export function proxyUpdateFromView(view: ProxySettingsT): ProxySettingsUpdateT {
+  return { type: view.type, host: view.host, port: view.port, user: view.user };
+}
 export type SyncModulesT = operations['syncModules']['responses'][200]['content']['application/json'];
 export type SyncAllT = operations['syncAllCatalogs']['responses'][200]['content']['application/json'];
 export type CatalogSyncOneT = operations['syncCatalog']['responses'][200]['content']['application/json'];
@@ -160,7 +168,7 @@ export interface ModuleUpdateInput {
   readonly options?: Record<string, OptionValueT>;
   readonly cookies?: string;
   /** Per-module proxy override; null = inherit the global config. */
-  readonly proxy?: ProxySettingsT | null;
+  readonly proxy?: ProxySettingsUpdateT | null;
 }
 
 export function useUpdateModule(): UseMutationResult<ModuleSummaryT, ApiError, ModuleUpdateInput> {
@@ -210,9 +218,9 @@ export function useSettings(): UseQueryResult<SettingsT, ApiError> {
   });
 }
 
-export function useUpdateProxy(): UseMutationResult<SettingsT, ApiError, ProxySettingsT> {
+export function useUpdateProxy(): UseMutationResult<SettingsT, ApiError, ProxySettingsUpdateT> {
   const client = useApiClient();
-  return useMutation<SettingsT, ApiError, ProxySettingsT>({
+  return useMutation<SettingsT, ApiError, ProxySettingsUpdateT>({
     mutationFn: (proxy): Promise<SettingsT> =>
       unwrap(client.PUT('/api/settings/proxy', { body: proxy })),
   });
@@ -241,7 +249,10 @@ export function useCompleteOnboarding(): UseMutationResult<SettingsT, ApiError, 
 
 // ── the ONE outbound webhook (D1 §3 — settings surface) ─────────────
 
+/** The webhook group as returned: the signing secret is write-only (`secretSet`). */
 export type WebhookSettingsT = SettingsT['webhook'];
+/** PUT body: omitted `secret` keeps the stored one, '' makes deliveries unsigned. */
+export type WebhookSettingsUpdateT = NonNullable<operations['updateWebhookSettings']['requestBody']>['content']['application/json'];
 export type WebhookTestReportT =
   operations['testSendWebhook']['responses'][200]['content']['application/json'];
 
@@ -251,10 +262,10 @@ export type WebhookTestReportT =
  * user changed them: the request schema defaults `events`, so a
  * partial body would reset toggles the operator already muted.
  */
-export function useUpdateWebhookSettings(): UseMutationResult<SettingsT, ApiError, WebhookSettingsT> {
+export function useUpdateWebhookSettings(): UseMutationResult<SettingsT, ApiError, WebhookSettingsUpdateT> {
   const client = useApiClient();
   const queryClient = useQueryClient();
-  return useMutation<SettingsT, ApiError, WebhookSettingsT>({
+  return useMutation<SettingsT, ApiError, WebhookSettingsUpdateT>({
     mutationFn: (settings): Promise<SettingsT> =>
       unwrap(client.PUT('/api/settings/webhook', { body: settings })),
     onSuccess: (): void => {

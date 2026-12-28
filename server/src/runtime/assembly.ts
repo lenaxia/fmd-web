@@ -3,6 +3,13 @@ import { existsSync, mkdirSync } from 'node:fs';
 import type { FileNamePolicyMode, ReadinessStatus } from '@fmd/contract';
 import { buildApp, type ApiServices, type AppOptions, DEFAULT_INFO_CACHE_TTL_MS } from '../api/app.js';
 import {
+  NetworkGuard,
+  STRICT_NETWORK_GUARD_CONFIG,
+  loadNetworkGuardConfig,
+  type GuardRefusal,
+  type NetworkGuardConfig,
+} from '../api/network-guard.js';
+import {
   type CatalogSyncOutcome,
   type CatalogSyncPhaseCb,
   type InfoService,
@@ -199,6 +206,38 @@ export interface RuntimeConfig {
    * out of the settings store.
    */
   readonly apiTokenEnv: string | undefined;
+  /**
+   * Required reverse proxy (owner ruling 2026-12-27): FMD_TRUSTED_PROXIES
+   * + FMD_PUBLIC_ORIGIN + FMD_ALLOW_DIRECT (api/network-guard.ts).
+   * Absent → the strict default (loopback only).
+   */
+  readonly networkGuard?: NetworkGuardConfig;
+}
+
+/**
+ * Refusal log: one line per (peer, reason) per minute — an operator
+ * who forgot FMD_TRUSTED_PROXIES sees exactly why, a scanner cannot
+ * flood the log.
+ */
+export function refusalLogger(
+  log: (message: string) => void,
+  now: () => number = Date.now,
+  windowMs = 60_000,
+): (refusal: GuardRefusal) => void {
+  const last = new Map<string, number>();
+  return (refusal: GuardRefusal): void => {
+    const key = `${refusal.peer}|${refusal.reason}`;
+    const at = now();
+    const previous = last.get(key);
+    if (previous !== undefined && at - previous < windowMs) {
+      return;
+    }
+    if (last.size > 1000) {
+      last.clear();
+    }
+    last.set(key, at);
+    log(`network guard: refused ${refusal.reason} from ${refusal.peer || 'unknown'} (${String(refusal.status)}) — ${refusal.message}`);
+  };
 }
 
 function csvEnv(value: string | undefined): string[] {
@@ -322,6 +361,9 @@ export function loadRuntimeConfig(
     apiTokenEnv: env['FMD_WEB_API_TOKEN'] !== undefined && env['FMD_WEB_API_TOKEN'] !== ''
       ? env['FMD_WEB_API_TOKEN']
       : undefined,
+    // Throws NetworkGuardConfigError on a malformed value: a typo must
+    // stop the boot, never silently widen (or narrow) who reaches the app.
+    networkGuard: loadNetworkGuardConfig(env),
   };
 }
 
@@ -362,6 +404,14 @@ export interface RuntimeAssembly {
    * verify against one token truth.
    */
   readonly auth: AuthService;
+  /**
+   * The required-reverse-proxy guard (api/network-guard.ts). The app's
+   * onRequest hook uses it; the raw-http entry passes it to the `/ws`
+   * upgrade (`wsAdmission`) so both paths share one posture.
+   */
+  readonly networkGuard: NetworkGuard;
+  /** Rate-limited refusal logger shared by HTTP and WS refusals. */
+  readonly onGuardRefusal: (refusal: GuardRefusal) => void;
   /** Drain: dispose engines + transport + catalog handles + the WS hub. */
   dispose(): Promise<void>;
 }
@@ -1086,7 +1136,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   });
   log(
     `auth: api key only (api token ${authService.tokenActive ? 'on' : 'off'}` +
-      `${authService.tokenEnvManaged ? ', env-pinned' : ''}; no user auth — front with a reverse proxy when needed)`,
+      `${authService.tokenEnvManaged ? ', env-pinned' : ''}; no user auth — the required reverse proxy owns it, docs/REVERSE-PROXY.md)`,
   );
 
   // [parity-sweep] M2: the periodic retention sweep (hourly; §9 said
@@ -1616,11 +1666,15 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     readiness,
   };
 
+  const networkGuard = new NetworkGuard(config.networkGuard ?? STRICT_NETWORK_GUARD_CONFIG);
+  const onGuardRefusal = refusalLogger(log);
   const appOptions: AppOptions = {
     version,
     infoCacheTtlMs: DEFAULT_INFO_CACHE_TTL_MS,
     metrics,
     authService,
+    networkGuard,
+    onGuardRefusal,
     // R4 audit trail: settings changes (token rotation) become
     // structured log events — the audit NEVER carries the token value.
     onAudit: (event): void => {
@@ -1643,6 +1697,8 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     active,
     metrics,
     logger,
+    networkGuard,
+    onGuardRefusal,
     auth: authService,    dispose: async (): Promise<void> => {
       favoritesScheduler.stop();
       await favoritesScheduler.drain();

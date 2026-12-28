@@ -430,7 +430,11 @@ export type ApiErrorCode =
   | 'internal_error'
   | 'no_site_match'
   | 'ambiguous_site'
-  | 'path_outside_library_root';
+  | 'path_outside_library_root'
+  /** Network guard (required reverse proxy): untrusted peer or cross-origin write — 403. */
+  | 'forbidden'
+  /** Network guard: the Host / X-Forwarded-Host is not this app's — 421. */
+  | 'misdirected_request';
 
 /** The §10 wire envelope: `{ error: { code, message, details? } }`. */
 export interface ApiErrorBody {

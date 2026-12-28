@@ -157,7 +157,7 @@ export interface paths {
         };
         /**
          * Global proxy config + output defaults + browser sidecar profile state
-         * @description The §9/§10 settings projection: the global proxy (SetProxy five-string semantics, httpsendthread.pas:838-874 — type HTTP|SOCKS4|SOCKS5, the empty type is "no proxy"), the output defaults (FMD2 Save-to parity subset: default archive format zip/cbz/pdf/epub + chapter filename template, honored on NEW download jobs) and the §5.11 browser profile state (enabled ⇒ the D2 sidecar is wired and the satisfied §5.10 known-broken flags are dropped from /api/modules).
+         * @description The §9/§10 settings projection: the global proxy (SetProxy five-string semantics, httpsendthread.pas:838-874 — type HTTP|SOCKS4|SOCKS5, the empty type is "no proxy"), the output defaults (FMD2 Save-to parity subset: default archive format zip/cbz/pdf/epub + chapter filename template, honored on NEW download jobs) and the §5.11 browser profile state (enabled ⇒ the D2 sidecar is wired and the satisfied §5.10 known-broken flags are dropped from /api/modules). Secrets are write-only: the proxy password and the webhook signing secret are never returned — `proxy.passSet` / `webhook.secretSet` report whether one is stored; the API token is not part of this snapshot.
          */
         get: operations["getSettings"];
         put?: never;
@@ -178,7 +178,7 @@ export interface paths {
         get?: never;
         /**
          * Replace the global proxy config
-         * @description Full replacement with SetProxy semantics: a config with a non-empty type requires a host; the all-empty config is the SetNoProxy path. Per-module overrides (PUT /api/modules/{id} proxy) take precedence for their module.
+         * @description Full replacement with SetProxy semantics: a config with a non-empty type requires a host; the all-empty config is the SetNoProxy path. `pass` is write-only: omitted keeps the stored password when host and user are unchanged (otherwise it is cleared), `""` clears it. Per-module overrides (PUT /api/modules/{id} proxy) take precedence for their module.
          */
         put: operations["updateProxy"];
         post?: never;
@@ -318,7 +318,7 @@ export interface paths {
         get?: never;
         /**
          * Replace the outbound webhook config (url + secret + event toggles)
-         * @description THE outbound webhook (DESIGN-NORTHSTAR §3 Pipeline: "at most one webhook, zero channel adapters") — one generic JSON POST destination; translating events into any chat/push service is the receiving operator's business, never adapter code in this app. `url` is the OFF state when empty (default); a non-empty url must be http(s) (typed 400 otherwise). A non-empty `secret` HMAC-SHA256-signs every delivery: X-FMD-Signature: sha256=<hex> over the exact request body. `events` toggles the three runtime classes independently: chapter.downloaded (individual, per finalized chapter), favorites.digest (ONE summary per completed check sweep) and failure.digest (per-SITE coalesced check failures — a dead site with 50 favorites produces ONE entry per 15-minute digest window, never 50). Delivery is fire-and-forget with 2 retries then drop (logged) — advisory and lossy-tolerated; the inbox remains the source of truth. Persisted in app.db (app_settings `webhook.config`).
+         * @description THE outbound webhook (DESIGN-NORTHSTAR §3 Pipeline: "at most one webhook, zero channel adapters") — one generic JSON POST destination; translating events into any chat/push service is the receiving operator's business, never adapter code in this app. `url` is the OFF state when empty (default); a non-empty url must be http(s) (typed 400 otherwise). `secret` is write-only: omitted keeps the stored secret, `""` makes deliveries unsigned; responses report only `webhook.secretSet`. A non-empty `secret` HMAC-SHA256-signs every delivery: X-FMD-Signature: sha256=<hex> over the exact request body. `events` toggles the three runtime classes independently: chapter.downloaded (individual, per finalized chapter), favorites.digest (ONE summary per completed check sweep) and failure.digest (per-SITE coalesced check failures — a dead site with 50 favorites produces ONE entry per 15-minute digest window, never 50). Delivery is fire-and-forget with 2 retries then drop (logged) — advisory and lossy-tolerated; the inbox remains the source of truth. Persisted in app.db (app_settings `webhook.config`).
          */
         put: operations["updateWebhookSettings"];
         post?: never;
@@ -1279,7 +1279,7 @@ export interface components {
         ApiErrorEnvelope: {
             error: {
                 /** @enum {string} */
-                code: "validation_error" | "not_found" | "conflict" | "bad_request" | "upstream_error" | "internal_error" | "no_site_match" | "ambiguous_site";
+                code: "validation_error" | "not_found" | "conflict" | "bad_request" | "upstream_error" | "internal_error" | "no_site_match" | "ambiguous_site" | "path_outside_library_root" | "forbidden" | "misdirected_request";
                 message: string;
                 details?: unknown;
             };
@@ -1327,18 +1327,13 @@ export interface components {
             preferred: boolean;
         };
         ProxySettings: {
-            type: components["schemas"]["ModuleSummary0"];
-            host: components["schemas"]["ModuleSummary1"];
-            port: components["schemas"]["ModuleSummary2"];
-            user: components["schemas"]["ModuleSummary3"];
-            pass: components["schemas"]["ModuleSummary4"];
+            /** @enum {string} */
+            type: "" | "HTTP" | "SOCKS4" | "SOCKS5";
+            host: string;
+            port: string;
+            user: string;
+            passSet: boolean;
         };
-        /** @enum {string} */
-        ModuleSummary0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
-        ModuleSummary1: string;
-        ModuleSummary2: string;
-        ModuleSummary3: string;
-        ModuleSummary4: string;
         TriageJob: {
             id: string;
             mangaTitle: string | null;
@@ -1373,6 +1368,31 @@ export interface components {
             chapterLabel: string;
             detectedAt: components["schemas"]["Timestamp"];
             seenAt: components["schemas"]["Timestamp"] | null;
+        };
+        ProxySettingsUpdate: {
+            type: components["schemas"]["ProxySettingsUpdate0"];
+            host: components["schemas"]["ProxySettingsUpdate1"];
+            port: components["schemas"]["ProxySettingsUpdate2"];
+            user: components["schemas"]["ProxySettingsUpdate3"];
+            pass?: components["schemas"]["ProxySettingsUpdate4"];
+        };
+        /** @enum {string} */
+        ProxySettingsUpdate0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
+        ProxySettingsUpdate1: string;
+        ProxySettingsUpdate2: string;
+        ProxySettingsUpdate3: string;
+        ProxySettingsUpdate4: string;
+        WebhookSettings: {
+            url: string;
+            secretSet: boolean;
+            events: {
+                /** @default true */
+                chapterDownloaded: boolean;
+                /** @default true */
+                favoritesDigest: boolean;
+                /** @default true */
+                failureDigest: boolean;
+            };
         };
         OutputDefaults: {
             /**
@@ -1415,27 +1435,7 @@ export interface components {
                 /** @enum {string} */
                 logLevel: "debug" | "info" | "warn" | "error";
             };
-            webhook: {
-                /** @default  */
-                url: string;
-                /** @default  */
-                secret: string;
-                /**
-                 * @default {
-                 *       "chapterDownloaded": true,
-                 *       "favoritesDigest": true,
-                 *       "failureDigest": true
-                 *     }
-                 */
-                events: {
-                    /** @default true */
-                    chapterDownloaded: boolean;
-                    /** @default true */
-                    favoritesDigest: boolean;
-                    /** @default true */
-                    failureDigest: boolean;
-                };
-            };
+            webhook: components["schemas"]["WebhookSettings"];
             onboarding: {
                 completed: boolean;
             };
@@ -1444,12 +1444,6 @@ export interface components {
                 url: string;
             };
         };
-        /** @enum {string} */
-        SettingsResponse0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
-        SettingsResponse1: string;
-        SettingsResponse2: string;
-        SettingsResponse3: string;
-        SettingsResponse4: string;
         ApiTokenResponse: {
             token: string | null;
             envManaged: boolean;
@@ -1602,93 +1596,20 @@ export interface components {
         };
         RescanReport0: string;
         /** @enum {string} */
-        ListModules200Response0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
-        ListModules200Response1: string;
-        ListModules200Response2: string;
-        ListModules200Response3: string;
-        ListModules200Response4: string;
-        /** @enum {string} */
-        UpdateModule200Response0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
-        UpdateModule200Response1: string;
-        UpdateModule200Response2: string;
-        UpdateModule200Response3: string;
-        UpdateModule200Response4: string;
-        /** @enum {string} */
         UpdateModuleBody0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
         UpdateModuleBody1: string;
         UpdateModuleBody2: string;
         UpdateModuleBody3: string;
         UpdateModuleBody4: string;
-        /** @enum {string} */
-        BulkUpdateModules200Response0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
-        BulkUpdateModules200Response1: string;
-        BulkUpdateModules200Response2: string;
-        BulkUpdateModules200Response3: string;
-        BulkUpdateModules200Response4: string;
         BulkUpdateModulesBody0: string;
-        /** @enum {string} */
-        GetSettings200Response0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
-        GetSettings200Response1: string;
-        GetSettings200Response2: string;
-        GetSettings200Response3: string;
-        GetSettings200Response4: string;
-        /** @enum {string} */
-        UpdateProxy200Response0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
-        UpdateProxy200Response1: string;
-        UpdateProxy200Response2: string;
-        UpdateProxy200Response3: string;
-        UpdateProxy200Response4: string;
         /** @enum {string} */
         UpdateProxyBody0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
         UpdateProxyBody1: string;
         UpdateProxyBody2: string;
         UpdateProxyBody3: string;
         UpdateProxyBody4: string;
-        /** @enum {string} */
-        UpdateOutputDefaults200Response0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
-        UpdateOutputDefaults200Response1: string;
-        UpdateOutputDefaults200Response2: string;
-        UpdateOutputDefaults200Response3: string;
-        UpdateOutputDefaults200Response4: string;
-        /** @enum {string} */
-        UpdatePerformanceSettings200Response0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
-        UpdatePerformanceSettings200Response1: string;
-        UpdatePerformanceSettings200Response2: string;
-        UpdatePerformanceSettings200Response3: string;
-        UpdatePerformanceSettings200Response4: string;
-        /** @enum {string} */
-        UpdateRetentionSettings200Response0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
-        UpdateRetentionSettings200Response1: string;
-        UpdateRetentionSettings200Response2: string;
-        UpdateRetentionSettings200Response3: string;
-        UpdateRetentionSettings200Response4: string;
-        /** @enum {string} */
-        UpdateFilenamePolicySettings200Response0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
-        UpdateFilenamePolicySettings200Response1: string;
-        UpdateFilenamePolicySettings200Response2: string;
-        UpdateFilenamePolicySettings200Response3: string;
-        UpdateFilenamePolicySettings200Response4: string;
-        /** @enum {string} */
-        UpdateDiagnosticsSettings200Response0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
-        UpdateDiagnosticsSettings200Response1: string;
-        UpdateDiagnosticsSettings200Response2: string;
-        UpdateDiagnosticsSettings200Response3: string;
-        UpdateDiagnosticsSettings200Response4: string;
-        /** @enum {string} */
-        UpdateFavoritesSettings200Response0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
-        UpdateFavoritesSettings200Response1: string;
-        UpdateFavoritesSettings200Response2: string;
-        UpdateFavoritesSettings200Response3: string;
-        UpdateFavoritesSettings200Response4: string;
-        /** @enum {string} */
-        UpdateWebhookSettings200Response0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
-        UpdateWebhookSettings200Response1: string;
-        UpdateWebhookSettings200Response2: string;
-        UpdateWebhookSettings200Response3: string;
-        UpdateWebhookSettings200Response4: string;
         /** @default  */
         UpdateWebhookSettingsBody0: string;
-        /** @default  */
         UpdateWebhookSettingsBody1: string;
         /**
          * @default {
@@ -1705,12 +1626,6 @@ export interface components {
             /** @default true */
             failureDigest: boolean;
         };
-        /** @enum {string} */
-        CompleteOnboarding200Response0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
-        CompleteOnboarding200Response1: string;
-        CompleteOnboarding200Response2: string;
-        CompleteOnboarding200Response3: string;
-        CompleteOnboarding200Response4: string;
         CatalogSearchQuery0: string;
         CatalogSearchQuery1: string;
         CatalogSearchQuery2: string;
@@ -1834,7 +1749,7 @@ export interface operations {
                         [key: string]: boolean | string | number;
                     };
                     cookies?: string;
-                    proxy?: components["schemas"]["ProxySettings"] | null;
+                    proxy?: components["schemas"]["ProxySettingsUpdate"] | null;
                 };
             };
         };
@@ -2228,7 +2143,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ProxySettings"];
+                "application/json": components["schemas"]["ProxySettingsUpdate"];
             };
         };
         responses: {

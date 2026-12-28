@@ -32,7 +32,10 @@ export function WebhookNotifyForm(props: {
   const test = useTestWebhook();
 
   const [url, setUrl] = useState('');
+  // The stored secret is write-only (never returned): the field starts
+  // empty, empty = keep the stored one; "Remove" sends '' (unsigned).
   const [secret, setSecret] = useState('');
+  const [clearSecret, setClearSecret] = useState(false);
   const [seeded, setSeeded] = useState(false);
 
   // Seed the draft from the server snapshot once it lands; the group
@@ -42,13 +45,13 @@ export function WebhookNotifyForm(props: {
     const server: WebhookSettingsT | undefined = settings.data?.webhook;
     if (server !== undefined && !seeded) {
       setUrl(server.url);
-      setSecret(server.secret);
       setSeeded(true);
     }
   }, [settings.data, seeded]);
 
   const savedUrl: string = settings.data?.webhook?.url ?? '';
-  const dirty: boolean = seeded && (url !== savedUrl || secret !== (settings.data?.webhook?.secret ?? ''));
+  const secretSet: boolean = settings.data?.webhook?.secretSet ?? false;
+  const dirty: boolean = seeded && (url !== savedUrl || secret.trim() !== '' || clearSecret);
 
   const onSave = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -56,7 +59,7 @@ export function WebhookNotifyForm(props: {
     update.mutate(
       {
         url: url.trim(),
-        secret: secret.trim(),
+        ...(secret.trim() !== '' ? { secret: secret.trim() } : clearSecret ? { secret: '' } : {}),
         events: current?.events ?? {
           chapterDownloaded: true,
           favoritesDigest: true,
@@ -65,6 +68,8 @@ export function WebhookNotifyForm(props: {
       },
       {
         onSuccess: (): void => {
+          setSecret('');
+          setClearSecret(false);
           toast.success(url.trim() === '' ? 'Webhook cleared.' : 'Webhook saved.');
         },
         onError: (): void => {
@@ -130,15 +135,34 @@ export function WebhookNotifyForm(props: {
           id={id('secret')}
           name="secret"
           type="password"
-          placeholder="HMAC-SHA256 signs every delivery"
+          placeholder={secretSet ? 'A secret is stored — type a new one to replace it' : 'HMAC-SHA256 signs every delivery'}
           data-testid={id('secret')}
           value={secret}
-          disabled={settings.isPending}
+          autoComplete="new-password"
+          disabled={settings.isPending || clearSecret}
           onChange={(event): void => {
             setSecret(event.target.value);
           }}
         />
       </label>
+      {secretSet ? (
+        <label htmlFor={id('secret-clear')} className="flex items-center gap-2 text-sm">
+          <input
+            id={id('secret-clear')}
+            type="checkbox"
+            className="size-4 accent-(--primary)"
+            data-testid={id('secret-clear')}
+            checked={clearSecret}
+            onChange={(event): void => {
+              setClearSecret(event.target.checked);
+              if (event.target.checked) {
+                setSecret('');
+              }
+            }}
+          />
+          Remove the stored secret (deliveries become unsigned)
+        </label>
+      ) : null}
       <p className="text-xs text-muted-foreground">
         One generic JSON POST per event — new chapters, check digests, failures. Bridge it to
         whatever you use; the inbox stays the source of truth.

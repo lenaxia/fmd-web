@@ -251,7 +251,6 @@ describe('Settings → Websites: global proxy inline-expand box', (): void => {
       host: 'proxy.example',
       port: '1080',
       user: '',
-      pass: '',
     });
   });
 });
