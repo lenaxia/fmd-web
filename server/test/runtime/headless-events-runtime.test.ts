@@ -133,12 +133,16 @@ describe('headless events on the real runtime', (): void => {
     await waitFor(() => lines.length > 0);
 
     expect(lines).toHaveLength(1);
+    // the line carries the row's typed source (story 25) next to the kind
+    const recorded = rt.services.jobs.get(jobId)?.failureCause;
+    expect(recorded).toBe('engine');
     expect(JSON.parse(lines[0] ?? '{}')).toMatchObject({
       level: 'warn',
       event: 'job_failed',
       module: STUB_MODULE_ID,
       jobId,
       failureKind: 'net',
+      failureCause: recorded,
       cause: 'module session failed: HTTP 503',
       chapterLink: stubChapter(1),
     });

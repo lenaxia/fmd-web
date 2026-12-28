@@ -65,6 +65,7 @@ describe('client parser vs the shared contract schemas', (): void => {
             windowEndedAt: '2026-12-28T00:15:00.000Z',
             failureCount: 2,
             failureKinds: { net: 2 },
+            failureCauses: { policy: 1 },
             affectedSeriesCount: 1,
             sample: [
               {
@@ -72,6 +73,7 @@ describe('client parser vs the shared contract schemas', (): void => {
                 mangaUrl: 'https://site.example/m',
                 chapterLink: 'https://site.example/m/1',
                 failureKind: 'net',
+                failureCause: 'policy',
                 error: 'HTTP 503',
                 failedAt: '2026-12-28T00:00:00.000Z',
               },

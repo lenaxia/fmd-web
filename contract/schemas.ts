@@ -468,6 +468,12 @@ export const JobFailedSampleSchema = z.object({
   chapterLink: z.string(),
   chapterName: z.string().optional(),
   failureKind: JobFailureKindSchema,
+  /**
+   * The typed source of the failure (the job row's `failureCause`);
+   * absent when the row recorded none (a failure from before the column
+   * existed, or a path that sets no cause).
+   */
+  failureCause: JobFailureCauseSchema.optional(),
   /** The terminal cause as the job row records it. */
   error: z.string(),
   failedAt: TimestampSchema,
@@ -490,6 +496,13 @@ export const JobFailedDataSchema = z.object({
   failureCount: z.number().int().positive(),
   /** Count per typed cause (the TRIAGE grouping key). */
   failureKinds: z.partialRecord(JobFailureKindSchema, z.number().int().positive()),
+  /**
+   * Count per typed failure SOURCE (`failureCause`) over the window's
+   * failures that carry one — a `policy` count means fmd-web's own
+   * outbound policy refused the hops (a configuration fix, not a site
+   * outage). Failures without a cause are not counted here.
+   */
+  failureCauses: z.partialRecord(JobFailureCauseSchema, z.number().int().positive()),
   /** Distinct series affected in the window. */
   affectedSeriesCount: z.number().int().positive(),
   /** The first `JOB_FAILED_SAMPLE_CAP` failures, oldest first. */

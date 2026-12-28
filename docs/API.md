@@ -476,8 +476,8 @@ Event classes (the `event` field every envelope carries):
   on (the inbox still has them). Toggle: `chapterNew`.
 - `job.failed` — terminal download failures, coalesced per SITE: the
   window opens on the site's first terminal failure and closes 15
-  minutes later with ONE notice (count per cause, a 5-job sample,
-  first/last error). A dead site failing 40 chapters is one notice, not
+  minutes later with ONE notice (count per kind and per typed
+  `failureCause`, a 5-job sample, first/last error). A dead site failing 40 chapters is one notice, not
   40. Toggle: `jobFailed`. A window still open at shutdown is dropped
   unsent (the same accepted loss as `failure.digest`); the failed jobs
   and their log lines remain.
@@ -521,6 +521,7 @@ to mark the chapter seen from your receiver.
     "windowEndedAt": "2026-12-28T09:15:00.004Z",
     "failureCount": 7,
     "failureKinds": { "net": 7 },
+    "failureCauses": { "network": 5, "policy": 2 },
     "affectedSeriesCount": 2,
     "sample": [
       {
@@ -530,6 +531,7 @@ to mark the chapter seen from your receiver.
         "chapterLink": "https://example.org/manga/alpha-quest/ch-41",
         "chapterName": "Chapter 41",
         "failureKind": "net",
+        "failureCause": "network",
         "error": "3 image(s) failed — #1: HTTP 503; #2: HTTP 503; #3: HTTP 503",
         "failedAt": "2026-12-28T09:00:00.000Z"
       }
@@ -540,19 +542,29 @@ to mark the chapter seen from your receiver.
 }
 ```
 
-`failureKind` is the typed cause: `net`, `pack`, `engine_oom` or
-`worker_stalled` (the TRIAGE grouping). The failed jobs stay in
-`GET /api/jobs?state=failed` for retry.
+`failureKind` is the coarse lane outcome: `net`, `pack`, `engine_oom` or
+`worker_stalled`. `failureCause` is the typed SOURCE the job row
+records (the same field as `GET /api/jobs`): `module_error` |
+`network` | `antibot` | `engine` | `storage` | `policy`. `policy`
+means fmd-web's own outbound policy refused the hop (host not
+allow-listed, a private/link-local target — including a hostname whose
+DNS answer is private — or the proxy host): nothing reached the site,
+and the fix is configuration (`FMD_HTTP_ALLOW_HOSTS`), not the site.
+`failureCauses` counts the window's failures per cause; a failure
+whose row recorded no cause (rows from before the column existed)
+carries no `failureCause` and is not counted there. The failed jobs
+stay in `GET /api/jobs?state=failed` for retry.
 
 Every terminal download failure ALSO writes one structured log line
 immediately (not coalesced, not toggle-gated), e.g.:
 
 ```json
-{"ts":"2026-12-28T09:00:00.000Z","level":"warn","msg":"download failed (net) for job 311: module session failed: HTTP 503","event":"job_failed","jobId":"311","failureKind":"net","cause":"module session failed: HTTP 503","attempts":1,"chapterLink":"https://example.org/manga/alpha-quest/ch-41","mangaUrl":"https://example.org/manga/alpha-quest","mangaTitle":"Alpha Quest","module":"a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8"}
+{"ts":"2026-12-28T09:00:00.000Z","level":"warn","msg":"download failed (net) for job 311: module session failed: HTTP 503","event":"job_failed","jobId":"311","failureKind":"net","failureCause":"network","cause":"module session failed: HTTP 503","attempts":1,"chapterLink":"https://example.org/manga/alpha-quest/ch-41","mangaUrl":"https://example.org/manga/alpha-quest","mangaTitle":"Alpha Quest","module":"a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8"}
 ```
 
 Alert on `event == "job_failed"` in your log pipeline if you prefer
-logs to webhooks.
+logs to webhooks (`failureCause` is present when the row recorded one;
+`cause` is the error text, kept under its original name).
 
 **WS counterparts.** `chapter.new` and `job.failed` are also published
 on `/ws` at the same moment, with the same payload:

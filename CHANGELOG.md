@@ -6,6 +6,24 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Fixed: cross-PR integration follow-ups — outbound refusals typed
+  as `policy`, `failureCause` on `job.failed` (story 41,
+  `tsk-basic-garden-rambles`)** — a module request refused because its
+  hostname resolved to a private address, or because its target was a
+  private IP literal in a non-dotted spelling (`http://167772161/`),
+  was recorded as failure cause `network` instead of `policy`: the
+  engine transport worker's two story-24 refusal points did not set the
+  story-25 `refused` flag. Both do now, so triage files them as a
+  configuration problem (page images and covers already did). The
+  `job.failed` webhook / WS notice now carries the typed source: each
+  sample has `failureCause` and the window counts them in
+  `failureCauses` (beside `failureKinds`); the structured `job_failed`
+  log line carries `failureCause` too. Rows without a recorded cause
+  omit it. The runbook's sidecar firewall example gains the four
+  PR #8 review fixes: ICMPv6 neighbour discovery exceptions, `BRIDGE`
+  set in the IPv6 block, an optional LAN/host proxy exception
+  (`PROXY`/`PROXY6`) and the LAN's IPv6 GUA prefix (`LAN6`).
+
 - **Formal re-verification of the favorites pipe and the catalog sync on
   the 0.5.0 code (story 31, `tsk-secluded-orange-pearls`)** — the
   FavoritesPipe and SyncInstall TLA+ models now state the fixes as they

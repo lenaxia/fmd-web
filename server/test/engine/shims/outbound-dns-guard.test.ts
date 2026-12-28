@@ -14,6 +14,10 @@ import {
   type ResolveAll,
 } from '../../../src/engine/shims/private-address.js';
 import { ModuleImageDownloader } from '../../../src/engine/services/image-fetch.js';
+import { causeOfLastHop } from '../../../src/engine/services/failure-cause.js';
+import { HttpPipeline } from '../../../src/engine/shims/http-pipeline.js';
+import { EgressPolicy } from '../../../src/engine/shims/http-egress.js';
+import { CookieStore, CookieJar } from '../../../src/engine/shims/http-cookies.js';
 import {
   startCountingOrigin,
   startThreadedOrigin,
@@ -375,6 +379,73 @@ describe('loopback is decided by the parsed address, never by a `127.` text pref
     } finally {
       await wide.close();
       await narrow.close();
+    }
+  });
+});
+
+describe('module fetches: the worker-side refusals classify as `policy` (integration of #8 × #10)', (): void => {
+  // Old behaviour: the DNS-answer refusal (EOUTBOUNDREFUSED from the
+  // guarded lookup) and the worker's private-literal refusal returned a
+  // plain transport failure — no `refused` flag — so the pipeline's
+  // synthetic 500 made causeOfLastHop say `network`, and triage filed a
+  // configuration refusal as a site outage.
+  function pipelineOver(transport: LoopbackHttpTransport, allow: readonly string[] = []): HttpPipeline {
+    return new HttpPipeline({
+      transport,
+      egress: new EgressPolicy({ allow }),
+      cookies: new CookieStore(new CookieJar()),
+      isTerminated: (): boolean => false,
+    });
+  }
+
+  it('a hostname whose DNS answer is private → refused flag → failureCause policy', (): void => {
+    const transport = new LoopbackHttpTransport({
+      allowedHosts: ['*'],
+      resolveOverrides: { 'evil-dns.test': [['10.1.2.3']] },
+    });
+    try {
+      const url = `http://evil-dns.test:${String(threaded.port)}/chapter/1`;
+      const raw = transport.send(req(url));
+      expect(raw.error).toContain('outbound refused');
+      expect(raw.refused).toBe(true);
+      const pipeline = pipelineOver(transport);
+      expect(pipeline.get(url)).toBe(false);
+      expect(pipeline.refused).toBe(true);
+      expect(causeOfLastHop(pipeline)).toBe('policy');
+    } finally {
+      transport.dispose();
+    }
+  });
+
+  it('a private IP literal in a non-dotted spelling (passes the host-side egress) → failureCause policy', (): void => {
+    const transport = new LoopbackHttpTransport({ allowedHosts: ['*'] });
+    try {
+      for (const url of ['http://167772161/x', 'http://0xa9.254.169.254/latest', 'http://[::ffff:a9fe:a9fe]/']) {
+        const raw = transport.send(req(url));
+        expect(raw.error, url).toContain('outbound refused');
+        expect(raw.refused, url).toBe(true);
+      }
+      // through the module pipeline (the bracketed v6 form never leaves
+      // it: the request-URL massaging percent-encodes the brackets)
+      for (const url of ['http://167772161/x', 'http://0xa9.254.169.254/latest', 'http://0300.0250.0.1/']) {
+        const pipeline = pipelineOver(transport);
+        expect(pipeline.get(url), url).toBe(false);
+        expect(causeOfLastHop(pipeline), url).toBe('policy');
+      }
+    } finally {
+      transport.dispose();
+    }
+  });
+
+  it('control: a plain transport failure (connection refused) stays `network`', (): void => {
+    const transport = new LoopbackHttpTransport({ allowedHosts: [] });
+    try {
+      const pipeline = pipelineOver(transport, ['127.0.0.1']);
+      expect(pipeline.get('http://127.0.0.1:1/closed')).toBe(false);
+      expect(pipeline.refused).toBe(false);
+      expect(causeOfLastHop(pipeline)).toBe('network');
+    } finally {
+      transport.dispose();
     }
   });
 });

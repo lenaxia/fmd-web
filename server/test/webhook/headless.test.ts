@@ -23,6 +23,7 @@ import {
   JOB_FAILED_SAMPLE_CAP,
   WsServerMessageSchema,
   type ChapterNewData,
+  JobFailedDataSchema,
   type JobFailedData,
   type WebhookEnvelope,
   type WsServerMessageT,
@@ -262,6 +263,66 @@ describe('job.failed — terminal download failures (real lane → log + coalesc
     expect(rig.armed()).toBe(1);
     rig.closeWindows();
     await until(() => rig.post.events('job.failed').length === 3);
+  });
+
+  it('the typed failureCause rides the job_failed log line, each sample and the per-cause counts (integration of #7 × #10)', async () => {
+    // Old behaviour: the log line and the payload carried only the coarse
+    // failureKind (`net` for all three below), so a webhook receiver could
+    // not tell our own outbound-policy refusal from a site outage.
+    const rig = openRig();
+    const causes: Array<'policy' | 'network'> = ['policy', 'policy', 'network'];
+    const lane = openLane(rig, async () => {
+      const cause = causes.shift() ?? 'network';
+      return {
+        getPageNumber: async (): Promise<boolean> => false,
+        getImageURL: async (): Promise<boolean> => false,
+        dispose: async (): Promise<void> => undefined,
+        lastFailureCause: () => cause,
+      } as ModuleDownloadHooks;
+    });
+    cleanups.push(() => lane.stop());
+
+    const ids = [1, 2, 3].map((n) => enqueue(lane.queue, SITE_A, n));
+    await until(() => ids.every((id) => lane.queue.get(id)?.state === 'failed'));
+    const byJob = new Map(ids.map((id) => [id, lane.queue.get(id)?.failureCause]));
+    expect([...byJob.values()].sort()).toEqual(['network', 'policy', 'policy']);
+
+    const lines = rig.capture.byEvent(JOB_FAILED_LOG_EVENT);
+    expect(lines).toHaveLength(3);
+    for (const line of lines) {
+      expect(line['failureCause']).toBe(byJob.get(String(line['jobId'])));
+    }
+
+    rig.closeWindows();
+    await until(() => rig.post.events('job.failed').length === 1);
+    const [envelope] = rig.post.events<JobFailedData>('job.failed');
+    expect(envelope?.data.failureCauses).toEqual({ policy: 2, network: 1 });
+    for (const sample of envelope?.data.sample ?? []) {
+      expect(sample.failureCause).toBe(byJob.get(sample.jobId));
+    }
+    expect(JobFailedDataSchema.parse(envelope?.data)).toEqual(envelope?.data);
+    expect(notices(rig.frames, 'job.failed')).toEqual([envelope?.data]);
+  });
+
+  it('a failed row without a recorded cause: no failureCause field, no per-cause count', async () => {
+    const rig = openRig();
+    const dir = mkTmpDir('headless-nocause');
+    dirs.push(dir);
+    const harness = openHarness(dir);
+    const queue = new PublishingJobQueue(harness.queue, () => undefined, () => undefined, (job) => rig.notices.jobFailed(job));
+    const c = queue.enqueue({ type: 'download', moduleId: SITE_A, mangaUrl: 'https://a.example/m', chapterLink: 'https://a.example/m/4' }).job.id;
+    queue.claim('download');
+    queue.transition(c, 'failed', { failureKind: 'worker_stalled', error: 'stalled' });
+    const [line] = rig.capture.byEvent(JOB_FAILED_LOG_EVENT);
+    expect(line).toBeDefined();
+    expect(line).not.toHaveProperty('failureCause');
+    rig.closeWindows();
+    await until(() => rig.post.events('job.failed').length === 1);
+    const [envelope] = rig.post.events<JobFailedData>('job.failed');
+    expect(envelope?.data.failureCauses).toEqual({});
+    expect(envelope?.data.sample[0]).not.toHaveProperty('failureCause');
+    expect(JobFailedDataSchema.parse(envelope?.data)).toEqual(envelope?.data);
+    harness.queue.close();
   });
 
   it('the queue seam fires only on transitions that land failed (cancel/done are not failures)', () => {
