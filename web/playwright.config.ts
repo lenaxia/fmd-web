@@ -67,7 +67,7 @@ export default defineConfig({
       retries: 0,
       use: { ...devices['Desktop Chrome'] },
       testMatch:
-        /(smoke|a11y|perf|search|search-home|search-ranked|search-scope|manga-parity|browse-list-polish|settings-parity|favorites-parity|downloads-parity|parity-sweep|arrival-experience|fmd2-import|cover-proxy|library-file-state|site-availability|paste-url-add|site-install-handoff|onboarding|install-progress-parity)\.spec\.ts/,
+        /(smoke|a11y|mobile-a11y|perf|search|search-home|search-ranked|search-scope|manga-parity|browse-list-polish|settings-parity|favorites-parity|downloads-parity|parity-sweep|arrival-experience|fmd2-import|cover-proxy|library-file-state|site-availability|paste-url-add|site-install-handoff|onboarding|install-progress-parity)\.spec\.ts/,
     },
     {
       name: 'mobile',
@@ -91,7 +91,7 @@ export default defineConfig({
       // site-install-handoff: the W3 round trip is the owner's daily
       // surface on mobile too (the spec's "runs under BOTH projects").
       testMatch:
-        /(search-home|mobile-parity|touch-audit|perf-mobile|arrival-experience|site-install-handoff|onboarding|install-progress-parity)\.spec\.ts/,
+        /(search-home|mobile-parity|mobile-a11y|touch-audit|perf-mobile|arrival-experience|site-install-handoff|onboarding|install-progress-parity)\.spec\.ts/,
     },
   ],
 });

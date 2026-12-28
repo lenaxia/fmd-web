@@ -80,6 +80,7 @@ import { NativeSelect } from '@/components/patterns/NativeSelect';
 import { OptionsEditor } from '../components/OptionsEditor';
 import { navigate, replaceRoute } from '../router';
 import { useRoute } from '../state/use-route';
+import { motionSafeScrollBehavior } from '../state/use-media-query';
 import { mirrorCountsByName, originLabel } from '../state/site-management';
 import {
   facetCounts,
@@ -427,7 +428,7 @@ function ModuleRow(props: {
   useEffect((): void => {
     if (props.forceOpen) {
       setOpen(true);
-      rowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      rowRef.current?.scrollIntoView({ behavior: motionSafeScrollBehavior(), block: 'start' });
       props.onForceOpenHandled();
     }
   }, [props]);
@@ -583,7 +584,7 @@ export function SettingsPage(): ReactElement {
     }
     document
       .getElementById(settingsSectionAnchor(activeSection))
-      ?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      ?.scrollIntoView?.({ behavior: motionSafeScrollBehavior(), block: 'start' });
     // `modules.isPending` is a REQUIRED dep: on a cold deep link the
     // first run lands while the module-list loading stub is mounted
     // (the section anchors do not exist yet — the scroll no-ops), and
@@ -948,7 +949,7 @@ export function SettingsPage(): ReactElement {
                     });
                     document
                       .getElementById(settingsSectionAnchor(section.id))
-                      ?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+                      ?.scrollIntoView?.({ behavior: motionSafeScrollBehavior(), block: 'start' });
                   }}
                 >
                   {section.label}

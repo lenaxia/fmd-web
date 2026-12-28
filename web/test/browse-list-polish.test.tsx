@@ -167,7 +167,7 @@ async function renderBrowse(entries: ReturnType<typeof entryFixture>[], opts: { 
 
 function rowLi(title: string): HTMLElement {
   const el = screen.getByText(title);
-  return el.closest('li') as HTMLElement;
+  return el.closest('[data-entry-link]') as HTMLElement;
 }
 
 function setStoredHighlightNew(value: boolean): void {

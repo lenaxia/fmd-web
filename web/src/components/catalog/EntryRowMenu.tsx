@@ -1,7 +1,8 @@
 /**
  * EntryRowMenu (browse-list polish, FMD2 pmMangaList parity —
  * frmMain.lfm:5787-5812): the row overflow menu behind the ⋮ trigger.
- * v1 items: Open (miMangaListViewInfos), Download all chapters
+ * v1 items: Open (miMangaListViewInfos), Details (touch only: the
+ * metadata popover the hover card shows on desktop), Download all chapters
  * (miMangaListDownloadAll — one BATCH request per manga via
  * POST /api/jobs/download/batch, idempotent per manga so a re-click
  * replays the same jobs), Add to Favorites (miMangaListAddToFavorites
@@ -12,8 +13,8 @@
  * deliberately deferred (docs/UX-PARITY.md Part 3 row) until a
  * confirm+undo pattern exists.
  */
-import type { ReactElement } from 'react';
-import { Download, Heart, MoreHorizontal, SquareArrowOutUpRight } from 'lucide-react';
+import { useRef, type ReactElement } from 'react';
+import { Download, Heart, Info, MoreHorizontal, SquareArrowOutUpRight } from 'lucide-react';
 import { toast } from 'sonner';
 import { useCreateDownloadBatch, useFavoriteState } from '../../api/hooks';
 import { Button } from '@/components/ui/button';
@@ -34,12 +35,21 @@ export interface EntryRowMenuProps {
   readonly onOpen: () => void;
   /** Signals open-state so the composed row can suppress the hover popover. */
   readonly onMenuOpenChange?: (open: boolean) => void;
+  /**
+   * Touch surfaces (R3a): the metadata popover's activation — hover
+   * pointers have the hover card, so the item renders only when set.
+   */
+  readonly onShowDetails?: () => void;
   readonly className?: string;
 }
 
 export function EntryRowMenu(props: EntryRowMenuProps): ReactElement {
   const batch = useCreateDownloadBatch();
   const favorite = useFavoriteState(props.moduleId, props.mangaUrl);
+  // Details hands focus to the popover: the menu must not pull it back
+  // to the trigger on close (the popover would read that as focus
+  // outside and dismiss itself).
+  const detailsChosen = useRef(false);
 
   const downloadAll = (): void => {
     void batch
@@ -93,11 +103,32 @@ export function EntryRowMenu(props: EntryRowMenuProps): ReactElement {
           <MoreHorizontal aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" data-testid="entry-row-menu">
+      <DropdownMenuContent
+        align="end"
+        data-testid="entry-row-menu"
+        onCloseAutoFocus={(event): void => {
+          if (detailsChosen.current) {
+            detailsChosen.current = false;
+            event.preventDefault();
+          }
+        }}
+      >
         <DropdownMenuItem onSelect={props.onOpen}>
           <SquareArrowOutUpRight aria-hidden="true" />
           Open
         </DropdownMenuItem>
+        {props.onShowDetails !== undefined ? (
+          <DropdownMenuItem
+            data-testid="menu-show-details"
+            onSelect={(): void => {
+              detailsChosen.current = true;
+              props.onShowDetails?.();
+            }}
+          >
+            <Info aria-hidden="true" />
+            Details
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem onSelect={downloadAll} disabled={batch.isPending} data-testid="menu-download-all">
           <Download aria-hidden="true" />
           {batch.isPending ? 'Queueing…' : 'Download all chapters'}

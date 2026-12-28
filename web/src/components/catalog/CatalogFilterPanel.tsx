@@ -51,10 +51,10 @@ function GenreSelect(props: {
           }}
         >
           <TabsList aria-label="Genre match mode" className="h-7">
-            <TabsTrigger value="all" className="text-xs">
+            <TabsTrigger value="all" className="text-xs" aria-controls={undefined}>
               Match all
             </TabsTrigger>
-            <TabsTrigger value="any" className="text-xs">
+            <TabsTrigger value="any" className="text-xs" aria-controls={undefined}>
               Any of
             </TabsTrigger>
           </TabsList>

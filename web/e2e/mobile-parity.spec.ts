@@ -92,16 +92,20 @@ test('browse journey: picker chips+search → entries → tap-popover → manga 
   await expect(page).toHaveURL(new RegExp(`site=${MODULE_ID}`));
   await expect(page.getByRole('button', { name: /^Alpha Quest/ })).toBeVisible();
 
-  // TAP the entry row: the metadata popover opens (R3a) — and the tap
-  // must NOT navigate (the popover owns the preview; Open navigates).
-  await page.getByRole('button', { name: /^Alpha Quest/ }).tap();
+  // The metadata preview (R3a) lives behind the row menu's Details on
+  // touch — opening it must NOT navigate; its Open button does.
+  await page.getByRole('button', { name: 'Actions for Alpha Quest' }).tap();
+  await page.getByTestId('menu-show-details').tap();
   const popover = page.getByTestId('entry-metadata');
   await expect(popover).toBeVisible();
   await expect(popover).toHaveAttribute('data-entry-link', entries[0]?.link ?? '');
   await expect(page).toHaveURL(new RegExp(`#/browse\\?site=${MODULE_ID}`));
+  await page.keyboard.press('Escape');
+  await expect(popover).toBeHidden();
 
-  // Open → the manga page (the popover's explicit action).
-  await page.getByTestId('entry-metadata-open').tap();
+  // ONE tap on the entry row opens the manga page (story 28: no
+  // preview tap in between).
+  await page.getByRole('button', { name: /^Alpha Quest/ }).tap();
   await expect(page).toHaveURL(/#\/manga\?/);
   await expect(page.getByRole('heading', { name: 'Alpha Quest' })).toBeVisible();
 

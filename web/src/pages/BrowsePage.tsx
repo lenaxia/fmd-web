@@ -332,6 +332,7 @@ function SiteBrowse(props: { siteId: string; route: Route }): ReactElement {
 
       <PageHeader
         title="Browse"
+        documentTitle={`${siteName} · Browse`}
         description={<span className="site-title">{siteName}</span>}
         actions={
           // [UX-AUDIT B-2] an action belongs in the header actions slot,
@@ -551,9 +552,12 @@ function CatalogEntries(props: {
             navigate('browse', query);
           }}
         >
+          {/* A segmented control with no tab panels: the triggers must not
+           * point aria-controls at panels that never mount (axe
+           * aria-valid-attr-value, critical). */}
           <TabsList aria-label="Browse mode">
-            <TabsTrigger value="latest">Latest</TabsTrigger>
-            <TabsTrigger value="title">By title</TabsTrigger>
+            <TabsTrigger value="latest" aria-controls={undefined}>Latest</TabsTrigger>
+            <TabsTrigger value="title" aria-controls={undefined}>By title</TabsTrigger>
           </TabsList>
         </Tabs>
 

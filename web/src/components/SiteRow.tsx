@@ -152,15 +152,6 @@ export function SiteRow(props: {
           onClick={onClick}
           disabled={disabled}
           title={brokenReason ?? unavailableTitle}
-          aria-label={`${module.name}: browse ${categoryLabel(module.category)}${
-            disabled
-              ? ' (unavailable: known broken upstream)'
-              : unavailable
-                ? module.availability.status === 'blocked'
-                  ? ' (blocked by an anti-bot challenge at last check — picking it still works)'
-                  : ' (last check failed — the site may be back, picking it still works)'
-                : ''
-          }`}
           className={cn(
             'flex min-w-[10rem] flex-1 flex-col items-start gap-1 rounded-md px-3 py-2 text-left',
             'transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
@@ -168,6 +159,18 @@ export function SiteRow(props: {
           )}
         >
           {identity}
+          {/* Name from content (WCAG 2.5.3 label-in-name: an aria-label
+           * that dropped the chips' visible text failed axe). The state
+           * the chips cannot say rides as hidden text after it. */}
+          {disabled || unavailable ? (
+            <span className="sr-only">
+              {disabled
+                ? ' (unavailable: known broken upstream)'
+                : module.availability.status === 'blocked'
+                  ? ' (blocked by an anti-bot challenge at last check — picking it still works)'
+                  : ' (last check failed — the site may be back, picking it still works)'}
+            </span>
+          ) : null}
         </button>
       ) : (
         <div className="flex min-w-[10rem] flex-1 flex-col items-start gap-1 px-3 py-2 text-left">

@@ -67,11 +67,6 @@ export function BottomTabNav(props: {
                 href={`#/${destination.name}`}
                 data-testid={`bottom-nav-${destination.name}`}
                 aria-current={props.current === destination.name ? 'page' : undefined}
-                aria-label={
-                  showCount
-                    ? `${destination.label}, ${badge && badge.count !== undefined ? String(badge.count) : ''} ${badge?.noun ?? 'active'}`
-                    : undefined
-                }
                 className={cn(
                   'flex min-h-touch-target flex-col items-center justify-center gap-0.5 px-1 py-1.5',
                   'text-[11px] font-medium text-muted-foreground transition-colors',
@@ -97,6 +92,12 @@ export function BottomTabNav(props: {
                   ) : null}
                 </span>
                 <span className="max-w-full truncate">{destination.label}</span>
+                {/* The count rides the name as hidden text AFTER the
+                 * visible label (WCAG 2.5.3 label-in-name), not as an
+                 * aria-label that would replace it. */}
+                {showCount ? (
+                  <span className="sr-only">{` (${String(badge?.count ?? 0)} ${badge?.noun ?? 'active'})`}</span>
+                ) : null}
               </a>
             );
           },

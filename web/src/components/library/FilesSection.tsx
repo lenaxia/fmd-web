@@ -82,8 +82,8 @@ function FileRow(props: { entry: TitleFileEntryT; label: string }): ReactElement
            * muted filename — never the raw machine shapes. */}
           {entry.bytes !== undefined ? formatBytes(entry.bytes) : '—'}
           {entry.mtime !== undefined ? ` · ${formatFavoriteDate(entry.mtime)}` : ''}
-          {entry.fileName !== undefined ? <span className="ml-2 text-muted-foreground/70">{entry.fileName}</span> : null}
-          {entry.path !== undefined ? <span className="ml-2 text-muted-foreground/70" title={entry.path}>{entry.path}</span> : null}
+          {entry.fileName !== undefined ? <span className="ml-2 text-muted-foreground">{entry.fileName}</span> : null}
+          {entry.path !== undefined ? <span className="ml-2 text-muted-foreground" title={entry.path}>{entry.path}</span> : null}
         </span>
       }
       badges={

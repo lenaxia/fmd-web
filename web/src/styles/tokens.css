@@ -42,8 +42,12 @@
   --popover: oklch(0.21 0.006 285.885);
   --popover-foreground: oklch(0.985 0 0);
 
-  --primary: oklch(0.606 0.25 292.717);
-  --primary-foreground: oklch(0.985 0 0);
+  /* WCAG 1.4.3 (story 28): the dark accent is violet-400 with DARK text
+   * on fills. One token serves both roles: as text on the canvas
+   * (6.98:1) and as a fill under --primary-foreground (6.98:1). The old
+   * violet-500 under white text measured 4.22:1. */
+  --primary: oklch(0.702 0.183 293.541);
+  --primary-foreground: oklch(0.141 0.005 285.823);
 
   --secondary: oklch(0.274 0.006 286.033);
   --secondary-foreground: oklch(0.985 0 0);
@@ -54,8 +58,10 @@
   --accent: oklch(0.274 0.006 286.033);
   --accent-foreground: oklch(0.985 0 0);
 
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.985 0 0);
+  /* Same rule as --primary: red-400 reads on the canvas (6.88:1) and
+   * carries dark text as a fill; red-600 text measured 4.09:1. */
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.141 0.005 285.823);
 
   --success: oklch(0.596 0.145 163.225);
   --success-foreground: oklch(0.985 0 0);
@@ -243,5 +249,22 @@
   pre,
   kbd {
     @apply font-mono;
+  }
+  /* WCAG 2.3.3 / prefers-reduced-motion (story 28): every enter/exit
+   * animation, transition and smooth scroll collapses to an instant.
+   * Durations go to 0.01ms rather than `none` so animationend and
+   * transitionend still fire: Radix Presence unmounts closing overlays
+   * on animationend. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-delay: 0ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      transition-delay: 0ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }

@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { FavoritesPage, toSheetRows } from '../src/pages/FavoritesPage';
+import { parseHash } from '../src/router';
 import { autoCleanup, mockFetch, renderWithProviders, type MockRoute } from './helpers';
 import { favoriteFixture, moduleFixture } from './fixtures';
 import type { FavoriteT } from '../src/api/hooks';
@@ -450,10 +451,26 @@ describe('FavoritesPage row menu (pmFavorites parity)', (): void => {
     await openRowMenu();
     await userEvent.click(screen.getByTestId(`favorite-menu-view-info-${FAV_ID}`));
 
-    expect(globalThis.location.hash).toBe(
-      `#/manga?module=${encodeURIComponent(FAV_MODULE)}&url=${encodeURIComponent(FAV.url)}`,
-    );
+    const route = parseHash(globalThis.location.hash);
+    expect(route.name).toBe('manga');
+    // The title rides along: the manga page and the tab name it at once.
+    expect(route.query).toEqual({ module: FAV_MODULE, url: FAV.url, title: 'Fixture Favorite' });
     globalThis.location.hash = originalHash;
+  });
+
+  it('the row itself opens the manga page: cover + title are ONE link (story 28: the title tap was dead)', async (): Promise<void> => {
+    const state = favoritesState([favoriteFixture()]);
+    const { fetch } = mockFetch([listRoute(state)]);
+    renderWithProviders(<FavoritesPage />, { fetch });
+
+    const link = await screen.findByTestId(`favorite-open-${FAV_ID}`);
+    expect(link.tagName).toBe('A');
+    expect(link).toHaveAccessibleName(/Fixture Favorite/);
+    const route = parseHash(link.getAttribute('href') ?? '');
+    expect(route.name).toBe('manga');
+    expect(route.query).toEqual({ module: FAV_MODULE, url: FAV.url, title: 'Fixture Favorite' });
+    // The row menu stays outside the link (no nested interactive content).
+    expect(within(link).queryByRole('button')).toBeNull();
   });
 
   it('Transfer website: picker → valid preview → apply POSTs the transfer', async (): Promise<void> => {

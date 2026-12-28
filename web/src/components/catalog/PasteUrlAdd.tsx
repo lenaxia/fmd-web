@@ -29,6 +29,7 @@ import { WebsiteBadge } from '@/components/catalog/WebsiteBadge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { motionSafeScrollBehavior } from '@/state/use-media-query';
 
 /** The typed failures that get HUMAN guidance (never a bare 500 page). */
 interface ResolveError {
@@ -43,6 +44,14 @@ export function PasteUrlAdd(): ReactElement {
   const [preview, setPreview] = useState<InfoT | undefined>(undefined);
   const [error, setError] = useState<ResolveError | undefined>(undefined);
   const [outcome, setOutcome] = useState<'added' | 'added-auto' | 'exists' | undefined>(undefined);
+  // The resolved preview is brought into view: on a phone it rendered
+  // below the fold with focus left on <body> (story 28).
+  const previewRef = useRef<HTMLDivElement>(null);
+  useEffect((): void => {
+    if (preview !== undefined) {
+      previewRef.current?.scrollIntoView?.({ block: 'nearest', behavior: motionSafeScrollBehavior() });
+    }
+  }, [preview]);
 
   // Membership + add for the RESOLVED manga ('' until the preview
   // exists — the hook disables its queries for the empty pair).
@@ -177,14 +186,17 @@ export function PasteUrlAdd(): ReactElement {
           void resolve(url);
         }}
       >
-        <label htmlFor="paste-url-input" className="text-sm font-medium">
+        {/* Below md the label and the field each take a full row (story
+         * 28: beside the label and both buttons the field was 95 px wide
+         * at 390 — too narrow to see a pasted URL). */}
+        <label htmlFor="paste-url-input" className="text-sm font-medium max-md:w-full">
           Add by URL
         </label>
         <Input
           id="paste-url-input"
           name="url"
           type="url"
-          className="min-w-0 flex-1"
+          className="min-w-0 flex-1 max-md:basis-full"
           placeholder="Paste any manga series URL — the site is detected automatically"
           value={url}
           onChange={(e): void => {
@@ -256,7 +268,8 @@ export function PasteUrlAdd(): ReactElement {
       ) : null}
 
       {preview !== undefined ? (
-        <Card className="mt-3" data-testid="paste-url-preview">
+        <div ref={previewRef} className="mt-3">
+        <Card data-testid="paste-url-preview">
           <CardContent className="flex max-md:flex-col flex-row gap-4 pt-6">
             <CoverImage
               src={coverSrc(preview.moduleId, preview.coverLink) ?? ''}
@@ -345,6 +358,24 @@ export function PasteUrlAdd(): ReactElement {
                     <Download aria-hidden="true" />
                     Follow + auto-download
                   </Button>
+                  {/* Look before following (story 28): the manga page —
+                   * chapters, one-off downloads — without a commitment. */}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-testid="paste-url-open"
+                    onClick={(): void => {
+                      navigateToManga({
+                        module: preview.moduleId,
+                        url: preview.url,
+                        title: preview.title,
+                      });
+                    }}
+                  >
+                    <ExternalLink aria-hidden="true" />
+                    Open manga page
+                  </Button>
                   <span className="text-xs text-muted-foreground">
                     one decision — the scheduler checks for new chapters from here on
                   </span>
@@ -353,6 +384,7 @@ export function PasteUrlAdd(): ReactElement {
             </div>
           </CardContent>
         </Card>
+        </div>
       ) : null}
     </section>
   );

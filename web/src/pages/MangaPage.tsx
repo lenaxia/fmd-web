@@ -312,8 +312,15 @@ export function MangaPage(props: { route: Route }): ReactElement {
             </CardContent>
           </Card>
 
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <h3 className="text-lg font-semibold">Chapters ({count})</h3>
+          {/* Sticky under the app header (story 28): the Download button
+           * stays in reach while the chapter list scrolls (at 390 it
+           * scrolled 872 px out of view). -mt-2/py-2/mb-1 pads the stuck
+           * bar without moving anything at rest. */}
+          <div
+            className="sticky top-14 z-30 -mt-2 mb-1 flex flex-wrap items-center gap-2 bg-background py-2"
+            data-testid="chapters-action-bar"
+          >
+            <h2 className="text-lg font-semibold">Chapters ({count})</h2>
             <Button
               type="button"
               size="sm"
@@ -395,9 +402,11 @@ export function MangaPage(props: { route: Route }): ReactElement {
                     isDownloaded && 'bg-primary/5',
                   )}
                 >
+                  {/* self-stretch: the label (the tap target) fills the
+                   * 44px row, not just the 20px text line (R3b). */}
                   <label
                     htmlFor={`chapter-${i}`}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5"
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 self-stretch"
                   >
                     <input
                       id={`chapter-${i}`}
@@ -441,7 +450,7 @@ export function MangaPage(props: { route: Route }): ReactElement {
           />
 
           <Separator className="my-6" />
-          <h3 className="text-lg font-semibold">Download request preview</h3>
+          <h2 className="text-lg font-semibold">Download request preview</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             {selected.length === 0
               ? 'Select chapters to preview the exact request bodies (nothing is sent).'

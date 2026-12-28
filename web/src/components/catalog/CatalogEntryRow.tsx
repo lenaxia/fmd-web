@@ -104,11 +104,13 @@ export function CatalogEntryRow(props: CatalogEntryRowProps): ReactElement {
   // The popover and the row menu are independent affordances — the menu
   // WINS: while it is open the metadata popover is suppressed (two
   // overlapping overlays would fight for the row). R3a activation is
-  // pointer-class driven: hover pointers keep the hover popover (row
-  // click navigates, unchanged); touch pointers have no hover — the row
-  // TAP opens the metadata (Radix Popover semantics) and the popover's
-  // own Open button navigates. '(hover: none)' keeps hover-capable as
-  // the stable first-render default (no branch-flip remount).
+  // pointer-class driven: hover pointers keep the hover popover; touch
+  // pointers have no hover, so the row menu carries a Details item that
+  // opens the same metadata (Radix Popover semantics). On EVERY pointer
+  // the row tap navigates: one tap opens a result (story 28 — the old
+  // touch branch spent the tap on a popover holding a lone Open button,
+  // two taps per result). '(hover: none)' keeps hover-capable as the
+  // stable first-render default (no branch-flip remount).
   const noHover: boolean = useMediaQuery('(hover: none)');
   const [hoverOpen, setHoverOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -129,9 +131,7 @@ export function CatalogEntryRow(props: CatalogEntryRowProps): ReactElement {
       {...(noHover ? { onOpen: open } : {})}
     >
       <EntryRow
-        onClick={noHover ? (): void => {
-          setHoverOpen((previous): boolean => !previous && !menuOpen);
-        } : open}
+        onClick={open}
         buttonClassName={cn(
           'catalog-entry',
           accent === 'new' && 'bg-primary/5',
@@ -161,8 +161,10 @@ export function CatalogEntryRow(props: CatalogEntryRowProps): ReactElement {
           ) : undefined
         }
         title={
-          <span className="flex flex-wrap items-center gap-2">
-            <span className="entry-title">{entry.title}</span>
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
+            {/* Up to two lines, then an ellipsis: long titles stay readable on a
+             * phone and never widen the row. */}
+            <span className="entry-title line-clamp-2 min-w-0 whitespace-normal [overflow-wrap:anywhere]">{entry.title}</span>
             {props.relevance?.tier === 'exact' ? (
               <span
                 data-match-badge="exact"
@@ -194,6 +196,13 @@ export function CatalogEntryRow(props: CatalogEntryRowProps): ReactElement {
             mangaTitle={entry.title}
             onOpen={open}
             onMenuOpenChange={setMenuOpen}
+            {...(noHover
+              ? {
+                  onShowDetails: (): void => {
+                    setHoverOpen(true);
+                  },
+                }
+              : {})}
             className="my-0.5"
           />
         }

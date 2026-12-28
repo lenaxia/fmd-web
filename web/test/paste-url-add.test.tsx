@@ -152,6 +152,19 @@ describe('PasteUrlAdd — paste-URL front door', (): void => {
     expect(screen.getByTestId('paste-url-follow')).toBeEnabled();
   });
 
+  it('the preview can open the manga page BEFORE any follow (story 28: look before you commit)', async (): Promise<void> => {
+    const { fetch, requests } = mockFetch([infoRoute, modulesRoute, emptyFavoritesRoute]);
+    const screen = renderWithProviders(<PasteUrlAdd />, { fetch });
+    fireEvent.change(screen.getByLabelText('Add by URL'), {
+      target: { value: 'https://fixtures.example/manga/alpha' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    fireEvent.click(await screen.findByTestId('paste-url-open'));
+    expect(globalThis.location.hash).toContain('#/manga?');
+    expect(globalThis.location.hash).toContain(encodeURIComponent(INFO.url));
+    expect(requests.some((r): boolean => r.method === 'POST' && r.path.startsWith('/api/favorites'))).toBe(false);
+  });
+
   it('Follow posts the favorite and flips to the done state (one decision, no wizard)', async (): Promise<void> => {
     const { fetch, requests } = mockFetch([
       infoRoute,

@@ -47,7 +47,6 @@ function DragDropZone(props: {
       data-testid="fmd2-dropzone"
       role="button"
       tabIndex={0}
-      aria-label="Upload FMD2 data files"
       aria-disabled={props.disabled}
       className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-8 text-center transition-colors ${
         dragOver ? 'border-primary bg-primary/5' : 'border-border'

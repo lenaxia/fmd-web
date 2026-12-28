@@ -43,7 +43,7 @@ keyboard/touch path). Results (all green, `80 passed` run):
 |---|-------|---------|------------|--------|
 | 1 | `/#/browse` | command palette (header button) | tap | OK |
 | 2 | `/#/browse?sites=1` | site picker filters (FilterBar sheet) | tap | OK |
-| 3 | `/#/browse?site=<id>` | entry metadata popover (row TAP — R3a core) | tap | OK |
+| 3 | `/#/browse?site=<id>` | entry metadata popover (row menu → Details — R3a core) | tap | OK |
 | 4 | `/#/browse?site=<id>` | entry row overflow menu (kebab) | tap | OK |
 | 5 | `/#/browse?site=<id>` | favorited-row tooltip (menu item) | focus | OK |
 | 6 | `/#/manga?...` | manga page (no overlays — target-audited) | tap | OK |
@@ -88,9 +88,10 @@ control) meets the 44px token in BOTH dimensions (0.5px tolerance).
 the Chromium engine — single-engine gate). All green:
 
 - **picker -> entries -> popover -> manga -> enqueue (start-paused)**:
-  Filters sheet (search), category chips, site open, row TAP opens the
-  metadata popover (URL unchanged — the tap must NOT navigate), popover
-  Open -> manga page, chapter select, `Start paused` -> Enqueue: POST body
+  Filters sheet (search), category chips, site open, row menu → Details
+  opens the metadata popover (URL unchanged), then ONE row tap opens the
+  manga page (story 28 retired the preview-first tap), chapter select,
+  `Start paused` -> Enqueue: POST body
   asserted `paused: true` and the "(paused — resume it from Downloads)"
   status renders.
 - **downloads actions**: pause (running -> stopped), resume (fresh queued

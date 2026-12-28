@@ -89,7 +89,7 @@ function FailureJobRow(props: { readonly jobId: string; readonly row: TriageSnap
       <span className="min-w-0 truncate font-medium">{title}</span>
       <span className="text-muted-foreground">·</span>
       <span className="min-w-0 truncate text-muted-foreground">{chapter}</span>
-      <span className="ml-auto shrink-0 text-xs text-muted-foreground" title={props.row.error ?? undefined}>
+      <span className="ml-auto min-w-0 max-w-full text-xs text-muted-foreground [overflow-wrap:anywhere]" title={props.row.error ?? undefined}>
         {props.row.error === null ? formatAgo(props.row.updatedAt) : `${props.row.error.slice(0, 120)} · ${formatAgo(props.row.updatedAt)}`}
       </span>
     </li>
@@ -126,7 +126,7 @@ function CauseGroup(props: { readonly group: TriageSnapshotT['groups'][number] }
         <h3 id={`attention-heading-${props.group.cause}`} className="text-base font-semibold">
           {shape.label}
         </h3>
-        <span className="rounded-full bg-surface-hover px-2 py-0.5 text-xs font-medium text-muted-foreground">
+        <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground">
           {String(props.group.count)} {props.group.count === 1 ? 'chapter' : 'chapters'}
         </span>
         {/* The paced retry-all: enabled ALWAYS — availability dims and

@@ -125,7 +125,7 @@ function Nav(props: { current: RouteName }): ReactElement {
                 <span
                   data-testid="nav-attention-badge"
                   aria-label={`${badgeLabel(attentionCount)} failed downloads need attention`}
-                  className="inline-flex min-w-5 items-center justify-center rounded-full bg-destructive px-1.5 py-0.5 text-[11px] leading-none font-semibold text-white"
+                  className="inline-flex min-w-5 items-center justify-center rounded-full bg-destructive px-1.5 py-0.5 text-[11px] leading-none font-semibold text-destructive-foreground"
                 >
                   {badgeLabel(attentionCount)}
                 </span>
@@ -152,6 +152,30 @@ function ThemeToggle(): ReactElement {
     <Button variant="ghost" size="icon" aria-label="Toggle theme" title={next} onClick={toggleTheme}>
       {theme === 'dark' ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
     </Button>
+  );
+}
+
+const MAIN_ID = 'main-content';
+
+/**
+ * Skip link (WCAG 2.4.1): the first tab stop on every page jumps past
+ * the header and nav into <main>. It focuses <main> by script instead
+ * of following `#main-content`, because the hash IS the router (a
+ * fragment jump would navigate away). Parked above the viewport until
+ * focused, so it never sits in the layout or the touch-target audit.
+ */
+function SkipLink(): ReactElement {
+  return (
+    <a
+      href={`#${MAIN_ID}`}
+      className="fixed top-2 left-2 z-50 inline-flex min-h-touch-target -translate-y-[200%] items-center rounded-md border bg-background px-4 text-sm font-medium text-foreground shadow-md focus:translate-y-0"
+      onClick={(event): void => {
+        event.preventDefault();
+        document.getElementById(MAIN_ID)?.focus();
+      }}
+    >
+      Skip to content
+    </a>
   );
 }
 
@@ -197,20 +221,23 @@ function PaletteButton(props: { readonly onOpen: () => void }): ReactElement {
       (navigator.platform === 'MacIntel' || /Mac|iPhone|iPad/.test(navigator.platform)),
     [],
   );
+  const shortcut = isApple ? '⌘K' : 'Ctrl K';
   return (
     <Button
       type="button"
       variant="ghost"
       size="sm"
       className="gap-1.5"
-      aria-label="Open command palette"
+      // Label-in-name (WCAG 2.5.3): the name begins with the visible
+      // text ("Search" + the kbd hint) so voice control can say it.
+      aria-label={`Search ${shortcut}: open command palette`}
       aria-keyshortcuts="Control+K Meta+K"
       onClick={props.onOpen}
     >
       <Search aria-hidden="true" />
-      <span className="hidden text-muted-foreground sm:inline">Search</span>
+      <span className="hidden text-muted-foreground sm:inline">Search</span>{' '}
       <kbd className="hidden rounded border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground md:inline-flex">
-        {isApple ? '⌘K' : 'Ctrl K'}
+        {shortcut}
       </kbd>
     </Button>
   );
@@ -327,6 +354,7 @@ function AppShell(): ReactElement {
 
   return (
     <div className="flex min-h-screen flex-col">
+      <SkipLink />
       <BootstrapBanner />
       <header className="sticky top-0 z-40 border-b bg-background/85 backdrop-blur-sm">
         <div className="mx-auto flex h-14 w-full max-w-page items-center gap-3 px-4">
@@ -338,7 +366,7 @@ function AppShell(): ReactElement {
             className="flex items-center gap-2 rounded-md py-1 text-sm font-semibold whitespace-nowrap max-md:min-h-touch-target max-md:min-w-touch-target md:py-1"
           >
             <BookOpenText aria-hidden="true" className="size-5 text-primary" />
-            <h1 className="m-0 hidden text-base font-semibold md:block">FMD Web</h1>
+            <span className="hidden text-base font-semibold md:block">FMD Web</span>
           </a>
           <div className="mx-1 hidden h-5 w-px bg-border sm:block" />
           {/* Top tab nav is the >=md surface; below md the shell mounts the
@@ -352,7 +380,11 @@ function AppShell(): ReactElement {
           </div>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-page flex-1 px-4 py-6 max-md:pb-[calc(var(--spacing-bottom-nav)+var(--spacing-safe-bottom)+1.5rem)]">
+      <main
+        id={MAIN_ID}
+        tabIndex={-1}
+        className="mx-auto w-full max-w-page flex-1 px-4 py-6 outline-none max-md:pb-[calc(var(--spacing-bottom-nav)+var(--spacing-safe-bottom)+1.5rem)]"
+      >
         {route.name === 'inbox' ? <InboxPage route={route} /> : null}
         {route.name === 'browse' ? <BrowsePage route={route} /> : null}
         {route.name === 'manga' ? <MangaPage route={route} /> : null}

@@ -6,12 +6,13 @@
  *   hover-capable pointers  → Radix HoverCard (owner adaptation
  *                             ruling: hover popovers, never native
  *                             desktop tooltips) — desktop unchanged;
- *   touch / no-hover        → Radix POPOVER semantics: the row TAP
- *                             opens the metadata (a hover-only
- *                             affordance has no touch path — R3a
- *                             closes it), and `onOpen` supplies the
- *                             navigation affordance inside the popover
- *                             (the row's own tap is the preview).
+ *   touch / no-hover        → Radix POPOVER semantics: the row
+ *                             menu's Details item opens the metadata
+ *                             (a hover-only affordance has no touch
+ *                             path — R3a closes it), and `onOpen`
+ *                             supplies an Open button inside the
+ *                             popover. The row's own tap navigates
+ *                             (story 28: one tap opens a result).
  *
  * Content is CATALOG DATA ONLY — every §5.8 field the row already
  * carries renders from the list payload; opening NEVER fetches. Field
@@ -49,9 +50,8 @@ export interface EntryMetadataPopoverProps {
   readonly open?: boolean;
   readonly onOpenChange?: (open: boolean) => void;
   /**
-   * Touch-branch navigation affordance (R3a): the action the row's own
-   * click used to carry — rendered as the popover's leading "Open"
-   * button. Hover pointers ignore it (their row click still navigates).
+   * Touch-branch navigation affordance (R3a): rendered as the popover's
+   * leading "Open" button. Hover pointers ignore it.
    */
   readonly onOpen?: () => void;
 }
@@ -123,9 +123,8 @@ export function EntryMetadataPopover(props: EntryMetadataPopoverProps): ReactEle
     );
   }
 
-  // Touch branch (R3a): Radix Popover semantics — the row's own click
-  // (owned by the composed row, so it never fights the kebab menu)
-  // drives the controlled open; the ANCHOR is the row.
+  // Touch branch (R3a): Radix Popover semantics — the composed row's
+  // menu (Details) drives the controlled open; the ANCHOR is the row.
   return (
     <Popover
       {...(props.open !== undefined ? { open: props.open } : {})}

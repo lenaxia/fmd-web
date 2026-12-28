@@ -54,7 +54,7 @@ test('as-you-type: results update while typing (debounced, single fetch for the 
   await expect(page.getByRole('button', { name: /^Alpha Quest/ })).toBeVisible();
 
   // Type a query that filters to ONE entry — results update while typing.
-  await page.getByLabel('Search').pressSequentially('bet', { delay: 60 });
+  await page.getByLabel('Search', { exact: true }).pressSequentially('bet', { delay: 60 });
   await expect(page.getByRole('button', { name: /^Beta Trails/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Alpha Quest/ })).toBeHidden();
 
