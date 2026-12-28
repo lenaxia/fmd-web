@@ -34,7 +34,8 @@ function durationMs(value: unknown): number {
 }
 
 function appGraceMs(rel: string): number {
-  const doc = parse(readFileSync(`${ROOT}${rel}`, 'utf8')) as {
+  // compose's `!override` tag is opaque to the yaml lib — silence its warning
+  const doc = parse(readFileSync(`${ROOT}${rel}`, 'utf8'), { logLevel: 'error' }) as {
     services: Record<string, { stop_grace_period?: unknown }>;
   };
   const app = doc.services['app'];
