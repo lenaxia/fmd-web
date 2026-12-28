@@ -81,6 +81,56 @@ test.beforeEach(async ({ page }: { page: Page }): Promise<void> => {
   });
 });
 
+/**
+ * [story 19] The library fixtures (desktop + mobile, both themes)
+ * assert the page's LOADING state: `GET /api/library` is held pending
+ * for the whole test. The mock API never answered that route, and
+ * before story 05 (tsk-linear-bloom-sings, `shouldRetryQuery` in
+ * web/src/api/errors.ts) the SPA's blanket `retry: 2` kept the query
+ * pending through the screenshot, so the amd64-certified fixtures
+ * caught "Loading library…" by accident. Since story 05 a typed 404
+ * surfaces at once ("not_found unmocked GET /api/library"; PR #2's
+ * first amd64 run failed exactly these 4 fixtures). Holding the
+ * request makes the captured state deliberate, and the certified
+ * baselines stay valid.
+ *
+ * `networkidle` would wait forever on the held request, so the library
+ * tests navigate with `load`, then wait until every OTHER request has
+ * been quiet for 500 ms (Playwright's networkidle rule) and the
+ * loading status is on screen.
+ */
+const LIBRARY_LIST = /^https?:\/\/[^/]+\/api\/library(\?|$)/;
+
+async function gotoLibraryHeldPending(page: Page, route: string): Promise<void> {
+  await page.route(LIBRARY_LIST, (): void => {
+    // Never fulfilled: the query stays pending (see above).
+  });
+  const inflight = new Set<string>();
+  let lastChange = Date.now();
+  const track = (url: string, add: boolean): void => {
+    if (LIBRARY_LIST.test(url)) return;
+    if (add) inflight.add(url);
+    else inflight.delete(url);
+    lastChange = Date.now();
+  };
+  page.on('request', (r): void => track(r.url(), true));
+  page.on('requestfinished', (r): void => track(r.url(), false));
+  page.on('requestfailed', (r): void => track(r.url(), false));
+  await page.goto(route, { waitUntil: 'load' });
+  await expect(page.getByRole('status').filter({ hasText: 'Loading library…' })).toBeVisible();
+  await expect
+    .poll((): boolean => inflight.size === 0 && Date.now() - lastChange >= 500, { intervals: [100] })
+    .toBe(true);
+}
+
+async function gotoPage(page: Page, name: PageName): Promise<void> {
+  if (name === 'library') {
+    await gotoLibraryHeldPending(page, ROUTES[name]);
+    return;
+  }
+  await page.goto(ROUTES[name], { waitUntil: 'networkidle' });
+}
+
 for (const theme of ['dark', 'light'] as const satisfies readonly ThemeName[]) {
   test.describe(`theme=${theme}`, (): void => {
     for (const name of Object.keys(ROUTES) as PageName[]) {
@@ -97,7 +147,7 @@ for (const theme of ['dark', 'light'] as const satisfies readonly ThemeName[]) {
           await installSettingsMirrorRegistry(page);
         }
 
-        await page.goto(ROUTES[name], { waitUntil: 'networkidle' });
+        await gotoPage(page, name);
         await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /^.*\bdark\b.*$/ : /^.*\blight\b.*$/);
 
         await expect(page).toHaveScreenshot(`${name}-${theme}.png`, {
@@ -133,7 +183,7 @@ for (const theme of ['dark', 'light'] as const satisfies readonly ThemeName[]) {
           await installSettingsMirrorRegistry(page);
         }
 
-        await page.goto(ROUTES[name], { waitUntil: 'networkidle' });
+        await gotoPage(page, name);
         await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /^.*\bdark\b.*$/ : /^.*\blight\b.*$/);
         // The bottom-nav shell IS part of every mobile fixture.
         await expect(page.getByTestId('bottom-nav')).toBeVisible();

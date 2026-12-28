@@ -96,7 +96,16 @@ gate "engine boundary mutation tests (each rule must fire on a planted violation
 # release workflow's gates container). Serial file execution is
 # deterministic; plain `npm test` stays available for fast local
 # iteration.
-# STILL UNROOT-CAUSED (tsk-daring-hurdle-kicks, 2026-12-27): the CI run
+# NAMED (story 19, 2026-12-28): PR #2's run 52203198966 hit the crash
+# and the log names it: `Check failed: jit_page.has_value()` (a V8
+# CHECK abort, not an OOM), then ERR_IPC_CHANNEL_CLOSED. That matches
+# upstream nodejs/node#67556 (open): Node 24 on linux-x64, only in
+# processes that load Emscripten wasm (here: wasmoon, the Lua engine),
+# about 1 in 100–300 runs, never on arm64. The re-run of the same commit
+# was green. A V8 CHECK abort skips --report-on-fatalerror, so no node
+# report is written for it. Not retried: a crash in the runtime stays
+# visible (docs/runbook.md "Known CI flake").
+# Earlier notes (tsk-daring-hurdle-kicks, 2026-12-27): the CI run
 # that crashed (47009455584) has its logs + artifacts behind auth (403
 # anonymously; no token in the dev sandbox), and the crash does not
 # reproduce locally — 3/3 consecutive full PARALLEL runs green on a

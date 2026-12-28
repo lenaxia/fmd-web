@@ -117,6 +117,19 @@ nothing. `workflow_dispatch` re-runs an existing tag. Installing /
 upgrading a deployment = repull + recreate the container (see the
 README install section); the data volume is release-agnostic.
 
+The same battery also gates every pull request into main and every
+push to main (`.github/workflows/ci.yml`; both workflows call
+`.github/workflows/gates.yml`). PR runs use `scripts/ci.sh
+--keep-going`: every gate runs, and the job summary has a PASS/FAIL
+table.
+
+Known CI flake: the offline suite (vitest) can die with `Check failed:
+jit_page.has_value()` followed by `ERR_IPC_CHANNEL_CLOSED`. This is a
+V8 crash in Node 24 on x64 in processes that load Emscripten wasm
+(here: wasmoon), seen about once in 100–300 runs (upstream
+nodejs/node#67556, open). Re-run the job. A repeat on the same commit
+is not this flake.
+
 ## Pin bump (D9) — a deployment act, never automatic
 
 The FMD2 lua/ pin (`FMD2_LUA_SHA`, default in

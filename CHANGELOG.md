@@ -6,6 +6,17 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Pull-request CI (story 19, `tsk-copper-rudder-squeals`)** —
+  `.github/workflows/ci.yml` runs the full gate battery on every PR
+  into main and every push to main. It calls the same
+  `.github/workflows/gates.yml` as the release workflow, so the two
+  cannot drift. PR runs use `scripts/ci.sh --keep-going`, which
+  reports every gate; the release gate stays fail-fast. The visual
+  spec now holds `GET /api/library` pending on purpose. The 4 library
+  fixtures caught that loading state by accident before story 05
+  stopped retrying typed 404s. Known x64 CI flake documented
+  (nodejs/node#67556; docs/runbook.md).
+
 - **Fixed: the weekly site-liveness check runs again
   (`tsk-usable-quadrant-slogs`)** —
   `.github/workflows/site-liveness.yml` failed every run since
