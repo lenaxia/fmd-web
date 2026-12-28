@@ -6,6 +6,49 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Engine fidelity: MaxConnectionLimit, typed failure causes, `blocked`
+  availability, chapter cancel + deadlines (story 25,
+  `tsk-basic-sitar-hauls`)** — (1) A module's `MaxConnectionLimit` is
+  now applied the way FMD2 applies it: one connection queue per module
+  (`THTTPQueue`, httpsendthread.pas:413-437; WebsiteModules.pas:309,358)
+  that every request of the module takes a slot of — the engine
+  workers' module requests and every running chapter's image downloads
+  alike — so a module that declares N never has more than N requests
+  open (17 FMD2 modules declare one; it used to be parsed and ignored,
+  tla/EngineState F11). The per-chapter thread count follows
+  `TTaskThread.GetCurrentLimit` (uDownloadsManager.pas:869-880). (2)
+  Failed jobs carry a typed `failureCause` (`module_error` | `network` |
+  `antibot` | `engine` | `storage` | `policy`), set where the failure
+  happens (the module's last HTTP hop, the image fetch, the engine thread,
+  the disk); triage groups by it and falls back to the error text only for
+  rows recorded before the new `job.failure_cause` column. `policy` is a
+  request this server's own outbound policy refused before sending it
+  (host not in `FMD_HTTP_ALLOW_HOSTS`, a private address, a proxy host not
+  on the list): on a module request it is no longer filed as "Site
+  support broken", on a page image no longer as an engine bug; both land
+  in "fmd-web faults", whose text now names the proxy and allowed-hosts
+  settings. (3) Site
+  availability gains `blocked`: an anti-bot challenge page (403/429/503 +
+  text/html + cloudflare/ddos-guard) records the site as alive-but-
+  blocked instead of `unreachable` — on downloads, GetInfo and the manual
+  Check. The `site_availability` table is migrated in place (old
+  anti-bot rows become `blocked`). The UI dims blocked sites and explains
+  them; it never hides them (Hide unavailable hides dead sites only) and
+  never gates on them. API note: `availability.status` gains the value
+  `blocked` and jobs gain `failureCause` — additive, but a client that
+  switches exhaustively on `availability.status` must handle the new value
+  (docs/API.md, "Additive enum values"). (4) Cancelling a chapter now reaches the engine
+  worker: no further module request is sent once the in-flight one
+  returns, queued calls never run, and every chapter op has a deadline
+  (armed when the worker starts it), after which it is abandoned with
+  cause `engine` (tla/EngineState F10). A chapter whose session setup
+  passes its deadline no longer leaves the session alive on the engine
+  worker. A worker that dies holding connection slots has them reclaimed.
+  Known limit: a module request waiting for a free connection holds the
+  engine thread it runs on, so with a low limit other sites' info and
+  search requests can wait behind it (the module's Lua HTTP calls are
+  synchronous).
+
 ## [0.5.0] — 2026-12-28
 
 - **Fixed: release candidates can publish (story 37,
@@ -105,49 +148,6 @@ semver (0.x = pre-1.0 development line).
   relative to the library root (`library/`); the old
   `library/<site>/<manga>` placeholder named a layout the server does
   not use.
-
-- **Engine fidelity: MaxConnectionLimit, typed failure causes, `blocked`
-  availability, chapter cancel + deadlines (story 25,
-  `tsk-basic-sitar-hauls`)** — (1) A module's `MaxConnectionLimit` is
-  now applied the way FMD2 applies it: one connection queue per module
-  (`THTTPQueue`, httpsendthread.pas:413-437; WebsiteModules.pas:309,358)
-  that every request of the module takes a slot of — the engine
-  workers' module requests and every running chapter's image downloads
-  alike — so a module that declares N never has more than N requests
-  open (17 FMD2 modules declare one; it used to be parsed and ignored,
-  tla/EngineState F11). The per-chapter thread count follows
-  `TTaskThread.GetCurrentLimit` (uDownloadsManager.pas:869-880). (2)
-  Failed jobs carry a typed `failureCause` (`module_error` | `network` |
-  `antibot` | `engine` | `storage` | `policy`), set where the failure
-  happens (the module's last HTTP hop, the image fetch, the engine thread,
-  the disk); triage groups by it and falls back to the error text only for
-  rows recorded before the new `job.failure_cause` column. `policy` is a
-  request this server's own outbound policy refused before sending it
-  (host not in `FMD_HTTP_ALLOW_HOSTS`, a private address, a proxy host not
-  on the list): on a module request it is no longer filed as "Site
-  support broken", on a page image no longer as an engine bug; both land
-  in "fmd-web faults", whose text now names the proxy and allowed-hosts
-  settings. (3) Site
-  availability gains `blocked`: an anti-bot challenge page (403/429/503 +
-  text/html + cloudflare/ddos-guard) records the site as alive-but-
-  blocked instead of `unreachable` — on downloads, GetInfo and the manual
-  Check. The `site_availability` table is migrated in place (old
-  anti-bot rows become `blocked`). The UI dims blocked sites and explains
-  them; it never hides them (Hide unavailable hides dead sites only) and
-  never gates on them. API note: `availability.status` gains the value
-  `blocked` and jobs gain `failureCause` — additive, but a client that
-  switches exhaustively on `availability.status` must handle the new value
-  (docs/API.md, "Additive enum values"). (4) Cancelling a chapter now reaches the engine
-  worker: no further module request is sent once the in-flight one
-  returns, queued calls never run, and every chapter op has a deadline
-  (armed when the worker starts it), after which it is abandoned with
-  cause `engine` (tla/EngineState F10). A chapter whose session setup
-  passes its deadline no longer leaves the session alive on the engine
-  worker. A worker that dies holding connection slots has them reclaimed.
-  Known limit: a module request waiting for a free connection holds the
-  engine thread it runs on, so with a low limit other sites' info and
-  search requests can wait behind it (the module's Lua HTTP calls are
-  synchronous).
 
 - **Pull-request CI (story 19, `tsk-copper-rudder-squeals`)** —
   `.github/workflows/ci.yml` runs the full gate battery on every PR
