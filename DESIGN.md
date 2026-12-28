@@ -48,7 +48,8 @@ unchanged** — one ecosystem, one module set, no fork of site adapters.
 
 - Multi-user tenancy (single-user self-host; no user auth in the app — the
   optional password was removed in 0.3.2, and since 0.5.0 a reverse proxy is
-  required and owns user authentication, see §8 / docs/REVERSE-PROXY.md).
+  required and owns user authentication, see §10, the "Auth" paragraph /
+  docs/REVERSE-PROXY.md).
 - Windows-specific behaviors (registry, self-update exe). Filename
   truncation/path-length **behavior is deliberately Windows-desktop-parity**
   (Decision D5) since `CurrentMaxFileNameLength` semantics are

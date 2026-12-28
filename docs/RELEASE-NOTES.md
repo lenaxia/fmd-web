@@ -52,7 +52,10 @@ shape (details: [`docs/REVERSE-PROXY.md`](REVERSE-PROXY.md)):
 - **Behind your own proxy (Traefik, nginx, Caddy, k8s ingress).** Stop
   publishing the app port to the network, set
   `FMD_TRUSTED_PROXIES` to the proxy's address, CIDR or container name,
-  and set `FMD_PUBLIC_ORIGIN` to your URL. **`FMD_PUBLIC_ORIGIN` is
+  and set `FMD_PUBLIC_ORIGIN` to your URL. A proxy on the Docker host
+  in front of `-p 127.0.0.1:3000:3000` reaches the app from the bridge
+  gateway (usually `172.17.0.1`), not from 127.0.0.1, so trust that
+  address (`docs/REVERSE-PROXY.md` Option 2). **`FMD_PUBLIC_ORIGIN` is
   required whenever `FMD_TRUSTED_PROXIES` is set**: the app exits at boot
   (`FATAL: FMD_PUBLIC_ORIGIN is required …`, exit 2) without it. The
   proxy must pass the original `Host` (or overwrite `X-Forwarded-Host`)
@@ -67,6 +70,15 @@ body names `FMD_TRUSTED_PROXIES`), `421 misdirected_request`
 for a browser on another origin. `/healthz` and `/readyz` stay open to
 any peer, so container and k8s probes keep working. `FMD_ALLOW_DIRECT=1`
 admits any peer for throwaway tests only (WARNING banner at boot).
+
+**The app can no longer be embedded in an iframe.** Every response now
+carries `X-Frame-Options: DENY` and `Content-Security-Policy:
+frame-ancestors 'none'`. That stops clickjacking of Settings actions
+such as token regeneration and delete. Dashboard iframes therefore show
+a blank panel: Homarr, Organizr and Heimdall iframe tiles, and Home
+Assistant `panel_iframe` / webpage cards. No setting relaxes this. Use
+a link tile that opens fmd-web in its own tab. Stripping the headers at
+your proxy reopens the hole the change closes and is not supported.
 
 **2. API scripts.** Scripts that send no `Origin` header (curl, the
 *arr-style token clients) keep working through the proxy, with the same
@@ -203,6 +215,13 @@ token. These responses changed:
   hands Lua the defaults); the values are stored and shown.
 - The SSO snippets in `docker/caddy-auth/` are untested against a live
   identity provider.
+- Three TLA+ findings stay open (`tla/README.md`):
+  - JobLifecycle F6: a hung download stays `running` until a restart.
+    There is no watchdog by design, until claim-epoch fencing exists.
+  - EngineState F6: the walk thread and the engine thread can run an
+    anti-bot solve for the same site at the same time.
+  - FavoritesPipe F9: a crash between finalize and `done` can download
+    the chapter again.
 - With `FMD_HTTP_ALLOW_HOSTS=*`, a public hostname that resolves to a
   private address is not refused (only IP literals are). Narrow the
   allow-list if that matters for your network.
