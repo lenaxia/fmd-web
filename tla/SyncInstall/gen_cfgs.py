@@ -78,9 +78,16 @@ CFGS = {
     "MC_witness_apimodule": (dict(ApiModule='TRUE', MaxCrash=0, MaxNetFail=0, ApiW='{}'), "NotApiModuleOk", None, None),
 }
 
+# ---- MC_catalog2 split (story 31): the full config does not finish in the
+# CPU budget, so each pair of its failure budgets also runs on its own ----
+CFGS["MC_catalog2_nocrash"] = (dict(CFGS["MC_catalog2"][0], MaxCrash=0), SAFE, "DoneStable", None)
+CFGS["MC_catalog2_nonet"] = (dict(CFGS["MC_catalog2"][0], MaxNetFail=0), SAFE, "DoneStable", None)
+
 # ---- the shipped (FIXED) variant: catalog2 + each catalog/bootstrap finding ----
 FIXED_CFGS = {
     "MC_catalog2_fixed": ("MC_catalog2", SAFE + " NoLostPending NoBadRead"),
+    "MC_catalog2_nocrash_fixed": ("MC_catalog2_nocrash", SAFE + " NoLostPending NoBadRead"),
+    "MC_catalog2_nonet_fixed": ("MC_catalog2_nonet", SAFE + " NoLostPending NoBadRead"),
     "MC_fix_F1_collide_partial": ("MC_F1_collide_partial", None),
     "MC_fix_F1_collide_receipt": ("MC_F1_collide_receipt", None),
     "MC_fix_F2_lost_pending": ("MC_F2_lost_pending", None),
