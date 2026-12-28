@@ -4,11 +4,21 @@
 BASE = dict(
     Ids='{"c1"}', ApiW='{"a1"}', MaxUp=2, MaxUpChange=1, MaxIno=3, MaxApiCalls=1,
     Retries=3, MaxCrash=1, MaxNetFail=1, MaxStoreFail=0, MaxOp=0, MaxPinChange=0,
-    MaxBadTree=0, Collide='FALSE', AllowBadUpstream='FALSE', ApiModule='FALSE',
+    MaxBadTree=0, Collide='FALSE', AllowBadUpstream='FALSE', ApiModule='FALSE', OpOffline='FALSE',
     MutInPlace='FALSE', MutReceiptFirst='FALSE', MutNoInvalidate='FALSE',
     MutShaFirst='FALSE', MutNoValidate='FALSE', MutSidecarAnySha='FALSE',
     MutRepend304='FALSE', MutNoBackup='FALSE',
+    FixCatSingleFlight='FALSE', FixKeepPending='FALSE', FixVerifyInstalled='FALSE',
+    FixValidate='FALSE', FixCancelRecheck='FALSE', FixRetryForever='FALSE',
 )
+
+# The catalog-path and bootstrap fixes AS SHIPPED in 0.5.0 (story 15
+# tsk-ebony-steeple-loses, story 08 tsk-weathered-plaza-supports), reconciled
+# against the merged code by story 31 (README §8). The module-tree fixes
+# (F3 restore, F4a tree guard, F5 backup-left, F12 pin bump) are NOT modelled
+# as flags; see README §8.
+FIXED = dict(FixCatSingleFlight='TRUE', FixKeepPending='TRUE', FixVerifyInstalled='TRUE',
+             FixValidate='TRUE', FixCancelRecheck='TRUE', FixRetryForever='TRUE')
 
 SAFE = ("TypeOK NoPartialRead ReceiptConsistent InstalledComplete FtsMatches NoResurrect "
         "BootDoneInstalled TreeNeverLost NoBrokenTree NoMixedRegistry RegistryCurrent")
@@ -67,6 +77,36 @@ CFGS = {
     "MC_witness_batchresume": (dict(MaxCrash=1, MaxNetFail=0, ApiW='{}'), "NotBatchResumed", None, None),
     "MC_witness_apimodule": (dict(ApiModule='TRUE', MaxCrash=0, MaxNetFail=0, ApiW='{}'), "NotApiModuleOk", None, None),
 }
+
+# ---- MC_catalog2 split (story 31): the full config does not finish in the
+# CPU budget, so each pair of its failure budgets also runs on its own ----
+CFGS["MC_catalog2_nocrash"] = (dict(CFGS["MC_catalog2"][0], MaxCrash=0), SAFE, "DoneStable", None)
+CFGS["MC_catalog2_nonet"] = (dict(CFGS["MC_catalog2"][0], MaxNetFail=0), SAFE, "DoneStable", None)
+
+# ---- the shipped (FIXED) variant: catalog2 + each catalog/bootstrap finding ----
+FIXED_CFGS = {
+    "MC_catalog2_fixed": ("MC_catalog2", SAFE + " NoLostPending NoBadRead"),
+    "MC_catalog2_nocrash_fixed": ("MC_catalog2_nocrash", SAFE + " NoLostPending NoBadRead"),
+    "MC_catalog2_nonet_fixed": ("MC_catalog2_nonet", SAFE + " NoLostPending NoBadRead"),
+    "MC_fix_F1_collide_partial": ("MC_F1_collide_partial", None),
+    "MC_fix_F1_collide_receipt": ("MC_F1_collide_receipt", None),
+    "MC_fix_F2_lost_pending": ("MC_F2_lost_pending", None),
+    "MC_fix_F6_retry_exhaust": ("MC_F6_retry_exhaust", None),
+    "MC_fix_F7_cancel_done": ("MC_F7_cancel_done", None),
+    "MC_fix_F8_bad_upstream": ("MC_F8_bad_upstream", None),
+    "MC_fix_F9_operator": ("MC_F9_operator", None),
+    "MC_fix_F10_resurrect_after_crash": ("MC_F10_resurrect_after_crash", None),
+}
+# F9 with the operator editing the data dir while the container is stopped
+# (the 0.4.4 finding's scenario; an edit racing a running bootstrap cannot be
+# prevented by any bootstrap logic, see README §8)
+FIXED_CFGS["MC_fix_F9_operator_offline"] = ("MC_F9_operator", None)
+CFGS["MC_F9_operator_offline"] = (dict(CFGS["MC_F9_operator"][0], OpOffline='TRUE'),
+                                  "BootDoneInstalled", None, None)
+for name, (src, invs) in FIXED_CFGS.items():
+    over, src_invs, props, live = CFGS[src]
+    CFGS[name] = (dict(over, **FIXED), invs if invs is not None else src_invs, props, live)
+CFGS["MC_fix_F9_operator_offline"][0]["OpOffline"] = 'TRUE'
 
 for name, (over, invs, props, live) in CFGS.items():
     c = dict(BASE, **over)

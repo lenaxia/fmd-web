@@ -90,9 +90,12 @@ CONSTANTS
   B_Batch, B_Settings, B_Inbox, B_Purge, B_JobOps, B_Dl,
   AllowMissing,                  \* manual missing-chapter check (report only)
   AssumeRestartSlow,             \* a restart (process boot + D20 bootstrap) takes >= one pacing interval
+  AssumeSweepFits,               \* a full check sweep is shorter than the check interval (liveness of L_Digest)
   \* FIX flags (proposed code changes; FALSE = faithful code)
   FixStartAfterBoot, FixPoke, FixSingleFlight, FixFreshRow, FixAnnounce,
   FixLaneBootGate, FixFinalizeIdem, FixReAddSeed, FixAtomicEnqueue,
+  FixLiveJobGuard, FixUpgradeSeed,
+  InitUpgraded,                  \* the InitFavs rows come from a pre-0.5 data dir (empty list, marked)
   \* MUTATION flags (remove a guard the code relies on; TLC must find a violation)
   MutPacerCap2, MutNoSlotCap, MutDiffByLabel, MutInboxNoIgnore, MutNoDualWrite
 
@@ -108,7 +111,9 @@ Min(a, b) == IF a < b THEN a ELSE b
 SeqRemove(s, x) == SelectSeq(s, LAMBDA y : y # x)
 Range(s) == {s[i] : i \in DOMAIN s}
 
-NoRow == [ex |-> FALSE, en |-> FALSE, au |-> FALSE, li |-> {}]
+\* sp = known_seed_pending (the story-34 upgrade marker, a favorite column);
+\* sl = ghost: the links that the upgrade seed marked known
+NoRow == [ex |-> FALSE, en |-> FALSE, au |-> FALSE, li |-> {}, sp |-> FALSE, sl |-> {}]
 Idle  == [pc |-> "idle", f |-> FavSeq[1], kind |-> "check", snap |-> NoRow, add |-> {}]
 
 VARIABLES
@@ -149,20 +154,38 @@ vars == <<pv, sv, cv, pacv, mv>>
 Free   == lockK = "free"
 Live(f) == fav[f].ex /\ fav[f].en            \* assembly.ts:1065 list() filter
 SiteList(f) == {<<c, site[f][c]>> : c \in {c2 \in Links : site[f][c2] >= 0}}
-Known(li, c, l) == IF MutDiffByLabel THEN <<c, l>> \in li
-                   ELSE \E q \in li : q[1] = c               \* diff.ts:39 link membership
-\* a check that really fetches (joined checks wait for it, FixSingleFlight)
+\* FixReAddSeed (as shipped, story 02): the diff also skips every link in the
+\* favorite's downloaded_chapters ledger row (diff.ts newChapters, 4th arg),
+\* read AFTER the fetch (engine.ts runCheck).
+Known(f, li, c, l) == \/ IF MutDiffByLabel THEN <<c, l>> \in li
+                         ELSE \E q \in li : q[1] = c          \* diff.ts link membership
+                      \/ FixReAddSeed /\ c \in ledger[f]
+\* a checkFavorite that really fetches (joined checks wait for it). Only
+\* checkFavorite is single-flighted (engine.ts checksInFlight); checkMissing
+\* is not, so a missing check neither joins nor is joined.
 InFlight(f) == \E p \in Procs : chk[p].pc \notin {"idle", "join"} /\ chk[p].f = f
+                                /\ chk[p].kind = "check"
 \* FixSingleFlight = engine-level per-favorite promise join: a check of a
 \* favorite that already has a fetching check awaits that check's result.
-StartPc(f) == IF FixSingleFlight /\ InFlight(f) THEN "join" ELSE "acq"
+StartPc(f, kind) == IF FixSingleFlight /\ kind = "check" /\ InFlight(f) THEN "join" ELSE "acq"
+\* FixLiveJobGuard (as shipped, story 12 + RuntimeJobService.createDownload):
+\* a download enqueue for a chapter that already has a live job (queued,
+\* running, retry; a held row is still queued) replays that job
+\* (queue.ts enqueueTx), and a FINISHED chapter (library file on record /
+\* newest job done) is not enqueued again without an explicit redownload
+\* (download-lane.ts isFinished). Either way no row is inserted.
+LiveJobFor(f, c) == \E k \in 1..Len(jobs) : jobs[k].f = f /\ jobs[k].c = c
+                                            /\ jobs[k].st \in {"queued", "running", "retry", "paused"}
+Finished(f, c) == finN[f][c] > 0
+Admit(f, c) == ~FixLiveJobGuard \/ (~LiveJobFor(f, c) /\ ~Finished(f, c))
 RunningJobs == {k \in 1..Len(jobs) : jobs[k].st = "running"}
 Dec(field) == bud' = [bud EXCEPT ![field] = @ - 1]
 
 Init ==
   /\ \E a \in [Favs -> AutoChoices] :
         /\ fav = [f \in Favs |-> IF f \in InitFavs
-                                 THEN [ex |-> TRUE, en |-> TRUE, au |-> a[f], li |-> {}]
+                                 THEN [ex |-> TRUE, en |-> TRUE, au |-> a[f], li |-> {},
+                                       sp |-> FixUpgradeSeed /\ InitUpgraded, sl |-> {}]
                                  ELSE NoRow]
         /\ userAu = [f \in Favs |-> a[f]]
   /\ site = [f \in Favs |-> [c \in Links |-> IF c \in InitSite THEN 0 ELSE -1]]
@@ -209,9 +232,15 @@ Dispatch ==
   /\ IF stopped
      THEN UNCHANGED <<nd, waitQ, running, chk, timer>>          \* :188 stopped -> return
      ELSE LET nd1 == [f \in Favs |->
-                       IF ~Live(f) /\ f \notin running THEN "none"           \* :258-262
-                       ELSE IF Live(f) /\ nd[f] = "none" /\ intervalOn THEN "due" \* :263-266
+                       IF ~Live(f) /\ f \notin running THEN "none"           \* rescan: drop
+                       ELSE IF Live(f) /\ nd[f] = "none" /\ intervalOn
+                               /\ ~(FixPoke /\ f \in running)
+                       \* 0.4.4: a new key is due NOW. Shipped (story 03): a key
+                       \* first seen by the rescan is due one interval (+jitter)
+                       \* out, the FMD2 next timer tick (scheduler.ts rescan).
+                       THEN IF FixPoke THEN "wait" ELSE "due"
                        ELSE nd[f]]
+              newW == SelectSeq(FavSeq, LAMBDA g : nd[g] = "none" /\ nd1[g] = "wait")
               claimable == {f \in Favs : nd1[f] = "due" /\ f \notin running /\ Live(f)}
               free == IF MutNoSlotCap THEN Cardinality(claimable)
                       ELSE MaxConc - Cardinality(running)            \* :199
@@ -219,11 +248,11 @@ Dispatch ==
           IN \E C \in SUBSET claimable :
                /\ Cardinality(C) = k
                /\ nd' = nd1
-               /\ waitQ' = SelectSeq(waitQ, LAMBDA g : nd1[g] = "wait")
+               /\ waitQ' = SelectSeq(waitQ, LAMBDA g : nd1[g] = "wait") \o newW
                /\ running' = running \cup C                          \* :277
                /\ chk' = [p \in Procs |->
                             IF p[1] = "S" /\ p[2] \in C
-                            THEN [pc |-> StartPc(p[2]), f |-> p[2], kind |-> "check",
+                            THEN [pc |-> StartPc(p[2], "check"), f |-> p[2], kind |-> "check",
                                   snap |-> fav[p[2]], add |-> {}]
                             ELSE chk[p]]
                \* arm() :322-347 - a timer is armed only when the earliest idle
@@ -236,9 +265,14 @@ Dispatch ==
 
 \* Time passes: the oldest waiting stamps become due; a pending wake timer
 \* fires (arm() :341-346: armedAt=undefined; if !stopped dispatch()).
+\* AssumeSweepFits: no interval elapses while a scheduled check runs, i.e. a
+\* sweep (favorites / MaxConc slots x per-check time) is shorter than the
+\* interval. Without it a stamp can expire during every check and the
+\* scheduler is never idle (README F13).
 Tick ==
   /\ up /\ Free
   /\ waitQ # <<>> \/ timer
+  /\ AssumeSweepFits => running = {}
   /\ \E n \in (IF waitQ = <<>> THEN {0} ELSE 1..Len(waitQ)) :
        LET pre == Range(SubSeq(waitQ, 1, n)) IN
        /\ nd' = [f \in Favs |-> IF f \in pre THEN "due" ELSE nd[f]]
@@ -281,6 +315,10 @@ SetInterval(b) ==
   /\ IF ~b
      THEN /\ nd' = [f \in Favs |-> "none"] /\ waitQ' = <<>>    \* :155-157 clear, NO dispatch
           /\ UNCHANGED lockK
+     ELSE IF FixStartAfterBoot /\ stopped
+     \* shipped (story 03): before start() only the cadence changes;
+     \* start() stamps every favorite itself (scheduler.ts setDefaultIntervalMs)
+     THEN UNCHANGED <<nd, waitQ, lockK>>
      ELSE /\ nd' = [f \in Favs |-> IF Live(f) THEN "due" ELSE nd[f]]  \* :163-166
           /\ waitQ' = SelectSeq(waitQ, LAMBDA g : ~Live(g))
           /\ lockK' = "dispatch"                                \* :168
@@ -365,7 +403,7 @@ HardCrash ==
 -----------------------------------------------------------------------------
 (* ================== the check engine (engine.ts:119-203) ================= *)
 
-NewChk(f, kind) == [pc |-> StartPc(f), f |-> f, kind |-> kind, snap |-> fav[f], add |-> {}]
+NewChk(f, kind) == [pc |-> StartPc(f, kind), f |-> f, kind |-> kind, snap |-> fav[f], add |-> {}]
 
 \* engine.ts:129-131 await pacer.acquire(moduleId)  (host-pacing.ts:124-134).
 \* Pre-boot rootUrlOf() is undefined -> acquire resolves at once and getInfo
@@ -408,13 +446,26 @@ Commit1(p, live) ==
       s    == chk[p].snap
       cur  == fav[f]
       base == IF FixFreshRow THEN cur ELSE s
-      newP == {q \in live : ~Known(base.li, q[1], q[2])}
+      newP == {q \in live : ~Known(f, base.li, q[1], q[2])}
       newL == {q[1] : q \in newP}
       rec  == newL \ (IF FixAnnounce THEN announced[f] ELSE {})
   IN
   IF FixFreshRow /\ ~cur.ex
   THEN /\ Fin(p, TRUE, FALSE)                         \* fix: vanished row -> skip
        /\ UNCHANGED <<pv, bOn, bq, bCancel, pacv, up, booted, preBootJobFail>>
+  \* FixUpgradeSeed (story 34, engine.ts:189-221): a favorite still marked
+  \* known_seed_pending is SEEDED by its next successful check, not diffed: the
+  \* fetched list is merged into the known list and the marker cleared; no
+  \* inbox row, no download. An empty fetched list keeps the marker. Only
+  \* checkFavorite does this (checkMissing ignores the marker).
+  ELSE IF FixUpgradeSeed /\ chk[p].kind = "check" /\ cur.sp
+  THEN /\ fav' = IF live = {} THEN fav
+                 ELSE [fav EXCEPT ![f] = [cur EXCEPT !.li = cur.li \cup live, !.sp = FALSE,
+                                                     !.sl = {q[1] : q \in live}]]
+       /\ Fin(p, TRUE, FALSE)
+       /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn,
+                      startup, deleted, userEn, userAu, bOn, bq, bCancel, pacv, up, booted,
+                      preBootJobFail>>
   ELSE IF chk[p].kind = "missing"
   THEN \* engine.ts:245-254 checkMissing: upsert of the snapshot row, report only
        /\ fav' = [fav EXCEPT ![f] = [base EXCEPT !.ex = TRUE]]
@@ -454,7 +505,7 @@ Fetch(p) ==
         /\ Dec("partial")
 
 NewJobs(f, P) ==
-  LET ls == SelectSeq(LinkSeq, LAMBDA c : \E q \in P : q[1] = c) IN
+  LET ls == SelectSeq(LinkSeq, LAMBDA c : (\E q \in P : q[1] = c) /\ Admit(f, c)) IN
   [i \in 1..Len(ls) |-> [f |-> f, c |-> ls[i], st |-> "queued", ph |-> "none", att |-> 0]]
 
 \* C3 = dualWriteNewChapters engine.ts:264-277: ledger merge, then
@@ -474,7 +525,7 @@ C2(p) ==
   /\ lockK = "proc" /\ lockP = p /\ chk[p].pc = "c2"
   /\ LET f == chk[p].f
          P == chk[p].add
-         L == {q[1] : q \in P}
+         L == {c \in {q[1] : q \in P} : Admit(f, c)}     \* rows actually inserted
      IN /\ jobs' = jobs \o NewJobs(f, P)
         /\ engN' = [engN EXCEPT ![f] = [c \in Links |->
                       IF c \in L THEN Min(engN[f][c] + 1, 3) ELSE engN[f][c]]]
@@ -544,12 +595,18 @@ BatchNext ==                                       \* loop body :168-193
 UserPre == up /\ Free /\ bud.user > 0
 PokeIfFix == IF FixPoke THEN lockK' = "dispatch" ELSE UNCHANGED lockK
 
-\* createFavorite engine.ts:286-309 : downloaded list starts EMPTY
+\* 0.4.4 createFavorite: the downloaded list starts EMPTY.
+\* Shipped (story 02, engine.ts addFavorite): a live fetch first, then the row
+\* is inserted with the CURRENT live chapter list as known (FMD2 Add parity);
+\* a failed fetch creates no row, and before boot getInfo is 503, so an add
+\* needs the registry. The add's fetch is paced in the code; the model folds
+\* fetch + insert into one step and does not count it in PacedSpacing.
 Add(f, au) ==
   /\ UserPre /\ ~fav[f].ex
+  /\ FixReAddSeed => booted
   /\ Dec("user")
-  /\ fav' = [fav EXCEPT ![f] = [ex |-> TRUE, en |-> TRUE, au |-> au,
-                                li |-> IF FixReAddSeed THEN {<<c, 0>> : c \in ledger[f]} ELSE {}]]
+  /\ fav' = [fav EXCEPT ![f] = [ex |-> TRUE, en |-> TRUE, au |-> au, sp |-> FALSE, sl |-> {},
+                                li |-> IF FixReAddSeed THEN SiteList(f) ELSE {}]]
   /\ deleted' = [deleted EXCEPT ![f] = FALSE]
   /\ userEn' = [userEn EXCEPT ![f] = TRUE]
   /\ userAu' = [userAu EXCEPT ![f] = au]
@@ -557,21 +614,26 @@ Add(f, au) ==
   /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn,
                  startup, sv, cv, pacv, up, booted, lockP, preBootJobFail>>
 
-\* service :111-116 deleteFavorite (inbox rows, ledger and jobs survive)
+\* service remove: deleteFavorite (inbox rows, ledger and jobs survive).
+\* Shipped: the announced list is a column of the favorite row
+\* (favorite.announced_chapter_list), so it goes with the row; every
+\* favorites write path pokes the scheduler (favorites-service onChanged).
 RemoveA(f) == /\ UserPre /\ fav[f].ex
               /\ Dec("user")
               /\ fav' = [fav EXCEPT ![f] = NoRow]
               /\ deleted' = [deleted EXCEPT ![f] = TRUE]
-              /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN,
+              /\ announced' = IF FixAnnounce THEN [announced EXCEPT ![f] = {}] ELSE announced
+              /\ PokeIfFix
+              /\ UNCHANGED <<site, inbox, inboxN, jobs, ledger, finN, engN,
                              intervalOn, startup, userEn, userAu, sv, cv, pacv,
-                             up, booted, lockK, lockP, preBootJobFail>>
+                             up, booted, lockP, preBootJobFail>>
 
 SetEnabled(f, b) ==                                \* service update :95-109 (PATCH enabled)
   /\ UserPre /\ fav[f].ex /\ fav[f].en # b
   /\ Dec("user")
   /\ fav' = [fav EXCEPT ![f].en = b]
   /\ userEn' = [userEn EXCEPT ![f] = b]
-  /\ IF b THEN PokeIfFix ELSE UNCHANGED lockK
+  /\ PokeIfFix                                    \* shipped: every update pokes
   /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn,
                  startup, deleted, userAu, sv, cv, pacv, up, booted, lockP, preBootJobFail>>
 
@@ -580,8 +642,9 @@ SetAuto(f, b) ==                                   \* PATCH autoDownload
   /\ Dec("user")
   /\ fav' = [fav EXCEPT ![f].au = b]
   /\ userAu' = [userAu EXCEPT ![f] = b]
+  /\ PokeIfFix
   /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn,
-                 startup, deleted, userEn, sv, cv, pacv, up, booted, lockK, lockP,
+                 startup, deleted, userEn, sv, cv, pacv, up, booted, lockP,
                  preBootJobFail>>
 
 Ack(f, c) ==                                       \* inbox.ts:233 acknowledge
@@ -645,7 +708,12 @@ LaneClaim(j) ==                                    \* queue.ts:836-837 claim
 \* module' pre-boot -> catch :1006 -> failed kind 'net', TERMINAL).
 LaneAcq(j) ==
   /\ up /\ Free /\ jobs[j].st = "running" /\ jobs[j].ph = "acq"
-  /\ IF FixFinalizeIdem /\ jobs[j].c \in ledger[jobs[j].f]
+  \* FixFinalizeIdem (proposed F9 fix, not shipped): a claimed job whose
+  \* chapter is already FINISHED (library file on record) is marked done
+  \* without downloading. Story 31: the earlier condition "chapter in the
+  \* ledger" skipped every auto-download, because the engine's dual-write
+  \* puts a chapter in the ledger when it is queued (README F16).
+  /\ IF FixFinalizeIdem /\ Finished(jobs[j].f, jobs[j].c)
      THEN /\ jobs' = [jobs EXCEPT ![j].st = "done", ![j].ph = "none"]
           /\ UNCHANGED <<pq, preBootJobFail>>
      ELSE IF booted
@@ -687,6 +755,7 @@ JobUser(j) ==                                      \* retry-all / cancel / pause
   /\ up /\ Free /\ bud.jobops > 0
   /\ Dec("jobops")
   /\ \/ /\ jobs[j].st \in {"failed", "cancelled"}   \* retry = chained fresh row (:281, :295-321)
+        /\ FixLiveJobGuard => ~LiveJobFor(jobs[j].f, jobs[j].c)   \* replayed, no new row
         /\ jobs' = Append(jobs, [jobs[j] EXCEPT !.st = "queued", !.ph = "none", !.att = 0])
      \/ /\ jobs[j].st \in {"queued", "retry", "paused"}
         /\ jobs' = [jobs EXCEPT ![j].st = "cancelled"]
@@ -721,16 +790,37 @@ Next == SysNext \/ EnvNext
 \* finishes, the network eventually answers or times out). Environment
 \* actions are unfair and finite (budgets).
 Fairness ==
-  /\ WF_vars(Dispatch) /\ WF_vars(Tick) /\ WF_vars(Restart) /\ WF_vars(Boot)
-  /\ WF_vars(Grant) /\ WF_vars(Refill) /\ WF_vars(BatchNext)
+  \* Strong fairness where weak fairness lets a step starve in the model only.
+  \* The event loop runs every ready continuation eventually (FIFO task
+  \* queues), but a step guarded by lockK = "free" is disabled whenever another
+  \* task holds the lock, and a scheduled-check loop (Fetch -> Dispatch -> Tick
+  \* -> Dispatch ...) takes it at every other step. Under weak fairness the
+  \* bootstrap and the download lane could then wait forever (story 31: the
+  \* first liveness runs hit exactly that, README F15), so Boot and the pacer
+  \* refill are strongly fair here and the lane steps in SpecLane. The check
+  \* steps are the ones making progress in that loop and stay weakly fair.
+  /\ WF_vars(Dispatch) /\ WF_vars(Tick) /\ WF_vars(Restart) /\ SF_vars(Boot)
+  /\ WF_vars(Grant) /\ SF_vars(Refill) /\ WF_vars(BatchNext)
   /\ \A p \in Procs : WF_vars(Acq(p)) /\ WF_vars(Fetch(p)) /\ WF_vars(C2(p)) /\ WF_vars(C3(p))
                        /\ WF_vars(JoinDone(p))
+
+LaneWF ==
   /\ WF_vars(\E j \in 1..Len(jobs) : LaneClaim(j))
   /\ WF_vars(\E j \in 1..Len(jobs) : LaneAcq(j))
   /\ WF_vars(\E j \in 1..Len(jobs) : LaneRun(j))
   /\ WF_vars(\E j \in 1..Len(jobs) : LaneDone(j))
+LaneSF ==
+  /\ SF_vars(\E j \in 1..Len(jobs) : LaneClaim(j))
+  /\ SF_vars(\E j \in 1..Len(jobs) : LaneAcq(j))
+  /\ SF_vars(\E j \in 1..Len(jobs) : LaneRun(j))
+  /\ SF_vars(\E j \in 1..Len(jobs) : LaneDone(j))
 
-Spec == Init /\ [][Next]_vars /\ Fairness
+\* Spec: configs whose properties do not depend on lane progress (safety,
+\* L_Checked, L_Digest, L_Inboxed) use the cheaper WF lane form; weaker
+\* fairness only adds behaviours, so a pass there is the stronger result.
+\* SpecLane: the L_Delivered configs (gen_cfgs.py picks the SPECIFICATION).
+Spec == Init /\ [][Next]_vars /\ Fairness /\ LaneWF
+SpecLane == Init /\ [][Next]_vars /\ Fairness /\ LaneSF
 
 -----------------------------------------------------------------------------
 (* =============================== SAFETY ================================= *)
@@ -739,6 +829,11 @@ SlotCap == Cardinality(running) <= MaxConc
 \* never two concurrent checks of the SAME favorite (scheduled vs manual vs batch)
 SingleFlight == \A f \in Favs :
                   Cardinality({p \in Procs : chk[p].pc \notin {"idle", "join"} /\ chk[p].f = f}) <= 1
+\* the same, for checkFavorite only (the detecting, enqueueing check); the
+\* report-only checkMissing is excluded (it is not single-flighted)
+SingleFlightDetect == \A f \in Favs :
+                  Cardinality({p \in Procs : chk[p].pc \notin {"idle", "join"} /\ chk[p].f = f
+                                             /\ chk[p].kind = "check"}) <= 1
 \* idempotent detection
 NoDupInbox     == \A f \in Favs, c \in Links : inboxN[f][c] <= 1
 NoDupEngineJob == \A f \in Favs, c \in Links : engN[f][c] <= 1
@@ -758,6 +853,11 @@ NoStrandedFavorite ==
   (up /\ ~stopped /\ Free /\ intervalOn /\ (\E f \in Favs : Live(f) /\ f \notin running))
     => (timer \/ running # {})
 
+\* story 34: the backlog listed when a pre-0.5 data dir is upgraded is never
+\* fed to the inbox or downloaded (it is seeded as known instead)
+NoUpgradeFlood == InitUpgraded =>
+  \A f \in InitFavs, c \in InitSite : engN[f][c] = 0 /\ inboxN[f][c] = 0
+
 TypeOK ==
   /\ lockK \in {"free", "dispatch", "proc"}
   /\ running \subseteq Favs
@@ -775,10 +875,14 @@ L_Checked == \A f \in Favs : (<>[]Stable(f)) => ([]<>okBit[f] /\ []<>~okBit[f])
 L_Digest == tally ~> ~tally
 \* a listed chapter of a stable favorite reaches the inbox
 L_Inboxed == \A f \in Favs, c \in Links :
-               (<>[](Stable(f) /\ site[f][c] >= 0)) => <>(inbox[f][c] # "none")
+               (<>[](Stable(f) /\ site[f][c] >= 0 /\ c \notin fav[f].sl)) => <>(inbox[f][c] # "none")
 \* a listed chapter of a stable auto-download favorite is eventually downloaded
+\* (an artifact is finalized). Story 31: this used to read `c \in ledger[f]`,
+\* but the engine's dual-write puts a chapter in the ledger when it is QUEUED
+\* (FMD2 timing), so a job burned before boot (F10) still satisfied it.
 L_Delivered == \A f \in Favs, c \in Links :
-               (<>[](Stable(f) /\ fav[f].au /\ site[f][c] >= 0)) => <>(c \in ledger[f])
+               (<>[](Stable(f) /\ fav[f].au /\ site[f][c] >= 0 /\ c \notin fav[f].sl))
+                 => <>(finN[f][c] > 0)
 
 (* ======================= REACHABILITY WITNESSES ========================= *)
 \* each must be VIOLATED by TLC (MC_witness_*.cfg)
@@ -786,6 +890,8 @@ W_Inboxed     == ~(\E f \in Favs, c \in Links : inbox[f][c] = "unseen")
 W_Downloaded  == ~(\E f \in Favs, c \in Links :
                      c \in ledger[f] /\ inbox[f][c] # "none" /\ c \notin InitSite
                      /\ \E j \in 1..Len(jobs) : jobs[j].st = "done" /\ jobs[j].c = c)
+\* an upgraded favorite was seeded and later downloaded a new chapter
+W_UpgradeDl   == ~(\E f \in Favs, c \in Links : fav[f].sl # {} /\ c \notin fav[f].sl /\ finN[f][c] > 0)
 W_Parallel    == ~(Cardinality(running) = 2)
 W_BothChecked == ~(\A f \in Favs : okBit[f])
 \* action witnesses (PROPERTY [][~Event]_vars must be violated)

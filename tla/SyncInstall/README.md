@@ -156,7 +156,7 @@ Run with `-workers 2` (the old wrapper) unless noted. For violated configs the s
 | `MC_witness_recovered` | witness: MUST violate | 556 | 8s | 30 | Error: Invariant NotRecoveredDone is violated. |
 | `MC_witness_treeupgrade` | witness: MUST violate | 1234 | 6s | 13 | Error: Invariant NotTreeUpgraded is violated. |
 | `MC_witness_updated` | witness: MUST violate | 264 | 8s | 11 | Error: Invariant NotUpdated is violated. |
-| `MC_catalog2` | faithful: MUST hold (2 ids, crash+net+upstream change) | ≥12,524,324 (2,050,161 still queued) | 1800 s cap | – | **not completed (budget)**: no violation in the explored part. Under the CPU policy it was not rerun; the 1-id `MC_catalog` is complete. |
+| `MC_catalog2` | faithful: MUST hold (2 ids, crash+net+upstream change) | ≥12,524,324 (2,050,161 still queued) | 1800 s cap | – | **not completed (budget)**: no violation in the explored part. Story 31: bounded checks, see §8.3. |
 
 Every faithful "MUST hold" config passes, every mutant is caught, every witness is reached (so no safety result is vacuous), and each finding config yields its counterexample.
 
@@ -335,3 +335,138 @@ Related observations that are not checked as properties:
 | Bootstrap retry budget (3 × 1.5 s) exhaustion | BFailed→gaveup | BootEventuallyDone | **F6** |
 | Bootstrap disabled (FMD_BOOTSTRAP_DISABLE) | — | — | not modelled: run() short-circuits to done; nothing to check beyond F3's ENOENT note |
 | API calls during drain | guards ~draining | — | modelled as refused (server.close stops accepting) |
+
+## 8. Re-verification on the 0.5.0 code (story 31)
+
+Story 31 (`tsk-secluded-orange-pearls`) added FIX flags for the catalog-path and bootstrap
+fixes as shipped, re-ran every config, and ran `MC_catalog2`, which had hit its 30-min cap, as a bounded check
+(§8.3). TLC 2026.12, one worker (`nice 15`, `-Xmx4g`), one TLC process at a
+time. The newest line per config is in `results/summary.txt`, and the 0.4.4 runs of §5 are
+kept in `results/summary-0.4.4.txt`.
+
+### 8.1 FIX flags vs. the merged code
+
+Until now the model had no FIXED variant: every config modelled 0.4.4. `FIXED` in
+`gen_cfgs.py` turns on what story 15 (`975f1e2`) and story 08 (`053f76c`) shipped. Every
+flag defaults to FALSE, so the faithful configs are unchanged. `MC_catalog`, `MC_storage`,
+`MC_modules`, `MC_live`, `MC_live_api` and `MC_operator_fts` reproduce their 0.4.4 state
+counts exactly.
+
+| Flag | Finding | What the code does (0.5.0) | Model |
+|---|---|---|---|
+| `FixCatSingleFlight` | F1 | `syncCatalog` joins an in-flight sync of the same id (`sync-service.ts` `inflight` map); temp names also get random bytes | a worker starting id *i* while another syncs *i* waits in `join` and gets that flight's result (`Finish` resolves the joiners) |
+| `FixKeepPending` | F2 | per-id pend generation, bumped when an update check pends the id; `markFetched(…, keepPending)` keeps a re-pended id (`batch-state.ts`) | `wrep[w]` = "re-pended since this sync started", set by `CheckSave1`; `I4`/`Dl304` keep the id pending and the `gDone` ghost unset |
+| `FixVerifyInstalled` | NEW-1, F9 | before a conditional GET, an ETag whose installed copy does not verify (exists, opens, masterlist probe, bytes match the receipt sha) is cleared and the GET is unconditional; the bootstrap counts a catalog as installed only when it verifies | `Verified(i)`; `StartFetch` uses ETag 0 when it fails; `BCatalogs` syncs every unverified id. The persisted `clearEtag` is folded into the worker's own ETag choice: only the next `syncCatalog` reads it, and that one re-verifies and drops it again |
+| `FixValidate` | F8 | the extracted db is probed before the rename (`sync/db/integrity.ts`); a refusal keeps the old db, receipt and ETag | `I1` refuses a partial or `BAD` file and removes the extract dir |
+| `FixCancelRecheck` | F7 | `checkCancelled()` after every catalog sync and before `done` (`bootstrap.ts`) | `BWaitCat` and `BLoop` exit when cancelled |
+| `FixRetryForever` | F6 (story 08) | `runUntilDone`: capped exponential backoff until done or SIGTERM; `cancel()` also abandons a backing-off retry | `BFailed` always retries; `SigTerm` cancels anything but `done` |
+
+Not modelled as flags: the module-tree fixes F3 (restore an interrupted swap's backup at
+boot), F4a (`ModuleTreeGuard`), F5 (a failed backup delete no longer fails the sync) and F12
+(a pin bump re-runs module sync). Their configs (`MC_F3`–`MC_F5`) need `ApiModule` or a pin
+change, which `MC_catalog2` does not have. Each is pinned by a regression test from story 15
+(`server/test/sync/modules/sync-install-module-tree.test.ts`,
+`server/test/sync/sync-install-bootstrap.test.ts`). They are a candidate for the phase-2
+reconciliation.
+
+New constant `OpOffline` (default FALSE): operator edits happen only while the container is
+stopped, i.e. after a restart and before the bootstrap starts.
+
+### 8.2 Results
+
+| config | kind | distinct states | time | trace | TLC result |
+|---|---|---|---|---|---|
+| `MC_F10_resurrect_after_crash` | faithful: finding | 51015 | 5s | 27 | Invariant NoResurrect is violated. |
+| `MC_F1_collide_partial` | faithful: finding | 5312 | 2s | 31 | Invariant NoPartialRead is violated. |
+| `MC_F1_collide_receipt` | faithful: finding | 2697 | 2s | 28 | Invariant InstalledComplete is violated. |
+| `MC_F2_lost_pending` | faithful: finding | 1962 | 1s | 27 | Invariant NoLostPending is violated. |
+| `MC_F3_swap_gap` | faithful: finding | 542 | 1s | 11 | Invariant TreeNeverLost is violated. |
+| `MC_F4_mixed_sweep` | faithful: finding | 4419 | 2s | 20 | Invariant NoMixedRegistry is violated. |
+| `MC_F5_stale_registry` | faithful: finding | 8165 | 2s | 20 | Invariant RegistryCurrent is violated. |
+| `MC_F6_retry_exhaust` | faithful: finding | 1305 | 2s | 35 | Temporal property BootEventuallyDone was violated. |
+| `MC_F7_cancel_done` | faithful: finding | 659 | 1s | 29 | Action property CancelSticks is violated. |
+| `MC_F8_bad_upstream` | faithful: finding | 125 | 1s | 28 | Invariant NoBadRead is violated. |
+| `MC_F9_operator` | faithful: finding | 1029 | 1s | 29 | Invariant BootDoneInstalled is violated. |
+| `MC_F9_operator_offline` | faithful: finding | 3149 | 2s | 36 | Invariant BootDoneInstalled is violated. |
+| `MC_catalog` | faithful: MUST hold | 942984 | 82s | – | Model checking completed. No error has been found. |
+| `MC_catalog2` | faithful: MUST hold | ≥12,524,324 (0.4.4 run, -workers 2) | 1800s | – | not completed (resource budget): the 0.4.4 run hit its 30-min cap; not re-run |
+| `MC_catalog2_fixed` | shipped (FIXED) | ≥26,609,437 | 2940s | – | not completed (resource budget: exceeded 5 GB of TLC state, stopped); no violation in the explored part |
+| `MC_catalog2_nocrash` | faithful: MUST hold | 7929242 | 840s | – | Model checking completed. No error has been found. |
+| `MC_catalog2_nocrash_fixed` | shipped (FIXED) | 2931762 | 381s | – | Model checking completed. No error has been found. |
+| `MC_catalog2_nonet` | faithful: MUST hold | 14609774 | 1590s | – | Model checking completed. No error has been found. |
+| `MC_catalog2_nonet_fixed` | shipped (FIXED) | 5533874 | 650s | – | Model checking completed. No error has been found. |
+| `MC_fix_F10_resurrect_after_crash` | shipped (FIXED) | 55963 | 5s | 27 | Invariant NoResurrect is violated. |
+| `MC_fix_F1_collide_partial` | shipped (FIXED) | 4294 | 2s | – | Model checking completed. No error has been found. |
+| `MC_fix_F1_collide_receipt` | shipped (FIXED) | 4294 | 2s | – | Model checking completed. No error has been found. |
+| `MC_fix_F2_lost_pending` | shipped (FIXED) | 4294 | 2s | – | Model checking completed. No error has been found. |
+| `MC_fix_F6_retry_exhaust` | shipped (FIXED) | 1875 | 2s | – | Model checking completed. No error has been found. |
+| `MC_fix_F7_cancel_done` | shipped (FIXED) | 2019 | 2s | – | Model checking completed. No error has been found. |
+| `MC_fix_F8_bad_upstream` | shipped (FIXED) | 231 | 1s | – | Model checking completed. No error has been found. |
+| `MC_fix_F9_operator` | shipped (FIXED) | 1033 | 1s | 29 | Invariant BootDoneInstalled is violated. |
+| `MC_fix_F9_operator_offline` | shipped (FIXED) | 8340 | 2s | – | Model checking completed. No error has been found. |
+| `MC_live` | faithful: MUST hold | 23039 | 9s | – | Model checking completed. No error has been found. |
+| `MC_live_api` | faithful: MUST hold | 10873 | 18s | – | Model checking completed. No error has been found. |
+| `MC_modules` | faithful: MUST hold | 440465 | 32s | – | Model checking completed. No error has been found. |
+| `MC_mutant_inplace` | mutant: MUST violate | 53 | 1s | 22 | Invariant NoPartialRead is violated. |
+| `MC_mutant_nobackup` | mutant: MUST violate | 177 | 2s | 11 | Invariant TreeNeverLost is violated. |
+| `MC_mutant_noinvalidate` | mutant: MUST violate | 53373 | 5s | 35 | Invariant ReceiptConsistent is violated. |
+| `MC_mutant_novalidate` | mutant: MUST violate | 12 | 1s | 5 | Invariant NoBrokenTree is violated. |
+| `MC_mutant_receiptfirst` | mutant: MUST violate | 359 | 1s | 24 | Invariant ReceiptConsistent is violated. |
+| `MC_mutant_repend` | mutant: MUST violate | 30245 | 4s | 40 | Invariant NoResurrect is violated. |
+| `MC_mutant_shafirst` | mutant: MUST violate | 165 | 1s | 17 | Invariant NoLostPending is violated. |
+| `MC_mutant_sidecar` | mutant: MUST violate | 174 | 1s | 29 | Invariant FtsMatches is violated. |
+| `MC_operator_fts` | faithful: MUST hold | 308 | 1s | – | Model checking completed. No error has been found. |
+| `MC_storage` | faithful: MUST hold | 166079 | 14s | – | Model checking completed. No error has been found. |
+| `MC_witness_304` | witness: MUST violate | 2220 | 2s | 28 | Invariant Not304 is violated. |
+| `MC_witness_apimodule` | witness: MUST violate | 163 | 1s | 12 | Invariant NotApiModuleOk is violated. |
+| `MC_witness_batchresume` | witness: MUST violate | 463 | 1s | 27 | Invariant NotBatchResumed is violated. |
+| `MC_witness_bootdone` | witness: MUST violate | 102 | 1s | 29 | Invariant NotBootDone is violated. |
+| `MC_witness_fts` | witness: MUST violate | 74 | 1s | 27 | Invariant NotFts is violated. |
+| `MC_witness_ratestop` | witness: MUST violate | 47 | 1s | 5 | Invariant NotRateStop is violated. |
+| `MC_witness_recovered` | witness: MUST violate | 639 | 1s | 29 | Invariant NotRecoveredDone is violated. |
+| `MC_witness_treeupgrade` | witness: MUST violate | 1127 | 2s | 12 | Invariant NotTreeUpgraded is violated. |
+| `MC_witness_updated` | witness: MUST violate | 240 | 1s | 11 | Invariant NotUpdated is violated. |
+
+### 8.3 Verdicts
+
+**`MC_catalog2`: bounded check (constants below); the full config was not completed
+(resource budget).** The full config has 2 ids, 1 API worker, 1 crash, 1 network failure, 1
+upstream change and 1 API call. It does not finish within the shared machine's budget:
+* faithful: at least 12.5 M distinct states at the 0.4.4 run's 30-min cap;
+* `MC_catalog2_fixed`: at least 26.6 M distinct states and more than 5 GB of TLC state after
+  49 min, when it was stopped. The state queue was still growing, and no violation had been
+  found in the explored part.
+
+The two failure budgets were therefore checked separately, each run to completion, on both
+variants:
+
+| bounded check | constants (all others as `MC_catalog2`) | faithful | shipped (FIXED) |
+|---|---|---|---|
+| `MC_catalog2_nocrash` | `MaxCrash = 0` (network failure + upstream change + concurrent API sync) | PASS, 7,929,242 states | PASS, 2,931,762 states |
+| `MC_catalog2_nonet` | `MaxNetFail = 0` (crash + upstream change + concurrent API sync) | PASS, 14,609,774 states | PASS, 5,533,874 states |
+
+The shipped runs also check `NoLostPending` and `NoBadRead`. Not covered: a crash and a
+network failure in the same 2-id behaviour. The 1-id `MC_catalog` (faithful, complete) has
+both. The shipped state spaces are 2.6 to 2.7 times smaller, mostly because the per-id
+single-flight removes the interleavings of two workers on one id.
+
+**Fixed findings.** With `FIXED` on, the finding configs pass: `MC_fix_F1_collide_partial`,
+`MC_fix_F1_collide_receipt` (the same-millisecond collision now joins the in-flight sync),
+`MC_fix_F2_lost_pending`, `MC_fix_F6_retry_exhaust` (`BootEventuallyDone` holds with 3
+transient failures), `MC_fix_F7_cancel_done`, `MC_fix_F8_bad_upstream` and
+`MC_fix_F9_operator_offline`. All of them keep the faithful config's other constants
+(`Collide = TRUE` for F1).
+
+**`MC_fix_F9_operator`: still violated. ARTIFACT of the property.** In the trace, the
+operator deletes `catalogs/c1.db` *after* the bootstrap installed it and before the
+bootstrap sets `done` (states 26–29). No bootstrap logic can make `BootDoneInstalled` hold
+against a deletion racing it, or one made after `done`. The 0.4.4 finding was the bootstrap
+trusting a stale receipt at the next boot. `MC_F9_operator_offline` (the operator edits
+while the container is stopped) still shows it on the faithful model (trace 36), and
+`MC_fix_F9_operator_offline` passes: the bootstrap re-syncs the missing db. A deletion while
+the instance runs is repaired by the next sync (the ETag self-repair), which is a different
+property and is not checked here.
+
+**`MC_fix_F10_resurrect_after_crash`: still violated. MODEL-EXPECTED, benign, as before.**
+The trace is the same as F10's: the `markFetched` save fails, and a crash brings the id back
+as pending. The only cost is one redundant conditional GET. No 0.5.0 change targeted it.

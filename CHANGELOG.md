@@ -6,6 +6,31 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Formal re-verification of the favorites pipe and the catalog sync on
+  the 0.5.0 code (story 31, `tsk-secluded-orange-pearls`)** — the
+  FavoritesPipe and SyncInstall TLA+ models now state the fixes as they
+  shipped in 0.5.0 (stories 02, 03, 08, 12, 15, 16, 34), and every config
+  deferred for CPU budget has a recorded result in `tla/FavoritesPipe/`,
+  `tla/SyncInstall/` and the `tla/README.md` index. The shipped favorites
+  pipe passes its liveness checks (every enabled favorite keeps being
+  checked; queued auto-downloads are delivered) and every safety property
+  except the known open F9 (a crash between finalize and `done`
+  downloads the chapter again) and the upgrade case below. The proposed
+  F9 fix is corrected: skipping a job "already in the ledger" would skip
+  every auto-download.
+  New, not fixed here: the favorites digest webhook is never sent while a
+  sweep takes longer than the check interval, and check-missing can fetch
+  alongside a scheduled check of the same favorite. The first check after
+  a 0.4.x upgrade can still flood part of the backlog when that check gets
+  a truncated chapter list. For the catalog sync only the catalog and
+  bootstrap fixes were checked, not the module-tree fixes. The large
+  two-catalog config ran as a bounded check: it covers a crash and a
+  network failure separately, not together in one run. The TLC run
+  scripts now keep their state under `/tmp/opencode`, refuse a disk that
+  is more than 75% full, and stop a run past 1 GB of state. No product code changes.
+  F9, F13 and F17 are fixed in the code by story 39 (PR #20, merge `4354993`);
+  these model results are for the 0.5.0 code and were not re-run.
+
 - **v0.5 audit follow-ups: engine redirects keep credentials on-site,
   web/dist-web is a build output, PR CI builds the image and runs the
   compose stack (story 35, `tsk-pristine-pamphlet-endures`)** — a module

@@ -14,23 +14,35 @@ BASE = dict(
     AutoChoices='{FALSE}', IntervalChoices='{TRUE}', StartupChoices='{TRUE}',
     B_Crash=0, B_Hard=0, B_Net=0, B_Partial=0, B_Site=0, B_Rename=0, B_User=0,
     B_Manual=0, B_Batch=0, B_Settings=0, B_Inbox=0, B_Purge=0, B_JobOps=0, B_Dl=0,
-    AllowMissing='FALSE', AssumeRestartSlow='TRUE',
+    AllowMissing='FALSE', AssumeRestartSlow='TRUE', AssumeSweepFits='FALSE',
     FixStartAfterBoot='FALSE', FixPoke='FALSE', FixSingleFlight='FALSE',
     FixFreshRow='FALSE', FixAnnounce='FALSE', FixLaneBootGate='FALSE',
     FixFinalizeIdem='FALSE', FixReAddSeed='FALSE', FixAtomicEnqueue='FALSE',
+    FixLiveJobGuard='FALSE', FixUpgradeSeed='FALSE', InitUpgraded='FALSE',
     MutPacerCap2='FALSE', MutNoSlotCap='FALSE', MutDiffByLabel='FALSE',
     MutInboxNoIgnore='FALSE', MutNoDualWrite='FALSE',
 )
 
+# ALLFIX = the fixes AS SHIPPED in 0.5.0 (stories 02, 03, 16, 12; reconciled
+# against the merged code by story 31, see README §8.0). Not shipped:
+# FixFinalizeIdem (F9 is open) and FixAtomicEnqueue (the enqueue loop and the
+# dual-write are still separate statements; F11 is covered by the queue's
+# one-live-job-per-chapter guard instead, FixLiveJobGuard).
 ALLFIX = dict(FixStartAfterBoot='TRUE', FixPoke='TRUE', FixSingleFlight='TRUE',
               FixFreshRow='TRUE', FixAnnounce='TRUE', FixLaneBootGate='TRUE',
-              FixFinalizeIdem='TRUE', FixReAddSeed='TRUE', FixAtomicEnqueue='TRUE')
+              FixFinalizeIdem='FALSE', FixReAddSeed='TRUE', FixAtomicEnqueue='FALSE',
+              FixLiveJobGuard='TRUE', FixUpgradeSeed='TRUE')
+# the shipped fixes plus the proposed (unshipped) F9 fix
+F9FIX = dict(ALLFIX, FixFinalizeIdem='TRUE')
+# the shipped fixes without the queue guard (story 12): shows which mutants
+# the guard masks
+NOGUARD = dict(ALLFIX, FixLiveJobGuard='FALSE')
 
 TWO = dict(NFavs=2, InitFavs='{"f1", "f2"}')
 TWOLINKS = dict(NLinks=2)
 AUTO = dict(AutoChoices='{TRUE}')
 
-SAFETY_ALL = ['TypeOK', 'SlotCap', 'SingleFlight', 'NoDupInbox', 'NoDupEngineJob',
+SAFETY_ALL = ['TypeOK', 'SlotCap', 'SingleFlightDetect', 'NoDupInbox', 'NoDupEngineJob',
               'NoReDownload', 'NoResurrect', 'NoLostUserUpdate', 'PacedSpacing',
               'FirstSweepNotWasted', 'NoPreBootJobFail', 'NoStrandedFavorite']
 
@@ -46,19 +58,25 @@ CFGS = {
     'live_faithful': (m(TWO, StartupChoices='{TRUE, FALSE}', B_Crash=1, B_Net=1),
                       ['TypeOK'], ['L_Checked', 'L_Digest']),
     'live_faithful_startup': (m(TWO, B_Crash=1, B_Net=1),
-                              ['TypeOK', 'SlotCap', 'PacedSpacing'], ['L_Checked', 'L_Digest']),
+                              ['TypeOK', 'SlotCap', 'PacedSpacing'], ['L_Checked']),
+    'live_faithful_startup_digest': (m(TWO, B_Crash=1, B_Net=1, AssumeSweepFits='TRUE'),
+                                     ['TypeOK'], ['L_Digest']),
     'live_orphan_faithful': (m(NFavs=1, InitFavs='{}', B_User=1),
                              ['TypeOK'], ['L_Checked']),
     'live_fixed_nopoke': (m(NFavs=1, InitFavs='{}', B_User=1,
                             StartupChoices='{TRUE, FALSE}', FixStartAfterBoot='TRUE'),
                           ['TypeOK'], ['L_Checked']),
-    'live_fixed': (m(TWO, InitFavs='{"f1"}', StartupChoices='{TRUE, FALSE}', B_Crash=1,
-                     B_Net=1, B_User=2, B_Settings=1, FixStartAfterBoot='TRUE', FixPoke='TRUE'),
+    'live_fixed': (m(TWO, ALLFIX, InitFavs='{"f1"}', StartupChoices='{TRUE, FALSE}', B_Crash=1,
+                     B_Net=1, B_User=2, B_Settings=1),
                    ['TypeOK', 'FirstSweepNotWasted', 'NoStrandedFavorite', 'SlotCap'],
-                   ['L_Checked', 'L_Digest']),
-    'live_fixed_1fav': (m(NFavs=1, InitFavs='{}', StartupChoices='{TRUE, FALSE}',
-                          B_Crash=1, B_Net=1, B_User=3, B_Settings=2,
-                          FixStartAfterBoot='TRUE', FixPoke='TRUE'),
+                   ['L_Checked']),
+    'live_fixed_digest': (m(TWO, ALLFIX, InitFavs='{"f1"}', StartupChoices='{TRUE, FALSE}', B_Crash=1,
+                            B_Net=1, B_User=2, B_Settings=1, AssumeSweepFits='TRUE'),
+                          ['TypeOK'], ['L_Digest']),
+    # F13: without the sweep-fits assumption the digest can starve
+    'live_digest_starve': (m(TWO, ALLFIX), ['TypeOK'], ['L_Digest']),
+    'live_fixed_1fav': (m(ALLFIX, NFavs=1, InitFavs='{}', StartupChoices='{TRUE, FALSE}',
+                          B_Crash=1, B_Net=1, B_User=3, B_Settings=2),
                         ['TypeOK', 'FirstSweepNotWasted', 'NoStrandedFavorite'],
                         ['L_Checked', 'L_Digest']),
     # ---------------- happy-path liveness (pipeline end to end) ------------
@@ -67,7 +85,12 @@ CFGS = {
                     'NoReDownload'],
                    ['L_Checked', 'L_Digest', 'L_Inboxed', 'L_Delivered']),
     'live_delivered_faithful': (m(AUTO, B_Crash=1), ['TypeOK'], ['L_Delivered']),
+    # NoReDownload is left out: F9 (open) violates it under B_Crash=1, see
+    # fix_crash_finalize; live_delivered_f9fix keeps it with the F9 fix on.
     'live_delivered_fixed': (m(AUTO, TWOLINKS, ALLFIX, B_Crash=1, B_Site=1, B_Net=1),
+                             ['TypeOK', 'NoPreBootJobFail'],
+                             ['L_Delivered', 'L_Inboxed', 'L_Checked']),
+    'live_delivered_f9fix': (m(AUTO, TWOLINKS, F9FIX, B_Crash=1, B_Site=1, B_Net=1),
                              ['TypeOK', 'NoPreBootJobFail', 'NoReDownload'],
                              ['L_Delivered', 'L_Inboxed', 'L_Checked']),
     # ---------------- faithful safety: one finding per config -------------
@@ -99,6 +122,29 @@ CFGS = {
     'fixed_safety_combo': (m(AUTO, ALLFIX, AutoChoices='{TRUE, FALSE}', B_Crash=1, B_Net=1,
                              B_User=1, B_Manual=1, B_Inbox=1, B_Purge=1, AllowMissing='TRUE'),
                            SAFETY_ALL, []),
+    'fixed_safety_combo_f9fix': (m(AUTO, F9FIX, AutoChoices='{TRUE, FALSE}', B_Crash=1, B_Net=1,
+                                   B_User=1, B_Manual=1, B_Inbox=1, B_Purge=1, AllowMissing='TRUE'),
+                                 SAFETY_ALL, []),
+    # the F9 design fix (FixFinalizeIdem) closes the crash_finalize scenario
+    'f9fix_crash_finalize': (m(AUTO, F9FIX, B_Crash=1), SAFETY_ALL, []),
+    'f9fix_crash_preboot_job': (m(AUTO, F9FIX, B_Crash=1), SAFETY_ALL, []),
+    'f9fix_hardcrash_enqueue': (m(AUTO, F9FIX, B_Hard=1), SAFETY_ALL, []),
+    # story 34 upgrade seed: the InitFavs rows come from a pre-0.5 data dir
+    # (empty known list, marked by the schema step)
+    'upgrade_seed': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', B_Site=1, B_Crash=1, B_Net=1,
+                       B_Manual=1), SAFETY_ALL + ['NoUpgradeFlood'], []),
+    'upgrade_seed_f9fix': (m(AUTO, TWOLINKS, F9FIX, InitUpgraded='TRUE', B_Site=1, B_Crash=1, B_Net=1,
+                             B_Manual=1), SAFETY_ALL + ['NoUpgradeFlood'], []),
+    'upgrade_seed_partial': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', InitSite='{"c1", "c2"}',
+                               B_Partial=1), ['NoUpgradeFlood'], []),
+    'upgrade_flood_faithful': (m(AUTO, TWOLINKS, InitUpgraded='TRUE', InitSite='{"c1", "c2"}'),
+                               ['NoUpgradeFlood'], []),
+    'live_upgrade_fixed': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', B_Crash=1, B_Site=1, B_Net=1),
+                           ['TypeOK', 'NoPreBootJobFail', 'NoUpgradeFlood'],
+                           ['L_Delivered', 'L_Inboxed', 'L_Checked']),
+    'witness_upgrade_dl': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', B_Site=1), ['W_UpgradeDl'], []),
+    # checkMissing is not single-flighted: it can fetch alongside a check
+    'fix_missing_singleflight': (m(ALLFIX, B_Manual=1, AllowMissing='TRUE'), ['SingleFlight'], []),
     # ---------------- mutants (each MUST be violated) ----------------------
     'mutant_pacer': (m(TWO, ALLFIX, MaxConc=2, MutPacerCap2='TRUE'), ['PacedSpacing'], []),
     'mutant_slotcap': (m(TWO, ALLFIX, MutNoSlotCap='TRUE'), ['SlotCap'], []),
@@ -110,6 +156,15 @@ CFGS = {
                            ['PacedSpacing'], []),
     'mutant_singleflight_off': (m(AUTO, ALLFIX, FixSingleFlight='FALSE', FixFreshRow='FALSE',
                                   B_Manual=1), ['NoDupEngineJob'], []),
+    # the same mutants without the story-12 queue guard (and, for the label
+    # mutant, without the ledger-aware diff): each guard layer on its own
+    'mutant_label_noguard': (m(AUTO, NOGUARD, FixReAddSeed='FALSE', B_Rename=1, MutDiffByLabel='TRUE'),
+                             ['NoDupEngineJob'], []),
+    'mutant_nodual_noguard': (m(AUTO, NOGUARD, MutNoDualWrite='TRUE'), ['NoDupEngineJob'], []),
+    'mutant_singleflight_off_noguard': (m(AUTO, NOGUARD, FixSingleFlight='FALSE', FixFreshRow='FALSE',
+                                          B_Manual=1), ['NoDupEngineJob'], []),
+    'mutant_singleflight_off_bare': (m(AUTO, NOGUARD, FixReAddSeed='FALSE', FixSingleFlight='FALSE',
+                                       FixFreshRow='FALSE', B_Manual=1), ['NoDupEngineJob'], []),
     # ---------------- reachability witnesses (each MUST be violated) -------
     'witness_inboxed': (m(), ['W_Inboxed'], []),
     'witness_downloaded': (m(AUTO, TWOLINKS, B_Site=1), ['W_Downloaded'], []),
@@ -138,7 +193,8 @@ for _n in FINDINGS:
 def render(name, over, invs, props):
     c = dict(BASE)
     c.update(over)
-    lines = [f'\\* generated by gen_cfgs.py -- {name}', 'SPECIFICATION Spec', 'CONSTANTS']
+    spec = 'SpecLane' if 'L_Delivered' in props else 'Spec'
+    lines = [f'\\* generated by gen_cfgs.py -- {name}', f'SPECIFICATION {spec}', 'CONSTANTS']
     for k, v in c.items():
         lines.append(f'  {k} = {v}')
     lines.append('CONSTRAINT JobBound')

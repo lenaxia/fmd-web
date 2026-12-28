@@ -86,6 +86,7 @@ CONSTANTS
   Collide,        \* tmp nonce Date.now()-pid can collide (faithful: TRUE)
   AllowBadUpstream, \* upstream may ship a malformed (but valid-7z) db
   ApiModule,      \* POST /api/sync/modules may be called
+  OpOffline,      \* operator actions only while the process is down (before the next boot starts)
   \* ---- mutations (each removes a guard the code relies on) ----
   MutInPlace,       \* 7z extracts straight into catalogs/<id>.db
   MutReceiptFirst,  \* receipt written before the rename
@@ -94,7 +95,15 @@ CONSTANTS
   MutNoValidate,    \* swap the staged tree before validating it
   MutSidecarAnySha, \* ensureSidecar reuses the cached sidecar regardless of db_sha
   MutRepend304,     \* unchanged-check path re-saves a pre-await pending snapshot
-  MutNoBackup       \* swap deletes the old tree before the new one lands
+  MutNoBackup,      \* swap deletes the old tree before the new one lands
+  \* ---- FIX flags: the catalog-path fixes as shipped in 0.5.0 (stories 15
+  \* and 08; FALSE = the 0.4.4 code the faithful configs model) ----
+  FixCatSingleFlight, \* F1: a 2nd sync of one id joins the in-flight one (sync-service.ts syncCatalog)
+  FixKeepPending,     \* F2: markFetched keeps an id re-pended during its install (pendGeneration)
+  FixVerifyInstalled, \* NEW-1/F9: verify the installed copy before a conditional GET and in the bootstrap
+  FixValidate,        \* F8: probe the extracted db before the rename (sync/db/integrity.ts)
+  FixCancelRecheck,   \* F7: the bootstrap re-checks cancellation after each catalog and before done
+  FixRetryForever     \* F6 (story 08): the bootstrap retries with capped backoff until done or SIGTERM
 
 NoR  == 100   \* no receipt / no sidecar
 BAD  == MaxUp + 1
@@ -108,7 +117,7 @@ Inos == 1..MaxIno
 VARIABLES
   up, head, upCh,                                     \* upstream
   ino, target, receipt, xdir,                         \* catalog fs
-  wpc, wid, wmode, wq, wetag, wver, wnonce, wfile, wsha, wres, \* catalog workers
+  wpc, wid, wmode, wq, wetag, wver, wnonce, wrep, wfile, wsha, wres, \* catalog workers
   mPend, dPend, mEtag, dEtag, mSha, dSha, gUpAt,      \* batch state (+ghost)
   hIno, hSha, scSha, scData, gDone,                   \* read-side caches (+ghost gDone)
   sawPartial, sawBad, sawFts, saw304, sawRate, readOk, ftsOk, \* observations
@@ -119,7 +128,7 @@ VARIABLES
 
 upV   == <<up, head, upCh>>
 fsV   == <<ino, target, receipt, xdir>>
-wV    == <<wpc, wid, wmode, wq, wetag, wver, wnonce, wfile, wsha, wres>>
+wV    == <<wpc, wid, wmode, wq, wetag, wver, wnonce, wrep, wfile, wsha, wres>>
 bV    == <<mPend, dPend, mEtag, dEtag, mSha, dSha, gUpAt>>
 rV    == <<hIno, hSha, scSha, scData, gDone>>
 obsV  == <<sawPartial, sawBad, sawFts, saw304, sawRate, readOk, ftsOk>>
@@ -137,6 +146,7 @@ Init ==
   /\ wpc = [w \in W |-> "idle"] /\ wid = [w \in W |-> CHOOSE i \in Ids : TRUE]
   /\ wmode = [w \in W |-> "one"] /\ wq = [w \in W |-> {}]
   /\ wetag = [w \in W |-> 0] /\ wver = [w \in W |-> 0] /\ wnonce = [w \in W |-> w]
+  /\ wrep = [w \in W |-> FALSE]
   /\ wfile = [w \in W |-> 0] /\ wsha = [w \in W |-> 0] /\ wres = [w \in W |-> "none"]
   /\ mPend = [i \in Ids |-> FALSE] /\ dPend = mPend
   /\ mEtag = [i \in Ids |-> 0] /\ dEtag = mEtag /\ mSha = 0 /\ dSha = 0
@@ -188,16 +198,35 @@ SaveFail == UNCHANGED <<dPend, dEtag, dSha>>
 
 Busy(w) == wpc[w] \notin {"idle", "next"}
 
+\* verifyInstalled (catalog-store.ts): the db exists, opens, answers the
+\* masterlist probe (a partial or malformed file does not) and its bytes
+\* match the receipt sha.
+Verified(i) == /\ target[i] # 0 /\ receipt[i] # NoR /\ receipt[i] = ino[target[i]]
+               /\ ino[target[i]] > 0 /\ ino[target[i]] # BAD
+\* FixCatSingleFlight: some OTHER worker is running the sync of id i
+FlightOn(i, w) == \E v \in W \ {w} : Busy(v) /\ wpc[v] # "join" /\ wid[v] = i
+
 \* Worker w enters syncCatalog(i): reads the cached ETag (sync-service.ts:200).
+\* FixVerifyInstalled: an ETag whose installed copy does not verify is dropped
+\* and the GET is unconditional. The persisted clearEtag is folded into the
+\* worker's own ETag choice: the cleared value is only ever read by the next
+\* syncCatalog, which re-verifies and drops it again (abstraction, README §2).
+\* FixKeepPending: wrep = "re-pended since this sync started" (the
+\* pendGeneration snapshot taken at syncCatalogOnce entry).
 StartFetch(w, i) ==
   /\ wid' = [wid EXCEPT ![w] = i]
-  /\ wetag' = [wetag EXCEPT ![w] = mEtag[i]]
-  /\ wpc' = [wpc EXCEPT ![w] = "dl"]
+  /\ wetag' = [wetag EXCEPT ![w] = IF FixVerifyInstalled /\ ~Verified(i) THEN 0 ELSE mEtag[i]]
+  /\ wpc' = [wpc EXCEPT ![w] = IF FixCatSingleFlight /\ FlightOn(i, w) THEN "join" ELSE "dl"]
   /\ wres' = [wres EXCEPT ![w] = "none"]
+  /\ wrep' = [wrep EXCEPT ![w] = FALSE]
 
+\* A flight's result also resolves every worker that joined it (one promise).
+Joiners(w) == {u \in W \ {w} : wpc[u] = "join" /\ wid[u] = wid[w]}
 Finish(w, r) ==
-  /\ wres' = [wres EXCEPT ![w] = r]
-  /\ wpc' = [wpc EXCEPT ![w] = IF wmode[w] = "all" THEN "next" ELSE "idle"]
+  LET J == Joiners(w) IN
+  /\ wres' = [u \in W |-> IF u = w \/ u \in J THEN r ELSE wres[u]]
+  /\ wpc' = [u \in W |-> IF u = w \/ u \in J
+                         THEN (IF wmode[u] = "all" THEN "next" ELSE "idle") ELSE wpc[u]]
 
 \* POST /api/sync/catalog/:id (app.ts:807) -> syncService.syncCatalog (assembly.ts:1137)
 ApiOne(w, i) ==
@@ -216,7 +245,7 @@ ApiAll(w) ==
   /\ wmode' = [wmode EXCEPT ![w] = "all"]
   /\ wq' = [wq EXCEPT ![w] = Ids \cup {i \in Ids : mPend[i]}]
   /\ wpc' = [wpc EXCEPT ![w] = "next"] /\ wres' = [wres EXCEPT ![w] = "none"]
-  /\ UNCHANGED <<upV, fsV, wid, wetag, wver, wnonce, wfile, wsha, bV, rV, obsV, modV, swV, bootV,
+  /\ UNCHANGED <<upV, fsV, wid, wetag, wver, wnonce, wrep, wfile, wsha, bV, rV, obsV, modV, swV, bootV,
                  inSync, crashes, netf, storef, ops, pinch, badtree, gaveUp>>
 
 \* syncChanged loop head (sync-service.ts:317-323).
@@ -225,7 +254,7 @@ NextInQueue(w) ==
   /\ IF wres[w] = "ratelimited" \/ wq[w] = {}
        THEN /\ wpc' = [wpc EXCEPT ![w] = "idle"]
             /\ sawRate' = (sawRate \/ (wres[w] = "ratelimited" /\ wq[w] # {}))
-            /\ UNCHANGED <<wid, wetag, wres, wq>>
+            /\ UNCHANGED <<wid, wetag, wres, wq, wrep>>
        ELSE \E i \in wq[w] :
               /\ wq' = [wq EXCEPT ![w] = @ \ {i}]
               /\ StartFetch(w, i)
@@ -238,11 +267,12 @@ NextInQueue(w) ==
 Dl304(w) ==
   LET i == wid[w] IN
   /\ wpc[w] = "dl" /\ JS(w) /\ wetag[w] # 0 /\ wetag[w] = up[i]
-  /\ mPend' = [mPend EXCEPT ![i] = FALSE] /\ UNCHANGED <<mEtag, mSha, gUpAt>>
-  /\ saw304' = TRUE /\ gDone' = [gDone EXCEPT ![i] = TRUE]
+  /\ mPend' = [mPend EXCEPT ![i] = IF FixKeepPending /\ wrep[w] THEN @ ELSE FALSE]
+  /\ UNCHANGED <<mEtag, mSha, gUpAt>>
+  /\ saw304' = TRUE /\ gDone' = [gDone EXCEPT ![i] = IF FixKeepPending /\ wrep[w] THEN @ ELSE TRUE]
   /\ \/ SaveOk(mPend', mEtag, mSha) /\ Finish(w, "unchanged") /\ UNCHANGED storef
      \/ CanStore /\ storef' = storef + 1 /\ SaveFail /\ Finish(w, "failed")
-  /\ UNCHANGED <<upV, fsV, wid, wmode, wq, wetag, wver, wnonce, wfile, wsha, hIno, hSha, scSha, scData,
+  /\ UNCHANGED <<upV, fsV, wid, wmode, wq, wetag, wver, wnonce, wrep, wfile, wsha, hIno, hSha, scSha, scData,
                  sawPartial, sawBad, sawFts, sawRate, readOk, ftsOk, modV, swV, bootV,
                  inSync, crashes, netf, ops, pinch, apiCalls, badtree, gaveUp>>
 
@@ -253,7 +283,7 @@ Dl200(w) ==
   /\ wpc[w] = "dl" /\ JS(w) /\ ~(wetag[w] # 0 /\ wetag[w] = up[i])
   /\ wver' = [wver EXCEPT ![w] = up[i]]
   /\ wpc' = [wpc EXCEPT ![w] = "xs"]
-  /\ UNCHANGED <<upV, fsV, wid, wmode, wq, wetag, wnonce, wfile, wsha, wres, bV, rV, obsV,
+  /\ UNCHANGED <<upV, fsV, wid, wmode, wq, wetag, wnonce, wrep, wfile, wsha, wres, bV, rV, obsV,
                  modV, swV, bootV, ctlV>>
 
 \* getBlob throws: timeout/reset/DNS/5xx/404 (no-catalog)/anti-bot page
@@ -261,14 +291,14 @@ Dl200(w) ==
 DlFail(w) ==
   /\ wpc[w] = "dl" /\ JS(w) /\ CanNet /\ netf' = netf + 1
   /\ Finish(w, "failed")
-  /\ UNCHANGED <<upV, fsV, wid, wmode, wq, wetag, wver, wnonce, wfile, wsha, bV, rV, obsV,
+  /\ UNCHANGED <<upV, fsV, wid, wmode, wq, wetag, wver, wnonce, wrep, wfile, wsha, bV, rV, obsV,
                  modV, swV, bootV, inSync, crashes, storef, ops, pinch, apiCalls, badtree, gaveUp>>
 
 \* 403/429 -> RateLimitedError (http-client.ts:430) -> batch stops (sync-service.ts:320).
 DlRate(w) ==
   /\ wpc[w] = "dl" /\ JS(w) /\ CanNet /\ netf' = netf + 1
   /\ Finish(w, "ratelimited")
-  /\ UNCHANGED <<upV, fsV, wid, wmode, wq, wetag, wver, wnonce, wfile, wsha, bV, rV, obsV,
+  /\ UNCHANGED <<upV, fsV, wid, wmode, wq, wetag, wver, wnonce, wrep, wfile, wsha, bV, rV, obsV,
                  modV, swV, bootV, inSync, crashes, storef, ops, pinch, apiCalls, badtree, gaveUp>>
 
 \* installBlob start (sync-service.ts:243-251): nonce, write archive, spawn 7z.
@@ -282,7 +312,7 @@ XStart(w) ==
         /\ UNCHANGED <<storef, wres>>
      \/ /\ CanStore /\ storef' = storef + 1          \* writeFileSync ENOSPC/EACCES
         /\ Finish(w, "failed") /\ UNCHANGED wnonce
-  /\ UNCHANGED <<upV, fsV, wid, wmode, wq, wetag, wver, wfile, wsha, bV, rV, obsV,
+  /\ UNCHANGED <<upV, fsV, wid, wmode, wq, wetag, wver, wrep, wfile, wsha, bV, rV, obsV,
                  modV, swV, bootV, inSync, crashes, netf, ops, pinch, apiCalls, badtree, gaveUp>>
 
 \* Inode allocation: an inode is free when no directory entry links it and
@@ -318,7 +348,7 @@ ChildOpen(w) ==
                    /\ wfile' = [wfile EXCEPT ![w] = Alloc]
                    /\ UNCHANGED target
   /\ wpc' = [wpc EXCEPT ![w] = "xw"]
-  /\ UNCHANGED <<upV, receipt, wid, wmode, wq, wetag, wver, wnonce, wsha, wres, bV, rV, obsV,
+  /\ UNCHANGED <<upV, receipt, wid, wmode, wq, wetag, wver, wnonce, wrep, wsha, wres, bV, rV, obsV,
                  modV, swV, bootV, ctlV>>
 
 \* 7z finishes writing (into whatever inode it holds open, wherever linked).
@@ -326,7 +356,7 @@ ChildDone(w) ==
   /\ wpc[w] = "xw"
   /\ ino' = [ino EXCEPT ![wfile[w]] = wver[w]]
   /\ wpc' = [wpc EXCEPT ![w] = "xd"]
-  /\ UNCHANGED <<upV, target, receipt, xdir, wid, wmode, wq, wetag, wver, wnonce, wfile,
+  /\ UNCHANGED <<upV, target, receipt, xdir, wid, wmode, wq, wetag, wver, wnonce, wrep, wfile,
                  wsha, wres, bV, rV, obsV, modV, swV, bootV, ctlV>>
 
 \* 7z exits non-zero: CRC error on a truncated/corrupt body, ENOSPC,
@@ -336,7 +366,7 @@ ChildFail(w) ==
   /\ \/ CanNet /\ netf' = netf + 1 /\ UNCHANGED storef
      \/ CanStore /\ storef' = storef + 1 /\ UNCHANGED netf
   /\ wpc' = [wpc EXCEPT ![w] = "xf"]
-  /\ UNCHANGED <<upV, fsV, wid, wmode, wq, wetag, wver, wnonce, wfile, wsha, wres, bV, rV, obsV,
+  /\ UNCHANGED <<upV, fsV, wid, wmode, wq, wetag, wver, wnonce, wrep, wfile, wsha, wres, bV, rV, obsV,
                  modV, swV, bootV, inSync, crashes, ops, pinch, apiCalls, badtree, gaveUp>>
 
 \* extract rejected -> finally rmSync(extractDir) (sync-service.ts:281-291).
@@ -344,7 +374,7 @@ XFailed(w) ==
   /\ wpc[w] = "xf" /\ JS(w)
   /\ xdir' = [xdir EXCEPT ![wnonce[w]] = 0]
   /\ Finish(w, "failed")
-  /\ UNCHANGED <<upV, ino, target, receipt, wid, wmode, wq, wetag, wver, wnonce, wfile,
+  /\ UNCHANGED <<upV, ino, target, receipt, wid, wmode, wq, wetag, wver, wnonce, wrep, wfile,
                  wsha, bV, rV, obsV, modV, swV, bootV, ctlV>>
 
 \* Sync block part 1 (sync-service.ts:257-275): listFiles, sha256, fsync,
@@ -363,6 +393,11 @@ I1(w) ==
                    /\ UNCHANGED <<xdir, wres, storef>>
               ELSE /\ Finish(w, "failed")
                    /\ UNCHANGED <<xdir, wsha, receipt, hIno, scSha, inSync, storef>>
+       ELSE IF FixValidate /\ (ino[xdir[n]] <= 0 \/ ino[xdir[n]] = BAD)
+       THEN \* integrity probe refuses (CatalogIntegrityError): nothing is
+            \* invalidated, the old db + receipt stay; finally rm the dir
+            /\ xdir' = [xdir EXCEPT ![n] = 0] /\ Finish(w, "failed")
+            /\ UNCHANGED <<wsha, receipt, hIno, scSha, inSync, storef>>
        ELSE \/ /\ wsha' = [wsha EXCEPT ![w] = ino[xdir[n]]]
                /\ receipt' = [receipt EXCEPT ![i] =
                                IF MutReceiptFirst THEN ino[xdir[n]]
@@ -373,7 +408,7 @@ I1(w) ==
             \/ /\ CanStore /\ storef' = storef + 1        \* fsync / open failure
                /\ xdir' = [xdir EXCEPT ![n] = 0] /\ Finish(w, "failed")
                /\ UNCHANGED <<wsha, receipt, hIno, scSha, inSync>>
-  /\ UNCHANGED <<upV, ino, target, wid, wmode, wq, wetag, wver, wnonce, wfile, bV,
+  /\ UNCHANGED <<upV, ino, target, wid, wmode, wq, wetag, wver, wnonce, wrep, wfile, bV,
                  hSha, scData, gDone, obsV, modV, swV, bootV, crashes, netf, ops, pinch, apiCalls,
                  badtree, gaveUp>>
 
@@ -387,7 +422,7 @@ I2(w) ==
      \/ /\ CanStore /\ storef' = storef + 1                \* rename failure
         /\ xdir' = [xdir EXCEPT ![n] = 0] /\ Finish(w, "failed") /\ inSync' = "none"
         /\ UNCHANGED target
-  /\ UNCHANGED <<upV, ino, receipt, wid, wmode, wq, wetag, wver, wnonce, wfile, wsha,
+  /\ UNCHANGED <<upV, ino, receipt, wid, wmode, wq, wetag, wver, wnonce, wrep, wfile, wsha,
                  bV, rV, obsV, modV, swV, bootV, crashes, netf, ops, pinch, apiCalls, badtree, gaveUp>>
 
 \* Sync block part 3: writeInstallReceipt (catalog-store.ts:157-163), then
@@ -402,7 +437,7 @@ I3(w) ==
      \/ /\ CanStore /\ storef' = storef + 1                \* receipt write ENOSPC
         /\ Finish(w, "failed") /\ inSync' = "none"
         /\ UNCHANGED receipt
-  /\ UNCHANGED <<upV, ino, target, wid, wmode, wq, wetag, wver, wnonce, wfile, wsha,
+  /\ UNCHANGED <<upV, ino, target, wid, wmode, wq, wetag, wver, wnonce, wrep, wfile, wsha,
                  bV, rV, obsV, modV, swV, bootV, crashes, netf, ops, pinch, apiCalls, badtree, gaveUp>>
 
 \* Continuation after `await installBlob` (microtask, cannot be overtaken by
@@ -410,12 +445,13 @@ I3(w) ==
 I4(w) ==
   LET i == wid[w] IN
   /\ wpc[w] = "im" /\ inSync = w
-  /\ mPend' = [mPend EXCEPT ![i] = FALSE] /\ mEtag' = [mEtag EXCEPT ![i] = wver[w]]
+  /\ mPend' = [mPend EXCEPT ![i] = IF FixKeepPending /\ wrep[w] THEN @ ELSE FALSE]
+  /\ mEtag' = [mEtag EXCEPT ![i] = wver[w]]
   /\ UNCHANGED <<mSha, gUpAt>>
   /\ \/ SaveOk(mPend', mEtag', mSha) /\ Finish(w, "updated") /\ UNCHANGED storef
      \/ CanStore /\ storef' = storef + 1 /\ SaveFail /\ Finish(w, "failed")
-  /\ inSync' = "none" /\ gDone' = [gDone EXCEPT ![i] = TRUE]
-  /\ UNCHANGED <<upV, fsV, wid, wmode, wq, wetag, wver, wnonce, wfile, wsha, hIno, hSha, scSha, scData, obsV,
+  /\ inSync' = "none" /\ gDone' = [gDone EXCEPT ![i] = IF FixKeepPending /\ wrep[w] THEN @ ELSE TRUE]
+  /\ UNCHANGED <<upV, fsV, wid, wmode, wq, wetag, wver, wnonce, wrep, wfile, wsha, hIno, hSha, scSha, scData, obsV,
                  modV, swV, bootV, crashes, netf, ops, pinch, apiCalls, badtree, gaveUp>>
 
 -----------------------------------------------------------------------------
@@ -452,21 +488,25 @@ Search(i) ==
 -----------------------------------------------------------------------------
 (* Operator actions on the data dir *)
 
+\* OpOffline: the operator edits the data dir only while the container is
+\* stopped, i.e. after a restart and before the bootstrap has started.
+OpWhen == OpOffline => (bpc = "start" /\ bstage = "idle" /\ crashes > 0)
+
 OpDeleteDb(i) ==
-  /\ ops < MaxOp /\ target[i] # 0 /\ JS("op") /\ ops' = ops + 1
+  /\ ops < MaxOp /\ OpWhen /\ target[i] # 0 /\ JS("op") /\ ops' = ops + 1
   /\ target' = [target EXCEPT ![i] = 0]
   /\ UNCHANGED <<upV, ino, receipt, xdir, wV, bV, rV, obsV, modV, swV, bootV,
                  inSync, crashes, netf, storef, pinch, apiCalls, badtree, gaveUp>>
 
 OpDeleteReceipt(i) ==
-  /\ ops < MaxOp /\ receipt[i] # NoR /\ JS("op") /\ ops' = ops + 1
+  /\ ops < MaxOp /\ OpWhen /\ receipt[i] # NoR /\ JS("op") /\ ops' = ops + 1
   /\ receipt' = [receipt EXCEPT ![i] = NoR]
   /\ UNCHANGED <<upV, ino, target, xdir, wV, bV, rV, obsV, modV, swV, bootV,
                  inSync, crashes, netf, storef, pinch, apiCalls, badtree, gaveUp>>
 
 \* Operator copies another (complete) version of the db over the file.
 OpReplace(i) ==
-  /\ ops < MaxOp /\ target[i] # 0 /\ Free # {} /\ JS("op") /\ ops' = ops + 1
+  /\ ops < MaxOp /\ OpWhen /\ target[i] # 0 /\ Free # {} /\ JS("op") /\ ops' = ops + 1
   /\ \E v \in 1..MaxUp :
        /\ v # ino[target[i]]
        /\ ino' = [ino EXCEPT ![Alloc] = v]
@@ -647,7 +687,7 @@ BCatalogs ==
   /\ IF bstage = "cancelled"
        THEN bpc' = "exit" /\ UNCHANGED <<bstage, btoSync, ckpc>>
        ELSE /\ bstage' = "catalogs"
-            /\ btoSync' = {i \in Ids : receipt[i] = NoR}
+            /\ btoSync' = {i \in Ids : IF FixVerifyInstalled THEN ~Verified(i) ELSE receipt[i] = NoR}
             /\ IF btoSync' = {} THEN bpc' = "loop" /\ UNCHANGED ckpc
                                 ELSE bpc' = "check" /\ ckpc' = "req"
   /\ ckSnap' = mPend      \* checkForUpdates' first state.load() (line 145)
@@ -685,17 +725,22 @@ CheckSave1 ==
      IN IF ckChanged \/ MutRepend304
           THEN /\ mPend' = np
                /\ gDone' = IF ckChanged THEN [i \in Ids |-> FALSE] ELSE gDone
+               \* pendGeneration bump: every in-flight sync was re-pended
+               /\ wrep' = IF FixKeepPending /\ ckChanged
+                         THEN [w \in W |-> wrep[w] \/ (Busy(w) /\ wpc[w] # "join")]
+                         ELSE wrep
                /\ \/ /\ SaveOk(np, mEtag, mSha) /\ UNCHANGED storef
                      /\ IF AfterSave1 = "done"
                           THEN ckpc' = "idle" /\ bpc' = "loop" /\ inSync' = "none"
                           ELSE ckpc' = "save2" /\ inSync' = "check" /\ UNCHANGED bpc
                   \/ /\ CanStore /\ storef' = storef + 1 /\ SaveFail
                      /\ ckpc' = "idle" /\ bpc' = "failed" /\ inSync' = "none"
-          ELSE /\ UNCHANGED <<mPend, gDone, dPend, dEtag, dSha, storef>>
+          ELSE /\ UNCHANGED <<mPend, gDone, dPend, dEtag, dSha, storef, wrep>>
                /\ ckpc' = "save2" /\ inSync' = "check" /\ UNCHANGED bpc
   /\ UNCHANGED <<mEtag, mSha, gUpAt>>
   /\ UNCHANGED <<bstage, battempt, btoSync, bcur, ckHead, ckChanged, ckUp, ckSnap, draining>>
-  /\ UNCHANGED <<upV, fsV, wV, hIno, hSha, scSha, scData, obsV, modV, swV,
+  /\ UNCHANGED <<upV, fsV, wpc, wid, wmode, wq, wetag, wver, wnonce, wfile, wsha, wres,
+                 hIno, hSha, scSha, scData, obsV, modV, swV,
                  crashes, netf, ops, pinch, apiCalls, badtree, gaveUp>>
 
 \* markChecked(headSha, etag); save (177, batch-state.ts:434-439).
@@ -717,8 +762,10 @@ CheckSave2 ==
 BLoop ==
   /\ bpc = "loop" /\ JS("boot") /\ wpc["boot"] = "idle"
   /\ IF btoSync = {}
-       THEN /\ bstage' = "done" /\ bpc' = "fin"         \* NOTE: no cancel check here
-            /\ UNCHANGED <<btoSync, bcur, wid, wetag, wpc, wres, wmode>>
+       THEN /\ IF FixCancelRecheck /\ bstage = "cancelled"
+               THEN bpc' = "exit" /\ UNCHANGED bstage      \* F7 fix: checkCancelled before done
+               ELSE bstage' = "done" /\ bpc' = "fin"       \* 0.4.4: no cancel check here
+            /\ UNCHANGED <<btoSync, bcur, wid, wetag, wpc, wres, wmode, wrep>>
        ELSE \E i \in btoSync :
               /\ bcur' = i /\ bpc' = "waitCat" /\ wmode' = [wmode EXCEPT !["boot"] = "one"]
               /\ StartFetch("boot", i)
@@ -728,7 +775,9 @@ BLoop ==
 
 BWaitCat ==
   /\ bpc = "waitCat" /\ wpc["boot"] = "idle" /\ wres["boot"] # "none" /\ JS("boot")
-  /\ IF wres["boot"] \in {"failed", "ratelimited"}
+  /\ IF FixCancelRecheck /\ bstage = "cancelled"
+       THEN bpc' = "exit" /\ UNCHANGED btoSync           \* F7 fix: checkCancelled after each sync
+     ELSE IF wres["boot"] \in {"failed", "ratelimited"}
        THEN bpc' = "failed" /\ UNCHANGED btoSync
        ELSE bpc' = "loop" /\ btoSync' = btoSync \ {bcur}
   /\ UNCHANGED <<bstage, battempt, bcur, ckpc, ckHead, ckChanged, ckUp, ckSnap, draining>>
@@ -740,7 +789,10 @@ BFailed ==
   /\ IF bstage = "cancelled"
        THEN bpc' = "exit" /\ UNCHANGED <<bstage, battempt, gaveUp>>
        ELSE /\ bstage' = "failed"
-            /\ IF battempt < Retries
+            /\ IF FixRetryForever                          \* runUntilDone: capped backoff, no limit
+                 THEN /\ bpc' = "start" /\ UNCHANGED gaveUp
+                      /\ battempt' = (IF battempt < Retries THEN battempt + 1 ELSE battempt)
+               ELSE IF battempt < Retries
                  THEN bpc' = "start" /\ battempt' = battempt + 1 /\ UNCHANGED gaveUp
                  ELSE bpc' = "gaveup" /\ gaveUp' = TRUE /\ UNCHANGED battempt
   /\ UNCHANGED <<btoSync, bcur, ckpc, ckHead, ckChanged, ckUp, ckSnap, draining>>
@@ -754,7 +806,10 @@ BFailed ==
 SigTerm ==
   /\ ~draining /\ crashes < MaxCrash
   /\ draining' = TRUE
-  /\ bstage' = IF bstage \notin {"done", "failed"} THEN "cancelled" ELSE bstage
+  \* FixRetryForever: a failed bootstrap is backing off and cancel() wakes and
+  \* abandons it, so only `done` survives a SIGTERM (bootstrap.ts cancel()).
+  /\ bstage' = IF bstage \notin ({"done"} \cup (IF FixRetryForever THEN {} ELSE {"failed"}))
+               THEN "cancelled" ELSE bstage
   /\ UNCHANGED <<bpc, battempt, btoSync, bcur, ckpc, ckHead, ckChanged, ckUp, ckSnap>>
   /\ UNCHANGED <<upV, fsV, wV, bV, rV, obsV, modV, swV, ctlV>>
 
@@ -766,6 +821,7 @@ Restart ==
   /\ xdir' = [n \in W |-> 0]
   /\ wpc' = [w \in W |-> "idle"] /\ wres' = [w \in W |-> "none"] /\ wq' = [w \in W |-> {}]
   /\ wfile' = [w \in W |-> 0]
+  /\ wrep' = [w \in W |-> FALSE]
   /\ UNCHANGED <<wid, wmode, wetag, wver, wnonce, wsha>>
   /\ mPend' = dPend /\ mEtag' = dEtag /\ mSha' = dSha
   /\ UNCHANGED <<dPend, dEtag, dSha, gUpAt>>
@@ -839,7 +895,7 @@ StateConstraint == TRUE
 (* SAFETY *)
 
 TypeOK ==
-  /\ wpc \in [W -> {"idle","next","dl","xs","xr","xw","xd","xf","ir","ic","im"}]
+  /\ wpc \in [W -> {"idle","next","join","dl","xs","xr","xw","xd","xf","ir","ic","im"}]
   /\ bpc \in {"start","waitMod","registry","waitSweep","catalogs","check","loop",
               "waitCat","failed","fin","gaveup","exit"}
   /\ lua \in {0, 1, 2, BADT}
