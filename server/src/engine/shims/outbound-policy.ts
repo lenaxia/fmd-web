@@ -1,5 +1,11 @@
-import { fetch as undiciFetch, type Dispatcher, type Response } from 'undici';
+import { Agent as UndiciAgent, fetch as undiciFetch, type Dispatcher, type Response } from 'undici';
 import { EgressPolicy } from './http-egress.js';
+import {
+  guardedConnector,
+  PrivateAddressRefusedError,
+  systemResolveAll,
+  type ResolveAll,
+} from './private-address.js';
 import { describeProxySelection, normalizeProxyConfig, type ProxyConfig } from './http-proxy.js';
 import {
   allowListRefusal,
@@ -20,7 +26,14 @@ import {
  * 2. SSRF guard: private/link-local IP literals are refused unless the
  *    allow-list names them (EgressPolicy, with loopback re-admitted
  *    exactly as the assembly does for module HTTP). `*` does not
- *    re-admit private ranges.
+ *    re-admit private ranges. Rule 2b, resolve-then-connect: a DIRECT
+ *    hop's hostname is resolved where the socket is made (the transport
+ *    worker's lookup hook; the undici guarded connector here) and EVERY
+ *    address is range-checked there (private-address.ts); the
+ *    socket connects only to the checked addresses, so a DNS answer
+ *    that changes between check and connect (rebinding) has nothing to
+ *    change. Loopback names → loopback addresses and exact allow-list
+ *    names stay admitted by design; `*` admits no private address.
  * 3. Proxy, fail closed: when the module's effective proxy is set,
  *    every hop goes through it. A dead proxy fails the request; there is
  *    no direct fallback. The proxy host itself must pass rule 1 (the
@@ -57,6 +70,11 @@ export interface OutboundPolicyOptions {
   readonly proxy?: ProxyConfig | null;
   /** Shared dispatcher cache (see {@link OutboundPolicies}). */
   readonly dispatchers?: DispatcherCache;
+  /**
+   * The resolver behind the resolve-then-connect guard (default: the
+   * system resolver). Tests inject answers (a rebinding DNS server).
+   */
+  readonly resolveAll?: ResolveAll;
 }
 
 export interface OutboundVerdict {
@@ -105,9 +123,33 @@ function proxyLabel(proxy: ProxyConfig): string {
   return `${proxy.type} proxy ${proxy.host}:${proxy.port === '' ? (proxy.type === 'HTTP' ? '8080' : '1080') : proxy.port}`;
 }
 
-/** One undici dispatcher per distinct proxy config, closed on dispose. */
+/**
+ * One undici dispatcher per distinct proxy config (plus one guarded
+ * DIRECT dispatcher per allow-list + resolver), closed on dispose.
+ */
 export class DispatcherCache {
   private readonly byKey = new Map<string, Dispatcher>();
+  private readonly directByResolver = new Map<ResolveAll, Map<string, Dispatcher>>();
+
+  /**
+   * The direct-hop dispatcher: every new connection resolves through
+   * {@link guardedConnector} (resolve once, check every address, connect
+   * only to what was checked).
+   */
+  direct(allowedHosts: readonly string[], resolveAll: ResolveAll): Dispatcher {
+    let byHosts = this.directByResolver.get(resolveAll);
+    if (byHosts === undefined) {
+      byHosts = new Map<string, Dispatcher>();
+      this.directByResolver.set(resolveAll, byHosts);
+    }
+    const key = JSON.stringify([...allowedHosts].sort());
+    let dispatcher = byHosts.get(key);
+    if (dispatcher === undefined) {
+      dispatcher = new UndiciAgent({ connect: guardedConnector(allowedHosts, resolveAll) });
+      byHosts.set(key, dispatcher);
+    }
+    return dispatcher;
+  }
 
   get(proxy: ProxyConfig): Dispatcher {
     const key = proxyKey(proxy);
@@ -125,7 +167,11 @@ export class DispatcherCache {
 
   async close(): Promise<void> {
     const all = [...this.byKey.values()];
+    for (const byHosts of this.directByResolver.values()) {
+      all.push(...byHosts.values());
+    }
     this.byKey.clear();
+    this.directByResolver.clear();
     await Promise.allSettled(all.map((d): Promise<void> => d.close()));
   }
 }
@@ -156,12 +202,25 @@ function causeText(error: unknown): string {
   return error.message;
 }
 
+/** The connect-time refusal anywhere in an error's cause chain. */
+function privateRefusalIn(error: unknown): PrivateAddressRefusedError | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
+    if (current instanceof PrivateAddressRefusedError) {
+      return current;
+    }
+    current = (current as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
 export class OutboundPolicy {
   private readonly allowedHosts: readonly string[];
   private readonly egress: EgressPolicy;
   private readonly proxyConfig: ProxyConfig | undefined;
   private readonly dispatchers: DispatcherCache;
   private readonly ownsDispatchers: boolean;
+  private readonly resolveAll: ResolveAll;
 
   constructor(options: OutboundPolicyOptions = {}) {
     this.allowedHosts = (options.allowedHosts ?? []).map((h): string => h.toLowerCase());
@@ -169,6 +228,7 @@ export class OutboundPolicy {
     this.proxyConfig = activeProxy(options.proxy);
     this.ownsDispatchers = options.dispatchers === undefined;
     this.dispatchers = options.dispatchers ?? new DispatcherCache();
+    this.resolveAll = options.resolveAll ?? systemResolveAll;
   }
 
   /** The proxy every hop must use (undefined = direct). */
@@ -194,7 +254,10 @@ export class OutboundPolicy {
         reason: allowListRefusal(host),
       };
     }
-    const egress = this.egress.check(url);
+    // The NORMALIZED href: WHATWG parsing turns http://2130706433/ and
+    // http://0x7f.1/ into 127.0.0.1 — the literal guard must see the
+    // host the socket will see.
+    const egress = this.egress.check(parsed.href);
     if (!egress.allowed) {
       return { allowed: false, reason: `${OUTBOUND_REFUSED}: ${egress.reason}` };
     }
@@ -261,7 +324,10 @@ export class OutboundPolicy {
    */
   async fetch(url: string, init: OutboundFetchInit = {}): Promise<Response> {
     const proxy = this.proxyConfig;
-    const dispatcher = proxy === undefined ? undefined : this.dispatchers.get(proxy);
+    // direct hops ride the guarded dispatcher (rule 2b); proxied hops
+    // are resolved by the proxy (documented boundary, private-address.ts)
+    const dispatcher =
+      proxy === undefined ? this.dispatchers.direct(this.allowedHosts, this.resolveAll) : this.dispatchers.get(proxy);
     let target = url;
     let method = init.method ?? 'GET';
     let headers: Record<string, string> | undefined = init.headers !== undefined ? { ...init.headers } : undefined;
@@ -277,9 +343,15 @@ export class OutboundPolicy {
           ...(headers !== undefined ? { headers: { ...headers } } : {}),
           ...(init.signal !== undefined ? { signal: init.signal } : {}),
           redirect: 'manual',
-          ...(dispatcher !== undefined ? { dispatcher } : {}),
+          dispatcher,
         });
       } catch (error: unknown) {
+        const refusal = privateRefusalIn(error);
+        if (refusal !== undefined) {
+          // the connect-time guard refused the resolved address: a
+          // policy denial like any other (not retried, not a net error)
+          throw new OutboundRefusedError(refusal.message);
+        }
         if (proxy !== undefined && !(init.signal?.aborted ?? false)) {
           throw new Error(`proxy request failed via ${proxyLabel(proxy)}: ${causeText(error)}`, { cause: error });
         }
@@ -326,6 +398,8 @@ export class OutboundPolicies {
     private readonly options: {
       readonly allowedHosts: readonly string[];
       readonly proxyFor?: (moduleId: string) => ProxyConfig | null | undefined;
+      /** Resolver seam for the resolve-then-connect guard (tests). */
+      readonly resolveAll?: ResolveAll;
     },
   ) {}
 
@@ -334,6 +408,7 @@ export class OutboundPolicies {
       allowedHosts: this.options.allowedHosts,
       proxy: this.options.proxyFor?.(moduleId) ?? null,
       dispatchers: this.dispatchers,
+      ...(this.options.resolveAll !== undefined ? { resolveAll: this.options.resolveAll } : {}),
     });
   }
 
@@ -360,4 +435,47 @@ export function withEnforcedProxy(
     send: (request: RawHttpRequest): RawHttpResult =>
       transport.send(raw === undefined ? request : { ...request, proxy: raw }),
   };
+}
+
+/** The fetch shape the sync layer injects (global WHATWG types). */
+export type PlatformFetch = (url: string, init: RequestInit) => Promise<Response_>;
+type Response_ = globalThis.Response;
+
+/**
+ * Platform (non-module) outbound — GitHub module-tree sync and FMD2-DB
+ * catalog sync (story 07 follow-up: they went direct even with a proxy
+ * configured). The operator's GLOBAL proxy is read at call time (a
+ * settings change applies to the next request) and, when set, carries
+ * every request — fail closed: a dead proxy fails the sync, nothing
+ * falls back to a direct connection. No proxy = Node's global fetch,
+ * exactly as before. FMD2 parity: every THTTPSendThread, the updater's
+ * included, starts from the default proxy (httpsendthread.pas:518).
+ * These hosts are fixed platform endpoints (api.github.com, codeload,
+ * raw.githubusercontent.com or the operator's FMD_DB_URL), so the
+ * module allow-list and the private-address guard do not apply here.
+ */
+export function createProxiedFetch(proxyOf: () => ProxyConfig | null | undefined): {
+  readonly fetch: PlatformFetch;
+  close(): Promise<void>;
+} {
+  const dispatchers = new DispatcherCache();
+  const proxiedFetch = async (url: string, init: RequestInit): Promise<Response_> => {
+    const proxy = activeProxy(proxyOf());
+    if (proxy === undefined) {
+      return fetch(url, init);
+    }
+    try {
+      const response = await undiciFetch(url, {
+        ...(init as unknown as Parameters<typeof undiciFetch>[1]),
+        dispatcher: dispatchers.get(proxy),
+      });
+      return response as unknown as Response_;
+    } catch (error: unknown) {
+      if (init.signal?.aborted ?? false) {
+        throw error;
+      }
+      throw new Error(`proxy request failed via ${proxyLabel(proxy)}: ${causeText(error)}`, { cause: error });
+    }
+  };
+  return { fetch: proxiedFetch, close: (): Promise<void> => dispatchers.close() };
 }

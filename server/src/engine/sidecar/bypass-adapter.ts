@@ -1,4 +1,5 @@
 import { Worker } from 'node:worker_threads';
+import type { ProxyConfig } from '../shims/http-proxy.js';
 
 /**
  * BypassExecutor sidecar adapter (DESIGN.md §5.11, D2): routes
@@ -32,6 +33,13 @@ export interface BypassRequest {
   readonly postData?: string;
   /** Sticky FlareSolverr session id. */
   readonly session?: string;
+  /**
+   * The module's effective proxy (outbound hardening II, story 07
+   * follow-up: the sidecar used to fetch sites direct even with a proxy
+   * configured). Forwarded as FlareSolverr's `request.get` `proxy`
+   * parameter; see {@link sidecarProxyParam} for the fail-closed cases.
+   */
+  readonly proxy?: ProxyConfig;
 }
 
 export interface BypassCookie {
@@ -101,6 +109,7 @@ interface PumpPayload {
   readonly method?: 'get' | 'post';
   readonly postData?: string;
   readonly session?: string;
+  readonly proxy?: { readonly url: string };
 }
 
 interface PumpResult {
@@ -182,6 +191,7 @@ const PUMP_SCRIPT = `
       url: payload.url,
       maxTimeout: timeoutMs,
       ...(payload.session ? { session: payload.session } : {}),
+      ...(payload.proxy ? { proxy: { url: payload.proxy.url } } : {}),
       ...(payload.method === 'post' && payload.postData ? { postData: payload.postData } : {}),
     };
     let r;
@@ -402,10 +412,74 @@ export class FlareSolverrBypassExecutor implements BypassExecutorPort {
   }
 }
 
+/**
+ * FlareSolverr v3 `request.get`/`request.post` proxy parameter
+ * (README v3.3.21 "request.get": `"proxy": {"url": "socks5://h:p"}`,
+ * schemes http/socks4/socks5). Fail closed where the sidecar would
+ * silently go direct or cannot honor the proxy:
+ * - credentials: request.get does NOT support proxy authentication (only
+ *   sessions.create does) — refused rather than sent unauthenticated;
+ * - a sticky `session`: FlareSolverr ignores the request proxy then —
+ *   refused (the subprocess stub never sets one).
+ * The proxy host is resolved from the SIDECAR's network namespace: a
+ * proxy at 127.0.0.1 means the sidecar container's own loopback (use a
+ * compose service name or a routable address). Undefined = direct.
+ */
+export function sidecarProxyParam(
+  proxy: ProxyConfig | undefined,
+  session: string | undefined,
+): { readonly url: string } | undefined {
+  if (proxy === undefined || proxy.type === '' || proxy.host === '') {
+    return undefined;
+  }
+  const label = `${proxy.type} proxy ${proxy.host}:${proxy.port}`;
+  if (proxy.user !== '' || proxy.pass !== '') {
+    throw new BypassUnavailableError(
+      `browser sidecar cannot use the configured ${label}: FlareSolverr request.get does not support proxy ` +
+        'credentials — refusing to solve without the proxy (no direct fallback)',
+    );
+  }
+  if (session !== undefined && session !== '') {
+    throw new BypassUnavailableError(
+      `browser sidecar cannot use the configured ${label} with a sticky session (FlareSolverr ignores the ` +
+        'request proxy then) — refusing to solve without the proxy',
+    );
+  }
+  const scheme = proxy.type === 'HTTP' ? 'http' : proxy.type === 'SOCKS4' ? 'socks4' : 'socks5';
+  const port = proxy.port !== '' ? proxy.port : proxy.type === 'HTTP' ? '8080' : '1080';
+  const host = proxy.host.includes(':') && !proxy.host.startsWith('[') ? `[${proxy.host}]` : proxy.host;
+  return { url: `${scheme}://${host}:${port}` };
+}
+
+/**
+ * Pin a settings proxy on every solve through a bypass port (the
+ * installShims seam, like withEnforcedProxy for the HTTP transport):
+ * whatever the caller passes, the module's effective proxy rides the
+ * sidecar request. No proxy = the port unchanged.
+ */
+export function withBypassProxy(
+  bypass: BypassExecutorPort,
+  proxy: ProxyConfig | null | undefined,
+): BypassExecutorPort {
+  if (proxy === undefined || proxy === null || proxy.type === '' || proxy.host === '') {
+    return bypass;
+  }
+  return {
+    health: (): Promise<boolean> => bypass.health(),
+    solve: (request: BypassRequest): Promise<BypassSolution> => bypass.solve({ ...request, proxy }),
+    solveSync: (request: BypassRequest): BypassSolution => bypass.solveSync({ ...request, proxy }),
+    // the wrapped executor is shared (one pump per sidecar URL): its
+    // owner disposes it, never a per-engine view
+    dispose: (): void => undefined,
+  };
+}
+
 function toSolvePayload(request: BypassRequest): PumpPayload {
+  const proxy = sidecarProxyParam(request.proxy, request.session);
   return {
     kind: 'solve',
     url: request.url,
+    ...(proxy !== undefined ? { proxy } : {}),
     ...(request.method !== undefined ? { method: request.method } : {}),
     ...(request.postData !== undefined ? { postData: request.postData } : {}),
     ...(request.session !== undefined ? { session: request.session } : {}),

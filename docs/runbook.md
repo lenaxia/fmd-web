@@ -301,7 +301,7 @@ Opt in — set the sidecar URL AND start the profile:
 ```sh
 FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191 \
   docker compose --profile browser up -d
-# verify: curl -s http://localhost:8191/health   → {"status":"ok"}
+# verify: docker compose exec flaresolverr python3 -c "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8191/health').read())"   → {"status":"ok"}
 ```
 
 - The compose default for `FMD_WEB_BROWSER_SIDECAR_URL` is EMPTY, so a
@@ -320,6 +320,19 @@ FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191 \
 - The subprocess stub (`fmd.subprocess`) routes `RunCommandHide` to the
   adapter only while the profile is enabled; without it the denied stub
   returns nil (§5.7 contract row).
+- FlareSolverr's port is NOT published on the host: it is an
+  unauthenticated fetch-anything browser API, reachable only on the
+  compose network (`http://flaresolverr:8191`). Do not add a `ports:`
+  mapping; if you must reach it from the host, use
+  `docker compose exec` as above.
+- Proxy: the module's effective proxy (module override, else global)
+  is forwarded on every solve as FlareSolverr's `request.get` `proxy`
+  parameter (`http://`, `socks4://`, `socks5://`). It is resolved and
+  dialed FROM the flaresolverr container, so `127.0.0.1` there means the
+  sidecar's own loopback — use a compose service name or a routable
+  address. FlareSolverr's `request.get` cannot authenticate to a proxy:
+  with proxy credentials configured, sidecar solves are REFUSED (fail
+  closed) rather than sent without the proxy.
 - The flaresolverr image is digest-pinned (`docs/docker-pinning.md`);
   `scripts/compose-check.sh` validates the profile render (service
   present only with `--profile browser`, pin, healthcheck) on hosts
@@ -430,13 +443,20 @@ failed: …` / `proxy request failed via SOCKS5 proxy …`); nothing ever
 falls back to a direct connection. The operator's proxy is pinned on
 the transport, so a module's own `SetProxy` call cannot bypass it (no
 bundled module calls it; FMD2 `httpsendthread.pas:838-874`).
-Not proxied (operator infrastructure, not site traffic): the lua-tree
-and catalog sync from GitHub, the webhook receiver and the FlareSolverr
-sidecar (the sidecar fetches the site itself, with its own network).
+The GLOBAL proxy also carries the platform sync traffic — the lua-tree
+sync from GitHub (codeload zipball + api tarball fallback) and the
+FMD2-DB catalog sync (commits API + blobs) — fail closed the same way:
+with a dead proxy `POST /api/sync/modules` / `/api/sync/catalog/:id`
+fail with `proxy request failed via …` and nothing goes direct. The
+FlareSolverr sidecar fetches the site itself: the module's effective
+proxy is forwarded on every solve (Browser sidecar profile, above).
+Not proxied (operator infrastructure, not site traffic): the webhook
+receiver and the app → sidecar request itself (compose network).
 
 - Page images and covers obey the same `FMD_HTTP_ALLOW_HOSTS` list as
   module HTTP (loopback always allowed; exact host or `*`; private /
-  link-local IP literals refused even under `*`), re-checked on every
+  link-local addresses refused even under `*` — IP literals AND
+  hostnames whose DNS answer is private), re-checked on every
   redirect hop (at most 5, FMD2 `FMaxRedirect`). Narrowing the list to
   a site's own host therefore also blocks its off-domain image CDN —
   add the CDN host too.
@@ -559,8 +579,15 @@ A green run leaves no trace artifacts (retained on failure only).
   below), `FMD_HTTP_ALLOW_HOSTS` (non-loopback hosts module HTTP may
   reach over http/https — csv, `*` = any public host; live site traffic
   requires it; TLS-verified with SNI; loopback is always allowed;
-  private/link-local IP literals stay refused even under `*`; the
-  transport re-checks the same set. Code default empty = loopback-only;
+  private/link-local targets stay refused even under `*` — IP literals
+  in any spelling AND hostnames whose DNS answer holds any private,
+  loopback, link-local, CGNAT, ULA or multicast address (checked at
+  connect time on the address the socket actually dials, so DNS
+  rebinding cannot slip past). By design: `localhost`/`127.x` may reach
+  loopback, and a host named EXACTLY in the list (a LAN site, a compose
+  container) may resolve privately; `*` never admits a private address.
+  Proxied hops are resolved by the proxy. The transport re-checks the
+  same set. Code default empty = loopback-only;
   the image ENV and `docker/compose.yml` ship `*`, the e2e overlay pins
   `e2e-mock`. The boot log states the posture (`egress: …`) and a
   refusal names the variable and the fix), `FMD_STATIC_DIR` (SPA dist),

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -16,7 +16,9 @@ import { parse } from 'yaml';
  * - the image is digest-pinned (docs/docker-pinning.md);
  * - a healthcheck probes /health (the adapter's health-gate path);
  * - the app carries the FMD_WEB_BROWSER_SIDECAR_URL pass-through with
- *   an EMPTY default (opt-in via env; flags flip only when set).
+ *   an EMPTY default (opt-in via env; flags flip only when set);
+ * - FlareSolverr's port is NOT published on the host (outbound
+ *   hardening II): it is an unauthenticated fetch-anything browser API.
  */
 
 interface ComposeService {
@@ -24,6 +26,9 @@ interface ComposeService {
   readonly profiles?: readonly string[];
   readonly healthcheck?: { readonly test?: unknown };
   readonly environment?: Record<string, string> | ReadonlyArray<string>;
+  readonly ports?: unknown;
+  readonly expose?: unknown;
+  readonly network_mode?: string;
 }
 
 interface ComposeFile {
@@ -71,6 +76,23 @@ describe('docker/compose.yml — §5.11 browser profile', (): void => {
     const test = (flaresolverr?.healthcheck?.test ?? []) as readonly string[];
     const flat = Array.isArray(test) ? test.join(' ') : String(test);
     expect(flat).toContain('8191/health');
+  });
+
+  it('FlareSolverr publishes NO host port (compose network only) and does not share the host network', (): void => {
+    expect(flaresolverr?.ports).toBeUndefined();
+    expect(flaresolverr?.network_mode).toBeUndefined();
+    // no overlay re-publishes it either (compose merges `ports` lists)
+    const dir = fileURLToPath(new URL('../../../docker/', import.meta.url));
+    const files = readdirSync(dir).filter((f) => /^compose.*\.ya?ml$/.test(f));
+    expect(files).toContain('compose.yml');
+    for (const file of files) {
+      const raw = readFileSync(`${dir}${file}`, 'utf8');
+      const doc = (parse(raw) ?? {}) as ComposeFile;
+      expect(doc.services?.['flaresolverr']?.ports, file).toBeUndefined();
+      expect(doc.services?.['flaresolverr']?.network_mode, file).toBeUndefined();
+      // the raw text too: no "<host>:8191" mapping anywhere
+      expect(raw, file).not.toMatch(/^\s*-\s*["']?(?:[\d.]+:)?\d+:8191/m);
+    }
   });
 
   it('the app carries the sidecar URL pass-through with an EMPTY default (flags flip only when set)', (): void => {

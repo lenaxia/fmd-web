@@ -76,8 +76,9 @@ LABEL org.opencontainers.image.title="fmd-web" \
 # (operator review F1: unset, every site call 502'd with "loopback
 # transport refuses non-loopback host" and the image could download
 # nothing). `*` admits public hostnames for module HTTP only: the code
-# default stays loopback-only (hermetic), private/link-local IP literals
-# stay refused even under `*` (EgressPolicy SSRF guard), covers stay
+# default stays loopback-only (hermetic), private/link-local targets —
+# IP literals and hostnames resolving to them — stay refused even under
+# `*` (SSRF guard, resolve-then-connect), covers stay
 # bound to the addressed module's domain, and every hop is still the
 # module's own (module-validated outbound, NORTHSTAR §3). Narrow it to a
 # csv of site hosts with `-e FMD_HTTP_ALLOW_HOSTS=a.com,b.net`.

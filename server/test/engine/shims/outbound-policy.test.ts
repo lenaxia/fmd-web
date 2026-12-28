@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
+  createProxiedFetch,
   OUTBOUND_REFUSED,
   OutboundPolicies,
   OutboundPolicy,
@@ -259,5 +260,37 @@ describe('ModuleImageDownloader under the policy (NEW-3)', (): void => {
     expect(result.refused).toBe(true);
     const ok = await downloader().download(`${origin.base}/img/default.png`);
     expect(ok.ok).toBe(true);
+  });
+});
+
+describe('createProxiedFetch (platform sync: GitHub module tree + FMD2-DB catalogs)', (): void => {
+  it('a live SOCKS5 proxy carries the request; clearing the proxy goes direct (read per request)', async (): Promise<void> => {
+    let current: ReturnType<typeof socks5> | undefined = socks5(proxy.port);
+    const platform = createProxiedFetch(() => current);
+    try {
+      const via = await platform.fetch(`${origin.base}/img/sync-via-proxy.png`, { redirect: 'follow' });
+      expect(via.status).toBe(200);
+      expect(proxy.targets()).toContain(`127.0.0.1:${String(origin.port)}`);
+      const targetsBefore = proxy.targets().length;
+      current = undefined;
+      const direct = await platform.fetch(`${origin.base}/img/sync-direct.png`, { redirect: 'follow' });
+      expect(direct.status).toBe(200);
+      expect(proxy.targets().length).toBe(targetsBefore);
+    } finally {
+      await platform.close();
+    }
+  });
+
+  it('a dead proxy fails closed with a proxy-named error; the origin sees nothing', async (): Promise<void> => {
+    const platform = createProxiedFetch(() => socks5(dead));
+    try {
+      const before = origin.connections();
+      await expect(platform.fetch(`${origin.base}/img/sync-dead.png`, {})).rejects.toThrow(
+        `proxy request failed via SOCKS5 proxy 127.0.0.1:${String(dead)}`,
+      );
+      expect(origin.connections()).toBe(before);
+    } finally {
+      await platform.close();
+    }
   });
 });

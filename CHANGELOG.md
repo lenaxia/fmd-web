@@ -201,6 +201,33 @@ semver (0.x = pre-1.0 development line).
   `library/<site>/<manga>` placeholder named a layout the server does
   not use.
 
+- **Security: outbound hardening II — DNS-resolved private addresses,
+  platform sync and FlareSolverr through the policy
+  (story 24, `tsk-ethereal-spangle-mows`)** — under
+  `FMD_HTTP_ALLOW_HOSTS=*` a public-looking hostname whose DNS answer
+  was 127.0.0.1, 10.x, 169.254.169.254, ::1 or fc00:: passed the
+  literal-only SSRF guard and connected (PR #1 review note). Module HTTP
+  (the engine transport worker) and page-image/cover fetches now resolve
+  once at connect time, range-check EVERY address of the answer (A and
+  AAAA; one private address refuses the whole name) and dial only the
+  checked address, so a rebinding DNS answer cannot reach the private
+  network (`server/src/engine/shims/private-address.ts`). Private IP
+  literals are also refused in every WHATWG spelling (`http://167772161/`,
+  `0xa9.254.169.254`, `::ffff:a9fe:a9fe`), and the range table adds
+  CGNAT, multicast, reserved and IPv4-mapped IPv6. Unchanged by design:
+  `localhost`/`127.x` reach loopback, and a host or CIDR named exactly
+  in the allow-list may resolve privately; `*` never admits a private
+  address. The GitHub module-tree sync and the FMD2-DB catalog sync now
+  use the global proxy and fail closed: with a dead proxy they fail with
+  `proxy request failed via …` and nothing goes direct (story 07
+  follow-up). The FlareSolverr sidecar gets the module's effective proxy
+  on every solve (`request.get` `proxy`). FlareSolverr cannot
+  authenticate to a proxy there, so solves with proxy credentials are
+  refused rather than sent without the proxy. `docker/compose.yml` no
+  longer publishes FlareSolverr's port 8191 on the host (story 20
+  follow-up). It is an unauthenticated fetch-anything API and is now
+  reachable only on the compose network.
+
 - **Pull-request CI (story 19, `tsk-copper-rudder-squeals`)** —
   `.github/workflows/ci.yml` runs the full gate battery on every PR
   into main and every push to main. It calls the same

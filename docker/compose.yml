@@ -84,8 +84,8 @@ services:
       NODE_ENV: production
       FMD_WEB_DATA_DIR: /app/data
       # Live site traffic (operator F1): `*` = any PUBLIC host for module
-      # HTTP (private/link-local IP literals stay refused; covers stay
-      # module-bound). Narrow with a csv of site hosts, e.g.
+      # HTTP (private/link-local targets stay refused, DNS-resolved ones
+      # included; covers stay module-bound). Narrow with a csv of site hosts, e.g.
       # FMD_HTTP_ALLOW_HOSTS=mangapill.com,cdn.example docker compose up.
       FMD_HTTP_ALLOW_HOSTS: ${FMD_HTTP_ALLOW_HOSTS:-*}
       # The SPA needs NO env here (published image or local build
@@ -113,15 +113,21 @@ services:
   # reaches it at http://flaresolverr:8191, the subprocess stub routes
   # RunCommandHide to it, and the satisfied §5.10 known-broken flags
   # flip in /api/modules. Image digest-pinned (docs/docker-pinning.md;
-  # index digest resolved from ghcr.io at 2026-11-15).
+  # index digest resolved from ghcr.io at 2026-11-15). The module's
+  # effective proxy rides every solve (FlareSolverr `proxy` param; the
+  # proxy host must be reachable FROM this container — not 127.0.0.1).
   flaresolverr:
     image: ghcr.io/flaresolverr/flaresolverr:v3.3.21@sha256:f104ee51e5124d83cf3be9b37480649355d223f7d8f9e453d0d5ef06c6e3b31b
     profiles: ["browser"]
     init: true
     environment:
       LOG_LEVEL: info
-    ports:
-      - "8191:8191"
+    # NO `ports:` on purpose (outbound hardening II, story 20 follow-up):
+    # FlareSolverr is an unauthenticated "fetch any URL with a real
+    # browser" API — published on the host it is an open SSRF/relay for
+    # anything that can reach the host. The app reaches it on the compose
+    # network (http://flaresolverr:8191); probe it with
+    # `docker compose exec flaresolverr python3 -c "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8191/health').read())"`.
     healthcheck:
       # GET /health → 200 (the adapter's health gate polls the same path)
       test:

@@ -57,6 +57,13 @@ export interface FetchOptions {
   readonly timeoutMs?: number;
   /** Refuse archives larger than this (a module-tree archive is ~tens of MiB). */
   readonly maxBytes?: number;
+  /**
+   * The transport (default: global fetch). Production injects the
+   * operator's proxy-carrying fetch (engine facade createProxiedFetch):
+   * with a proxy set, both legs ride it and a dead proxy fails the sync
+   * — no direct fallback.
+   */
+  readonly fetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
 }
 
 export const DEFAULT_ARCHIVE_TIMEOUT_MS = 60_000;
@@ -89,10 +96,12 @@ type LegResult =
 export class CodeloadArchiveFetcher implements ModuleArchiveFetcher {
   private readonly timeoutMs: number;
   private readonly maxBytes: number;
+  private readonly fetchImpl: (url: string, init: RequestInit) => Promise<Response>;
 
   constructor(options: FetchOptions = {}) {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_ARCHIVE_TIMEOUT_MS;
     this.maxBytes = options.maxBytes ?? DEFAULT_ARCHIVE_MAX_BYTES;
+    this.fetchImpl = options.fetchImpl ?? ((url: string, init: RequestInit): Promise<Response> => fetch(url, init));
   }
 
   async fetchArchive(urls: ArchiveUrls): Promise<FetchedArchive> {
@@ -123,7 +132,7 @@ export class CodeloadArchiveFetcher implements ModuleArchiveFetcher {
   ): Promise<LegResult> {
     let response: Response;
     try {
-      response = await fetch(url, { signal: AbortSignal.timeout(this.timeoutMs), redirect: 'follow' });
+      response = await this.fetchImpl(url, { signal: AbortSignal.timeout(this.timeoutMs), redirect: 'follow' });
     } catch (error) {
       attempts.push({ endpoint, url });
       return { ok: false, kind: 'unreachable', message: `${endpoint} fetch failed (${url}): ${errorMessage(error)}` };

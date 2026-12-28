@@ -8,6 +8,8 @@ import {
   BypassUpstreamError,
   FlareSolverrBypassExecutor,
   extractUrl,
+  sidecarProxyParam,
+  withBypassProxy,
 } from '../../../src/engine/sidecar/bypass-adapter.js';
 import {
   makeSubprocessShim,
@@ -259,6 +261,63 @@ describe('FlareSolverrBypassExecutor contract (§5.11)', () => {
     const executor = new FlareSolverrBypassExecutor({ baseUrl: 'http://127.0.0.1:9', healthTtlMs: 0 });
     await expect(executor.solve({ url: 'https://example.org/x' })).rejects.toBeInstanceOf(BypassUnavailableError);
     executor.dispose();
+  });
+});
+
+describe('the sidecar fetch rides the module proxy (outbound hardening II)', () => {
+  afterAll(async () => {
+    await harness?.close();
+    harness = undefined;
+  });
+
+  const socks = { type: 'SOCKS5', host: 'gluetun', port: '1080', user: '', pass: '' };
+
+  it('solve() forwards the proxy as FlareSolverr request.get `proxy.url`; no proxy = no parameter', async () => {
+    const h = harness ?? (harness = await startHarness());
+    const executor = new FlareSolverrBypassExecutor({ baseUrl: h.baseUrl });
+    await executor.solve({ url: 'https://example.org/direct' });
+    expect((await h.stats()).lastBody['proxy']).toBeUndefined();
+    await executor.solve({ url: 'https://example.org/proxied', proxy: socks });
+    expect((await h.stats()).lastBody['proxy']).toEqual({ url: 'socks5://gluetun:1080' });
+    executor.dispose();
+  });
+
+  it('withBypassProxy (installShims seam) pins the proxy on solveSync — the fmd.subprocess path', async () => {
+    const h = harness ?? (harness = await startHarness());
+    const executor = new FlareSolverrBypassExecutor({ baseUrl: h.baseUrl });
+    const pinned = withBypassProxy(executor, { type: 'HTTP', host: '10.0.0.2', port: '', user: '', pass: '' });
+    const shim = makeSubprocessShim({ bypass: pinned, logger: null, moduleId: 'm' });
+    shim.RunCommandHide('python', 'cloudflare.py', 'https://example.org/challenge');
+    expect((await h.stats()).lastBody['proxy']).toEqual({ url: 'http://10.0.0.2:8080' });
+    expect(withBypassProxy(executor, { type: '', host: '', port: '', user: '', pass: '' })).toBe(executor);
+    executor.dispose();
+  });
+
+  it('fail closed: proxy credentials (unsupported by request.get) or a sticky session refuse WITHOUT touching /v1', async () => {
+    const h = harness ?? (harness = await startHarness());
+    const executor = new FlareSolverrBypassExecutor({ baseUrl: h.baseUrl });
+    const before = (await h.stats()).v1Calls;
+    await expect(
+      executor.solve({ url: 'https://example.org/a', proxy: { ...socks, user: 'u', pass: 'p' } }),
+    ).rejects.toBeInstanceOf(BypassUnavailableError);
+    expect(() => executor.solveSync({ url: 'https://example.org/b', proxy: { ...socks, user: 'u', pass: 'p' } })).toThrow(
+      /does not support proxy credentials/,
+    );
+    await expect(executor.solve({ url: 'https://example.org/c', proxy: socks, session: 's1' })).rejects.toThrow(
+      /sticky session/,
+    );
+    expect((await h.stats()).v1Calls).toBe(before);
+    executor.dispose();
+  });
+
+  it('sidecarProxyParam: scheme per type, default ports, bracketed IPv6', () => {
+    expect(sidecarProxyParam(undefined, undefined)).toBeUndefined();
+    expect(sidecarProxyParam({ type: 'SOCKS4', host: 'p', port: '', user: '', pass: '' }, undefined)).toEqual({
+      url: 'socks4://p:1080',
+    });
+    expect(sidecarProxyParam({ type: 'HTTP', host: 'fd00::5', port: '3128', user: '', pass: '' }, undefined)).toEqual({
+      url: 'http://[fd00::5]:3128',
+    });
   });
 });
 

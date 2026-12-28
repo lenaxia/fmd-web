@@ -3,9 +3,12 @@
  * request hop. Private/link-local targets are DENIED by default; an
  * explicit allow-list (exact hosts, `*.` wildcard suffixes, IPv4/IPv6
  * CIDRs) re-admits them (e.g. the offline integration mock server on
- * loopback). Public hostnames pass unfiltered (no DNS resolution —
- * hostname-literal/IP-literal checking only; documented boundary).
+ * loopback). This is the LITERAL half of the guard: hostnames are not
+ * resolved here — the resolve-then-connect half runs in the socket's
+ * own lookup hook (private-address.ts guardedLookup), so a hostname
+ * whose DNS answer is private is refused at connect time.
  */
+import { isPrivateAddress } from './private-address.js';
 
 /** One check verdict — denials carry a human-readable reason. */
 export interface EgressVerdict {
@@ -149,58 +152,16 @@ function inRange(bytes: Uint8Array, range: IPRange): boolean {
   return true;
 }
 
-/**
- * Private/link-local networks denied by default (RFC1918 + loopback +
- * IPv4 link-local + IPv6 ::1/fe80::/10 + ULA + this-host + unspecified).
- */
-function isPrivateV4(b: Uint8Array): boolean {
-  const [o1, o2] = [b[0] ?? 0, b[1] ?? 0];
-  if (o1 === 10 || o1 === 127 || o1 === 0) {
-    return true; // 10/8, 127/8 (loopback), 0/8 (this-host)
+/** Canonical text of a parsed literal (the shared range table checks it). */
+function ipText(bytes: Uint8Array): string {
+  if (bytes.length === 4) {
+    return Array.from(bytes).join('.');
   }
-  if (o1 === 169 && o2 === 254) {
-    return true; // 169.254/16 link-local
+  const groups: string[] = [];
+  for (let i = 0; i < 16; i += 2) {
+    groups.push((((bytes[i] ?? 0) << 8) | (bytes[i + 1] ?? 0)).toString(16));
   }
-  if (o1 === 172 && o2 >= 16 && o2 <= 31) {
-    return true; // 172.16/12
-  }
-  if (o1 === 192 && o2 === 168) {
-    return true; // 192.168/16
-  }
-  return false;
-}
-
-function isPrivateV6(b: Uint8Array): boolean {
-  let allZero = true;
-  for (const byte of b) {
-    if (byte !== 0) {
-      allZero = false;
-      break;
-    }
-  }
-  if (allZero) {
-    return true; // '::' unspecified (covers ::1 check via last byte? no — exact)
-  }
-  // exact ::1
-  let notOne = false;
-  for (let i = 0; i < 15; i++) {
-    if ((b[i] ?? 0) !== 0) {
-      notOne = true;
-      break;
-    }
-  }
-  if (!notOne && (b[15] ?? 0) === 1) {
-    return true;
-  }
-  // fe80::/10 link-local and fc00::/7 ULA share the high-bit patterns
-  const first = b[0] ?? 0;
-  if (first === 0xfe && ((b[1] ?? 0) & 0xc0) === 0x80) {
-    return true;
-  }
-  if ((first & 0xfe) === 0xfc) {
-    return true;
-  }
-  return false;
+  return groups.join(':');
 }
 
 /** Hostname extraction for policy checks (IP literals stay bracketed for v6). */
@@ -245,8 +206,10 @@ export class EgressPolicy {
     const hostLower = host.toLowerCase();
     const ipBytes = parseIPv4(hostLower) ?? parseIPv6(hostLower);
     if (ipBytes !== undefined) {
-      const privateHit =
-        ipBytes.length === 4 ? isPrivateV4(ipBytes) : isPrivateV6(ipBytes);
+      // ONE range table for literals and resolved addresses
+      // (private-address.ts: RFC1918, loopback, link-local, CGNAT,
+      // ULA, multicast, IPv4-mapped IPv6 …).
+      const privateHit = isPrivateAddress(ipText(ipBytes));
       if (!privateHit) {
         return { allowed: true, reason: '' };
       }

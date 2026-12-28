@@ -1,5 +1,6 @@
 import * as http from 'node:http';
 import * as net from 'node:net';
+import { Worker } from 'node:worker_threads';
 
 /**
  * Loopback-only fixtures for the outbound-policy tests: an origin that
@@ -134,4 +135,48 @@ export async function startMiniSocks5(): Promise<MiniSocks5> {
 
 export function socks5(port: number): { type: string; host: string; port: string; user: string; pass: string } {
   return { type: 'SOCKS5', host: '127.0.0.1', port: String(port), user: '', pass: '' };
+}
+
+export interface ThreadedOrigin {
+  readonly port: number;
+  /** TCP connections accepted so far — readable while the caller is blocked. */
+  connections(): number;
+  close(): Promise<void>;
+}
+
+const THREADED_ORIGIN_SCRIPT = `
+(async () => {
+  const { workerData, parentPort } = await import('node:worker_threads');
+  const http = await import('node:http');
+  const counter = new Int32Array(workerData.counter);
+  const server = http.createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('ok'); });
+  server.on('connection', () => { Atomics.add(counter, 0, 1); });
+  server.listen(0, '127.0.0.1', () => parentPort.postMessage({ port: server.address().port }));
+  parentPort.on('message', () => { server.closeAllConnections(); server.close(() => process.exit(0)); });
+})();
+`;
+
+/**
+ * An origin on its OWN thread: the synchronous §5.4 transport blocks the
+ * calling thread in Atomics.wait, so a same-thread origin could neither
+ * answer nor count a connection until the send returned. The counter is
+ * a SharedArrayBuffer cell, current at every synchronous read.
+ */
+export async function startThreadedOrigin(): Promise<ThreadedOrigin> {
+  const counterBuf = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT);
+  const counter = new Int32Array(counterBuf);
+  const worker = new Worker(THREADED_ORIGIN_SCRIPT, { eval: true, workerData: { counter: counterBuf } });
+  const port = await new Promise<number>((resolve, reject) => {
+    worker.once('message', (m: { port: number }) => resolve(m.port));
+    worker.once('error', reject);
+  });
+  return {
+    port,
+    connections: () => Atomics.load(counter, 0),
+    close: () =>
+      new Promise<void>((resolve) => {
+        worker.once('exit', () => resolve());
+        worker.postMessage('close');
+      }),
+  };
 }
