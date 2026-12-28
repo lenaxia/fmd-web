@@ -30,6 +30,9 @@ services:
       # into the hermetic leg. Pin the e2e allow-list back to the mock
       # container explicitly (same value e2e.env carries).
       FMD_HTTP_ALLOW_HOSTS: e2e-mock
+      # The trusted proxy requires the pinned public origin (the specs
+      # browse http://localhost:3000 through the proxy).
+      FMD_PUBLIC_ORIGIN: http://localhost:3000
     healthcheck:
       # Faster cadence than the base image default — the e2e gate keys
       # on /readyz (bootstrap-gated), /healthz stays the liveness probe.
@@ -51,7 +54,7 @@ services:
   proxy:
     restart: "no"
     ports: !override
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       FMD_SITE_ADDRESS: "http://:3000"
 

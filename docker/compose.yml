@@ -6,10 +6,20 @@ name: fmd-web
 # the proxy (Caddy, automatic TLS) in front of the app; the app's port
 # is NOT published — it is reachable only on this compose network.
 #
-#   FMD_SITE_ADDRESS=fmd.example.com docker compose -f docker/compose.yml up -d
+# DEFAULT = THIS MACHINE ONLY: the proxy is published on 127.0.0.1:8080
+# (http://localhost:8080). The loopback BIND is the protection — Caddy's
+# site address only matches the Host header, which any client can send.
 #
-# (default http://localhost: plain HTTP on the Docker host only). Behind
-# an EXISTING proxy instead, drop the `proxy` service and follow
+#   docker compose -f docker/compose.yml up -d        # → http://localhost:8080
+#
+# LAN / internet exposure is an explicit opt-in that REQUIRES a real site
+# address, the public origin and single sign-on (it refuses to start, or
+# answers 403, without them):
+#
+#   FMD_SITE_ADDRESS=fmd.example.com FMD_PUBLIC_ORIGIN=https://fmd.example.com \
+#   FMD_AUTH=authelia docker compose -f docker/compose.yml -f docker/compose.public.yml up -d
+#
+# Behind an EXISTING proxy instead, drop the `proxy` service and follow
 # docs/REVERSE-PROXY.md §Behind an existing proxy.
 
 services:
@@ -20,16 +30,25 @@ services:
     depends_on:
       - app
     ports:
-      - "${FMD_HTTP_PORT:-80}:80"
-      - "${FMD_HTTPS_PORT:-443}:443"
-      - "${FMD_HTTPS_PORT:-443}:443/udp"
+      # LOOPBACK ONLY — deliberately not parameterized: widening the bind
+      # without auth is exactly the exposure this setup exists to prevent.
+      # Use docker/compose.public.yml (requires FMD_AUTH) to expose it.
+      - "127.0.0.1:${FMD_HTTP_PORT:-8080}:80"
     environment:
-      # A DNS name → automatic HTTPS (Let's Encrypt/ZeroSSL); `http://…`
-      # → plain HTTP. Caddy serves ONLY this host (anti-rebinding).
+      # Caddy serves ONLY this host (anti-rebinding). Under the public
+      # overlay a DNS name here gets automatic HTTPS.
       FMD_SITE_ADDRESS: ${FMD_SITE_ADDRESS:-http://localhost}
+      # Forward-auth snippet (docker/caddy-auth/<FMD_AUTH>.caddy):
+      # none | authelia | authentik | oauth2-proxy (PocketID / any OIDC).
+      FMD_AUTH: ${FMD_AUTH:-none}
+      # The SSO service's address as seen from this container; passed
+      # only when set (null = unset in the container, so each snippet's
+      # own default — authelia:9091, authentik-server:9000,
+      # oauth2-proxy:4180 — applies; an EMPTY value would drop it).
+      FMD_AUTH_UPSTREAM:
     volumes:
-      # Edit docker/Caddyfile to enable SSO (forward_auth examples inside).
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-auth:/etc/caddy/auth:ro
       - caddy-data:/data
       - caddy-config:/config
     restart: unless-stopped
@@ -59,9 +78,9 @@ services:
       # Required reverse proxy (api/network-guard.ts): only the `proxy`
       # service (resolved by name on this network) may forward requests.
       FMD_TRUSTED_PROXIES: ${FMD_TRUSTED_PROXIES:-proxy}
-      # The browser-facing origin, e.g. https://fmd.example.com. Pins the
-      # Host/Origin checks (recommended); empty = derived from the proxy.
-      FMD_PUBLIC_ORIGIN: ${FMD_PUBLIC_ORIGIN:-}
+      # The browser-facing origin — REQUIRED with a trusted proxy (the app
+      # refuses to boot without it). Default = the loopback-only proxy.
+      FMD_PUBLIC_ORIGIN: ${FMD_PUBLIC_ORIGIN:-http://localhost:8080}
       NODE_ENV: production
       FMD_WEB_DATA_DIR: /app/data
       # Live site traffic (operator F1): `*` = any PUBLIC host for module

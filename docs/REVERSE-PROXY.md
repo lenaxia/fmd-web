@@ -30,7 +30,7 @@ app also logs one line per (peer, reason) per minute:
 | Variable | Default | Meaning |
 |---|---|---|
 | `FMD_TRUSTED_PROXIES` | *(empty: loopback only)* | Addresses allowed to connect and to send `X-Forwarded-*`. Takes a comma- or space-separated list of IPs (`10.0.0.5`), CIDRs (`172.18.0.0/16`, `fd00::/8`) and hostnames (`proxy`). Hostnames are resolved at request time and cached for 30 s, so a recreated proxy container is picked up. An unresolvable name trusts nobody. `/0` is rejected. |
-| `FMD_PUBLIC_ORIGIN` | *(empty: derived)* | The URL people type, e.g. `https://fmd.example.com`. Takes a comma-separated list if you serve several names. **Recommended.** When it is set, only that host is served, and a request whose raw `Host` is neither that host nor a loopback name is refused. That stops a DNS-rebinding page even if it adds its own `X-Forwarded-Host`. When it is empty, the host forwarded by the trusted proxy is accepted as-is, so rebinding protection then depends on the proxy routing by hostname (every config below does). |
+| `FMD_PUBLIC_ORIGIN` | *(empty)* | The URL people type, e.g. `https://fmd.example.com`. Takes a comma-separated list if you serve several names. **Required whenever `FMD_TRUSTED_PROXIES` is set: the app refuses to start without it** (`FATAL: FMD_PUBLIC_ORIGIN is required when FMD_TRUSTED_PROXIES is set …`, exit 2). Only that host is served, and a request whose raw `Host` is neither that host nor a loopback name is refused. That stops a DNS-rebinding page even if it adds its own `X-Forwarded-Host`. `X-Forwarded-Host` is never used to *define* the allowed host. A loopback-only deployment (no trusted proxy) needs no origin; it serves loopback names only. |
 | `FMD_ALLOW_DIRECT` | `0` | `1` admits **any** peer. It is for throwaway tests only, and the boot log prints a WARNING banner. Host and Origin checks still apply, and `X-Forwarded-*` from a non-trusted peer is still ignored. |
 
 A malformed value stops the boot with `FATAL: FMD_TRUSTED_PROXIES: …`.
@@ -42,49 +42,75 @@ The boot log prints the posture it is running with:
 fmd: network guard: trusted proxies: proxy; public origin: https://fmd.example.com; direct access: refused
 ```
 
-## Option 1 — the bundled compose (Caddy, automatic TLS)
+## Option 1 — the bundled compose (Caddy)
 
 `docker/compose.yml` ships a `proxy` service (Caddy, digest-pinned) in
 front of `app`. The app's port is **not published**: it is reachable only
 on the compose network, and the app trusts the proxy by its service name
 (`FMD_TRUSTED_PROXIES=proxy`).
 
+### Default: this machine only
+
 ```sh
-# public DNS name → Caddy obtains and renews a certificate automatically
-FMD_SITE_ADDRESS=fmd.example.com FMD_PUBLIC_ORIGIN=https://fmd.example.com \
-  docker compose -f docker/compose.yml up -d
-
-# LAN-only, plain HTTP on a local name
-FMD_SITE_ADDRESS=http://fmd.lan FMD_PUBLIC_ORIGIN=http://fmd.lan \
-  docker compose -f docker/compose.yml up -d
-
-# defaults: http://localhost on the Docker host only
-docker compose -f docker/compose.yml up -d
+docker compose -f docker/compose.yml up -d     # → http://localhost:8080
 ```
+
+The proxy is published on **`127.0.0.1:8080`**, and that bind is not
+parameterizable in `compose.yml`. That loopback bind is the whole
+protection. A Caddy site address (`http://localhost`) only matches the
+`Host` header, which any client can send. Published on all interfaces,
+anyone on the LAN who sends `Host: localhost` would control the app.
+That is exactly what the first review of this setup reproduced.
+
+### LAN or internet: an explicit opt-in that requires SSO
+
+```sh
+FMD_SITE_ADDRESS=fmd.example.com \
+FMD_PUBLIC_ORIGIN=https://fmd.example.com \
+FMD_AUTH=authelia \
+  docker compose -f docker/compose.yml -f docker/compose.public.yml up -d
+```
+
+[`docker/compose.public.yml`](../docker/compose.public.yml) publishes
+80/443 on all interfaces, or on `FMD_BIND_ADDRESS`, and **refuses to
+start** unless all three of these are set: `FMD_SITE_ADDRESS`,
+`FMD_PUBLIC_ORIGIN` and `FMD_AUTH`. A DNS name as site address gets
+automatic TLS. It also mounts `refuse.caddy` over `none.caddy`, so
+`FMD_AUTH=none` makes every request get 403 instead of being forwarded.
+Exposure without single sign-on is therefore impossible by construction.
+Run the SSO service itself as described in §Single sign-on below.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `FMD_SITE_ADDRESS` | `http://localhost` | The Caddy site address. A bare DNS name gets automatic HTTPS; `http://name` serves plain HTTP. Caddy serves **only** this host. |
-| `FMD_HTTP_PORT` / `FMD_HTTPS_PORT` | `80` / `443` | Host ports the proxy publishes. |
-| `FMD_PUBLIC_ORIGIN` | *(empty)* | Passed to the app. Set it to the same URL as the site address. |
+| `FMD_SITE_ADDRESS` | `http://localhost` (public overlay: **required**) | The Caddy site address. A bare DNS name gets automatic HTTPS; `http://name` serves plain HTTP. Caddy serves **only** this host. |
+| `FMD_PUBLIC_ORIGIN` | `http://localhost:8080` (public overlay: **required**) | Passed to the app. Must be the URL people type (scheme, host and non-default port). |
+| `FMD_AUTH` | `none` (public overlay: **required**, and `none` is refused) | Forward-auth snippet: `authelia`, `authentik` or `oauth2-proxy` (PocketID or any OIDC IdP). Lives in [`docker/caddy-auth/`](../docker/caddy-auth/). |
+| `FMD_AUTH_UPSTREAM` | the snippet's default (`authelia:9091`, `authentik-server:9000`, `oauth2-proxy:4180`) | The SSO service address as seen from the proxy container. |
+| `FMD_HTTP_PORT` / `FMD_HTTPS_PORT` | `8080` (loopback) / public overlay `80` / `443` | Host ports the proxy publishes. |
+| `FMD_BIND_ADDRESS` | public overlay only: `0.0.0.0` | Restrict the exposed bind to one LAN address. |
 
-The proxy configuration is [`docker/Caddyfile`](../docker/Caddyfile).
-Edit it to enable SSO; it already contains commented `forward_auth`
-blocks for Authelia, Authentik and PocketID.
+The proxy configuration is [`docker/Caddyfile`](../docker/Caddyfile). It
+contains one site block whose `route` first imports
+`docker/caddy-auth/$FMD_AUTH.caddy` and then forwards to `app:3000`.
 
-The same setup with plain `docker run` (no compose):
+The same default with plain `docker run` (no compose):
 
 ```sh
 docker network create fmd-web
 docker run -d --name fmd-web --network fmd-web --init \
   -v fmd-web-data:/app/data --restart unless-stopped \
   -e FMD_HTTP_ALLOW_HOSTS='*' -e FMD_TRUSTED_PROXIES=fmd-web-proxy \
-  -e FMD_PUBLIC_ORIGIN=https://fmd.example.com \
+  -e FMD_PUBLIC_ORIGIN=http://localhost:8080 \
   ghcr.io/lenaxia/fmd-web:latest
 docker run -d --name fmd-web-proxy --network fmd-web --restart unless-stopped \
-  -p 80:80 -p 443:443 -v fmd-web-caddy:/data \
-  caddy:2.11.9-alpine caddy reverse-proxy --from fmd.example.com --to fmd-web:3000
+  -p 127.0.0.1:8080:80 -v fmd-web-caddy:/data \
+  caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 \
+  caddy reverse-proxy --from http://localhost --to fmd-web:3000
 ```
+
+`caddy reverse-proxy` has no forward-auth option. To expose with
+`docker run`, mount a Caddyfile built from `docker/Caddyfile` plus one
+`docker/caddy-auth/*.caddy` snippet, and publish 80/443 only then.
 
 ## Option 2 — behind an existing proxy
 
@@ -101,16 +127,25 @@ Remove the `proxy` service, or run the image on its own. Then:
      usually `172.17.0.1`).
    - No container (process twin): bind is all interfaces, but only
      loopback and the trusted list are admitted. Use
-     `FMD_TRUSTED_PROXIES=127.0.0.1` when the proxy runs on the same
-     machine.
-2. Set `FMD_PUBLIC_ORIGIN` to the URL users type. This is **mandatory**
-   when the trusted address is shared with other local software (a
-   loopback or a host-gateway address). Without it, a page that rebinds
-   its domain to that address could pick its own `X-Forwarded-Host`.
+     `FMD_TRUSTED_PROXIES=127.0.0.1` together with `FMD_PUBLIC_ORIGIN`
+     when the proxy runs on the same machine.
+2. Set `FMD_PUBLIC_ORIGIN` to the URL users type. This is **enforced**:
+   with any `FMD_TRUSTED_PROXIES` entry and no origin, the app exits at
+   boot. Why: when the trusted address is shared with other local
+   software (loopback, a host-gateway address), a page that rebinds its
+   domain to that address can send any `X-Forwarded-Host`. Only a pinned
+   origin tells it apart from your proxy.
 3. Make the proxy pass the original `Host` (or `X-Forwarded-Host`) and
    support WebSocket upgrades on `/ws`. Caddy and Traefik do both by
-   default. nginx needs the headers shown below.
-4. Allow uploads up to 100 MB (FMD2 import) and long-lived connections
+   default. nginx needs the headers shown below. The proxy must
+   **overwrite** any client-sent `X-Forwarded-Host`, never append to
+   it: fmd-web reads the first entry. Caddy and Traefik overwrite by
+   default, and the nginx config below sets it explicitly. In a chain of
+   proxies, only the outermost one may set it.
+4. If the proxy is reachable from anywhere other than this machine, put
+   single sign-on in front (§Single sign-on): fmd-web has no login of
+   its own.
+5. Allow uploads up to 100 MB (FMD2 import) and long-lived connections
    (`/ws`, the blocking `POST /api/sync/modules`).
 
 The configurations below were tested live against a running fmd-web
@@ -119,7 +154,9 @@ checked a same-origin read and write (200), a cross-site `text/plain`
 write (403), a foreign Host (refused by the proxy or the app), a foreign
 Host with a spoofed `X-Forwarded-Host` (refused), a same-origin
 WebSocket (101) and a cross-origin WebSocket (403). The upstream
-address in each config is `app:3000`; replace it with yours.
+address in each config is `app:3000`; replace it with yours. This covers
+the plain proxy configs only. The SSO recipes further down are
+**untested against a live IdP**.
 
 ### Caddy
 
@@ -209,6 +246,25 @@ required.
 
 ## Single sign-on (forward auth)
 
+> **UNTESTED AGAINST A LIVE IdP.** Every Authelia, Authentik and
+> PocketID/oauth2-proxy recipe in this section, and in
+> `docker/caddy-auth/`, follows the vendor's documented forward-auth
+> endpoints. None has been run against a real Authelia, Authentik,
+> PocketID or oauth2-proxy instance. The **Caddy** snippets in
+> `docker/caddy-auth/` were checked with `caddy adapt` and run against
+> *stub* auth servers (2026-12-28): unauthenticated → 401 or redirect to
+> sign-in, authenticated → app, and the Authentik outpost path reached
+> the outpost without auth. That covers the Caddy plumbing only. The
+> Traefik and nginx SSO snippets were not run at all. **Verify your
+> setup before relying on it**: an unauthenticated request must not
+> reach the app.
+
+With the bundled compose, set `FMD_AUTH` (and `FMD_AUTH_UPSTREAM` if your
+SSO service is not at the snippet's default address) and use the public
+overlay (§Option 1). The snippets below are what
+`docker/caddy-auth/<FMD_AUTH>.caddy` contains, written as a standalone
+site for use with your own Caddy.
+
 The proxy asks the SSO service whether each request is allowed before
 forwarding it. fmd-web needs no configuration for this. Protect the
 whole host, including `/api` and `/ws`: the SPA uses both with the
@@ -222,26 +278,32 @@ browser's SSO session cookie.
 > (Authentik app passwords or service-account tokens, Authelia
 > one-factor or basic rules for a specific path), a bypass rule keyed on
 > **source network** (your LAN or the script host) and not on a header,
-> or run the script on the app's host against `http://localhost:3000`
-> (loopback is always admitted).
+> or run the script on the app's own machine against a loopback
+> address. For the process twin that is `http://localhost:3000`
+> (loopback is always admitted). Under the bundled compose the app port
+> is unpublished, so use the loopback-bound proxy
+> (`http://localhost:8080`, no SSO in the default setup), or
+> `docker compose exec app` for one-off calls.
 
 ### Authelia
 
-Add Authelia to the compose file (see the Authelia docs for its own
-configuration: `configuration.yml`, users, session domain), then enable
-the block in `docker/Caddyfile`:
+*Untested against a live Authelia.* Add Authelia to the compose file.
+Its own configuration (`configuration.yml`, users, session domain) is
+covered in the Authelia docs. Then use `FMD_AUTH=authelia`, or:
 
 ```caddyfile
 fmd.example.com {
-	forward_auth authelia:9091 {
-		uri /api/authz/forward-auth
-		copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+	route {
+		forward_auth authelia:9091 {
+			uri /api/authz/forward-auth
+			copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+		}
+		reverse_proxy app:3000
 	}
-	reverse_proxy app:3000
 }
 ```
 
-Traefik middleware:
+Traefik middleware (untested):
 
 ```yaml
 http:
@@ -256,7 +318,7 @@ http:
       middlewares: [authelia]
 ```
 
-nginx (`auth_request`):
+nginx (`auth_request`, untested):
 
 ```nginx
 location /internal/authelia/authz {
@@ -278,29 +340,45 @@ location / {
 
 ### Authentik (embedded outpost)
 
-Create a Proxy Provider in *Forward auth (single application)* mode for
-`https://fmd.example.com` and add it to the embedded outpost. Then:
+*Untested against a live Authentik.* Create a Proxy Provider in
+*Forward auth (single application)* mode for `https://fmd.example.com`
+and add it to the embedded outpost. Then use `FMD_AUTH=authentik`, or
+take the configuration from
+[Authentik's Caddy docs](https://docs.goauthentik.io/add-secure-apps/providers/proxy/server_caddy/).
+The `route` block matters: Caddy otherwise orders `forward_auth` before
+`reverse_proxy`, so the outpost's own `/outpost.goauthentik.io/*` path
+(the login callback) would itself be sent through forward auth. This
+was reproduced with a stub outpost (401 on the callback without
+`route`).
 
 ```caddyfile
 fmd.example.com {
-	reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
-	forward_auth authentik-server:9000 {
-		uri /outpost.goauthentik.io/auth/caddy
-		copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid
-		trusted_proxies private_ranges
+	# directive execution order is only as stated if enclosed with route.
+	route {
+		# always forward outpost path to actual outpost
+		reverse_proxy /outpost.goauthentik.io/* http://authentik-server:9000
+
+		# forward authentication to outpost
+		forward_auth http://authentik-server:9000 {
+			uri /outpost.goauthentik.io/auth/caddy
+			# capitalization of the headers is important, otherwise they will be empty
+			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Entitlements X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+			trusted_proxies private_ranges
+		}
+
+		reverse_proxy app:3000
 	}
-	reverse_proxy app:3000
 }
 ```
 
-Traefik: a `forwardAuth` middleware with
+Traefik (untested): a `forwardAuth` middleware with
 `address: http://authentik-server:9000/outpost.goauthentik.io/auth/traefik`
 and `trustForwardHeader: true`. nginx: `auth_request` against
 `/outpost.goauthentik.io/auth/nginx` (Authentik's nginx snippet).
 
 ### PocketID (OIDC, through oauth2-proxy)
 
-PocketID is an OIDC provider (passkeys), not a forward-auth server, so
+*Untested against a live PocketID or oauth2-proxy.* PocketID is an OIDC provider (passkeys), not a forward-auth server, so
 put [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) between
 the proxy and PocketID. Create an OIDC client in PocketID with the
 callback `https://fmd.example.com/oauth2/callback`, then run
@@ -318,18 +396,20 @@ OAUTH2_PROXY_REDIRECT_URL=https://fmd.example.com/oauth2/callback
 OAUTH2_PROXY_SET_XAUTHREQUEST=true
 ```
 
+Then use `FMD_AUTH=oauth2-proxy`, or:
+
 ```caddyfile
 fmd.example.com {
-	handle /oauth2/* {
-		reverse_proxy oauth2-proxy:4180
-	}
-	handle {
+	route {
+		handle /oauth2/* {
+			reverse_proxy oauth2-proxy:4180
+		}
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth
 			copy_headers X-Auth-Request-User X-Auth-Request-Email
 			@unauthorized status 401
 			handle_response @unauthorized {
-				redir * /oauth2/sign_in?rd={scheme}://{host}{uri}
+				redir * /oauth2/sign_in?rd={scheme}://{hostport}{uri}
 			}
 		}
 		reverse_proxy app:3000
@@ -337,7 +417,7 @@ fmd.example.com {
 }
 ```
 
-Traefik and nginx use oauth2-proxy the same way: a `forwardAuth` or
+Traefik and nginx (untested) use oauth2-proxy the same way: a `forwardAuth` or
 `auth_request` against `http://oauth2-proxy:4180/oauth2/auth`, with
 `/oauth2/*` routed to oauth2-proxy.
 
@@ -345,13 +425,13 @@ Traefik and nginx use oauth2-proxy the same way: a `forwardAuth` or
 
 | # | Threat | Mitigation | Tested in |
 |---|---|---|---|
-| T1 | **Direct exposure.** Anyone on the LAN reaching the app port has full control (settings, token, downloads). | Peer admission: loopback + `FMD_TRUSTED_PROXIES` only. Compose does not publish the app port. | `server/test/api/network-guard.test.ts` (T1, real sockets) |
+| T1 | **Direct exposure.** Anyone on the LAN reaching the app port, or an exposed proxy without SSO, has full control (settings, token, downloads). | Peer admission: loopback + `FMD_TRUSTED_PROXIES` only. Compose does not publish the app port, and publishes the proxy on 127.0.0.1 only. LAN exposure goes through `compose.public.yml`, which requires SSO. | `server/test/api/network-guard.test.ts` (T1, real sockets); `server/test/docker/reverse-proxy-deployment.test.ts`; `scripts/compose-check.sh` |
 | T2 | **Cross-site writes.** A page you visit POSTs `text/plain` or `multipart/form-data` ("simple" requests that need no CORS preflight). This could rotate the token or import an FMD2 settings file that sets the global egress proxy. | The Origin check on every state-changing method, regardless of content type, including the `Sec-Fetch-Site` fallback. | same file (T2) |
-| T3 | **DNS rebinding.** A page rebinds its own domain to the app or proxy address and becomes "same-origin", so it can read `/api/settings/api-token`. | Host validation: `FMD_PUBLIC_ORIGIN` pins the host; loopback clients must use loopback names; the raw `Host` is checked even when `X-Forwarded-Host` is honoured; the proxy configs route by hostname. | same file (T3) |
+| T3 | **DNS rebinding.** A page rebinds its own domain to the app or proxy address and becomes "same-origin", so it can read `/api/settings/api-token`. | Host validation: `FMD_PUBLIC_ORIGIN` pins the host and is **required** with any trusted proxy (boot refusal otherwise); loopback clients must use loopback names; the raw `Host` is checked even when `X-Forwarded-Host` is honoured; the proxy configs route by hostname. | same file (T3 + finding-2 regression), `server/test/runtime/network-guard-boot.test.ts` |
 | T4 | **Cross-site WebSocket hijacking.** A page opens `/ws` and reads job titles, URLs and library paths. | The Origin check on every upgrade. Refusal is 403 before the handshake. | same file (T4, real sockets) |
 | T5 | **Clickjacking.** Settings → Regenerate or delete is framed and click-baited. | `frame-ancestors 'none'` + `X-Frame-Options: DENY` on every response. | same file (T5) |
 | T6 | **Spoofed `X-Forwarded-*`.** A client claims a different host to pass the Host check. | Forwarded headers are honoured only from `FMD_TRUSTED_PROXIES`, never from a loopback or direct peer that is not listed. | same file (T6) |
-| T7 | **Secret disclosure.** `GET /api/settings` returned the proxy password and webhook secret in clear text. | Write-only fields (`passSet` / `secretSet`). An omitted value on PUT keeps the stored one. A stored proxy password is not carried over to a different proxy host or user. | `server/test/api/settings-secrets.test.ts` |
+| T7 | **Secret disclosure.** `GET /api/settings` returned the proxy password and webhook secret in clear text. | Write-only fields (`passSet` / `secretSet`). An omitted value on PUT keeps the stored one, except that a stored proxy password never follows a new host or user and a webhook secret never follows a new URL. | `server/test/api/settings-secrets.test.ts` |
 
 What the guard does **not** do:
 
@@ -362,3 +442,6 @@ What the guard does **not** do:
   address or name.
 - **Stop a malicious page on the app's own origin**, or other software
   on the same loopback that you chose to trust.
+- **Hide the webhook URL.** `webhook.url` is still returned, and some
+  receivers (Discord, Slack) embed a token in it. Treat such a URL as
+  visible to anyone who passes the proxy.

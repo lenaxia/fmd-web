@@ -1,0 +1,3 @@
+# FMD_AUTH=none — no forward auth. Only safe because the default compose
+# publishes the proxy on 127.0.0.1 (this machine only). The public overlay
+# (docker/compose.public.yml) mounts refuse.caddy over this file.

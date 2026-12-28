@@ -37,9 +37,18 @@ semver (0.x = pre-1.0 development line).
   refused (403 — whatever the content type); every response carries
   `frame-ancestors 'none'` + `X-Frame-Options: DENY`.
   `FMD_ALLOW_DIRECT=1` is a test-only escape hatch with a boot WARNING.
-  `docker/compose.yml` now ships Caddy (digest-pinned, automatic TLS via
-  `FMD_SITE_ADDRESS`) in front of the app, whose port is no longer
-  published; the README quickstarts follow, and the new
+  **`FMD_PUBLIC_ORIGIN` is required whenever `FMD_TRUSTED_PROXIES` is
+  set** — the app refuses to start otherwise (a rebound page reaching a
+  shared trusted address could choose its own X-Forwarded-Host).
+  `docker/compose.yml` now ships Caddy (digest-pinned) in front of the
+  app, whose port is no longer published; the proxy itself is published
+  on **127.0.0.1:8080 only** (http://localhost:8080). LAN/internet
+  exposure is the explicit `docker/compose.public.yml` overlay, which
+  refuses to start without `FMD_SITE_ADDRESS` (automatic TLS),
+  `FMD_PUBLIC_ORIGIN` and `FMD_AUTH` (forward-auth snippets for Authelia,
+  Authentik, oauth2-proxy/PocketID in `docker/caddy-auth/` — untested
+  against a live IdP) and answers 403 with `FMD_AUTH=none`. The README
+  quickstarts follow, and the new
   `docs/REVERSE-PROXY.md` covers Caddy, Traefik, nginx, Authelia,
   Authentik and PocketID, plus running behind an existing proxy.
   **Upgrading:** behind your own proxy, set `FMD_TRUSTED_PROXIES` to
@@ -49,8 +58,9 @@ semver (0.x = pre-1.0 development line).
   `/api/modules` no longer return the proxy password or the webhook
   secret — they report `proxy.passSet` / `webhook.secretSet`. On `PUT`,
   an omitted `pass` / `secret` keeps the stored value (`""` clears it;
-  a proxy password is kept only while host and user are unchanged), so
-  a webhook PUT without `secret` no longer silently unsigns deliveries
+  a proxy password is kept only while host and user are unchanged, a
+  webhook secret only while the url is unchanged), so a webhook PUT
+  without `secret` to the same url no longer silently unsigns deliveries
   (M4). New error codes: `forbidden`, `misdirected_request`.
 
 - **Fixed: the weekly site-liveness check runs again

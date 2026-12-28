@@ -2,50 +2,36 @@
 #
 # fmd-web REQUIRES a reverse proxy (owner ruling 2026-12-27): the app
 # accepts connections only from loopback and FMD_TRUSTED_PROXIES (the
-# compose default trusts this service by name, `proxy`). Caddy is the
-# recommended proxy because TLS is automatic: set FMD_SITE_ADDRESS to a
-# public DNS name (e.g. fmd.example.com) and Caddy obtains and renews a
-# certificate for it. The default `http://localhost` serves plain HTTP
-# on the Docker host only; Caddy answers no other hostname, which is
-# what keeps DNS-rebinding pages away from the app.
+# compose default trusts this service by name, `proxy`).
+#
+# DEFAULT = THIS MACHINE ONLY. docker/compose.yml publishes this proxy on
+# 127.0.0.1 (port 8080) — not on the LAN. That binding, not the site
+# address, is what keeps other machines out: a site address only matches
+# the Host header, which any client can send.
+#
+# LAN / internet exposure is an explicit opt-in through
+# docker/compose.public.yml, which REQUIRES a real FMD_SITE_ADDRESS (a DNS
+# name gets automatic TLS), FMD_PUBLIC_ORIGIN and FMD_AUTH (single
+# sign-on via forward auth). See docs/REVERSE-PROXY.md.
+#
+# FMD_AUTH picks the forward-auth snippet imported below
+# (docker/caddy-auth/<FMD_AUTH>.caddy): none (default, loopback only),
+# authelia, authentik, oauth2-proxy (PocketID or any OIDC IdP). The
+# public overlay replaces `none` with a snippet that refuses every
+# request, so exposure without auth is impossible by construction. The
+# SSO snippets are UNTESTED AGAINST A LIVE IdP: they follow each vendor's
+# documented forward-auth endpoints and were exercised only against stub
+# auth servers — verify them before relying on them.
 #
 # Caddy's reverse_proxy passes the original Host header through and adds
-# X-Forwarded-For / -Proto / -Host, which is exactly what fmd-web
-# checks. WebSockets (/ws) need no extra configuration.
-#
-# Single sign-on: uncomment ONE forward_auth block below and add the SSO
-# service to your compose file. Full examples (Authelia, Authentik,
-# PocketID via oauth2-proxy) are in docs/REVERSE-PROXY.md.
+# X-Forwarded-For / -Proto / -Host (replacing any client-sent value),
+# which is exactly what fmd-web checks. WebSockets (/ws) need nothing
+# extra. `route` keeps the directives in the written order (auth first).
 
 {$FMD_SITE_ADDRESS:http://localhost} {
 	encode zstd gzip
-
-	# ── Authelia ──────────────────────────────────────────────────────
-	# forward_auth authelia:9091 {
-	# 	uri /api/authz/forward-auth
-	# 	copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
-	# }
-
-	# ── Authentik (embedded outpost) ──────────────────────────────────
-	# reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
-	# forward_auth authentik-server:9000 {
-	# 	uri /outpost.goauthentik.io/auth/caddy
-	# 	copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid
-	# 	trusted_proxies private_ranges
-	# }
-
-	# ── PocketID (OIDC) through oauth2-proxy ──────────────────────────
-	# handle /oauth2/* {
-	# 	reverse_proxy oauth2-proxy:4180
-	# }
-	# forward_auth oauth2-proxy:4180 {
-	# 	uri /oauth2/auth
-	# 	copy_headers X-Auth-Request-User X-Auth-Request-Email
-	# 	@unauthorized status 401
-	# 	handle_response @unauthorized {
-	# 		redir * /oauth2/sign_in?rd={scheme}://{host}{uri}
-	# 	}
-	# }
-
-	reverse_proxy app:3000
+	route {
+		import /etc/caddy/auth/{$FMD_AUTH:none}.caddy
+		reverse_proxy app:3000
+	}
 }

@@ -37,9 +37,12 @@ only loopback and `FMD_TRUSTED_PROXIES` peers (403 `forbidden`, reason
 `misdirected_request`), and refuses state-changing requests and `/ws`
 upgrades whose `Origin` is not its own (403 `forbidden`, reason
 `cross_origin`). **Scripts are unaffected** as long as they go through the
-proxy (or run on the app host against `localhost`): curl and HTTP libraries
-send no `Origin` header. `$BASE` below is then your proxy URL, e.g.
-`https://fmd.example.com`. Setup and SSO recipes:
+proxy: curl and HTTP libraries send no `Origin` header. `$BASE` below is
+then your proxy URL — `http://localhost:8080` for the bundled compose
+(loopback only), or e.g. `https://fmd.example.com` behind SSO (scripts
+then need the SSO's own non-interactive credentials, see
+REVERSE-PROXY.md). The process twin also answers on
+`http://localhost:3000` from its own machine. Setup and SSO recipes:
 [REVERSE-PROXY.md](REVERSE-PROXY.md).
 
 Send the key on every request:

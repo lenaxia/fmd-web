@@ -254,7 +254,11 @@ story there is.
 - **A reverse proxy is REQUIRED** (owner ruling 2026-12-27): only loopback
   and `FMD_TRUSTED_PROXIES` peers are admitted, the Host must be
   `FMD_PUBLIC_ORIGIN`'s (or a loopback name for local clients), and
-  cross-origin writes / WebSocket upgrades are refused. Refusals are
+  cross-origin writes / WebSocket upgrades are refused. A trusted proxy
+  without `FMD_PUBLIC_ORIGIN` is a boot refusal (`FATAL: FMD_PUBLIC_ORIGIN
+  is required when FMD_TRUSTED_PROXIES is set …`, exit 2). The bundled
+  compose proxy listens on 127.0.0.1:8080 only; exposing it requires
+  `docker/compose.public.yml` + SSO (`FMD_AUTH`). Refusals are
   403/421 envelopes naming the setting, logged once per peer per minute
   (`fmd: network guard: refused …`). `FMD_ALLOW_DIRECT=1` disables the
   peer check for tests (boot WARNING). Full reference:

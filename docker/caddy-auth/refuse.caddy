@@ -1,0 +1,4 @@
+# Mounted over none.caddy by docker/compose.public.yml: an exposed proxy
+# without single sign-on answers every request with 403 instead of
+# forwarding it. Pick FMD_AUTH=authelia|authentik|oauth2-proxy.
+respond "fmd-web: LAN/public exposure requires single sign-on — set FMD_AUTH (docs/REVERSE-PROXY.md)" 403

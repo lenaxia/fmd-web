@@ -89,6 +89,8 @@ proxy_ports = proxy.get("ports") or []
 proxy_published = sorted(str(p.get("published")) for p in proxy_ports if isinstance(p, dict))
 if proxy_published != ["3000"] or not any(str(p.get("target")) == "3000" for p in proxy_ports):
     fail(f"e2e proxy must map exactly host 3000 -> 3000, got {proxy_ports}")
+if any(p.get("host_ip") != "127.0.0.1" for p in proxy_ports if isinstance(p, dict)):
+    fail(f"e2e proxy must bind 127.0.0.1 only, got {proxy_ports}")
 if (proxy.get("environment") or {}).get("FMD_SITE_ADDRESS") != "http://:3000":
     fail(f"e2e proxy must serve http://:3000, got {(proxy.get('environment') or {}).get('FMD_SITE_ADDRESS')!r}")
 vols = app.get("volumes") or []
@@ -106,6 +108,7 @@ required_env = {
     "FMD_WEB_DATA_DIR": "/app/data",
     "PORT": "3000",
     "FMD_TRUSTED_PROXIES": "proxy",
+    "FMD_PUBLIC_ORIGIN": "http://localhost:3000",
 }
 for key, expected in required_env.items():
     if env.get(key) != expected:
@@ -221,8 +224,9 @@ print("[compose-check] §5.11 browser profile OK (digest-pinned flaresolverr + h
 
 # Required reverse proxy (story 20) — the user-facing standalone render:
 # the app publishes NO port and trusts only the bundled proxy; the proxy
-# is the digest-pinned Caddy, publishes 80/443, mounts the Caddyfile and
-# forwards to app:3000.
+# is the digest-pinned Caddy, published on 127.0.0.1 ONLY (PR #3 review
+# finding 1: a site address is a Host match, not a source restriction),
+# mounts the Caddyfile + auth snippets and forwards to app:3000.
 app = services.get("app") or {}
 if app.get("ports"):
     fail(f"docker/compose.yml app must NOT publish a port (reverse proxy required), got {app.get('ports')}")
@@ -234,16 +238,56 @@ if proxy is None:
 CADDY_PIN = "caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
 if proxy.get("image") != CADDY_PIN:
     fail(f"proxy image must be digest-pinned {CADDY_PIN}, got {proxy.get('image')}")
-published = sorted({str(p.get("published")) for p in proxy.get("ports") or [] if isinstance(p, dict)})
-if os.environ.get("FMD_HTTP_PORT") is None and os.environ.get("FMD_HTTPS_PORT") is None and published != ["443", "80"]:
-    fail(f"proxy must publish 80 + 443, got {published}")
+proxy_ports = [p for p in proxy.get("ports") or [] if isinstance(p, dict)]
+if not proxy_ports or any(p.get("host_ip") != "127.0.0.1" for p in proxy_ports):
+    fail(f"docker/compose.yml proxy must publish on 127.0.0.1 ONLY (LAN exposure = docker/compose.public.yml), got {proxy_ports}")
+published = sorted({str(p.get("published")) for p in proxy_ports})
+if os.environ.get("FMD_HTTP_PORT") is None and published != ["8080"]:
+    fail(f"proxy must publish 127.0.0.1:8080 by default, got {published}")
+if os.environ.get("FMD_PUBLIC_ORIGIN") is None and app_env.get("FMD_PUBLIC_ORIGIN") != "http://localhost:8080":
+    fail(f"app FMD_PUBLIC_ORIGIN must default to http://localhost:8080 (required with a trusted proxy), got {app_env.get('FMD_PUBLIC_ORIGIN')!r}")
 mounts = proxy.get("volumes") or []
 caddyfile = [m for m in mounts if m.get("target") == "/etc/caddy/Caddyfile"]
 if not caddyfile or not os.path.isfile(caddyfile[0].get("source", "")):
     fail(f"proxy must bind-mount docker/Caddyfile at /etc/caddy/Caddyfile, got {mounts}")
 if "reverse_proxy app:3000" not in open(caddyfile[0]["source"]).read():
     fail("docker/Caddyfile must reverse_proxy to app:3000")
-print("[compose-check] reverse proxy OK (app unpublished + FMD_TRUSTED_PROXIES=proxy, pinned Caddy on 80/443 with docker/Caddyfile)")
+auth = [m for m in mounts if m.get("target") == "/etc/caddy/auth"]
+if not auth or not os.path.isfile(os.path.join(auth[0].get("source", ""), "none.caddy")):
+    fail(f"proxy must bind-mount docker/caddy-auth at /etc/caddy/auth, got {mounts}")
+print("[compose-check] reverse proxy OK (app unpublished + FMD_TRUSTED_PROXIES=proxy + FMD_PUBLIC_ORIGIN, pinned Caddy on 127.0.0.1:8080 with docker/Caddyfile + caddy-auth)")
+PY
+
+# ── LAN/public exposure overlay (docker/compose.public.yml) ─────────────
+# Must REFUSE to render without FMD_SITE_ADDRESS / FMD_AUTH /
+# FMD_PUBLIC_ORIGIN, and with them must publish 80/443 on all interfaces
+# with refuse.caddy mounted over none.caddy (no exposure without SSO).
+PUBLIC_FILES=(-f docker/compose.yml -f docker/compose.public.yml)
+if env -u FMD_SITE_ADDRESS -u FMD_AUTH -u FMD_PUBLIC_ORIGIN "$DOCKER_BIN" compose -p fmd-public "${PUBLIC_FILES[@]}" config >/dev/null 2>"$ART/compose-public.err"; then
+  fail "docker/compose.public.yml rendered WITHOUT FMD_SITE_ADDRESS/FMD_AUTH/FMD_PUBLIC_ORIGIN — exposure must require them"
+fi
+grep -q "FMD_" "$ART/compose-public.err" || fail "compose.public.yml refusal must name the missing setting: $(cat "$ART/compose-public.err")"
+FMD_SITE_ADDRESS=fmd.example.com FMD_PUBLIC_ORIGIN=https://fmd.example.com FMD_AUTH=authelia \
+  "$DOCKER_BIN" compose -p fmd-public "${PUBLIC_FILES[@]}" config --format json > "$ART/compose-config.public.json" 2>"$ART/compose-public.err" \
+  || fail "docker compose config rejected the public overlay: $(cat "$ART/compose-public.err")"
+python3 - "$ART/compose-config.public.json" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+def fail(msg):
+    print(f"[compose-check] FAIL: {msg}", file=sys.stderr)
+    sys.exit(1)
+proxy = cfg["services"]["proxy"]
+ports = [p for p in proxy.get("ports") or [] if isinstance(p, dict)]
+if sorted({str(p.get("published")) for p in ports}) != ["443", "80"] or any(p.get("host_ip") not in ("0.0.0.0", None) for p in ports):
+    fail(f"public overlay must publish 80/443 on all interfaces, got {ports}")
+if not any(m.get("target") == "/etc/caddy/auth/none.caddy" and m.get("source", "").endswith("refuse.caddy") for m in proxy.get("volumes") or []):
+    fail("public overlay must mount refuse.caddy over /etc/caddy/auth/none.caddy")
+env = proxy.get("environment") or {}
+if env.get("FMD_AUTH") != "authelia" or env.get("FMD_SITE_ADDRESS") != "fmd.example.com":
+    fail(f"public overlay must pass FMD_AUTH + FMD_SITE_ADDRESS through, got {env}")
+if (cfg["services"]["app"].get("environment") or {}).get("FMD_PUBLIC_ORIGIN") != "https://fmd.example.com":
+    fail("public overlay must pass FMD_PUBLIC_ORIGIN to the app")
+print("[compose-check] public overlay OK (refuses without site/auth/origin; 80/443 on all interfaces; refuse.caddy over none.caddy)")
 PY
 
 log "PASS — compose leg validated with the real docker compose implementation"

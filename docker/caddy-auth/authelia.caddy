@@ -1,0 +1,7 @@
+# FMD_AUTH=authelia — Authelia forward auth (Authelia 4.38+ endpoint).
+# UNTESTED AGAINST A LIVE AUTHELIA: follows https://www.authelia.com/integration/proxies/caddy/
+# and was exercised only against a stub auth server. Verify before relying on it.
+forward_auth {$FMD_AUTH_UPSTREAM:authelia:9091} {
+	uri /api/authz/forward-auth
+	copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+}
