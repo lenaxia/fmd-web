@@ -97,8 +97,8 @@ services:
       FMD_WEB_BROWSER_SIDECAR_URL: ${FMD_WEB_BROWSER_SIDECAR_URL:-}
       # FMD_WEB_SECRET: set in production (account encryption, §8)
       # Auth: token-only (R4 API key) — the app performs no user auth;
-      # the proxy owns it: Authelia/Authentik/PocketID via forward_auth
-      # in docker/Caddyfile (docs/REVERSE-PROXY.md).
+      # the proxy owns it: Authelia/Authentik via forward_auth, PocketID
+      # through oauth2-proxy, in docker/Caddyfile (docs/REVERSE-PROXY.md).
       # FMD_WEB_API_TOKEN: pin the script key in the environment.
     volumes:
       - app-data:/app/data

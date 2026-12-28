@@ -26,8 +26,10 @@ semver (0.x = pre-1.0 development line).
   - **`FMD_AUTH` is whitelisted.** Caddy reads the snippet `import` as a
     glob, so a value such as `x*` matched nothing and silently dropped
     both the SSO and the public overlay's 403. `docker/Caddyfile` now
-    answers 403 for any value other than `none`, `authelia`, `authentik`
-    or `oauth2-proxy`, before any snippet runs.
+    refuses every other value. A glob or path Caddy can import (`x*`,
+    `*`, `refuse`) gets 403 before any snippet runs. A name with no
+    snippet file (typo, wrong case, stray space) still stops Caddy at
+    startup (`File to import not found`), as before.
   - **Base image re-pinned.** `node:24-bookworm-slim` is now
     `sha256:57701ab7…` in the Dockerfile, the e2e mock, compose-check
     and `docs/docker-pinning.md`. The old pin had drifted, and

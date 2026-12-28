@@ -16,8 +16,11 @@
 #
 # FMD_AUTH picks the forward-auth snippet imported below
 # (docker/caddy-auth/<FMD_AUTH>.caddy): none (default, loopback only),
-# authelia, authentik, oauth2-proxy (PocketID or any OIDC IdP); any other
-# value answers 403 (the guard in the route below). The
+# authelia, authentik, oauth2-proxy (PocketID or any OIDC IdP). Any other
+# value fails closed: a name with no snippet file (typo, wrong case, stray
+# space) stops Caddy at startup ("File to import not found"); a glob or
+# path that still imports (x*, *, refuse) gets 403 from the guard in the
+# route below. The
 # public overlay replaces `none` with a snippet that refuses every
 # request, so exposure without auth is impossible by construction. The
 # SSO snippets are UNTESTED AGAINST A LIVE IdP: they follow each vendor's
@@ -35,7 +38,8 @@
 		# FMD_AUTH is a file name, and Caddy reads an `import` argument as a
 		# glob: a value such as `x*` matched no snippet and silently dropped
 		# both the SSO and the overlay's 403. Only the shipped snippet names
-		# pass; anything else answers 403 before any snippet runs.
+		# pass. Any other value that still imports gets 403 before any
+		# snippet runs; a plain name with no file never starts Caddy.
 		@fmd_auth_unsupported not expression `{env.FMD_AUTH} in ["", "none", "authelia", "authentik", "oauth2-proxy"]`
 		respond @fmd_auth_unsupported "fmd-web: unsupported FMD_AUTH value — use none, authelia, authentik or oauth2-proxy (docs/REVERSE-PROXY.md)" 403
 		import /etc/caddy/auth/{$FMD_AUTH:none}.caddy

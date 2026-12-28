@@ -48,9 +48,13 @@ shape (details: [`docs/REVERSE-PROXY.md`](REVERSE-PROXY.md)):
   gets automatic TLS), `FMD_PUBLIC_ORIGIN` (the URL people type) and
   `FMD_AUTH` (`authelia`, `authentik` or `oauth2-proxy`, snippets in
   `docker/caddy-auth/`). The overlay refuses to start without all
-  three, and `FMD_AUTH=none` answers 403. Any value other than `none`,
-  `authelia`, `authentik` or `oauth2-proxy` (a typo, a glob such as
-  `x*`) also answers every request with 403. It needs Docker Compose
+  three, and `FMD_AUTH=none` answers 403. Any other `FMD_AUTH` value
+  also fails closed, in one of two ways. A name with no snippet file (a
+  typo such as `authlia`, the wrong case such as `Authelia`, a stray
+  space) or a malformed pattern (`auth[e]lia`) stops Caddy from starting
+  (`File to import not found`), so nothing listens. A glob or path that
+  Caddy can import (`x*`, `*`, `none*`, `refuse`) starts the proxy, but
+  every request gets 403 ("unsupported FMD_AUTH value"). It needs Docker Compose
   ≥ 2.24.4, because it uses `ports: !override`. Optional: `FMD_BIND_ADDRESS`, `FMD_HTTP_PORT`,
   `FMD_HTTPS_PORT`.
 - **Behind your own proxy (Traefik, nginx, Caddy, k8s ingress).** Stop
@@ -262,6 +266,11 @@ token. These responses changed:
   Module and catalog sync (`server/src/sync/`), the FlareSolverr sidecar
   and webhook deliveries connect directly. With a dead global proxy, a
   module sync still succeeds by going direct. Planned for 0.6.
+- **A 0.4.x favorite whose series had no chapters at upgrade** keeps its
+  one-time seed marker until a check sees a non-empty chapter list. That
+  check marks those first real chapters as known: they are not announced
+  in the inbox and not auto-downloaded. Chapters added after that check
+  are new as usual. Download those first chapters from the series page.
 - **Module requests carry their cookies across a redirect to another
   origin.** When a site's request (info, chapter or page list, login)
   is redirected to a different host, the engine re-sends the module's
