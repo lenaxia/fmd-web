@@ -217,7 +217,7 @@ describe('PasteUrlAdd — paste-URL front door', (): void => {
     await waitFor((): void => {
       expect(screen.getByTestId('paste-url-done')).toBeInTheDocument();
     });
-    expect(screen.getByTestId('paste-url-done')).toHaveTextContent('Already in your Favorites');
+    expect(screen.getByTestId('paste-url-done')).toHaveTextContent('Already following');
   });
 
   it('unknown host surfaces no_site_match with human guidance, never a 500 page', async (): Promise<void> => {

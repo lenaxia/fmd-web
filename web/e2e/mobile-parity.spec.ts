@@ -110,7 +110,7 @@ test('browse journey: picker chips+search → entries → tap-popover → manga 
   // selects the chapter.
   await page.getByText('Chapter 1: The Beginning').tap();
   await page.locator('#enqueue-start-paused').check();
-  await page.getByRole('button', { name: /Enqueue 1 chapter/ }).tap();
+  await page.getByRole('button', { name: /Download 1 chapter/ }).tap();
   await expect(page.getByText(/paused; resume it from Downloads/)).toBeVisible();
   expect(downloadBodies.length).toBe(1);
   expect(downloadBodies[0]).toMatchObject({ paused: true, mangaTitle: 'Alpha Quest' });

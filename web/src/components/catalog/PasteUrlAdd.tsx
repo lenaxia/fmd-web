@@ -127,11 +127,11 @@ export function PasteUrlAdd(): ReactElement {
         ...(autoDownload ? { autoDownload: true } : {}),
       });
       setOutcome(autoDownload ? 'added-auto' : 'added');
-      toast.success(`Followed ${preview.title} — it's in your Favorites now.`);
+      toast.success(`Following ${preview.title} — it is on Favorites now.`);
     } catch (err: unknown) {
       if (err instanceof ApiError && err.code === 'conflict') {
         setOutcome('exists');
-        toast.message(`${preview.title} is already in your Favorites.`);
+        toast.message(`You already follow ${preview.title}.`);
       } else if (err instanceof ApiError) {
         setError({ code: err.code, message: err.message });
       } else {
@@ -288,7 +288,7 @@ export function PasteUrlAdd(): ReactElement {
                     {outcome === 'added-auto'
                       ? 'Followed — new chapters will download automatically.'
                       : outcome === 'exists' || favorite.isFavorited
-                        ? 'Already in your Favorites.'
+                        ? 'Already following.'
                         : 'Followed.'}
                   </p>
                   <Button

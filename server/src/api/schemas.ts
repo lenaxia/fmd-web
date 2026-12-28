@@ -1351,7 +1351,7 @@ export const TRIAGE_CAUSES: readonly TriageCauseT[] = [
 /** One failed job as the attention surface lists it (aggregate, not queue row). */
 export const TriageJobSchema = z.object({
   id: JobIdSchema,
-  /** Payload provenance (null when the create carried none). */
+  /** Payload provenance, else the followed series' title (null when neither names it). */
   mangaTitle: z.string().nullable(),
   chapterName: z.string().nullable(),
   /** Last failure text (null when the row recorded none). */

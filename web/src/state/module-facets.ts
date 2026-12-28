@@ -63,10 +63,7 @@ export const EMPTY_MODULE_FILTER: ModuleFilterState = { q: '', lang: [], h: [], 
  * FMD2 tree grouping verbatim.
  */
 export function languageOf(category: string): string {
-  const trimmed: string = category.trim();
-  if (trimmed === '') {
-    return 'Unknown';
-  }
+  const trimmed: string = categoryLabel(category);
   if (trimmed.toLowerCase().endsWith('-scanlation')) {
     return trimmed.slice(0, -'-scanlation'.length);
   }
@@ -77,6 +74,22 @@ export function languageOf(category: string): string {
 export function isAdultCategory(category: string): boolean {
   const lowered: string = category.trim().toLowerCase();
   return lowered === 'h-sites' || lowered === 'adult' || lowered === 'hentai';
+}
+
+/**
+ * The ONE display name of an FMD2 category (I1: one concept one word):
+ * every adult category id (FMD2 ships both 'H-Sites' and 'Adult') reads
+ * 'Adult', an empty category reads 'Unknown', everything else is the
+ * FMD2 tree grouping verbatim. Idempotent, so a label can be fed back
+ * in (the picker facets are keyed by label — the two adult ids are ONE
+ * chip, not two chips with the same name).
+ */
+export function categoryLabel(category: string): string {
+  const trimmed: string = category.trim();
+  if (trimmed === '') {
+    return 'Unknown';
+  }
+  return isAdultCategory(trimmed) ? 'Adult' : trimmed;
 }
 
 export function hFacetOf(module: ModuleSummaryT): HFacetValue {
@@ -205,7 +218,7 @@ export function facetCounts(modules: readonly ModuleSummaryT[], filter: ModuleFi
 }
 
 export const H_FACET_LABELS: Readonly<Record<HFacetValue, string>> = {
-  h: 'H / adult',
+  h: 'Adult',
   safe: 'Standard',
 };
 

@@ -84,6 +84,7 @@ import { mirrorCountsByName, originLabel } from '../state/site-management';
 import {
   facetCounts,
   filterModules,
+  categoryLabel,
   languageOf,
   parseModuleFilter,
   serializeModuleFilter,
@@ -751,24 +752,28 @@ export function SettingsPage(): ReactElement {
   // the FULL registry (never the filtered view) so every same-name
   // row carries the site's TRUE mirror count (×N) under any facet —
   // registry truth, not view truth; unique names carry no signal.
-  const categoryLabel = (category: string): string => (category.trim() === '' ? 'Unknown' : category);
   const mirrorCounts = mirrorCountsByName(list);
   const sorted = [...filtered].sort((a, b): number => {
     const byCategory: number = categoryLabel(a.category).localeCompare(categoryLabel(b.category));
     return byCategory !== 0 ? byCategory : a.name.localeCompare(b.name);
   });
   type ModuleListRow =
-    | { readonly kind: 'header'; readonly category: string; readonly label: string; count: number }
+    | { readonly kind: 'header'; readonly categories: string[]; readonly label: string; count: number }
     | { readonly kind: 'module'; readonly module: ModuleSummaryT; readonly mirrorCount: number };
   const rows: ModuleListRow[] = [];
   let currentHeader:
-    | { readonly kind: 'header'; readonly category: string; readonly label: string; count: number }
+    | { readonly kind: 'header'; readonly categories: string[]; readonly label: string; count: number }
     | undefined;
   for (const module of sorted) {
     const label = categoryLabel(module.category);
     if (currentHeader === undefined || currentHeader.label !== label) {
-      currentHeader = { kind: 'header', category: module.category, label, count: 0 };
+      currentHeader = { kind: 'header', categories: [], label, count: 0 };
       rows.push(currentHeader);
+    }
+    // one header per DISPLAY label: FMD2's two adult ids ('H-Sites',
+    // 'Adult') are one 'Adult' group whose bulk toggle covers both
+    if (!currentHeader.categories.includes(module.category)) {
+      currentHeader.categories.push(module.category);
     }
     currentHeader.count += 1;
     rows.push({ kind: 'module', module, mirrorCount: mirrorCounts.get(module.name) ?? 1 });
@@ -993,7 +998,7 @@ export function SettingsPage(): ReactElement {
             renderItem={(row): ReactElement =>
               row.kind === 'header' ? (
                 <CategoryBulkControls
-                  category={row.category}
+                  category={row.categories}
                   label={row.label}
                   count={row.count}
                   busy={bootstrapRunning}

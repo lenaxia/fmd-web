@@ -46,12 +46,18 @@ PORT=3000 FMD_STATIC_DIR=web/dist-web FMD_WEB_DATA_DIR=./data \
 
 On the very first boot (empty data directory) the server syncs the FMD2 Lua
 module tree and the FMD2-DB catalogs by itself — you do not click anything.
+The starter catalogs it installs are three mainstream English sites
+(MangaKatana, MangaKakalot, MangaNato); **no adult catalog is installed by
+default** — adult sites (category *Adult*) stay one **Install catalog** click
+away in Settings → Sites. `FMD_BOOTSTRAP_CATALOGS` overrides the set.
 
 - While that runs, a **progress banner** sits under the header:
   `First-run bootstrap running (D20) — <stage>`, updating as stages complete.
 - **`/readyz`** is the readiness endpoint: it returns `503` until bootstrap
   finishes, then `200`. The banner polls it and disappears when ready.
   (`/healthz` is the separate "process is up" check — it answers from boot.)
+- A search made while it runs says **Still setting up** instead of "No
+  entries", and runs again by itself the moment the bootstrap finishes.
 - If the module registry is still empty afterwards, **Settings** shows a
   first-run panel with a **Run module sync now** button and live progress —
   same sync, triggered manually.
@@ -74,7 +80,8 @@ installed catalog opens instantly afterwards.
 - **Dark/light theme** toggle lives in the header.
 - The **Downloads tab carries a live badge** with the running+queued count,
   and a dot when something finished while you were elsewhere; visiting the
-  page clears the dot. If you leave and come back an hour later, the Browse
+  page clears the dot. The **Attention tab carries a badge** with the number
+  of failed downloads it lists. If you leave and come back an hour later, the Browse
   home shows a dismissible **"While you were away"** card summarizing
   finished chapters and favorites news since your last visit.
 - You can install the app as a **PWA**: Settings → About shows an
@@ -227,7 +234,8 @@ whole state is in the URL.
   **Open** button navigates.
 - The row **overflow menu (⋮)** offers **Open**, **Download all chapters**
   (one idempotent batch — re-clicking replays the same jobs, it never
-  doubles) and **Add to favorites** (disabled when already favorited).
+  doubles) and **Follow** (disabled, with an *Already following* hint, when
+  you already follow the title).
 - Row accents: **completed** titles are tinted; **new** titles get an accent
   plus a badge when *Highlight new* is on and they fall inside the only-new
   window.
@@ -241,7 +249,8 @@ manga page (`#/manga?module=…&url=…`): live info is fetched from the site.
   authors, artists, genres, status, chapter count, summary.
 - **Read online** opens the title on the source site (fmd-web is a
   downloader; there is no in-app reader by design).
-- **Add to favorites / In favorites** toggles favorite state.
+- **Follow / Following** toggles whether you follow the series (followed
+  series live on the Favorites page).
 - **← Back to browse** returns to the list you came from.
 
 ### Choosing chapters
@@ -258,9 +267,9 @@ The chapter list has a full toolbar:
 - A live counter: `N shown · M downloaded`. Downloaded chapters are tinted
   and carry a `downloaded` badge.
 
-### Enqueue options
+### Download options
 
-Next to the enqueue controls:
+Next to the download controls:
 
 - **Start paused** — creates the jobs held (paused) instead of running them;
   resume later from [Downloads](#downloading).
@@ -268,9 +277,9 @@ Next to the enqueue controls:
   `library/<manga>` layout — one folder per series, no site subdirectory).
   The value is remembered per title and recalled next time you open it.
 
-Select chapters and click **Enqueue N chapters**. One job is created
+Select chapters and click **Download N chapters**. One job is created
 **per chapter** (the queue model). A status line confirms the job id (and
-notes when it was queued paused). Below the list, the **enqueue dry-run
+notes when it was queued paused). Below the list, the **download request
 preview** shows the exact request bodies that would be POSTed — select
 chapters to inspect them; nothing is sent by the preview itself.
 
@@ -401,8 +410,13 @@ the pipe delivered). Each row shows the cover, the title, the chapter
 label and the site badge — tapping the cover or title opens the manga
 page.
 
+- **Download** — queues that one chapter (under the series' title; a
+  chapter you already have is reported as already downloaded, never fetched
+  twice).
 - **Per-chapter seen state** — the **Seen** button acknowledges exactly
-  that chapter; every other arrival stays in the feed.
+  that chapter; every other arrival stays in the feed. A favorite's
+  **N new** badge on the Favorites page counts the same unseen arrivals, so
+  **Seen** and **Caught up** clear it too.
 - **Caught up** — the bulk "I've seen everything up to here" action:
   one tap acknowledges everything currently in the feed.
 - **Archive** — the second tab (`#/inbox?view=archive`) keeps
@@ -431,9 +445,9 @@ schedule.
 
 ### Creating favorites
 
-- From the **manga page**: **Add to favorites** (becomes **In favorites**;
-  click again to remove).
-- From any **browse row menu (⋮)**: **Add to favorites**.
+- From the **manga page**: **Follow** (becomes **Following**; click again
+  to unfollow).
+- From any **browse row menu (⋮)**: **Follow**.
 - By **import** — see below.
 
 ### The list

@@ -34,6 +34,7 @@ import { Input } from '@/components/ui/input';
 import { navigate, type Route } from '../router';
 import { useRoute } from '../state/use-route';
 import { dedupeModulesByName, siteManagementQuery, type SiteNameGroup } from '../state/site-management';
+import { categoryLabel } from '../state/module-facets';
 
 /** One flattened list item: a category group header or a site row. */
 type PickerItem =
@@ -44,6 +45,7 @@ function matchSite(module: ModuleSummaryT, needle: string): boolean {
   if (needle === '') return true;
   return (
     module.name.toLowerCase().includes(needle) ||
+    categoryLabel(module.category).toLowerCase().includes(needle) ||
     module.category.toLowerCase().includes(needle)
   );
 }
@@ -93,7 +95,7 @@ export function buildPickerItems(
     (m): boolean =>
       m.enabled &&
       matchSite(m, needle) &&
-      (cats.length === 0 || cats.includes(m.category)),
+      (cats.length === 0 || cats.includes(categoryLabel(m.category))),
   );
   const preferredSet = new Set(preferredOrder);
   const deduped: readonly SiteNameGroup[] = dedupeModulesByName(enabled, (m): boolean =>
@@ -113,9 +115,10 @@ export function buildPickerItems(
   const rest = deduped.filter((g): boolean => !preferredIds.has(g.module.id));
   const byCategory = new Map<string, SiteNameGroup[]>();
   for (const group of rest) {
-    const bucket = byCategory.get(group.module.category) ?? [];
+    const label = categoryLabel(group.module.category);
+    const bucket = byCategory.get(label) ?? [];
     bucket.push(group);
-    byCategory.set(group.module.category, bucket);
+    byCategory.set(label, bucket);
   }
   const categories = [...byCategory.keys()].sort((a, b): number => (a < b ? -1 : a > b ? 1 : 0));
   for (const category of categories) {
@@ -136,7 +139,8 @@ export function categoryFacets(modules: readonly ModuleSummaryT[]): readonly Cat
   const counts = new Map<string, number>();
   for (const module of modules) {
     if (!module.enabled) continue;
-    counts.set(module.category, (counts.get(module.category) ?? 0) + 1);
+    const label = categoryLabel(module.category);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   return [...counts.entries()]
     .sort((a, b): number => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
@@ -328,7 +332,7 @@ export function SitePickerPage(props: {
                 role="presentation"
                 className="flex items-baseline justify-between pt-3 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase"
               >
-                <span className="site-category">{item.category}</span>
+                <span className="site-category">{categoryLabel(item.category)}</span>
                 <span className="font-normal normal-case">
                   {item.count === 1 ? '1 site' : `${String(item.count)} sites`}
                 </span>

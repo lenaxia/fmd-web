@@ -245,10 +245,16 @@ function payloadString(payload: Record<string, unknown>, key: string): string | 
 }
 
 /** The attention-row projection of one failed job row. */
-function toTriageJob(job: JobRecord): TriageJobT {
+function toTriageJob(job: JobRecord, titleOf?: TriageDeps['mangaTitle']): TriageJobT {
+  const mangaUrl = payloadString(job.payload, 'mangaUrl');
   return {
     id: job.id,
-    mangaTitle: payloadString(job.payload, 'mangaTitle'),
+    // payload provenance first; a create that carried no title (a deep
+    // link without &title=) falls back to the followed series' title
+    // (ux-mobile-a11y F08 'Unknown title')
+    mangaTitle:
+      payloadString(job.payload, 'mangaTitle') ??
+      (mangaUrl !== null ? titleOf?.(job.moduleId, mangaUrl) ?? null : null),
     chapterName: payloadString(job.payload, 'chapterName'),
     error: job.error !== undefined && job.error !== '' ? job.error : null,
     failureKind: job.failureKind ?? 'net',
@@ -295,6 +301,11 @@ export interface TriageDeps {
   readonly availability?: TriageAvailabilitySeam;
   /** Registry name join (absent → siteName renders null). */
   readonly moduleName?: (moduleId: string) => string | undefined;
+  /**
+   * Series-title join for rows whose payload carried none (the favorite
+   * for module + manga url; absent/unknown → mangaTitle stays null).
+   */
+  readonly mangaTitle?: (moduleId: string, mangaUrl: string) => string | undefined;
   /** Clock seam (tests); default wall clock. */
   readonly now?: () => Date;
 }
@@ -309,12 +320,14 @@ export class TriageService {
   private readonly jobs: Pick<JobService, 'list' | 'action'>;
   private readonly availability: TriageAvailabilitySeam | undefined;
   private readonly moduleName: ((moduleId: string) => string | undefined) | undefined;
+  private readonly mangaTitle: TriageDeps['mangaTitle'];
   private readonly now: () => Date;
 
   public constructor(deps: TriageDeps) {
     this.jobs = deps.jobs;
     this.availability = deps.availability;
     this.moduleName = deps.moduleName;
+    this.mangaTitle = deps.mangaTitle;
     this.now = deps.now ?? ((): Date => new Date());
   }
 
@@ -459,7 +472,7 @@ export class TriageService {
           jobs: bucket,
         });
       }
-      bucket.push(toTriageJob(job));
+      bucket.push(toTriageJob(job, this.mangaTitle));
     }
     return sites;
   }

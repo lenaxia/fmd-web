@@ -48,6 +48,7 @@ import { promptInstall, useInstallAvailability } from '../../state/pwa-install';
 import { useRecentManga, type RecentManga } from '../../state/recents';
 import { useTheme } from '../../state/theme';
 import { armPasteUrl, normalizePastedUrl } from '../../state/paste-url-arm';
+import { categoryLabel } from '../../state/module-facets';
 import { siteRowDisabledReason } from '@/components/SiteRow';
 import {
   CommandDialog,
@@ -87,7 +88,8 @@ function matchModule(
   if (needle === '') return true;
   return (
     module.name.toLowerCase().includes(needle) ||
-    module.category.toLowerCase().includes(needle)
+    module.category.toLowerCase().includes(needle) ||
+    categoryLabel(module.category).toLowerCase().includes(needle)
   );
 }
 
@@ -294,7 +296,7 @@ export function CommandPalette(props: {
               {siteHits.map((site): ReactElement => (
                 <CommandItem
                   key={site.id}
-                  value={`Open ${site.name} (${site.category})`}
+                  value={`Open ${site.name} (${categoryLabel(site.category)})`}
                   disabled={!site.enabled || site.brokenReason !== undefined}
                   onSelect={(): void => {
                     runAndClose((): void => {
@@ -305,7 +307,7 @@ export function CommandPalette(props: {
                 >
                   <Search aria-hidden="true" />
                   <span>{site.name}</span>
-                  <span className="text-xs text-muted-foreground">{site.category}</span>
+                  <span className="text-xs text-muted-foreground">{categoryLabel(site.category)}</span>
                   {!site.enabled || site.brokenReason !== undefined ? (
                     <span className="text-xs text-muted-foreground">unavailable</span>
                   ) : null}

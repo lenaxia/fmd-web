@@ -23,6 +23,7 @@
  * blurs. The kbd affordance label is desktop-only (R3: mobile reaches
  * search via the always-visible input).
  */
+import { BootstrapPendingEmpty, useBootstrapPending } from '../components/patterns/BootstrapPending';
 import { useEffect, useMemo, type FormEvent, type KeyboardEvent, type ReactElement } from 'react';
 import { LayoutGrid, Loader2, Radio, Search, X } from 'lucide-react';
 import { parseHash, navigate, navigateToManga, replaceRoute, type Route } from '../router';
@@ -54,6 +55,7 @@ import {
   subscribeSearchFocus,
 } from '../state/search-focus';
 import { categoryFacets } from './SitePickerPage';
+import { categoryLabel } from '../state/module-facets';
 import { EmptyState } from '@/components/patterns/EmptyState';
 import { ErrorBanner } from '@/components/patterns/ErrorBanner';
 import { AwaySummaryCard } from '@/components/patterns/AwaySummaryCard';
@@ -273,14 +275,14 @@ function CategoryQuickChips(props: {
           variant="secondary"
           size="sm"
           className="h-7 rounded-full px-3"
-          aria-label={`Browse ${facet.category} sites`}
+          aria-label={`Browse ${categoryLabel(facet.category)} sites`}
           onClick={(): void => {
             // Quick-chip = the picker pre-filtered to the category
             // (existing ?cats= param).
             navigate('browse', { sites: '1', cats: facet.category });
           }}
         >
-          {facet.category}
+          {categoryLabel(facet.category)}
         </Button>
       ))}
     </div>
@@ -288,6 +290,7 @@ function CategoryQuickChips(props: {
 }
 
 export function SearchHomePage(props: { route: Route }): ReactElement {
+  const bootstrap = useBootstrapPending();
   // The live hash is the truth (App owns routing; this subscription
   // keeps q pure under replaceState typing + back/forward).
   const route: Route = useRoute(props.route);
@@ -626,7 +629,10 @@ export function SearchHomePage(props: { route: Route }): ReactElement {
 
           {live.perSite.length > 0 ? <LiveResultsSection live={live} /> : null}
 
-          {!pages.isPending && entries.length === 0 && !pages.isError ? (
+          {!pages.isPending && entries.length === 0 && !pages.isError && bootstrap.pending ? (
+            <BootstrapPendingEmpty stage={bootstrap.stage} />
+          ) : null}
+          {!pages.isPending && entries.length === 0 && !pages.isError && !bootstrap.pending ? (
             <EmptyState title="No entries">
           <p>No installed site catalog matched this query.</p>
           {/* I2/R7: the empty state names its next workflow action.

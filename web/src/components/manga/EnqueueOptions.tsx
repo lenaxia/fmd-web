@@ -56,7 +56,7 @@ export function EnqueueOptions(props: {
   return (
     <div
       role="group"
-      aria-label="Enqueue options"
+      aria-label="Download options"
       className={cn('flex flex-wrap items-center gap-x-4 gap-y-2', props.className)}
     >
       <label htmlFor="enqueue-start-paused" className="flex cursor-pointer items-center gap-2 text-sm max-md:min-h-touch-target">

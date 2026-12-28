@@ -149,13 +149,13 @@ describe('MangaPage parity: add-to-favorites round-trip', (): void => {
     void posted;
     renderWithProviders(<MangaPage route={parseHash(hash())} />, { fetch });
 
-    const addButton = await screen.findByRole('button', { name: /Add to favorites/ });
-    expect(screen.queryByRole('button', { name: /In favorites/ })).not.toBeInTheDocument();
+    const addButton = await screen.findByRole('button', { name: /^Follow$/ });
+    expect(screen.queryByRole('button', { name: /^Following$/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Select new/ })).toBeDisabled();
 
     await userEvent.click(addButton);
-    expect(await screen.findByRole('button', { name: /In favorites/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Add to favorites/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Following$/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Follow$/ })).not.toBeInTheDocument();
     expect(store.rows).toHaveLength(1);
     expect(store.rows[0]).toMatchObject({ moduleId: MODULE_ID, url: QUERY.url, title: 'Fixture Manga' });
     expect(requests.filter((r): boolean => r.method === 'POST' && r.path === '/api/favorites')).toHaveLength(1);
@@ -163,8 +163,8 @@ describe('MangaPage parity: add-to-favorites round-trip', (): void => {
     // select-new becomes available with membership
     expect(screen.getByRole('button', { name: /Select new/ })).toBeEnabled();
 
-    await userEvent.click(screen.getByRole('button', { name: /In favorites/ }));
-    expect(await screen.findByRole('button', { name: /Add to favorites/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^Following$/ }));
+    expect(await screen.findByRole('button', { name: /^Follow$/ })).toBeInTheDocument();
     expect(store.rows).toHaveLength(0);
     expect(
       requests.filter((r): boolean => r.method === 'DELETE' && r.path.startsWith('/api/favorites/')),
@@ -250,8 +250,8 @@ describe('MangaPage parity: chapter toolbar + tinting', (): void => {
     expect(screen.getByRole('button', { name: /Select new/ })).toBeDisabled();
 
     // favorite the manga, then select-new → ch-2 + ch-3 (ch-1 downloaded)
-    await userEvent.click(screen.getByRole('button', { name: /Add to favorites/ }));
-    await screen.findByRole('button', { name: /In favorites/ });
+    await userEvent.click(screen.getByRole('button', { name: /^Follow$/ }));
+    await screen.findByRole('button', { name: /^Following$/ });
     await userEvent.click(screen.getByRole('button', { name: /Select new/ }));
     expect(screen.getByLabelText('Chapter 1')).not.toBeChecked();
     expect(screen.getByLabelText('Chapter 2')).toBeChecked();
@@ -270,16 +270,16 @@ describe('MangaPage parity: enqueue options (Start paused + Save to)', (): void 
 
     // Default: body carries neither paused nor saveTo
     await userEvent.click(screen.getByLabelText('Chapter 2'));
-    const preview = screen.getByLabelText('Enqueue request preview');
+    const preview = screen.getByLabelText('Download request preview');
     expect(preview.textContent).not.toContain('"paused"');
     expect(preview.textContent).not.toContain('"saveTo"');
 
-    await userEvent.click(screen.getByRole('button', { name: /Enqueue 1 chapter/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Download 1 chapter/ }));
     await screen.findByRole('status');
     expect(posted[0]).not.toMatchObject({ paused: expect.anything(), saveTo: expect.anything() });
 
     // The enqueue consumed the selection (no silent double-submit, D-09).
-    expect(screen.queryByRole('button', { name: /Enqueue 1 chapter/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Download 1 chapter/ })).toBeNull();
     await userEvent.click(screen.getByLabelText('Chapter 2'));
 
     // Start paused + Save to appear in BOTH the preview and the POST
@@ -288,7 +288,7 @@ describe('MangaPage parity: enqueue options (Start paused + Save to)', (): void 
     expect(preview.textContent).toContain('"paused": true');
     expect(preview.textContent).toContain('"saveTo": "custom/dir"');
 
-    await userEvent.click(screen.getByRole('button', { name: /Enqueue 1 chapter/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Download 1 chapter/ }));
     await screen.findByRole('status');
     expect(posted[1]).toMatchObject({ paused: true, saveTo: 'custom/dir', chapterLink: '/manga/fixture/ch-2' });
   });
@@ -303,14 +303,14 @@ describe('MangaPage parity: enqueue options (Start paused + Save to)', (): void 
 
     await userEvent.click(screen.getByLabelText('Chapter 1')); // downloaded (fixture ledger)
     await userEvent.click(screen.getByLabelText('Chapter 2'));
-    expect(screen.getByLabelText('Enqueue request preview').textContent).toContain('"redownload": true');
-    await userEvent.click(screen.getByRole('button', { name: /Enqueue 2 chapters/ }));
+    expect(screen.getByLabelText('Download request preview').textContent).toContain('"redownload": true');
+    await userEvent.click(screen.getByRole('button', { name: /Download 2 chapters/ }));
     await screen.findByRole('status');
     expect(posted[0]).toMatchObject({ chapterLink: '/manga/fixture/ch-1', redownload: true });
     expect(posted[1]).toMatchObject({ chapterLink: '/manga/fixture/ch-2' });
     expect(posted[1]).not.toHaveProperty('redownload');
     // the selection was consumed — no second silent enqueue of the same set
-    expect(screen.queryByRole('button', { name: /Enqueue 2 chapters/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Download 2 chapters/ })).toBeNull();
   });
 
   it('save-to persists per manga (localStorage recall)', async (): Promise<void> => {

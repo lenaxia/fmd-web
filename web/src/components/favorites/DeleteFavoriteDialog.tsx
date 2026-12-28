@@ -27,11 +27,11 @@ export function DeleteFavoriteDialog(props: {
     <Dialog open={favorite !== null} onOpenChange={(next): void => { if (!next) onClose(); }}>
       <DialogContent className="delete-favorite-dialog max-w-sm" data-testid="delete-favorite-dialog">
         <DialogHeader>
-          <DialogTitle>Remove favorite?</DialogTitle>
+          <DialogTitle>Unfollow?</DialogTitle>
           <DialogDescription>
             {favorite === null
               ? ''
-              : `${favorite.title ?? favorite.url}. The downloaded chapters ledger is kept; only the favorite row is removed.`}
+              : `${favorite.title ?? favorite.url}. The series leaves Favorites and is no longer checked; downloaded chapters and their ledger are kept.`}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
@@ -51,7 +51,7 @@ export function DeleteFavoriteDialog(props: {
             }}
           >
             <Trash2 aria-hidden="true" />
-            {remove.isPending ? 'Removing…' : 'Remove favorite'}
+            {remove.isPending ? 'Unfollowing…' : 'Unfollow'}
           </Button>
         </DialogFooter>
       </DialogContent>

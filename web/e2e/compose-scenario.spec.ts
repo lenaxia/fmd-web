@@ -52,14 +52,14 @@ test('browse latest → search → live info → dry-run enqueue → Downloads q
 
   // ── 4. dry-run: preview WITHOUT sending ──────────────────────────
   await page.getByLabel('Chapter 1: The Beginning').check();
-  const preview = page.getByLabel('Enqueue request preview');
+  const preview = page.getByLabel('Download request preview');
   await expect(preview).toContainText(`"moduleId": "${CATALOG_ID}"`);
   await expect(preview).toContainText('"idempotencyKey"');
   await expect(preview).toContainText('/manga/alpha-quest/ch/1');
   expect(downloadRequests).toHaveLength(0);
 
   // ── 5. enqueue → Downloads shows the queued job ───────────────────
-  await page.getByRole('button', { name: /Enqueue 1 chapter/ }).click();
+  await page.getByRole('button', { name: /Download 1 chapter/ }).click();
   await expect(page.getByText(/Job .* queued/)).toBeVisible();
   expect(downloadRequests).toHaveLength(1);
 

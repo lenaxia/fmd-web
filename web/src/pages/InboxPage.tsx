@@ -23,7 +23,7 @@
  * the check cadence are deliberately NOT part of it.
  */
 import { useMemo, type ReactElement } from 'react';
-import { Archive, Check, CheckCheck, Coffee, Search } from 'lucide-react';
+import { Archive, Check, CheckCheck, Coffee, Download, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { PageHeader } from '../components/patterns/PageHeader';
 import { EmptyState } from '../components/patterns/EmptyState';
@@ -33,8 +33,10 @@ import { formatCheckedAgo as formatAgo } from '../components/AvailabilityChip';
 import { FirstRunCard } from '../components/onboarding/FirstRunCard';
 import { OnboardingFlow } from '../components/onboarding/OnboardingFlow';
 import { coverSrc } from '../api/cover';
+import { ApiError } from '../api/errors';
 import {
   useAckInboxChapters,
+  useCreateDownloadJob,
   useInbox,
   useInboxCaughtUp,
   useModules,
@@ -91,9 +93,57 @@ function ViewTabs(props: { readonly view: InboxViewT; readonly newCount: number 
   );
 }
 
+/**
+ * The Inbox row's Download action (W4: an arrival is something you ACT
+ * on, not only acknowledge): ONE chapter job carrying the arrival's
+ * title + chapter name, so the file lands under the series' name and
+ * the queue/Attention rows can name it. The server owns dedupe — an
+ * already-live job or a finished chapter comes back as that job (or a
+ * 409 already_downloaded), which reads as "already downloaded/queued",
+ * never as a second fetch.
+ */
+function useInboxDownload(): {
+  readonly download: (entry: InboxEntryT) => void;
+  readonly pendingKey: string | undefined;
+} {
+  const create = useCreateDownloadJob();
+  const pendingKey = create.isPending ? create.variables?.chapterLink : undefined;
+  const download = (entry: InboxEntryT): void => {
+    const label = entry.chapterLabel !== '' ? entry.chapterLabel : 'the chapter';
+    const title = entry.mangaTitle ?? undefined;
+    create.mutate(
+      {
+        moduleId: entry.moduleId,
+        mangaUrl: entry.mangaUrl,
+        chapterLink: entry.chapterLink,
+        ...(title !== undefined ? { mangaTitle: title } : {}),
+        ...(entry.chapterLabel !== '' ? { chapterName: entry.chapterLabel } : {}),
+      },
+      {
+        onSuccess: (result): void => {
+          if (result.job.state === 'done') {
+            toast.message(`${label} is already downloaded.`);
+          } else {
+            toast.success(`Downloading ${label}${title !== undefined ? ` of ${title}` : ''} — follow it on Downloads.`);
+          }
+        },
+        onError: (err): void => {
+          if (err instanceof ApiError && err.code === 'conflict') {
+            toast.message(`${label} is already downloaded.`);
+            return;
+          }
+          toast.error(`Couldn’t start the download of ${label}; try again in a moment.`);
+        },
+      },
+    );
+  };
+  return { download, pendingKey };
+}
+
 /** One arrival row: cover thumb (the coverSrc proxy), title, chapter
- * label, site badge, arrival time — and, in the new view, the
- * per-chapter acknowledge button. Mobile-first: the row is a
+ * label, site badge, arrival time — the row's actions (Download the
+ * chapter, open the manga page via the title/cover) and, in the new
+ * view, the per-chapter acknowledge button. Mobile-first: the row is a
  * full-width flex, every control on the touch token. */
 function InboxRow(props: {
   readonly entry: InboxEntryT;
@@ -101,10 +151,19 @@ function InboxRow(props: {
   readonly view: InboxViewT;
   readonly onAcknowledge: (chapterKey: string, label: string) => void;
   readonly ackPending: boolean;
+  readonly onDownload: (entry: InboxEntryT) => void;
+  readonly downloadPending: boolean;
 }): ReactElement {
   const entry = props.entry;
-  const mangaHref = routeToHash('manga', { module: entry.moduleId, url: entry.mangaUrl });
+  // the title rides the link (D-05): the manga page names the series
+  // even when the site's GetInfo title is a placeholder
+  const mangaHref = routeToHash('manga', {
+    module: entry.moduleId,
+    url: entry.mangaUrl,
+    ...(entry.mangaTitle !== null ? { title: entry.mangaTitle } : {}),
+  });
   const title = entry.mangaTitle ?? 'Unknown title';
+  const chapter = entry.chapterLabel !== '' ? entry.chapterLabel : 'chapter';
   return (
     <li
       className="flex items-stretch gap-3 border-b border-border/60 px-3 py-3 last:border-b-0"
@@ -142,8 +201,23 @@ function InboxRow(props: {
           </span>
         </div>
       </div>
-      {props.view === 'new' ? (
-        <div className="flex shrink-0 items-start">
+      <div className="flex shrink-0 items-start gap-1.5">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="max-md:min-h-touch-target max-md:min-w-touch-target"
+          aria-label={`Download ${title} — ${chapter}`}
+          disabled={props.downloadPending}
+          onClick={(): void => {
+            props.onDownload(entry);
+          }}
+          data-testid={`inbox-download-${entry.chapterKey}`}
+        >
+          <Download aria-hidden="true" />
+          <span className="max-md:hidden">Download</span>
+        </Button>
+        {props.view === 'new' ? (
           <Button
             type="button"
             variant="outline"
@@ -159,8 +233,8 @@ function InboxRow(props: {
             <Check aria-hidden="true" />
             <span className="max-md:hidden">Seen</span>
           </Button>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </li>
   );
 }
@@ -203,6 +277,7 @@ export function InboxPage(props: { readonly route: Route }): ReactElement {
   const ack = useAckInboxChapters();
   const caughtUp = useInboxCaughtUp();
   const settings = useSettings();
+  const inboxDownload = useInboxDownload();
 
   // The welcome flow ([salted-pintail-shines]) is URL truth: ?welcome=1
   // takes the page (steps ride ?step=); closing it returns the feed.
@@ -334,6 +409,8 @@ export function InboxPage(props: { readonly route: Route }): ReactElement {
               view={view}
               onAcknowledge={onAcknowledge}
               ackPending={ack.isPending}
+              onDownload={inboxDownload.download}
+              downloadPending={inboxDownload.pendingKey === entry.chapterLink}
             />
           ))}
         </ul>

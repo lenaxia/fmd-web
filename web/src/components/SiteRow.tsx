@@ -29,6 +29,7 @@ import type { ApiError } from '../api/errors';
 import { availabilityTitle, AvailabilityChip } from './AvailabilityChip';
 import { CapabilityBadges } from './CapabilityBadges';
 import { CatalogStateChip } from './CatalogStateChip';
+import { categoryLabel } from '../state/module-facets';
 import { InstallCatalogButton, InstallCatalogCore } from './settings/InstallCatalogButton';
 import { cn } from 'cn';
 
@@ -119,7 +120,7 @@ export function SiteRow(props: {
         />
       </span>
       <span className="site-meta text-xs text-muted-foreground">
-        {module.category}
+        {categoryLabel(module.category)}
         {host !== '' ? ` · ${host}` : ''}
       </span>
       <CapabilityBadges module={module} />
@@ -151,7 +152,7 @@ export function SiteRow(props: {
           onClick={onClick}
           disabled={disabled}
           title={brokenReason ?? unavailableTitle}
-          aria-label={`${module.name}: browse ${module.category}${
+          aria-label={`${module.name}: browse ${categoryLabel(module.category)}${
             disabled
               ? ' (unavailable: known broken upstream)'
               : unavailable

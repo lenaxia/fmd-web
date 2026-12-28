@@ -115,7 +115,7 @@ async function openMangaPage(page: Page): Promise<void> {
 async function enqueueChapter(page: Page, chapterName: string): Promise<string> {
   await openMangaPage(page);
   await page.getByLabel(chapterName).check();
-  await page.getByRole('button', { name: /Enqueue 1 chapter/ }).click();
+  await page.getByRole('button', { name: /Download 1 chapter/ }).click();
   const status = page.getByRole('status').filter({ hasText: /queued/ });
   await expect(status).toBeVisible({ timeout: 15_000 });
   const text = (await status.textContent()) ?? '';

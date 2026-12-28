@@ -461,7 +461,7 @@ export function LibraryPage(): ReactElement {
           </EmptyState>
         ) : (
           <EmptyState title="No chapters downloaded yet">
-            <p>Finished downloads land here as packed archives (Browse → pick a title → Enqueue).</p>
+            <p>Finished downloads land here as packed archives (Browse → pick a title → Download).</p>
             <p>
               The <a className="underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center" href="docs/USER-GUIDE.md#library">library guide</a> explains formats and retrieving files.
             </p>

@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { BookOpenText, Compass, Download as DownloadIcon, Heart, Inbox as InboxIcon, Moon, Search, Settings as SettingsIcon, Sun, TriangleAlert } from 'lucide-react';
-import { useBootstrapStatus } from './api/hooks';
+import { useBootstrapStatus, useTriage } from './api/hooks';
 import { navigate, parseHash, ROUTE_NAMES, type Route, type RouteName } from './router';
 import { useTheme } from './state/theme';
 import { requestSearchFocus } from './state/search-focus';
@@ -81,10 +81,22 @@ export const BOTTOM_NAV_DESTINATIONS: readonly BottomTabDestination[] = NAV_TABS
   }),
 );
 
+/**
+ * The Attention tab's badge (UX-WORKFLOWS I4: "the badge-driven hop is
+ * earned"): the triage snapshot's failedTotal — the SAME number the
+ * Attention page lists. The jobs feed invalidates ['triage'] on job
+ * events (jobs-activity), so the count follows failures and retries.
+ */
+function useAttentionCount(): number {
+  const triage = useTriage();
+  return triage.data?.failedTotal ?? 0;
+}
+
 function Nav(props: { current: RouteName }): ReactElement {
   // R5 arrival: the Downloads tab carries the live queue badge
   // (running+queued) + the completion dot (cleared on visit).
   const { activeCount, completionDot } = useJobsActivity();
+  const attentionCount = useAttentionCount();
   return (
     <nav aria-label="Primary" className="min-w-0">
       <ul className="flex list-none items-center gap-1 overflow-x-auto p-0">
@@ -107,6 +119,15 @@ function Nav(props: { current: RouteName }): ReactElement {
                   className="inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-[11px] leading-none font-semibold text-primary-foreground"
                 >
                   {badgeLabel(activeCount)}
+                </span>
+              ) : null}
+              {tab.name === 'attention' && attentionCount > 0 ? (
+                <span
+                  data-testid="nav-attention-badge"
+                  aria-label={`${badgeLabel(attentionCount)} failed downloads need attention`}
+                  className="inline-flex min-w-5 items-center justify-center rounded-full bg-destructive px-1.5 py-0.5 text-[11px] leading-none font-semibold text-white"
+                >
+                  {badgeLabel(attentionCount)}
                 </span>
               ) : null}
               {tab.name === 'downloads' && completionDot ? (
@@ -254,6 +275,7 @@ function AppShell(): ReactElement {
   const [route, setRoute] = useState<Route>(parseHash(globalThis.location.hash));
   const [paletteOpen, setPaletteOpen] = useState(false);
   const { activeCount, completionDot, clearCompletionDot } = useJobsActivity();
+  const attentionCount = useAttentionCount();
 
   useEffect((): (() => void) => {
     const onHashChange = (): void => {
@@ -338,7 +360,10 @@ function AppShell(): ReactElement {
       <BottomTabNav
         current={route.name}
         destinations={BOTTOM_NAV_DESTINATIONS}
-        badges={{ downloads: { count: activeCount, dot: completionDot } }}
+        badges={{
+          downloads: { count: activeCount, dot: completionDot },
+          attention: { count: attentionCount, noun: 'need attention' },
+        }}
       />
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
       <Toaster position="bottom-right" />

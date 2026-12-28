@@ -48,13 +48,13 @@ test('Manga: live info display, chapter list, enqueue dry-run', async ({ page }:
     }
   });
   await page.getByLabel('Chapter 1: The Beginning').check();
-  const preview = page.getByLabel('Enqueue request preview');
+  const preview = page.getByLabel('Download request preview');
   await expect(preview).toContainText(`"moduleId": "${MODULE_ID}"`);
   await expect(preview).toContainText('"idempotencyKey"');
   expect(jobsRequested).toHaveLength(0);
 
   // enqueue POSTs the same body
-  await page.getByRole('button', { name: /Enqueue 1 chapter/ }).click();
+  await page.getByRole('button', { name: /Download 1 chapter/ }).click();
   await expect(page.getByText(/queued/)).toBeVisible();
   expect(jobsRequested).toHaveLength(1);
 });

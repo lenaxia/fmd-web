@@ -24,6 +24,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -64,14 +65,44 @@ function jobLabel(job: JobT): string {
   return title !== '' ? title : chapter !== '' ? chapter : `job ${job.id}`;
 }
 
+/** Trailing debounce for the triage refresh (a bulk queue emits a burst of events). */
+const TRIAGE_REFRESH_DEBOUNCE_MS = 1000;
+
 export function JobsActivityProvider(props: { readonly children: ReactNode }): ReactNode {
   const [completionDot, setCompletionDot] = useState(false);
+  const queryClient = useQueryClient();
+
+  // The Attention badge reads the ['triage'] snapshot; a job event
+  // (a failure, a retry re-queueing it, a done successor clearing it)
+  // can change that number, so the feed marks it stale — debounced, so
+  // a 1000-chapter burst costs one refetch, not a thousand.
+  const triageTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const refreshTriageSoon = useCallback((): void => {
+    if (triageTimer.current !== undefined) {
+      clearTimeout(triageTimer.current);
+    }
+    triageTimer.current = setTimeout((): void => {
+      triageTimer.current = undefined;
+      void queryClient.invalidateQueries({ queryKey: ['triage'] });
+    }, TRIAGE_REFRESH_DEBOUNCE_MS);
+  }, [queryClient]);
+  useEffect(
+    (): (() => void) => (): void => {
+      if (triageTimer.current !== undefined) {
+        clearTimeout(triageTimer.current);
+      }
+    },
+    [],
+  );
 
   // Completion toasts fire once per live done transition (the phase
   // tap suppresses reconnect backfill replays).
   const toastIds = useRef(new Set<string>());
   const onJobEvent = useCallback(
     (job: JobT, phase: 'live' | 'backfill'): void => {
+      if (job.state === 'failed' || job.state === 'done' || job.state === 'queued') {
+        refreshTriageSoon();
+      }
       if (job.state !== 'done' || phase !== 'live') {
         return;
       }
@@ -85,7 +116,7 @@ export function JobsActivityProvider(props: { readonly children: ReactNode }): R
       toast.success(`Downloaded: ${jobLabel(job)}`, { description: 'Finished while you were away from the Downloads tab.' });
       setCompletionDot(true);
     },
-    [],
+    [refreshTriageSoon],
   );
 
   const feed = useJobsFeed({ enabled: true, onJobEvent });
@@ -95,7 +126,6 @@ export function JobsActivityProvider(props: { readonly children: ReactNode }): R
   // WS-driven, never polled. One page of 100 covers any realistic
   // active queue; the client re-filters defensively.
   const client = useApiClient();
-  const queryClient = useQueryClient();
   const activity = useInfiniteQuery<JobsPageT, ApiError, InfiniteData<JobsPageT, { cursor?: string }>, readonly unknown[], { cursor?: string }>({
     queryKey: ['jobs', 'activity', JSON.stringify({ states: ['queued', 'running'] })],
     initialPageParam: {},

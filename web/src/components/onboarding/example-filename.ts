@@ -34,16 +34,16 @@ export function exampleChapterFileName(template: string, format: string): string
  * ONLY ids the live module registry actually carries (a retired site
  * drops out of the list instead of rendering a dead row) and by
  * dimming any starter row whose availability record says unreachable.
+ * SFW by default (story 29): no adult catalog is a starter; adult
+ * catalogs stay installable from the Settings → Sites registry.
  */
 export const ONBOARDING_STARTER_SITE_IDS: readonly string[] = [
-  // KLManga
-  '010777f53bf2414fad039b9567c8a9ce',
-  // InManga
-  '03ae42ac9141443fa0711bd401c0203d',
-  // MangaPark (mangapark.me variant)
-  '09d49c7760904bc2817dbc80757de44a',
-  // Hentai2Read
-  '053da85062184626a0a1ff6d57c3c955',
+  // MangaKatana
+  '29826228ef9e4d1bad17f4c22e8d9951',
+  // MangaKakalot
+  '74674292e13c496699b8c5e4efd4b583',
+  // MangaNato
+  'fa8bb4d1ceea4c8fa0e98c00755f95d4',
 ];
 
 /** The starter rows in curated order, registry-joined (missing ids drop). */

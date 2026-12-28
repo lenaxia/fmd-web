@@ -91,19 +91,19 @@ test('favorite round-trip: Add to favorites → In favorites → remove', async 
   await installStatefulFavorites(page, rows);
   await gotoManga(page);
 
-  const add = page.getByRole('button', { name: 'Add to favorites' });
+  const add = page.getByRole('button', { name: 'Follow', exact: true });
   await expect(add).toBeVisible();
   await expect(page.getByRole('button', { name: 'Select new' })).toBeDisabled();
 
   await add.click();
-  await expect(page.getByRole('button', { name: 'In favorites' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Add to favorites' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Following', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Follow', exact: true })).toBeHidden();
   expect(rows).toHaveLength(1);
   // membership unlocks select-new
   await expect(page.getByRole('button', { name: 'Select new' })).toBeEnabled();
 
-  await page.getByRole('button', { name: 'In favorites' }).click();
-  await expect(page.getByRole('button', { name: 'Add to favorites' })).toBeVisible();
+  await page.getByRole('button', { name: 'Following', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Follow', exact: true })).toBeVisible();
   expect(rows).toHaveLength(0);
 });
 
@@ -153,12 +153,12 @@ test('Ascending/Descending toggles the chapter presentation order', async ({ pag
   // Enqueue with Start paused carries paused:true on the wire.
   await page.getByLabel('Chapter 2: The Middle').check();
   await page.getByLabel('Start paused').check();
-  await expect(page.getByLabel('Enqueue request preview')).toContainText('"paused": true');
+  await expect(page.getByLabel('Download request preview')).toContainText('"paused": true');
   const posted: string[] = [];
   page.on('request', (req): void => {
     if (req.url().includes('/api/jobs/download')) posted.push(req.postData() ?? '');
   });
-  await page.getByRole('button', { name: /Enqueue 1 chapter/ }).click();
+  await page.getByRole('button', { name: /Download 1 chapter/ }).click();
   await expect
     .poll((): number => posted.length)
     .toBe(1);

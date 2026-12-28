@@ -122,7 +122,7 @@ describe('DownloadsPage', (): void => {
       const { fetch } = mockFetch([activityRoute(), jobsRoutes('', [])]);
       renderWithProviders(<DownloadsPage />, { fetch });
       expect(await screen.findByText('No download jobs')).toBeInTheDocument();
-      expect(screen.getByText(/Enqueue chapters from a/)).toBeInTheDocument();
+      expect(screen.getByText(/Download chapters from a/)).toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();
     }

@@ -169,7 +169,7 @@ describe('D20 auto-bootstrap (offline, real pipelines, real mock script)', (): v
     fs.rmSync(dataDir, { recursive: true, force: true });
   }, 120_000);
 
-  it('defaults only (no FMD2_*/FMD_BOOTSTRAP_* env): empty data dir → >=4 curated catalogs → ready', async (): Promise<void> => {
+  it('defaults only (no FMD2_*/FMD_BOOTSTRAP_* env): empty data dir → >=3 curated catalogs → ready', async (): Promise<void> => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fmd-runtime-defaults-'));
     const logs: string[] = [];
     // Everything default: default pin (DEFAULT_FMD2_PIN_SHA), default
@@ -196,7 +196,7 @@ describe('D20 auto-bootstrap (offline, real pipelines, real mock script)', (): v
     });
     await runtime.bootstrap.run();
 
-    // The default ID list is what got installed (>=4 curated catalogs,
+    // The default ID list is what got installed (>=3 curated catalogs,
     // each actually fetched through the §6.2 pipeline from the mock).
     expect(logs).toContainEqual(expect.stringContaining('bootstrap: done'));
     const mockLog = await (await fetch(`${mock.base}/_requests`)).json() as { requests: { path: string }[] };
@@ -204,7 +204,7 @@ describe('D20 auto-bootstrap (offline, real pipelines, real mock script)', (): v
     for (const id of DEFAULT_BOOTSTRAP_CATALOGS) {
       expect(paths).toContain(`/FMD2-DB/master/7z/${id}.7z`);
     }
-    expect(DEFAULT_BOOTSTRAP_CATALOGS.length).toBeGreaterThanOrEqual(4);
+    expect(DEFAULT_BOOTSTRAP_CATALOGS.length).toBeGreaterThanOrEqual(3);
 
     // readyz green + every default catalog browsable through its db.
     const ready = await runtime.app.inject({ method: 'GET', url: '/readyz' });

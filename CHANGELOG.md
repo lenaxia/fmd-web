@@ -6,6 +6,28 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Workflow polish: one vocabulary, actionable Inbox/Attention, honest
+  first run, SFW starters (story 29, `tsk-visioned-sturgeon-supports`)** —
+  the UI now uses one word per concept: **Follow / Following / Unfollow**
+  (was *Add to favorites* / *In favorites* / *Remove favorite*; the page is
+  still called Favorites), **Download** (was *Enqueue*), and **Adult** for
+  FMD2's adult categories (was *H-Sites* / *H / adult*; FMD2's two adult ids
+  are one Adult group in the site picker and in Settings → Sites, and its
+  Enable/Disable all covers both). The existing vocabulary gate
+  (`web/test/site-vocabulary-gate.test.ts`) enforces these pairs. The
+  Attention tab shows a badge with the failed-download count. Inbox rows
+  get a **Download** action, and the title link carries the series name.
+  A favorite's **N new** badge counts its unseen Inbox arrivals, so
+  **Caught up** clears it (it used to keep showing e.g. "1219 new"). A
+  search made during the first-run bootstrap says **Still setting up**
+  instead of "No entries" and runs again by itself once the server is
+  ready. Downloads started from a manga page always carry the series
+  title, and Attention rows whose job had none fall back to the followed
+  series' title instead of "Unknown title". The default starter catalogs
+  (bootstrap and onboarding) are now MangaKatana, MangaKakalot and
+  MangaNato: no adult catalog by default (Hentai2Read is gone), and adult
+  catalogs stay installable from Settings → Sites.
+
 - **Fixed: favorites pipeline gaps found by the formal re-verification
   (story 39, `tsk-pristine-snorkel-drills`)** — three real gaps the
   TLA+ FavoritesPipe model found (story 31), plus a test flake:

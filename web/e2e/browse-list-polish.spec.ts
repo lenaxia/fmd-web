@@ -134,8 +134,8 @@ test('row menu → Add to favorites: POSTs, then disables with a tooltip', async
   await expect(page.getByText('Alpha Quest')).toBeVisible();
 
   await openRowMenu(page, 'Alpha Quest');
-  await page.getByTestId('entry-row-menu').getByText('Add to favorites').click();
-  await expect(page.getByText(/Added Alpha Quest to favorites/)).toBeVisible();
+  await page.getByTestId('entry-row-menu').getByText('Follow', { exact: true }).click();
+  await expect(page.getByText(/Following Alpha Quest/)).toBeVisible();
   expect(favoritePosts).toHaveLength(1);
 
   // Favorited now: the item is disabled and the tooltip says why (hover
@@ -144,5 +144,5 @@ test('row menu → Add to favorites: POSTs, then disables with a tooltip', async
   const item = page.getByTestId('menu-add-favorite');
   await expect(item).toBeDisabled();
   await page.getByTestId('menu-add-favorite-wrap').hover();
-  await expect(page.getByText('Already in favorites')).toBeVisible();
+  await expect(page.getByText('Already following')).toBeVisible();
 });
