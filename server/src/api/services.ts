@@ -1199,6 +1199,7 @@ export class InMemoryJobService implements JobService {
         chapterLink: input.chapterLink,
         ...(input.chapterName !== undefined ? { chapterName: input.chapterName } : {}),
         ...(input.chapterPosition !== undefined ? { chapterPosition: input.chapterPosition } : {}),
+        ...(input.mangaKey !== undefined ? { mangaKey: input.mangaKey } : {}),
         ...(input.saveTo !== undefined ? { saveTo: input.saveTo } : {}),
       },
       state: 'queued',

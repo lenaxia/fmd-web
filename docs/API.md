@@ -221,7 +221,9 @@ its done job); otherwise the response is its newest done job, or a `409` with
 Presence in the downloaded-chapters ledger alone does not block: like FMD2, the
 ledger is written when a chapter is requested, not when it finishes. Retry or
 resume of a failed/cancelled job re-fetches its chapter unless a LATER job
-finished it. The
+finished it. A favorite's auto-download job (its payload carries the
+favorite's `mangaKey`) is retried or resumed with the favorite's CURRENT
+save-to, so fixing a favorite's save-to applies to its failed chapters. The
 batch endpoint lists such chapters in `skipped` instead. Job reads (`GET
 /api/jobs`, `GET /api/jobs/<id>`, WS snapshots) carry the job's
 `idempotencyKey`.
@@ -303,6 +305,8 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/favorites" \
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"moduleId":"'$MOD'","url":"…","title":"Alpha Quest (imported)"}' \
   "$BASE/api/favorites/import" | jq '.favorite'
+# re-importing an existing favorite that is deleted or transferred away while
+# the import fetches it → 409 conflict, nothing written (the row stays gone)
 ```
 
 ### Import from FMD2 (the desktop app's own files)

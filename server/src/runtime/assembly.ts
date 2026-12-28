@@ -1008,6 +1008,14 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     // writes it at enqueue (frmMain.pas:2782), so it means "requested".
     (moduleId, mangaUrl, chapterLink, sinceMs): boolean =>
       libraryStore.hasLibraryFileForChapter(moduleId, mangaUrl, chapterLink, sinceMs),
+    // A retried/resumed auto-download re-reads its favorite's save-to.
+    (mangaKey): { readonly saveTo?: string } | undefined => {
+      const favorite = libraryStore.getFavorite(mangaKey);
+      if (favorite === undefined) {
+        return undefined;
+      }
+      return favorite.saveTo !== undefined ? { saveTo: favorite.saveTo } : {};
+    },
   );
 
   // ── [parity-sweep] settings seeds + live sinks (app_settings kv) ──

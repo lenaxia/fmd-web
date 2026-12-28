@@ -78,7 +78,8 @@ export function EnqueueOptions(props: {
           id="enqueue-save-to"
           type="text"
           aria-label="Save to directory"
-          placeholder="library/<site>/<manga> (default)"
+          placeholder="relative to library/"
+          title="A folder relative to the library root (library/). Empty = the default library/<manga> folder."
           value={extras.saveTo}
           onChange={(e): void => {
             const value = e.target.value;
