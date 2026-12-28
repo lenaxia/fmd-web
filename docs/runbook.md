@@ -243,7 +243,15 @@ it publishes the exact image tag only, as a GitHub prerelease with the
 `[X.Y.Z]` CHANGELOG section as its body. Its image label reads
 `X.Y.Z-rcN` and `/healthz` reads `X.Y.Z`. To check a tag before pushing
 it: `node scripts/release/version-check.ts vX.Y.Z-rcN`. Red gates publish
-nothing. `workflow_dispatch` re-runs an existing tag. Installing /
+nothing. `workflow_dispatch` re-runs an existing tag. It checks out the
+tag and runs the workflow file of the branch it was dispatched from, so
+a tag cut before `scripts/release/version-check.ts` existed (v0.4.x,
+v0.5.0-rc1) fails at the preflight step (`Cannot find module …
+version-check.ts`) and publishes nothing. To re-release such a tag,
+dispatch the tag's own workflow file (`gh workflow run release.yml
+--ref v0.4.4 -f tag=v0.4.4`), or cut a new tag. The image
+job refuses an empty `FMD_WEB_VERSION` / `FMD_WEB_REVISION` build arg
+before the build (the Dockerfile alone would label it `local`). Installing /
 upgrading a deployment = repull + recreate the container (see the
 README install section); the data volume is release-agnostic.
 
@@ -729,8 +737,13 @@ with a dead proxy `POST /api/sync/modules` / `/api/sync/catalog/:id`
 fail with `proxy request failed via …` and nothing goes direct. The
 FlareSolverr sidecar fetches the site itself: the module's effective
 proxy is forwarded on every solve (Browser sidecar profile, above).
-Not proxied (operator infrastructure, not site traffic): the webhook
-receiver and the app → sidecar request itself (compose network).
+Webhook deliveries ride the global proxy too (never a per-module
+override), fail closed the same way: with a dead proxy the test-send
+reports `proxy request failed via …` and nothing goes direct. The
+webhook URL is operator configuration, so `FMD_HTTP_ALLOW_HOSTS` does
+not apply to it; a LAN receiver must be reachable from the proxy.
+Not proxied (operator infrastructure, not site traffic): the app →
+sidecar request itself (compose network).
 
 - Page images and covers obey the same `FMD_HTTP_ALLOW_HOSTS` list as
   module HTTP (loopback always allowed; exact host or `*`; private /
@@ -881,6 +894,12 @@ A green run leaves no trace artifacts (retained on failure only).
 - SIGTERM drain: bounded 25 s (well inside the 30 s stop budget) —
   stops accepting, logs the queued-job summary, closes catalog stores,
   disposes engines, exits 0. Log-asserted by scripts/e2e.sh.
+  The process leaves within ~0.1 s of `drain: complete … exiting 0`
+  (`server/test/runtime/drain.test.ts` pins SIGTERM → exit < 3 s, far
+  inside docker's 10 s stop grace). Outside a container, a backgrounded
+  process whose parent shell has exited is reaped by the host's init: a
+  `ps` loop can then list it as a zombie (`Z`) for several seconds after
+  it exited — that is the init's reap cadence, not the drain.
 - One-command verification: `bash scripts/e2e.sh` (compose stack when
   docker is available, process-mode twin otherwise) — see README. The
   compose leg is validated with the real compose implementation in both

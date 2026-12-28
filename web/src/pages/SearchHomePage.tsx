@@ -71,6 +71,7 @@ import { InstallCatalogsHandoff } from '@/components/catalog/InstallCatalogsHand
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { awaitingEntries } from '../state/awaiting-entries';
 
 const PAGE_LIMIT = 20;
 /** Category quick-chips in the empty state (top languages by size). */
@@ -563,7 +564,7 @@ export function SearchHomePage(props: { route: Route }): ReactElement {
       ) : (
         <>
           {pages.isError ? <ErrorBanner error={pages.error} /> : null}
-          {pages.isPending ? (
+          {awaitingEntries(pages, entries.length) ? (
             // [UX-AUDIT H-1] skeleton rows while the union search runs —
             // same EntryRow sizing (min-h-row + px-3 py-2) so the result
             // list never pops in under the StatPill count.
@@ -629,10 +630,10 @@ export function SearchHomePage(props: { route: Route }): ReactElement {
 
           {live.perSite.length > 0 ? <LiveResultsSection live={live} /> : null}
 
-          {!pages.isPending && entries.length === 0 && !pages.isError && bootstrap.pending ? (
+          {!awaitingEntries(pages, entries.length) && entries.length === 0 && !pages.isError && bootstrap.pending ? (
             <BootstrapPendingEmpty stage={bootstrap.stage} />
           ) : null}
-          {!pages.isPending && entries.length === 0 && !pages.isError && !bootstrap.pending ? (
+          {!awaitingEntries(pages, entries.length) && entries.length === 0 && !pages.isError && !bootstrap.pending ? (
             <EmptyState title="No entries">
           <p>No installed site catalog matched this query.</p>
           {/* I2/R7: the empty state names its next workflow action.

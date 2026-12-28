@@ -19,6 +19,9 @@ import { buildUpstreamTree, startMock, e2eConstants, type MockUpstream, type Ups
 
 const ENTRY = path.resolve(import.meta.dirname, '../../../server/dist/src/runtime-entry.js');
 const DRAIN_BOUND_MS = 30_000;
+// rc1 postaudit P3: docker's default stop grace is 10 s, so SIGTERM →
+// process exit (the parent's waitpid, not `ps`) must stay well inside it.
+const EXIT_PROMPT_MS = 3_000;
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject): void => {
@@ -160,6 +163,7 @@ describe('SIGTERM graceful drain (§4, process-mode twin of the compose assertio
 
       expect(result.code).toBe(0);
       expect(result.elapsedMs).toBeLessThan(DRAIN_BOUND_MS);
+      expect(result.elapsedMs).toBeLessThan(EXIT_PROMPT_MS);
       expect(log).toContain('SIGTERM received — beginning graceful drain');
       expect(log).toContain('stopped accepting connections');
       expect(log).toContain('1 queued job(s) preserved');

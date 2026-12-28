@@ -18,7 +18,10 @@
 # (docker/caddy-auth/<FMD_AUTH>.caddy): none (default, loopback only),
 # authelia, authentik, oauth2-proxy (PocketID or any OIDC IdP). Any other
 # value fails closed: a name with no snippet file (typo, wrong case, stray
-# space) stops Caddy at startup ("File to import not found"); a glob or
+# space) or a malformed pattern stops Caddy at startup — "File to import
+# not found" for a missing name or a trailing space, "Could not import
+# …/: is a directory" for a leading space, "Glob pattern may only contain
+# one wildcard" for a bracket pattern (docs/REVERSE-PROXY.md); a glob or
 # path that still imports (x*, *, refuse) gets 403 from the guard in the
 # route below. The
 # public overlay replaces `none` with a snippet that refuses every

@@ -6,6 +6,38 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **v0.5.0 audit follow-ups, P3 (story 38, `tsk-fierce-igloo-seizes`)**:
+  - **Webhook deliveries use the global proxy.** They used to connect
+    directly even when a proxy was set. A dead proxy now fails the
+    delivery with `proxy request failed via …`, and nothing is sent
+    directly. The module allow-list does not apply to the webhook URL
+    (it is operator configuration).
+  - **The docs quote Caddy's real startup errors.** A bad `FMD_AUTH`
+    gives a different message depending on the value: `File to import
+    not found`, `Could not import …/: is a directory` or `Glob pattern
+    may only contain one wildcard`. `docs/REVERSE-PROXY.md` now lists
+    each case, checked against Caddy 2.11.9.
+  - **On a restart, the log no longer says "first-run bootstrap".** The
+    download-lane hold line and the `/api/info` 503 say `startup
+    bootstrap still loading the installed modules` when the lua tree is
+    already installed.
+  - **No "No entries" flash while a search re-runs.** An empty result
+    list that is being fetched again (for example when the first-run
+    bootstrap finishes, or after an install) now shows the loading
+    state, on search home, all-sites search and site browse.
+  - **Concatenated strings are a lint error in `web/src`**
+    (`prefer-template`, `no-useless-concat`). Copy split across `+`
+    could hide words from the vocabulary gate.
+  - **Release:** the image job fails if the `FMD_WEB_VERSION` or
+    `FMD_WEB_REVISION` build arg is empty, so a release can never ship
+    a `local`-labelled image. The runbook explains why a
+    `workflow_dispatch` re-run of a tag older than
+    `scripts/release/version-check.ts` fails at preflight, and how to
+    re-release such a tag.
+  - **Shutdown:** a test now checks that SIGTERM exits in under 3 s. The
+    ~9 s the rc1 audit saw was the sandbox init reaping an orphaned
+    zombie, not the app (runbook note).
+
 - **Fixed: cross-PR integration follow-ups — outbound refusals typed
   as `policy`, `failureCause` on `job.failed` (story 41,
   `tsk-basic-garden-rambles`)** — a module request refused because its

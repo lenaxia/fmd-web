@@ -52,6 +52,7 @@ import {
   LoopbackHttpTransport,
   ModuleStateService,
   OutboundPolicies,
+  ProxyDispatchers,
   SyncHostGate,
   createProxiedFetch,
   normalizeProxyConfig,
@@ -90,7 +91,7 @@ import type {
   RetentionSettingsT,
   WebhookSettingsT,
 } from '../api/schemas.js';
-import { WebhookNotifier } from '../webhook/delivery.js';
+import { WebhookNotifier, proxiedWebhookPost } from '../webhook/delivery.js';
 import { SiteFailureCoalescer } from '../webhook/digest.js';
 import { SweepAccumulator } from '../webhook/sweep.js';
 import { HeadlessNotices } from '../webhook/headless.js';
@@ -552,6 +553,12 @@ interface StartupRegistryServiceLike {
 export async function buildRuntime(options: BuildRuntimeOptions): Promise<RuntimeAssembly> {
   const { config, log, version } = options;
   const luaRoot = join(config.dataDir, 'lua');
+  // "first-run" only when this data dir has no installed lua tree yet
+  // (bootstrap.ts luaTreePresent, read before the bootstrap runs): on an
+  // ordinary restart the bootstrap only re-loads the installed registry.
+  const bootstrapWaitText: string = existsSync(join(luaRoot, 'modules'))
+    ? 'startup bootstrap still loading the installed modules'
+    : 'first-run bootstrap still running';
   // The substrate seam: injected (stub/tests) or the wasmoon default,
   // loaded lazily so the substituted path never evaluates wasmoon.
   const baseSubstrate: ModuleRuntime =
@@ -825,7 +832,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
           'upstream_error',
           config.bootstrapDisabled
             ? 'module registry not provisioned (FMD_BOOTSTRAP_DISABLE=1) — run POST /api/sync/modules'
-            : 'first-run bootstrap still running (registry not ready)',
+            : `${bootstrapWaitText} (registry not ready)`,
         );
       }
       return info.getInfo(moduleId, url);
@@ -1258,8 +1265,17 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       libraryStore.setSetting('webhook.config', JSON.stringify(next));
     },
   );
+  const webhookDispatchers = new ProxyDispatchers();
   const webhookNotifier = new WebhookNotifier({
     settings: (): WebhookSettingsT => settings.getWebhookSettings(),
+    // Deliveries ride the operator's GLOBAL proxy (v0.5 known issue:
+    // they went direct while every site hop honoured it).
+    post: proxiedWebhookPost((): ProxyConfig | undefined => {
+      const global = settings.get().proxy;
+      return global.type === ''
+        ? undefined
+        : normalizeProxyConfig(global.type, global.host, global.port, global.user, global.pass);
+    }, webhookDispatchers),
     onDrop: (line): void => {
       logger.warn(
         `webhook: dropped ${line.event} after ${String(line.attempts)} attempt(s): ${line.error}`,
@@ -1369,7 +1385,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       logger.warn(
         config.bootstrapDisabled
           ? 'download lane: waiting for the module registry (FMD_BOOTSTRAP_DISABLE=1 — run POST /api/sync/modules); queued jobs stay queued'
-          : 'download lane: waiting for the module registry (first-run bootstrap still running); queued jobs stay queued',
+          : `download lane: waiting for the module registry (${bootstrapWaitText}); queued jobs stay queued`,
         { event: 'download_lane_waiting_registry' },
       );
     },
@@ -1831,6 +1847,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       transport.dispose();
       await outboundPolicies.dispose();
       await platformFetch.close();
+      await webhookDispatchers.close();
       engineThread?.dispose();
       walkThread?.dispose();
       (catalogSync.store as CatalogFileStore).closeAll();

@@ -89,6 +89,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { navigate, replaceRoute, type Route } from '../router';
 import { useRoute } from '../state/use-route';
+import { awaitingEntries } from '../state/awaiting-entries';
 
 const PAGE_LIMIT = 20;
 
@@ -615,7 +616,7 @@ function CatalogEntries(props: {
       <AppliedFilterChips state={state} onChange={onFiltersChange} />
 
       {pages.isError ? <ErrorBanner error={pages.error} /> : null}
-      {pages.isPending ? (
+      {awaitingEntries(pages, entries.length) ? (
         // [UX-AUDIT B-3] skeleton rows sized like the real entries
         // (EntryRow: min-h-row + px-3 py-2) so the list doesn't pop in.
         <div
@@ -673,10 +674,10 @@ function CatalogEntries(props: {
         </>
       ) : null}
 
-      {!pages.isPending && entries.length === 0 && !pages.isError && bootstrap.pending ? (
+      {!awaitingEntries(pages, entries.length) && entries.length === 0 && !pages.isError && bootstrap.pending ? (
         <BootstrapPendingEmpty stage={bootstrap.stage} />
       ) : null}
-      {!pages.isPending && entries.length === 0 && !pages.isError && !bootstrap.pending ? (
+      {!awaitingEntries(pages, entries.length) && entries.length === 0 && !pages.isError && !bootstrap.pending ? (
         <EmptyState
           title="No entries"
           action={

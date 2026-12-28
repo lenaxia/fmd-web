@@ -66,6 +66,19 @@ export default tseslint.config(
     },
   },
   {
+    // VOCABULARY GATE companion (web/test/site-vocabulary-gate.test.ts):
+    // the gate reads string literals and whole template literals, so copy
+    // split across `+` fragments ('Add ' + t + ' to favorites',
+    // 'H-' + 'Sites') would slip past it. Copy in web/src is one literal
+    // or one template literal.
+    files: ['web/src/**/*.ts', 'web/src/**/*.tsx'],
+    ignores: ['web/src/api/openapi.d.ts'],
+    rules: {
+      'prefer-template': 'error',
+      'no-useless-concat': 'error',
+    },
+  },
+  {
     // DESIGN-SYSTEM COLOR BOUNDARY: raw color literals live in
     // web/src/styles/tokens.css and NOWHERE else. Pages, patterns and
     // feature components must reference semantic tokens (bg-background,

@@ -23,16 +23,19 @@
  *
  * The HTTP hop is a transport seam (`WebhookPostFn`) so tests pin the
  * wire shape (body, headers, signature, retry count, drop logging)
- * without sockets; the production implementation is global fetch. The
+ * without sockets; the production implementation is fetch, through the
+ * global proxy when one is set ({@link proxiedWebhookPost}). The
  * destination is OPERATOR-configured (PUT /api/settings/webhook) and
  * validated http(s) at the settings layer — this module re-checks the
  * scheme before every hop and drops anything else.
  */
 
 import { createHmac } from 'node:crypto';
+import { fetch as undiciFetch } from 'undici';
 import type { WebhookEnvelope, WebhookEventClass } from '@fmd/contract';
 import { WEBHOOK_SIGNATURE_HEADER } from '@fmd/contract';
 import type { WebhookSettingsT } from '../api/schemas.js';
+import type { ProxyConfig, ProxyDispatchers } from '../engine/facade.js';
 
 /**
  * One POST attempt. Resolves with the HTTP status on any response and
@@ -58,6 +61,50 @@ export const fetchWebhookPost: WebhookPostFn = async (url, body, headers, timeou
   await response.arrayBuffer().catch((): void => undefined);
   return { status: response.status };
 };
+
+function proxyLabel(proxy: ProxyConfig): string {
+  const port = proxy.port !== '' ? proxy.port : proxy.type === 'HTTP' ? '8080' : '1080';
+  return `${proxy.type} proxy ${proxy.host}:${port}`;
+}
+
+/**
+ * Production transport under the operator's GLOBAL proxy (Settings →
+ * Proxy, read per attempt so a PUT applies to the next delivery): with
+ * a proxy set every attempt goes through it and fails closed — no direct
+ * fallback — the posture engine, image and cover traffic already have.
+ * No proxy → {@link fetchWebhookPost}. The destination is operator
+ * configuration, not site input, so the module allow-list does not apply.
+ */
+export function proxiedWebhookPost(
+  proxyOf: () => ProxyConfig | undefined,
+  dispatchers: ProxyDispatchers,
+): WebhookPostFn {
+  return async (url, body, headers, timeoutMs) => {
+    const proxy = proxyOf();
+    if (proxy === undefined || proxy.type === '' || proxy.host === '') {
+      return fetchWebhookPost(url, body, headers, timeoutMs);
+    }
+    const signal = AbortSignal.timeout(timeoutMs);
+    try {
+      const response = await undiciFetch(url, {
+        method: 'POST',
+        headers: { ...headers },
+        body,
+        signal,
+        dispatcher: dispatchers.get(proxy),
+      });
+      await response.arrayBuffer().catch((): void => undefined);
+      return { status: response.status };
+    } catch (error: unknown) {
+      if (signal.aborted) {
+        throw error;
+      }
+      const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+      const text = cause instanceof Error ? cause.message : String(cause);
+      throw new Error(`proxy request failed via ${proxyLabel(proxy)}: ${text}`, { cause: error });
+    }
+  };
+}
 
 /** What happened to one delivered (or dropped) event. */
 export interface WebhookDeliveryReport {
