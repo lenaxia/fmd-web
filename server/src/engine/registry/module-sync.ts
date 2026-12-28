@@ -84,6 +84,13 @@ export interface SweepResult {
 const DO_INIT_PREFIX = 'LUA>DoInit("';
 const DO_INIT_SUFFIX = '")> ';
 
+/** A macrotask boundary (timers, I/O and signal handlers get to run). */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve): void => {
+    setImmediate(resolve);
+  });
+}
+
 /** Canonical registry order: (file, name) — identical across sweep/cache boots. */
 export function sortRegistrations(modules: readonly RegistrationRecord[]): RegistrationRecord[] {
   return [...modules].sort((a, b) =>
@@ -157,6 +164,11 @@ export class ModuleSyncService implements ModuleTreeSweepPort {
     try {
       for (const file of files) {
         out.push(await this.sweepFile(host, logger, file));
+        // One event-loop turn per file: the sweep is ~450 synchronous
+        // Init passes on the main thread, and without a macrotask
+        // boundary /healthz and a SIGTERM waited out the whole sweep
+        // (~3.6 s per boot here, PR #18 review).
+        await yieldToEventLoop();
       }
     } finally {
       await host.dispose();
