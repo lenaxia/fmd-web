@@ -721,7 +721,8 @@ CheckSave1 ==
           THEN /\ mPend' = np
                /\ gDone' = IF ckChanged THEN [i \in Ids |-> FALSE] ELSE gDone
                \* pendGeneration bump: every in-flight sync was re-pended
-               /\ wrep' = IF ckChanged THEN [w \in W |-> wrep[w] \/ (Busy(w) /\ wpc[w] # "join")]
+               /\ wrep' = IF FixKeepPending /\ ckChanged
+                         THEN [w \in W |-> wrep[w] \/ (Busy(w) /\ wpc[w] # "join")]
                          ELSE wrep
                /\ \/ /\ SaveOk(np, mEtag, mSha) /\ UNCHANGED storef
                      /\ IF AfterSave1 = "done"
@@ -784,8 +785,8 @@ BFailed ==
        THEN bpc' = "exit" /\ UNCHANGED <<bstage, battempt, gaveUp>>
        ELSE /\ bstage' = "failed"
             /\ IF FixRetryForever                          \* runUntilDone: capped backoff, no limit
-                 THEN bpc' = "start" /\ battempt' = IF battempt < Retries THEN battempt + 1 ELSE battempt
-                      /\ UNCHANGED gaveUp
+                 THEN /\ bpc' = "start" /\ UNCHANGED gaveUp
+                      /\ battempt' = (IF battempt < Retries THEN battempt + 1 ELSE battempt)
                ELSE IF battempt < Retries
                  THEN bpc' = "start" /\ battempt' = battempt + 1 /\ UNCHANGED gaveUp
                  ELSE bpc' = "gaveup" /\ gaveUp' = TRUE /\ UNCHANGED battempt
