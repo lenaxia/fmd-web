@@ -4,7 +4,7 @@ import { WASM_WRAPPER_TIERING_BUDGET_FLAG } from './runtime/v8-flags.js';
 import { pathToFileURL } from 'node:url';
 import { createServer, type Server } from 'node:http';
 import { buildRuntime, loadRuntimeConfig } from './runtime/assembly.js';
-import { registerStatic } from './runtime/static.js';
+import { missingSpaBundleWarning, registerStatic } from './runtime/static.js';
 import { respondAsync } from './main.js';
 import { SERVER_VERSION } from './main.js';
 import { attachWebSocketHub, type WsAttachment } from './api/ws/attach.js';
@@ -51,6 +51,10 @@ async function main(): Promise<void> {
   if (config.staticDir !== undefined) {
     registerStatic(runtime.app, config.staticDir);
     log(`serving SPA from ${config.staticDir}`);
+    const bundleWarning = missingSpaBundleWarning(config.staticDir);
+    if (bundleWarning !== undefined) {
+      log(bundleWarning);
+    }
   }
 
   const server: Server = createServer((req, res): void => {

@@ -33,6 +33,23 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 
+/**
+ * Boot-time check for the SPA bundle (story 35): `web/dist-web` is a
+ * BUILD ARTIFACT — no longer committed — so a process-mode start that
+ * points FMD_STATIC_DIR at it without running `npm run build -w @fmd/web`
+ * would otherwise 500 every page load with an ENOENT. Returns the
+ * operator-facing warning, or undefined when the bundle is present.
+ */
+export function missingSpaBundleWarning(distDir: string): string | undefined {
+  if (fs.existsSync(path.join(distDir, 'index.html'))) {
+    return undefined;
+  }
+  return (
+    `WARNING: no SPA bundle at ${distDir} (index.html missing) — the UI will not load. ` +
+    'Build it with `npm run build -w @fmd/web` (web/dist-web is a build output, not part of the repository); the API is unaffected.'
+  );
+}
+
 export function registerStatic(app: FastifyInstance, distDir: string): void {
   const indexFile = path.join(distDir, 'index.html');
 

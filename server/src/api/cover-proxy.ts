@@ -42,6 +42,7 @@ import {
   DEFAULT_USER_AGENT,
   isLoopbackHost,
   OutboundPolicy,
+  registrableDomain,
 } from '../engine/facade.js';
 
 /**
@@ -55,19 +56,6 @@ import {
  */
 const KNOWN_IMAGE_CDN_SUFFIXES: readonly string[] = ['mfcdn.net'];
 
-/**
- * Second-level suffixes where the registrable domain is THREE labels
- * (no bundled PSL; this covers the families the module corpus uses).
- */
-const MULTIPART_SECOND_LEVEL: ReadonlySet<string> = new Set([
-  'co.uk', 'org.uk', 'ac.uk', 'gov.uk',
-  'com.au', 'net.au', 'org.au',
-  'co.jp', 'ne.jp', 'or.jp', 'ac.jp',
-  'com.br', 'com.mx', 'com.ar',
-  'co.kr', 'co.nz', 'co.in', 'co.za',
-  'com.sg', 'com.my', 'com.tr', 'com.ph', 'com.vn',
-]);
-
 /** Rotating-signature query params stripped from the cache key —
  * tokened urls re-issue with fresh tokens but identical bytes. */
 const SIGNATURE_PARAMS: ReadonlySet<string> = new Set(['token', 'ttl']);
@@ -77,20 +65,9 @@ export const COVER_MAX_AGE_CAP_SECONDS = 86_400;
 const DEFAULT_MAX_CACHE_BYTES = 256 * 1024 * 1024;
 const DEFAULT_MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 
-/** Registrable domain of a hostname (last two labels; three under a
- * known multi-part second level). Single-label hosts are themselves. */
-export function registrableDomain(host: string): string {
-  const labels = host.toLowerCase().split('.').filter((l): boolean => l !== '');
-  if (labels.length <= 2) {
-    return labels.join('.');
-  }
-  const second = `${labels[labels.length - 2]}.${labels[labels.length - 1]}`;
-  const parts = second.split('.');
-  if (parts.length === 2 && MULTIPART_SECOND_LEVEL.has(second)) {
-    return `${labels[labels.length - 3]}.${second}`;
-  }
-  return second;
-}
+/** Registrable domain of a hostname — one shared definition with the
+ * engine redirect loop's same-site test (engine/shims/http-site.ts). */
+export { registrableDomain };
 
 /**
  * Parse a module RootURL into a hostname ('' when unparseable).

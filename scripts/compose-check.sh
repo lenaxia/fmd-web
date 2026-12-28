@@ -20,6 +20,10 @@ cd "$ROOT"
 
 ART="${1:-$ROOT/e2e/.tmp/artifacts}"
 STRICT="${COMPOSE_CHECK_STRICT:-0}"   # 1 = fail when no docker CLI at all
+# strict (default) = a pin that no longer matches the registry's current
+# node:24-bookworm-slim digest FAILS (the release/local gate); advisory =
+# warn only (PR CI: upstream re-publishing the tag is not the PR's fault).
+PIN_FRESHNESS="${COMPOSE_CHECK_PIN_FRESHNESS:-strict}"
 mkdir -p "$ART"
 
 log() { printf '[compose-check] %s\n' "$*"; }
@@ -156,8 +160,14 @@ CMD_FILE=$(sed -n 's/^CMD \["node", "\([^"]*\)"\]$/\1/p' docker/Dockerfile | tai
 # CMD_FILE is the dist-tree path (server/dist/src/runtime-entry.js):
 # its presence proves the runtime entry was built (npm run build).
 [[ -f "$ROOT/$CMD_FILE" ]] || fail "built runtime entry missing: $CMD_FILE (run npm run build)"
-[[ -d "$ROOT/web/dist-web" ]] || fail "SPA bundle missing (npm run build -w @fmd/web produces web/dist-web — a Dockerfile COPY source)"
-log "Dockerfile contract OK (non-root USER, HEALTHCHECK, CMD -> built runtime entry, COPY sources present)"
+# The SPA bundle is NOT a host-side prerequisite: the Dockerfile's build
+# stage runs `npm run build -w @fmd/web` itself and the runtime layer
+# copies it --from=build (web/dist-web is not committed — story 35).
+grep -q 'npm run build -w @fmd/web' docker/Dockerfile \
+  || fail "Dockerfile build stage must build the SPA (web/dist-web is not committed — the image is its only producer)"
+grep -q 'COPY --from=build .*/app/web/dist-web' docker/Dockerfile \
+  || fail "Dockerfile runtime layer must COPY the SPA bundle from the build stage"
+log "Dockerfile contract OK (non-root USER, HEALTHCHECK, CMD -> built runtime entry, SPA built in-image)"
 
 # ── digest pin freshness (registry check; advisory when offline) ───────
 PIN="sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202"
@@ -169,6 +179,12 @@ if TOKEN=$(curl -fsS --max-time 10 "https://auth.docker.io/token?service=registr
   if [[ "$RESOLVED" == "$PIN" ]]; then
     log "digest pin FRESH: node:24-bookworm-slim = $PIN"
     echo "$RESOLVED" > "$ART/mock-image-digest.txt"
+  elif [[ "$PIN_FRESHNESS" == "advisory" ]]; then
+    # PR CI (ci.yml docker job): the floating tag moving upstream is not
+    # a regression in the PR under test — annotate, do not fail. The
+    # pinned digest stays pullable, so the build itself is unaffected.
+    log "WARN: compose pin $PIN differs from the registry digest for node:24-bookworm-slim ($RESOLVED) — re-pin (docs/docker-pinning.md)"
+    echo "::warning title=stale node:24-bookworm-slim pin::compose-check: pinned $PIN, registry now $RESOLVED — re-pin per docs/docker-pinning.md"
   else
     fail "compose pin $PIN differs from the registry digest for node:24-bookworm-slim ($RESOLVED) — re-pin (docs/docker-pinning.md)"
   fi

@@ -119,7 +119,13 @@ if [[ "$MODE" == "compose" ]]; then
   # with other compose activity on the host. The trap registers BEFORE
   # `up` so a failed start still tears down partial state.
   COMPOSE="docker compose -p fmd-e2e -f docker/compose.yml -f docker/compose.e2e.yml --profile test"
-  down() { $COMPOSE down -v --remove-orphans >/dev/null 2>&1 || true; }
+  # Logs are captured BEFORE teardown so a failed run (CI's docker job
+  # uploads e2e/.tmp/logs) still carries every container's output.
+  down() {
+    $COMPOSE ps -a > "$LOGS/compose-ps.txt" 2>&1 || true
+    $COMPOSE logs --no-color > "$LOGS/compose-all.log" 2>&1 || true
+    $COMPOSE down -v --remove-orphans >/dev/null 2>&1 || true
+  }
   trap 'down' EXIT
   log "building the app image"
   $COMPOSE build app

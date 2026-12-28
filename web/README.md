@@ -41,7 +41,7 @@ including out-of-range refusal).
 ```sh
 npm run dev -w @fmd/web        # Vite dev server :5173 (same-origin API)
 npm run gen:api -w @fmd/web    # regenerate src/api/openapi.d.ts from the snapshot
-npm run build -w @fmd/web      # vite build → web/dist-web
+npm run build -w @fmd/web      # vite build → web/dist-web (build output, gitignored)
 npm test                       # root vitest (includes web/test, offline)
 npm run e2e -w @fmd/web        # Playwright smoke (starts the dev server itself)
 npx playwright install chromium  # once, before e2e

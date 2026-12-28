@@ -155,6 +155,9 @@ export {
 } from './shims/outbound-policy.js';
 export { SyncHostGate, type HostGatePort } from './shims/http-hostgate.js';
 export { setDefaultRequestTimeoutMs } from './shims/http-pipeline.js';
+// Site identity (registrable domain) — shared by the engine redirect
+// loop's credential scoping and the cover proxy's host allowance.
+export { registrableDomain } from './shims/http-site.js';
 // [inbox-bounce] app-layer constants that previously deep-imported the
 // shims (the engine-boundary gate's facade-only rule) — surfaced
 // through the domain door like every other app-facing engine value.

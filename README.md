@@ -152,6 +152,9 @@ No Docker? The process twin is the same app without the container:
 ```sh
 npm install
 npm run build && npm run build -w @fmd/web
+# (both builds are required: web/dist-web is the SPA build output and is
+#  NOT in the repository — re-run the second command after every pull;
+#  without it the boot log warns "no SPA bundle at …" and only the API works)
 PORT=3000 FMD_STATIC_DIR=web/dist-web FMD_WEB_DATA_DIR=./data \
   FMD_HTTP_ALLOW_HOSTS='*' node server/dist/src/runtime-entry.js
 # (the process twin has NO egress default — without the allow-list every

@@ -265,6 +265,24 @@ for the local mock-server integration tests).
   `… contains CR/LF — refused at the wire boundary` error (transport + pipeline boundaries),
   the shared transport worker survives, and a poisoned request can never wedge the process
   (the pump's perform() is fault-wrapped; a dead worker is recreated on the next send).
+- **Cross-site redirects drop the module's credentials (story 35; security, not
+  parity)** — FMD2 re-sends the module's cookies on every redirect hop whatever the
+  target: synapse's per-object `Cookies` list is name-only (`ParseCookies`,
+  `synapse/httpsend.pas:780-795`), survives `Clear` between hops (`:346-355`) and is
+  emitted as `Cookie:` on every `HTTPMethod` (`:488-497`), and the redirect loop
+  re-assigns the module-written request headers — `Cookie`/`Authorization` included —
+  to the new URL (`Headers.Assign(HTTPHeader)`, `httpsendthread.pas:642-674`). Only the
+  domain-scoped `CookieManager` (`httpcookiemanager.pas:218-283`) is host-aware. That
+  hands site A's session to whatever host A (or an open redirect on A) points at. The
+  shim keeps FMD2's semantics for same-site redirects (same registrable domain:
+  `www.a` → `img.a`, `http` → `https`), but once a chain reaches a different
+  registrable domain (`engine/shims/http-site.ts`, no bundled PSL — last two labels, or
+  three under a listed multi-part suffix; IP literals are their own site) that hop and
+  every later hop of the same request go out with no jar cookies and no module-written
+  `Cookie`/`Authorization`; a foreign host bouncing back to A does not get the session
+  re-attached. Set-Cookie from a foreign hop is still stored (the jar is per module,
+  FMD2 parity). The next request the module makes to A carries the jar as before.
+  Pinned by `server/test/engine/shims/http-pipeline-redirect-cookies.test.ts`.
 - **Accept-Encoding omits zstd** (D13) — the Pascal `ResetBasic` advertises
   `gzip, deflate, br, zstd`; the shim advertises `gzip, deflate, br` unless a
   zstd decoder is enabled. Decompression still honors a zstd response header
