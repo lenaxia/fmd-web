@@ -81,3 +81,7 @@ live_delivered_faithful VIOLATED(Temporal_property_L_Delivered_was_violated) dis
 live_delivered_fixed VIOLATED(Temporal_property_L_Delivered_was_violated) distinct=3255 depth=24 trace=25 time=3s
 live_delivered_f9fix VIOLATED(Temporal_property_L_Delivered_was_violated) distinct=2978 depth=27 trace=26 time=4s
 DRIVER3-FP-DONE
+happy_live ERROR(rc=143) distinct=2039 depth=? trace=0 time=508s
+live_delivered_faithful VIOLATED(Temporal_property_L_Delivered_was_violated) distinct=1739 depth=42 trace=29 time=2s
+happy_live PASS distinct=2039 depth=41 trace=0 time=5s
+live_delivered_faithful VIOLATED(Temporal_property_L_Delivered_was_violated) distinct=1739 depth=42 trace=29 time=2s

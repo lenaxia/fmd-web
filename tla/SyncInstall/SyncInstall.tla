@@ -86,6 +86,7 @@ CONSTANTS
   Collide,        \* tmp nonce Date.now()-pid can collide (faithful: TRUE)
   AllowBadUpstream, \* upstream may ship a malformed (but valid-7z) db
   ApiModule,      \* POST /api/sync/modules may be called
+  OpOffline,      \* operator actions only while the process is down (before the next boot starts)
   \* ---- mutations (each removes a guard the code relies on) ----
   MutInPlace,       \* 7z extracts straight into catalogs/<id>.db
   MutReceiptFirst,  \* receipt written before the rename
@@ -487,21 +488,25 @@ Search(i) ==
 -----------------------------------------------------------------------------
 (* Operator actions on the data dir *)
 
+\* OpOffline: the operator edits the data dir only while the container is
+\* stopped, i.e. after a restart and before the bootstrap has started.
+OpWhen == OpOffline => (bpc = "start" /\ bstage = "idle" /\ crashes > 0)
+
 OpDeleteDb(i) ==
-  /\ ops < MaxOp /\ target[i] # 0 /\ JS("op") /\ ops' = ops + 1
+  /\ ops < MaxOp /\ OpWhen /\ target[i] # 0 /\ JS("op") /\ ops' = ops + 1
   /\ target' = [target EXCEPT ![i] = 0]
   /\ UNCHANGED <<upV, ino, receipt, xdir, wV, bV, rV, obsV, modV, swV, bootV,
                  inSync, crashes, netf, storef, pinch, apiCalls, badtree, gaveUp>>
 
 OpDeleteReceipt(i) ==
-  /\ ops < MaxOp /\ receipt[i] # NoR /\ JS("op") /\ ops' = ops + 1
+  /\ ops < MaxOp /\ OpWhen /\ receipt[i] # NoR /\ JS("op") /\ ops' = ops + 1
   /\ receipt' = [receipt EXCEPT ![i] = NoR]
   /\ UNCHANGED <<upV, ino, target, xdir, wV, bV, rV, obsV, modV, swV, bootV,
                  inSync, crashes, netf, storef, pinch, apiCalls, badtree, gaveUp>>
 
 \* Operator copies another (complete) version of the db over the file.
 OpReplace(i) ==
-  /\ ops < MaxOp /\ target[i] # 0 /\ Free # {} /\ JS("op") /\ ops' = ops + 1
+  /\ ops < MaxOp /\ OpWhen /\ target[i] # 0 /\ Free # {} /\ JS("op") /\ ops' = ops + 1
   /\ \E v \in 1..MaxUp :
        /\ v # ino[target[i]]
        /\ ino' = [ino EXCEPT ![Alloc] = v]

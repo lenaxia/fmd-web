@@ -768,19 +768,20 @@ Next == SysNext \/ EnvNext
 \* finishes, the network eventually answers or times out). Environment
 \* actions are unfair and finite (budgets).
 Fairness ==
-  \* JS steps that need lockK = "free" are STRONGLY fair. The event loop runs
-  \* every ready continuation eventually (FIFO task queues), but in the model
-  \* another task re-taking the lock at every other step (e.g. a scheduled
-  \* check loop: Fetch -> Dispatch -> Tick -> Dispatch) makes such a step only
-  \* intermittently enabled, and weak fairness would let the bootstrap or the
-  \* download lane starve forever -- a model artifact, not a code behaviour
-  \* (story 31: the first liveness runs hit exactly that, README F15).
-  \* Steps that run inside a held lock (Dispatch, C2, C3) and Restart (nothing
-  \* else runs while the process is down) stay weakly fair.
-  /\ WF_vars(Dispatch) /\ WF_vars(Restart) /\ SF_vars(Tick) /\ SF_vars(Boot)
-  /\ SF_vars(Grant) /\ SF_vars(Refill) /\ SF_vars(BatchNext)
-  /\ \A p \in Procs : SF_vars(Acq(p)) /\ SF_vars(Fetch(p)) /\ WF_vars(C2(p)) /\ WF_vars(C3(p))
-                       /\ SF_vars(JoinDone(p))
+  \* Strong fairness where weak fairness lets a step starve in the model only.
+  \* The event loop runs every ready continuation eventually (FIFO task
+  \* queues), but a step guarded by lockK = "free" is disabled whenever another
+  \* task holds the lock, and a scheduled-check loop (Fetch -> Dispatch -> Tick
+  \* -> Dispatch ...) takes it at every other step. Under weak fairness the
+  \* bootstrap and the download lane could then wait forever (story 31: the
+  \* first liveness runs hit exactly that, README F15), so Boot, the pacer
+  \* refill and the lane steps are strongly fair. The check steps are the
+  \* ones making progress in that loop and stay weakly fair (SF on every JS
+  \* step made the temporal check of happy_live alone run for minutes).
+  /\ WF_vars(Dispatch) /\ WF_vars(Tick) /\ WF_vars(Restart) /\ SF_vars(Boot)
+  /\ WF_vars(Grant) /\ SF_vars(Refill) /\ WF_vars(BatchNext)
+  /\ \A p \in Procs : WF_vars(Acq(p)) /\ WF_vars(Fetch(p)) /\ WF_vars(C2(p)) /\ WF_vars(C3(p))
+                       /\ WF_vars(JoinDone(p))
   /\ SF_vars(\E j \in 1..Len(jobs) : LaneClaim(j))
   /\ SF_vars(\E j \in 1..Len(jobs) : LaneAcq(j))
   /\ SF_vars(\E j \in 1..Len(jobs) : LaneRun(j))

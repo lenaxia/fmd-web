@@ -4,7 +4,7 @@
 BASE = dict(
     Ids='{"c1"}', ApiW='{"a1"}', MaxUp=2, MaxUpChange=1, MaxIno=3, MaxApiCalls=1,
     Retries=3, MaxCrash=1, MaxNetFail=1, MaxStoreFail=0, MaxOp=0, MaxPinChange=0,
-    MaxBadTree=0, Collide='FALSE', AllowBadUpstream='FALSE', ApiModule='FALSE',
+    MaxBadTree=0, Collide='FALSE', AllowBadUpstream='FALSE', ApiModule='FALSE', OpOffline='FALSE',
     MutInPlace='FALSE', MutReceiptFirst='FALSE', MutNoInvalidate='FALSE',
     MutShaFirst='FALSE', MutNoValidate='FALSE', MutSidecarAnySha='FALSE',
     MutRepend304='FALSE', MutNoBackup='FALSE',
@@ -90,9 +90,16 @@ FIXED_CFGS = {
     "MC_fix_F9_operator": ("MC_F9_operator", None),
     "MC_fix_F10_resurrect_after_crash": ("MC_F10_resurrect_after_crash", None),
 }
+# F9 with the operator editing the data dir while the container is stopped
+# (the 0.4.4 finding's scenario; an edit racing a running bootstrap cannot be
+# prevented by any bootstrap logic, see README §8)
+FIXED_CFGS["MC_fix_F9_operator_offline"] = ("MC_F9_operator", None)
+CFGS["MC_F9_operator_offline"] = (dict(CFGS["MC_F9_operator"][0], OpOffline='TRUE'),
+                                  "BootDoneInstalled", None, None)
 for name, (src, invs) in FIXED_CFGS.items():
     over, src_invs, props, live = CFGS[src]
     CFGS[name] = (dict(over, **FIXED), invs if invs is not None else src_invs, props, live)
+CFGS["MC_fix_F9_operator_offline"][0]["OpOffline"] = 'TRUE'
 
 for name, (over, invs, props, live) in CFGS.items():
     c = dict(BASE, **over)
