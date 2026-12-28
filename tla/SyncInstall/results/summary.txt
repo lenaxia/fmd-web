@@ -43,3 +43,5 @@ MC_witness_recovered | 639 distinct | 1s | trace=29 | Error: Invariant NotRecove
 MC_witness_treeupgrade | 1127 distinct | 2s | trace=12 | Error: Invariant NotTreeUpgraded is violated.
 MC_witness_updated | 240 distinct | 1s | trace=11 | Error: Invariant NotUpdated is violated.
 SI-SMALL-DONE
+MC_catalog2_fixed | ? | 2940s | trace=0 | 
+MC_catalog2_nocrash | 7929242 distinct | 840s | trace=0 | Model checking completed. No error has been found.
