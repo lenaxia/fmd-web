@@ -112,3 +112,21 @@ live_faithful_startup PASS distinct=10741 depth=48 trace=0 time=11s
 live_faithful_startup_digest PASS distinct=6411 depth=48 trace=0 time=4s
 live_digest_starve VIOLATED(Temporal_property_L_Digest_was_violated) distinct=411 depth=39 trace=42 time=2s
 live_fixed_1fav PASS distinct=64576 depth=40 trace=0 time=71s
+f9fix_crash_finalize PASS distinct=554 depth=34 trace=0 time=1s
+f9fix_crash_preboot_job PASS distinct=554 depth=34 trace=0 time=1s
+f9fix_hardcrash_enqueue PASS distinct=645 depth=33 trace=0 time=1s
+fixed_safety_combo_f9fix PASS distinct=539144 depth=49 trace=0 time=32s
+happy_live PASS distinct=2039 depth=41 trace=0 time=5s
+live_delivered_faithful VIOLATED(Temporal_property_L_Delivered_was_violated) distinct=1739 depth=42 trace=29 time=1s
+live_delivered_fixed PASS distinct=16618 depth=59 trace=0 time=23s
+live_delivered_f9fix PASS distinct=12954 depth=54 trace=0 time=19s
+live_orphan_faithful VIOLATED(Temporal_property_L_Checked_was_violated) distinct=8 depth=5 trace=6 time=0s
+live_fixed_nopoke VIOLATED(Temporal_property_L_Checked_was_violated) distinct=389 depth=32 trace=5 time=2s
+live_faithful VIOLATED(Temporal_property_L_Checked_was_violated) distinct=5939 depth=28 trace=4 time=4s
+live_faithful_startup PASS distinct=10741 depth=48 trace=0 time=5s
+live_faithful_startup_digest PASS distinct=6411 depth=48 trace=0 time=4s
+live_digest_starve VIOLATED(Temporal_property_L_Digest_was_violated) distinct=411 depth=39 trace=41 time=1s
+live_fixed_1fav PASS distinct=64576 depth=40 trace=0 time=27s
+live_fixed PASS distinct=962398 depth=61 trace=0 time=496s
+live_fixed_digest PASS distinct=677010 depth=59 trace=0 time=253s
+DRIVER6-FP-DONE
