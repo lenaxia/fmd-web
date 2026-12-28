@@ -146,7 +146,7 @@ async function installParitySurface(
           retention: { days: 30 },
           filenamePolicy: { normalizePaths: false },
           diagnostics: { logEnabled: true, logLevel: 'info' },
-          webhook: { url: '', secretSet: false, events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true } },
+          webhook: { url: '', secretSet: false, events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true } },
           onboarding: { completed },
           browser: { enabled: false, url: '' },
         }),

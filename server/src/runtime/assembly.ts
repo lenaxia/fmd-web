@@ -91,6 +91,7 @@ import type {
 import { WebhookNotifier } from '../webhook/delivery.js';
 import { SiteFailureCoalescer } from '../webhook/digest.js';
 import { SweepAccumulator } from '../webhook/sweep.js';
+import { HeadlessNotices } from '../webhook/headless.js';
 import { openQueueDb, ensureJobSchema } from '../jobs/queue/connection.js';
 import { SqliteJobQueue } from '../jobs/queue/queue.js';
 import { EngineJarLedger, EngineThread, offloadEngineSubstrate, probeOnEngineThread } from '../engine/facade.js';
@@ -107,7 +108,7 @@ import {
 } from './download-lane.js';
 import { PREBOOT_REQUEUE_SETTING, requeuePrebootBurnedJobs } from './preboot-requeue.js';
 import { jobFramePublisher } from './job-frames.js';
-import type { LaneRunner } from '../jobs/queue/queue.js';
+import type { LaneRunner, QueueJob } from '../jobs/queue/queue.js';
 import { SqliteLibraryService } from './library-service.js';
 import { SqliteLibraryFileStateService } from './library-file-state.js';
 import {
@@ -856,6 +857,10 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // [error-mapping] the WS frame carries the same registry display name
   // the REST rows do (a patch must not drop it) — O(1) map lookup only.
   const publishJobFrame = jobFramePublisher(wsHub, moduleService);
+  // [headless-events] terminal failures → structured log + coalesced
+  // job.failed; bound below once the notifier exists (no job can
+  // fail before the lane starts, which is after the binding).
+  const lateJobFailed: { sink: (job: QueueJob) => void } = { sink: (): void => undefined };
   const publishingQueue = new PublishingJobQueue(
     sqliteQueue,
     (job): void => {
@@ -878,6 +883,9 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       } catch {
         // hub closed (shutdown) — nothing to fan out to
       }
+    },
+    (job): void => {
+      lateJobFailed.sink(job);
     },
   );
   // §4 job counters: the instrumented wrapper sits OUTSIDE the WS
@@ -1240,6 +1248,26 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     },
   });
   const sweepTally = new SweepAccumulator();
+  // ── [headless-events] chapter.new + job.failed (story 23) ─────────
+  // The same payload goes to the ONE webhook (toggle-gated in the
+  // notifier) and to the WS stream as a `notice` frame. job.failed
+  // coalesces per site in the failure.digest window; every terminal
+  // failure also logs one structured `job_failed` line with its cause.
+  const headlessNotices = new HeadlessNotices({
+    emit: (event, data): void => {
+      webhookNotifier.emit(event, data);
+    },
+    publish: (notice): void => {
+      wsHub.publishNotice(notice);
+    },
+    log: (moduleId, message, fields): void => {
+      logger.forModule(moduleId).warn(message, fields);
+    },
+    siteName: (moduleId): string | undefined => moduleService.siteName(moduleId),
+  });
+  lateJobFailed.sink = (job): void => {
+    headlessNotices.jobFailed(job);
+  };
 
   const lane = startDownloadLane(queue, {
     wsHub,
@@ -1402,6 +1430,16 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
             link: chapter.link,
             name: chapter.name,
           })),
+          at,
+        });
+        // [headless-events] ONE chapter.new per check, after the inbox
+        // write (a failed write is retried by the next check, unannounced).
+        headlessNotices.chaptersFound({
+          moduleId: favorite.moduleId,
+          mangaKey: favorite.mangaKey,
+          mangaUrl: favorite.url,
+          ...(favorite.title !== undefined ? { mangaTitle: favorite.title } : {}),
+          chapters,
           at,
         });
       },
@@ -1738,6 +1776,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       // Webhook story: pending digest windows drop WITHOUT emitting —
       // lossy-tolerated by contract (the inbox stays the truth).
       failureCoalescer.dispose();
+      headlessNotices.dispose();
       // SIGTERM drain (operator F6): stop claiming, then interrupt every
       // in-flight download IN THE SAME TICK (no claim can slip between)
       // — each requeues its row resumable (running → retry, attempt
@@ -1897,6 +1936,8 @@ function coerceWebhook(row: Record<string, unknown>): WebhookSettingsT {
       ...(typeof events.chapterDownloaded === 'boolean' ? { chapterDownloaded: events.chapterDownloaded } : {}),
       ...(typeof events.favoritesDigest === 'boolean' ? { favoritesDigest: events.favoritesDigest } : {}),
       ...(typeof events.failureDigest === 'boolean' ? { failureDigest: events.failureDigest } : {}),
+      ...(typeof events.chapterNew === 'boolean' ? { chapterNew: events.chapterNew } : {}),
+      ...(typeof events.jobFailed === 'boolean' ? { jobFailed: events.jobFailed } : {}),
     },
   };
 }

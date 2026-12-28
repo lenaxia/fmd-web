@@ -318,7 +318,7 @@ export interface paths {
         get?: never;
         /**
          * Replace the outbound webhook config (url + secret + event toggles)
-         * @description THE outbound webhook (DESIGN-NORTHSTAR §3 Pipeline: "at most one webhook, zero channel adapters") — one generic JSON POST destination; translating events into any chat/push service is the receiving operator's business, never adapter code in this app. `url` is the OFF state when empty (default); a non-empty url must be http(s) (typed 400 otherwise). `secret` is write-only: omitted keeps the stored secret only while `url` is unchanged (a new url without a secret clears it, so the old key is never sent to a new receiver), `""` makes deliveries unsigned; responses report only `webhook.secretSet`. A non-empty `secret` HMAC-SHA256-signs every delivery: X-FMD-Signature: sha256=<hex> over the exact request body. `events` toggles the three runtime classes independently: chapter.downloaded (individual, per finalized chapter), favorites.digest (ONE summary per completed check sweep) and failure.digest (per-SITE coalesced check failures — a dead site with 50 favorites produces ONE entry per 15-minute digest window, never 50). Delivery is fire-and-forget with 2 retries then drop (logged) — advisory and lossy-tolerated; the inbox remains the source of truth. Persisted in app.db (app_settings `webhook.config`).
+         * @description THE outbound webhook (DESIGN-NORTHSTAR §3 Pipeline: "at most one webhook, zero channel adapters") — one generic JSON POST destination; translating events into any chat/push service is the receiving operator's business, never adapter code in this app. `url` is the OFF state when empty (default); a non-empty url must be http(s) (typed 400 otherwise). `secret` is write-only: omitted keeps the stored secret only while `url` is unchanged (a new url without a secret clears it, so the old key is never sent to a new receiver), `""` makes deliveries unsigned; responses report only `webhook.secretSet`. A non-empty `secret` HMAC-SHA256-signs every delivery: X-FMD-Signature: sha256=<hex> over the exact request body. `events` toggles the five runtime classes independently: chapter.downloaded (individual, per finalized chapter), chapter.new (ONE per favorites check that found new chapters, listing them), favorites.digest (ONE summary per completed check sweep), failure.digest (per-SITE coalesced check failures — a dead site with 50 favorites produces ONE entry per 15-minute digest window, never 50) and job.failed (terminal download failures, per-SITE coalesced in the same 15-minute window; each failure also writes one structured `job_failed` log line). chapter.new and job.failed are also published on /ws as `notice` frames (not toggle-gated). Delivery is fire-and-forget with 2 retries then drop (logged) — advisory and lossy-tolerated; the inbox remains the source of truth. Persisted in app.db (app_settings `webhook.config`).
          */
         put: operations["updateWebhookSettings"];
         post?: never;
@@ -785,7 +785,7 @@ export interface paths {
         };
         /**
          * The Home feed: new-chapter arrivals with per-chapter seen state (D1 §2 INBOX)
-         * @description [inbox] The inbox IS the source of truth for what arrived (webhook notifications are advisory and complement it, never gate it). ONE row per detected new chapter, written by the ONE check-engine detection path (`FavoritesEngine.checkFavorite` — scheduler sweeps, manual check-now and batch checks all flow through it; no second detection path exists anywhere). `view=new` (default) serves the unacknowledged arrivals newest-first; `view=archive` serves the acknowledged entries inside the rolling 30-day window, newest acknowledgment first (a feed, not a ledger — the downloaded-truth ledger is separate and permanent). Seen state is PER CHAPTER (`chapterKey` = lowercased `module|link`, D1 §3 "a chapter = its link") and SERVER-SIDE: caught up once, caught up everywhere — the documented multi-device posture of the single-user instance (D1 §4/R2). A GET never mutates (D1 §3): the archive window is a WHERE clause and the physical purge is scheduled housekeeping. `newCount` (the unacknowledged total) rides both views.
+         * @description [inbox] The inbox IS the source of truth for what arrived (webhook notifications are advisory and complement it, never gate it). ONE row per detected new chapter, written by the ONE check-engine detection path (`FavoritesEngine.checkFavorite` — scheduler sweeps, manual check-now and batch checks all flow through it; no second detection path exists anywhere). `view=new` (default) serves the unacknowledged arrivals newest-first; `view=archive` serves the acknowledged entries inside the rolling 30-day window, newest acknowledgment first (a feed, not a ledger — the downloaded-truth ledger is separate and permanent). Seen state is PER CHAPTER (`chapterKey` = lowercased `module|link`, D1 §3 "a chapter = its link") and SERVER-SIDE: caught up once, caught up everywhere — the documented multi-device posture of the single-user instance (D1 §4/R2). A GET never mutates (D1 §3): the archive window is a WHERE clause and the physical purge is scheduled housekeeping. `newCount` (the unacknowledged total) rides both views. Pagination (additive): `limit` pages the view and `nextCursor` (null on the last page) continues it — a keyset cursor over the view's sort order, stable under concurrent detections and acknowledgments (new rows sort ahead of it; nothing repeats or shifts), bound to its view (400 otherwise). Without `limit` the whole view is served (nextCursor null).
          */
         get: operations["listInbox"];
         put?: never;
@@ -1393,6 +1393,10 @@ export interface components {
                 favoritesDigest: boolean;
                 /** @default true */
                 failureDigest: boolean;
+                /** @default true */
+                chapterNew: boolean;
+                /** @default true */
+                jobFailed: boolean;
             };
         };
         OutputDefaults: {
@@ -1618,7 +1622,9 @@ export interface components {
          * @default {
          *       "chapterDownloaded": true,
          *       "favoritesDigest": true,
-         *       "failureDigest": true
+         *       "failureDigest": true,
+         *       "chapterNew": true,
+         *       "jobFailed": true
          *     }
          */
         UpdateWebhookSettingsBody2: {
@@ -1628,6 +1634,10 @@ export interface components {
             favoritesDigest: boolean;
             /** @default true */
             failureDigest: boolean;
+            /** @default true */
+            chapterNew: boolean;
+            /** @default true */
+            jobFailed: boolean;
         };
         CatalogSearchQuery0: string;
         CatalogSearchQuery1: string;
@@ -4014,6 +4024,8 @@ export interface operations {
         parameters: {
             query?: {
                 view?: "new" | "archive";
+                limit?: number;
+                cursor?: string;
             };
             header?: never;
             path?: never;
@@ -4032,6 +4044,7 @@ export interface operations {
                         view: "new" | "archive";
                         newCount: number;
                         entries: components["schemas"]["InboxEntry"][];
+                        nextCursor: string | null;
                     };
                 };
             };

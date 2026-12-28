@@ -130,6 +130,10 @@ export function eventEnabled(settings: WebhookSettingsT, event: WebhookEventClas
       return settings.events.favoritesDigest;
     case 'failure.digest':
       return settings.events.failureDigest;
+    case 'chapter.new':
+      return settings.events.chapterNew;
+    case 'job.failed':
+      return settings.events.jobFailed;
     case 'webhook.test':
       // Explicit user action — never toggle-gated (and never emitted
       // by the runtime either; only the test-send route reaches it).

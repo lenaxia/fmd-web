@@ -1524,7 +1524,10 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
       const view: InboxViewT = query.view ?? 'new';
       return InboxListResponseSchema.parse({
         view,
-        ...inbox.list(view),
+        ...inbox.list(view, Date.now(), {
+          ...(query.limit !== undefined ? { limit: query.limit } : {}),
+          ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
+        }),
       });
     });
     // Per-chapter acknowledge: EXACTLY the named chapters flip (unknown

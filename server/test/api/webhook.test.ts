@@ -29,7 +29,7 @@ describe('webhook settings API', (): void => {
     expect(body.webhook).toEqual({
       url: '',
       secretSet: false,
-      events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true },
+      events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true },
     });
   });
 
@@ -47,7 +47,13 @@ describe('webhook settings API', (): void => {
     expect(after.secretSet).toBe(true);
     expect(put.payload).not.toContain('signing-secret');
     expect(h.settings.getWebhookSettings().secret).toBe('signing-secret');
-    expect(after.events).toEqual({ chapterDownloaded: true, favoritesDigest: true, failureDigest: false });
+    expect(after.events).toEqual({
+      chapterDownloaded: true,
+      favoritesDigest: true,
+      failureDigest: false,
+      chapterNew: true,
+      jobFailed: true,
+    });
     const get = await h.app.inject({ method: 'GET', url: '/api/settings' });
     expect(((get.json() as { webhook: { url: string } }).webhook).url).toBe(WEBHOOK_URL);
   });

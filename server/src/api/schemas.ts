@@ -296,7 +296,7 @@ export type DiagnosticsSettingsT = z.infer<typeof DiagnosticsSettingsSchema>;
 // ── outbound webhook settings (D1 §3: at most one, zero adapters) ────
 
 /**
- * Per-event-class delivery toggles. All three default ON — the pipe's
+ * Per-event-class delivery toggles. All default ON — the pipe's
  * push half ships whole; an operator who only wants arrival pings can
  * mute the digests without turning the webhook off.
  */
@@ -307,6 +307,10 @@ export const WebhookEventTogglesSchema = z.object({
   favoritesDigest: z.boolean().default(true),
   /** `failure.digest` — per-site coalesced failures (15-min window). */
   failureDigest: z.boolean().default(true),
+  /** `chapter.new` — one per favorites check that found new chapters. */
+  chapterNew: z.boolean().default(true),
+  /** `job.failed` — terminal download failures, per-site coalesced (15-min window). */
+  jobFailed: z.boolean().default(true),
 });
 export type WebhookEventTogglesT = z.infer<typeof WebhookEventTogglesSchema>;
 
@@ -315,6 +319,8 @@ export const DEFAULT_WEBHOOK_EVENT_TOGGLES: WebhookEventTogglesT = {
   chapterDownloaded: true,
   favoritesDigest: true,
   failureDigest: true,
+  chapterNew: true,
+  jobFailed: true,
 };
 
 /**
@@ -1459,6 +1465,10 @@ export type InboxEntryT = z.infer<typeof InboxEntrySchema>;
  */
 export const InboxListQuerySchema = z.object({
   view: InboxViewSchema.optional(),
+  /** Page size; absent = every remaining row of the view. */
+  limit: z.coerce.number().int().min(1).max(500).optional(),
+  /** The previous page's `nextCursor` (opaque, bound to its view). */
+  cursor: z.string().min(1).max(4096).optional(),
 });
 export type InboxListQueryT = z.infer<typeof InboxListQuerySchema>;
 
@@ -1467,6 +1477,11 @@ export const InboxListResponseSchema = z.object({
   /** Unacknowledged arrivals right now (both views carry it). */
   newCount: z.number().int().nonnegative(),
   entries: z.array(InboxEntrySchema),
+  /**
+   * Opaque keyset cursor for the next page (pass as `cursor`); null on
+   * the last page and whenever `limit` was absent.
+   */
+  nextCursor: z.string().nullable(),
 });
 export type InboxListResponseT = z.infer<typeof InboxListResponseSchema>;
 

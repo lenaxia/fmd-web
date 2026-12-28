@@ -165,6 +165,13 @@ export class PublishingJobQueue implements JobQueue {
      * the deleted job ids when known (a prune does not report them).
      */
     private readonly invalidate: (removedJobIds: readonly string[]) => void = (): void => {},
+    /**
+     * Told once per terminal failure (a transition that landed `failed`
+     * — handler failures, exhausted retries, worker_stalled): the
+     * headless observability seam (structured log + job.failed). Must
+     * not throw; guarded anyway — the row has already flipped.
+     */
+    private readonly onFailed: (job: QueueJob) => void = (): void => {},
   ) {}
 
   enqueue(
@@ -187,6 +194,13 @@ export class PublishingJobQueue implements JobQueue {
   transition(jobId: string, to: JobState, detail?: JobTransitionDetail): QueueJob {
     const job = this.inner.transition(jobId, to, detail);
     this.publish(job);
+    if (job.state === 'failed') {
+      try {
+        this.onFailed(job);
+      } catch {
+        // observability must never fail a queue mutation
+      }
+    }
     return job;
   }
 
