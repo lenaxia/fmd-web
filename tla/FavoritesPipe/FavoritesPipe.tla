@@ -1,0 +1,807 @@
+---------------------------- MODULE FavoritesPipe ----------------------------
+(***************************************************************************)
+(* fmd-web FAVORITES CHECK PIPELINE                                        *)
+(*   scheduler -> checkFavorite (link-keyed diff) -> inbox + auto-download *)
+(*   -> download lane -> downloaded_chapters ledger; webhook sweep digest. *)
+(*                                                                         *)
+(* Code modelled (server/src):                                             *)
+(*   jobs/favorites/scheduler.ts   FavoriteScheduler (whole file)          *)
+(*   jobs/favorites/engine.ts      checkFavorite :119-203, dualWrite :264  *)
+(*   jobs/favorites/do-check.ts, diff.ts  (diff = link set difference)     *)
+(*   runtime/favorites-service.ts  checkNow :118, checkMissing :136,       *)
+(*                                 checkBatch :147, cancelBatch :201,      *)
+(*                                 create/update/remove :76-116            *)
+(*   runtime/assembly.ts  booted/getInfo 503 :515-622, hostPacer :914,     *)
+(*                        lane start :965, scheduler wiring :1024-1113,    *)
+(*                        inbox purge :732-745, dispose :1319             *)
+(*   runtime/inbox.ts     record (INSERT .. ON CONFLICT DO NOTHING) :196,  *)
+(*                        acknowledge :233, caughtUp :246, purge :250      *)
+(*   jobs/host-pacing.ts  token bucket, FIFO pump :124-207                 *)
+(*   runtime/download-lane.ts  RuntimeJobService.createDownload :257       *)
+(*                        (drops input.mangaKey!), lane handler :719-1018  *)
+(*   jobs/queue/queue.ts  recoverOrphans running->retry :378, LaneRunner   *)
+(*                        claim loop :836, applyOutcome :871 (maxAttempts) *)
+(*   jobs/library/store.ts upsertFavorite :391 (FULL-ROW overwrite),       *)
+(*                        setDownloadedChapters :351, completeChapter :464 *)
+(*   webhook/sweep.ts (SweepAccumulator), webhook/digest.ts (coalescer)    *)
+(*                                                                         *)
+(* ABSTRACTIONS (and why they are sound for the properties checked)        *)
+(* A1 Time is abstract. A scheduler next-due stamp is "none" | "due" |     *)
+(*    "wait"; waitQ orders waiting favorites by completion order (all      *)
+(*    favorites share ONE interval in production: FavoriteRow has no       *)
+(*    intervalMs field, so the per-favorite override in scheduler.ts:229   *)
+(*    is dead code -> N/A). Tick = "time passes until the head(s) of waitQ *)
+(*    are due"; if a wake timer is pending it fires and dispatches.        *)
+(*    Jitter ([I,I+J), J << I) can reorder two favorites whose completions *)
+(*    are < J apart; ignored - it cannot starve anybody (each due stamp is *)
+(*    finite and fixed once set) and does not affect safety.               *)
+(* A2 The wake timer is a boolean `timer`. scheduler.ts arm() dedupes on   *)
+(*    armedAt and never cancels timers; we argued (README §Timer) that no  *)
+(*    wake is ever lost, so "some timer pending" is the faithful abstraction*)
+(* A3 JS atomicity: everything between two awaits is one TLA step. Where   *)
+(*    the code runs a synchronous multi-statement block (sqlite writes) we *)
+(*    split it into steps guarded by `lockK` so that NOTHING but a HARD    *)
+(*    crash (kill -9 / OOM / power) can interleave; SIGTERM cannot         *)
+(*    interrupt synchronous code (it is an event-loop callback).           *)
+(*    Dispatch is likewise a locked continuation of whatever triggered it. *)
+(* A4 Network/engine failures (timeout, reset, DNS, 403/404/429/5xx,       *)
+(*    anti-bot challenge, unparseable/truncated body, per-event deadline   *)
+(*    expiry) all surface as getInfo REJECTING (engine.ts:132); they take  *)
+(*    one code path -> one nondeterministic action NetFail (budget B_Net). *)
+(*    A truncated-but-parseable body / malformed listing is a SUCCESS with *)
+(*    a proper subset of the real chapter list (budget B_Partial).         *)
+(*    Hangs are bounded by the engine per-event wall-clock deadline        *)
+(*    (engine/events/deadline.ts) and transport timeouts -> modelled as    *)
+(*    "arbitrarily slow, eventually fails" = fair Fetch.                   *)
+(* A5 One host for all favorites (worst case for pacing). The pacer is the *)
+(*    token bucket with capacity Cap; Refill = "one pacing interval of     *)
+(*    time elapsed". `granted` counts grants since the last refill, so     *)
+(*    granted <= 1 <=> no two paced requests closer than the interval.     *)
+(*    Before bootstrap moduleRows is empty, rootUrlOf() is undefined and   *)
+(*    acquire() returns immediately (host-pacing.ts:126) - but then        *)
+(*    getInfo throws 503 / createHooks throws "unknown module" BEFORE any  *)
+(*    network I/O, so pre-boot is unpaced but also traffic-free.           *)
+(* A6 Chapter labels: site[f][c] in -1 (absent) | 0..B_Rename (label      *)
+(*    version). The stored downloaded list stores <<link,label>> pairs so  *)
+(*    the MutDiffByLabel mutant can key on labels; the faithful diff keys  *)
+(*    on the link only (diff.ts:39 hasChapter). Case-folding is identity   *)
+(*    here (links are already canonical in the model).                     *)
+(* A7 Download lane: one lane, LaneSlots slots, jobs never cancelled while *)
+(*    running (the DownloadLane model covers cancel/pause races); retry    *)
+(*    backoff elapses nondeterministically. Image-level failures -> retry  *)
+(*    (attempts budget MaxAttempts) ; storage failures (ENOSPC, EACCES,    *)
+(*    rename/EXDEV, vanished work dir) and anti-bot/404 -> failed.         *)
+(* A8 Counters are bounded by budgets; violations stop TLC first.         *)
+(* NOT modelled: catalogs/browse, transferPreview (read-only), FMD2 file   *)
+(* import (seeded offline, no detection), webhook HTTP delivery (fire-and- *)
+(* forget, own retry budget), the Lua engine. Transfer = Remove(old) +     *)
+(* Add(new) for scheduling purposes (engine.ts:337-338).                   *)
+(***************************************************************************)
+EXTENDS Integers, FiniteSets, Sequences, TLC
+
+CONSTANTS
+  NFavs, NLinks,                 \* 1..2 favorites ("f1","f2"), 1..2 chapter links ("c1","c2")
+  MaxConc, LaneSlots, MaxAttempts,
+  InitFavs,                      \* favorites present at first boot (never checked yet)
+  InitSite,                      \* links already listed on every site at start
+  AutoChoices, IntervalChoices, StartupChoices,
+  \* finite failure / environment budgets
+  B_Crash, B_Hard, B_Net, B_Partial, B_Site, B_Rename, B_User, B_Manual,
+  B_Batch, B_Settings, B_Inbox, B_Purge, B_JobOps, B_Dl,
+  AllowMissing,                  \* manual missing-chapter check (report only)
+  AssumeRestartSlow,             \* a restart (process boot + D20 bootstrap) takes >= one pacing interval
+  \* FIX flags (proposed code changes; FALSE = faithful code)
+  FixStartAfterBoot, FixPoke, FixSingleFlight, FixFreshRow, FixAnnounce,
+  FixLaneBootGate, FixFinalizeIdem, FixReAddSeed, FixAtomicEnqueue,
+  \* MUTATION flags (remove a guard the code relies on; TLC must find a violation)
+  MutPacerCap2, MutNoSlotCap, MutDiffByLabel, MutInboxNoIgnore, MutNoDualWrite
+
+FavSeq  == SubSeq(<<"f1", "f2">>, 1, NFavs)   \* rowid order
+LinkSeq == SubSeq(<<"c1", "c2">>, 1, NLinks)  \* live-list order
+Favs   == {FavSeq[i] : i \in 1..Len(FavSeq)}
+Links  == {LinkSeq[i] : i \in 1..Len(LinkSeq)}
+Labels == 0..B_Rename
+Procs  == {<<"S", f>> : f \in Favs} \cup {<<"M", f>> : f \in Favs} \cup {<<"B", "b">>}
+BProc  == <<"B", "b">>
+Cap    == IF MutPacerCap2 THEN 2 ELSE 1
+Min(a, b) == IF a < b THEN a ELSE b
+SeqRemove(s, x) == SelectSeq(s, LAMBDA y : y # x)
+Range(s) == {s[i] : i \in DOMAIN s}
+
+NoRow == [ex |-> FALSE, en |-> FALSE, au |-> FALSE, li |-> {}]
+Idle  == [pc |-> "idle", f |-> FavSeq[1], kind |-> "check", snap |-> NoRow, add |-> {}]
+
+VARIABLES
+  \* ---- persisted (app.db) ----
+  fav,        \* favorite row: [ex, en, au, li]  (li = downloadedChapterList as <<link,label>>)
+  site,       \* the upstream site listing (environment)
+  inbox,      \* inbox_event per (fav, link): "none" | "unseen" | "seen"
+  inboxN,     \* ghost: how many times an UNSEEN row was created for (fav, link)
+  announced,  \* FixAnnounce only: persisted set of links already fed to the inbox
+  jobs,       \* job table (download lane): Seq of [f, c, st, ph, att]
+  ledger,     \* downloaded_chapters (global ledger) per favorite url
+  finN,       \* ghost: finalized artifacts per (fav, link)  (download count)
+  engN,       \* ghost: download jobs created BY THE ENGINE per (fav, link)
+  intervalOn, \* settings favorites.scheduler intervalMinutes > 0
+  startup,    \* settings favorites.scheduler checkAtStartup
+  deleted, userEn, userAu,   \* ghosts: the user's last intent per favorite
+  \* ---- in-memory (lost on crash) ----
+  up, booted, stopped, nd, waitQ, running, timer,
+  chk, bOn, bq, bCancel,
+  token, granted, pq,
+  lockK, lockP,
+  tally,      \* SweepAccumulator holds an un-emitted tally
+  \* ---- ghosts ----
+  okBit,      \* flips on every SUCCESSFUL scheduled check of f
+  lastFailed, \* last scheduled check of f failed
+  wasted,     \* a scheduled check failed with 503 'registry not ready'
+  preBootJobFail, \* a download job failed terminally because the registry was not booted
+  bud         \* remaining environment budgets
+
+pv   == <<fav, site, inbox, inboxN, announced, jobs, ledger, finN, engN,
+          intervalOn, startup, deleted, userEn, userAu>>
+sv   == <<stopped, nd, waitQ, running, timer, tally, okBit, lastFailed, wasted>>
+cv   == <<chk, bOn, bq, bCancel>>
+pacv == <<token, granted, pq>>
+mv   == <<up, booted, lockK, lockP, preBootJobFail, bud>>
+vars == <<pv, sv, cv, pacv, mv>>
+
+Free   == lockK = "free"
+Live(f) == fav[f].ex /\ fav[f].en            \* assembly.ts:1065 list() filter
+SiteList(f) == {<<c, site[f][c]>> : c \in {c2 \in Links : site[f][c2] >= 0}}
+Known(li, c, l) == IF MutDiffByLabel THEN <<c, l>> \in li
+                   ELSE \E q \in li : q[1] = c               \* diff.ts:39 link membership
+\* a check that really fetches (joined checks wait for it, FixSingleFlight)
+InFlight(f) == \E p \in Procs : chk[p].pc \notin {"idle", "join"} /\ chk[p].f = f
+\* FixSingleFlight = engine-level per-favorite promise join: a check of a
+\* favorite that already has a fetching check awaits that check's result.
+StartPc(f) == IF FixSingleFlight /\ InFlight(f) THEN "join" ELSE "acq"
+RunningJobs == {k \in 1..Len(jobs) : jobs[k].st = "running"}
+Dec(field) == bud' = [bud EXCEPT ![field] = @ - 1]
+
+Init ==
+  /\ \E a \in [Favs -> AutoChoices] :
+        /\ fav = [f \in Favs |-> IF f \in InitFavs
+                                 THEN [ex |-> TRUE, en |-> TRUE, au |-> a[f], li |-> {}]
+                                 ELSE NoRow]
+        /\ userAu = [f \in Favs |-> a[f]]
+  /\ site = [f \in Favs |-> [c \in Links |-> IF c \in InitSite THEN 0 ELSE -1]]
+  /\ inbox = [f \in Favs |-> [c \in Links |-> "none"]]
+  /\ inboxN = [f \in Favs |-> [c \in Links |-> 0]]
+  /\ announced = [f \in Favs |-> {}]
+  /\ jobs = <<>>
+  /\ ledger = [f \in Favs |-> {}]
+  /\ finN = [f \in Favs |-> [c \in Links |-> 0]]
+  /\ engN = [f \in Favs |-> [c \in Links |-> 0]]
+  /\ intervalOn \in IntervalChoices
+  /\ startup \in StartupChoices
+  /\ deleted = [f \in Favs |-> FALSE]
+  /\ userEn = [f \in Favs |-> TRUE]
+  /\ up = FALSE /\ booted = FALSE /\ stopped = TRUE
+  /\ nd = [f \in Favs |-> "none"] /\ waitQ = <<>> /\ running = {} /\ timer = FALSE
+  /\ chk = [p \in Procs |-> Idle] /\ bOn = FALSE /\ bq = <<>> /\ bCancel = FALSE
+  /\ token = Cap /\ granted = 0 /\ pq = <<>>
+  /\ lockK = "free" /\ lockP = BProc
+  /\ tally = FALSE
+  /\ okBit = [f \in Favs |-> FALSE] /\ lastFailed = [f \in Favs |-> FALSE]
+  /\ wasted = FALSE /\ preBootJobFail = FALSE
+  /\ bud = [crash |-> B_Crash, hard |-> B_Hard, net |-> B_Net, partial |-> B_Partial,
+            site |-> B_Site, rename |-> B_Rename, user |-> B_User, manual |-> B_Manual,
+            batch |-> B_Batch, settings |-> B_Settings, inbox |-> B_Inbox,
+            purge |-> B_Purge, jobops |-> B_JobOps, dl |-> B_Dl]
+
+-----------------------------------------------------------------------------
+(* ======================= scheduler (scheduler.ts) ======================= *)
+
+\* start() scheduler.ts:123-135 : every listed favorite with interval>0 and
+\* no stamp is due NOW, then dispatch().
+StartSched ==
+  /\ stopped' = FALSE
+  /\ nd' = [f \in Favs |-> IF Live(f) /\ intervalOn /\ nd[f] = "none" THEN "due" ELSE nd[f]]
+  /\ lockK' = "dispatch"
+
+\* dispatch() scheduler.ts:187-208 = rescan :256-268 + claim :271-313 + arm :322-347.
+\* claim() runs deps.check() synchronously up to the first await, i.e.
+\* engine.ts:120 getFavorite (the SNAPSHOT) happens inside the dispatch step.
+Dispatch ==
+  /\ lockK = "dispatch"
+  /\ lockK' = "free"
+  /\ IF stopped
+     THEN UNCHANGED <<nd, waitQ, running, chk, timer>>          \* :188 stopped -> return
+     ELSE LET nd1 == [f \in Favs |->
+                       IF ~Live(f) /\ f \notin running THEN "none"           \* :258-262
+                       ELSE IF Live(f) /\ nd[f] = "none" /\ intervalOn THEN "due" \* :263-266
+                       ELSE nd[f]]
+              claimable == {f \in Favs : nd1[f] = "due" /\ f \notin running /\ Live(f)}
+              free == IF MutNoSlotCap THEN Cardinality(claimable)
+                      ELSE MaxConc - Cardinality(running)            \* :199
+              k == Min(free, Cardinality(claimable))
+          IN \E C \in SUBSET claimable :
+               /\ Cardinality(C) = k
+               /\ nd' = nd1
+               /\ waitQ' = SelectSeq(waitQ, LAMBDA g : nd1[g] = "wait")
+               /\ running' = running \cup C                          \* :277
+               /\ chk' = [p \in Procs |->
+                            IF p[1] = "S" /\ p[2] \in C
+                            THEN [pc |-> StartPc(p[2]), f |-> p[2], kind |-> "check",
+                                  snap |-> fav[p[2]], add |-> {}]
+                            ELSE chk[p]]
+               \* arm() :322-347 - a timer is armed only when the earliest idle
+               \* stamp is in the future (no idle favorite already due).
+               /\ timer' = (timer \/
+                            ((\E g \in Favs : g \notin running' /\ nd1[g] = "wait")
+                             /\ ~(\E g \in Favs : g \notin running' /\ nd1[g] = "due")))
+  /\ UNCHANGED <<pv, stopped, tally, okBit, lastFailed, wasted, bOn, bq, bCancel,
+                 pacv, up, booted, lockP, preBootJobFail, bud>>
+
+\* Time passes: the oldest waiting stamps become due; a pending wake timer
+\* fires (arm() :341-346: armedAt=undefined; if !stopped dispatch()).
+Tick ==
+  /\ up /\ Free
+  /\ waitQ # <<>> \/ timer
+  /\ \E n \in (IF waitQ = <<>> THEN {0} ELSE 1..Len(waitQ)) :
+       LET pre == Range(SubSeq(waitQ, 1, n)) IN
+       /\ nd' = [f \in Favs |-> IF f \in pre THEN "due" ELSE nd[f]]
+       /\ waitQ' = SubSeq(waitQ, n + 1, Len(waitQ))
+  /\ IF timer /\ ~stopped
+     THEN timer' = FALSE /\ lockK' = "dispatch"
+     ELSE UNCHANGED <<timer, lockK>>
+  /\ UNCHANGED <<pv, stopped, running, tally, okBit, lastFailed, wasted, cv, pacv,
+                 up, booted, lockP, preBootJobFail, bud>>
+
+\* Completion continuation of a scheduled check, scheduler.ts:280-311:
+\* onError (fail) / recordCheck (ok) ; running.delete ; nextDue := now+I+J or
+\* delete when interval<=0 ; sweep boundary -> onSweepIdle -> digest ; dispatch.
+SFin(f, ok, pre) ==
+  LET nd2 == [nd EXCEPT ![f] = IF intervalOn THEN "wait" ELSE "none"]
+      r2  == running \ {f}
+  IN /\ running' = r2
+     /\ nd' = nd2
+     /\ waitQ' = IF intervalOn THEN Append(SeqRemove(waitQ, f), f) ELSE SeqRemove(waitQ, f)
+     /\ tally' = ~(r2 = {} /\ \A g \in Favs : nd2[g] # "due")   \* :294-305 + sweep.ts take()
+     /\ okBit' = IF ok THEN [okBit EXCEPT ![f] = ~@] ELSE okBit
+     /\ lastFailed' = [lastFailed EXCEPT ![f] = ~ok]
+     /\ wasted' = (wasted \/ pre)
+     /\ lockK' = "dispatch"                                       \* :310
+     /\ UNCHANGED <<stopped, timer>>
+
+Fin(p, ok, pre) ==
+  /\ chk' = [chk EXCEPT ![p] = Idle]
+  /\ lockP' = lockP
+  /\ IF p[1] = "S" THEN SFin(p[2], ok, pre)
+     ELSE /\ lockK' = "free"
+          /\ UNCHANGED sv
+
+\* setDefaultIntervalMs scheduler.ts:153-169 via PUT /api/settings/favorites
+\* (assembly.ts:1106-1109). Persisted first, then applied live.
+SetInterval(b) ==
+  /\ up /\ Free /\ bud.settings > 0 /\ intervalOn # b
+  /\ Dec("settings")
+  /\ intervalOn' = b
+  /\ IF ~b
+     THEN /\ nd' = [f \in Favs |-> "none"] /\ waitQ' = <<>>    \* :155-157 clear, NO dispatch
+          /\ UNCHANGED lockK
+     ELSE /\ nd' = [f \in Favs |-> IF Live(f) THEN "due" ELSE nd[f]]  \* :163-166
+          /\ waitQ' = SelectSeq(waitQ, LAMBDA g : ~Live(g))
+          /\ lockK' = "dispatch"                                \* :168
+  /\ UNCHANGED <<fav, site, inbox, inboxN, announced, jobs, ledger, finN, engN,
+                 startup, deleted, userEn, userAu, stopped, running, timer, tally,
+                 okBit, lastFailed, wasted, cv, pacv, up, booted, lockP, preBootJobFail>>
+
+\* checkAtStartup is only persisted; the live sink (assembly.ts:1106-1109)
+\* never calls start(): it takes effect at the next restart.
+SetStartup(b) ==
+  /\ up /\ Free /\ bud.settings > 0 /\ startup # b
+  /\ Dec("settings")
+  /\ startup' = b
+  /\ UNCHANGED <<fav, site, inbox, inboxN, announced, jobs, ledger, finN, engN,
+                 intervalOn, deleted, userEn, userAu, sv, cv, pacv, up, booted,
+                 lockK, lockP, preBootJobFail>>
+
+-----------------------------------------------------------------------------
+(* ===================== process lifecycle (assembly) ===================== *)
+
+\* buildRuntime (assembly.ts:428..1113): lane starts (:965), scheduler.start()
+\* ONLY when checkAtStartup (:1111-1113) and BEFORE bootstrap (runtime-entry
+\* :120 runs bootstrap after listen). FixStartAfterBoot defers start to Boot.
+Restart ==
+  /\ ~up /\ Free
+  /\ up' = TRUE
+  /\ IF startup /\ ~FixStartAfterBoot
+     THEN StartSched
+     ELSE UNCHANGED <<stopped, nd, lockK>>
+  /\ UNCHANGED <<pv, waitQ, running, timer, tally, okBit, lastFailed, wasted, cv, pacv,
+                 booted, lockP, preBootJobFail, bud>>
+
+\* D20 bootstrap finishes: bootRegistry() sets booted=true (assembly.ts:521).
+\* FIXED variant: the scheduler always starts here; checkAtStartup only
+\* selects "first sweep now" vs "first sweep after one interval".
+Boot ==
+  /\ up /\ ~booted /\ Free
+  /\ booted' = TRUE
+  /\ IF FixStartAfterBoot
+     THEN /\ stopped' = FALSE
+          /\ IF startup
+             THEN /\ nd' = [f \in Favs |-> IF Live(f) /\ intervalOn THEN "due" ELSE nd[f]]
+                  /\ waitQ' = waitQ /\ timer' = timer
+                  /\ lockK' = "dispatch"
+             ELSE LET W == SelectSeq(FavSeq, LAMBDA f : Live(f) /\ intervalOn) IN
+                  /\ nd' = [f \in Favs |-> IF f \in Range(W) THEN "wait" ELSE nd[f]]
+                  /\ waitQ' = W
+                  /\ timer' = (W # <<>>)
+                  /\ UNCHANGED lockK
+     ELSE UNCHANGED <<stopped, nd, waitQ, timer, lockK>>
+  /\ UNCHANGED <<pv, running, tally, okBit, lastFailed, wasted, cv, pacv,
+                 up, lockP, preBootJobFail, bud>>
+
+CrashReset ==
+  /\ up' = FALSE /\ booted' = FALSE /\ stopped' = TRUE
+  /\ nd' = [f \in Favs |-> "none"] /\ waitQ' = <<>> /\ running' = {} /\ timer' = FALSE
+  /\ chk' = [p \in Procs |-> Idle] /\ bOn' = FALSE /\ bq' = <<>> /\ bCancel' = FALSE
+  /\ token' = Cap /\ pq' = <<>>
+  /\ granted' = IF AssumeRestartSlow THEN 0 ELSE granted
+  /\ lockK' = "free" /\ lockP' = BProc
+  /\ tally' = FALSE                                   \* digest tally is lossy (assembly.ts:1322)
+  \* queue.ts:378 recoverOrphans on open: running -> retry
+  /\ jobs' = [k \in 1..Len(jobs) |->
+                IF jobs[k].st = "running" THEN [jobs[k] EXCEPT !.st = "retry", !.ph = "none"]
+                ELSE jobs[k]]
+  /\ UNCHANGED <<fav, site, inbox, inboxN, announced, ledger, finN, engN, intervalOn,
+                 startup, deleted, userEn, userAu, okBit, lastFailed, wasted, preBootJobFail>>
+
+\* SIGTERM / container stop / crash at an ASYNC boundary (drain + 25 s forced
+\* exit, runtime-entry.ts:54-97, is a crash at some async boundary).
+Crash ==
+  /\ up /\ Free /\ bud.crash > 0
+  /\ CrashReset
+  /\ Dec("crash")
+
+\* kill -9 / OOM / power loss INSIDE a synchronous sqlite block.
+HardCrash ==
+  /\ up /\ ~Free /\ bud.hard > 0
+  /\ CrashReset
+  /\ Dec("hard")
+
+-----------------------------------------------------------------------------
+(* ================== the check engine (engine.ts:119-203) ================= *)
+
+NewChk(f, kind) == [pc |-> StartPc(f), f |-> f, kind |-> kind, snap |-> fav[f], add |-> {}]
+
+\* engine.ts:129-131 await pacer.acquire(moduleId)  (host-pacing.ts:124-134).
+\* Pre-boot rootUrlOf() is undefined -> acquire resolves at once and getInfo
+\* throws 503 in the very next microtask: nothing (in particular not the
+\* multi-second bootstrap) can interleave, so the 503 is folded in here.
+Acq(p) ==
+  /\ up /\ Free /\ chk[p].pc = "acq"
+  /\ IF booted
+     THEN /\ pq' = Append(pq, [k |-> "chk", p |-> p, j |-> 0])
+          /\ chk' = [chk EXCEPT ![p].pc = "pace"]
+          /\ UNCHANGED <<pv, sv, bOn, bq, bCancel, token, granted, mv>>
+     ELSE /\ Fin(p, FALSE, p[1] = "S")                  \* assembly.ts:612-619 503
+          /\ UNCHANGED <<pv, bOn, bq, bCancel, pacv, up, booted, preBootJobFail, bud>>
+
+\* host-pacing.ts:153-163 take()/:180-197 pump(): FIFO, one token per grant.
+Grant ==
+  /\ up /\ Free /\ pq # <<>> /\ token >= 1
+  /\ LET h == Head(pq) IN
+     /\ IF h.k = "chk"
+        THEN /\ chk' = [chk EXCEPT ![h.p].pc = "fetch"] /\ UNCHANGED jobs
+        ELSE /\ jobs' = [jobs EXCEPT ![h.j].ph = "run"] /\ UNCHANGED chk
+  /\ pq' = Tail(pq)
+  /\ token' = token - 1
+  /\ granted' = granted + 1
+  /\ UNCHANGED <<fav, site, inbox, inboxN, announced, ledger, finN, engN, intervalOn,
+                 startup, deleted, userEn, userAu, sv, bOn, bq, bCancel, mv>>
+
+\* one pacing interval elapses (continuous refill :166-172)
+Refill ==
+  /\ up /\ Free /\ token < Cap
+  /\ token' = token + 1 /\ granted' = 0
+  /\ UNCHANGED <<pv, sv, cv, pq, mv>>
+
+\* engine.ts:132-203 after getInfo resolves: the rest of checkFavorite is
+\* synchronous (better-sqlite3). Step 1 = upsertFavorite(updated) :145-155
+\* + inbox record :168-174 ; then (autoDownload && new) createDownload loop
+\* :180-197 (step C2) and dualWriteNewChapters :264-277 (step C3).
+Commit1(p, live) ==
+  LET f    == chk[p].f
+      s    == chk[p].snap
+      cur  == fav[f]
+      base == IF FixFreshRow THEN cur ELSE s
+      newP == {q \in live : ~Known(base.li, q[1], q[2])}
+      newL == {q[1] : q \in newP}
+      rec  == newL \ (IF FixAnnounce THEN announced[f] ELSE {})
+  IN
+  IF FixFreshRow /\ ~cur.ex
+  THEN /\ Fin(p, TRUE, FALSE)                         \* fix: vanished row -> skip
+       /\ UNCHANGED <<pv, bOn, bq, bCancel, pacv, up, booted, preBootJobFail>>
+  ELSE IF chk[p].kind = "missing"
+  THEN \* engine.ts:245-254 checkMissing: upsert of the snapshot row, report only
+       /\ fav' = [fav EXCEPT ![f] = [base EXCEPT !.ex = TRUE]]
+       /\ Fin(p, TRUE, FALSE)
+       /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn,
+                      startup, deleted, userEn, userAu, bOn, bq, bCancel, pacv, up, booted,
+                      preBootJobFail>>
+  ELSE
+  /\ fav' = [fav EXCEPT ![f] = [base EXCEPT !.ex = TRUE]]     \* FULL-ROW upsert (store.ts:391)
+  /\ inbox' = [inbox EXCEPT ![f] = [c \in Links |->
+                  IF c \in rec /\ inbox[f][c] = "none" THEN "unseen" ELSE inbox[f][c]]]
+  /\ inboxN' = [inboxN EXCEPT ![f] = [c \in Links |->
+                  IF c \in rec /\ (inbox[f][c] = "none" \/ MutInboxNoIgnore)
+                  THEN Min(inboxN[f][c] + 1, 3) ELSE inboxN[f][c]]]
+  /\ announced' = IF FixAnnounce THEN [announced EXCEPT ![f] = @ \cup newL] ELSE announced
+  /\ IF base.au /\ newL # {}                                 \* :180 favorite.autoDownload (SNAPSHOT)
+     THEN /\ chk' = [chk EXCEPT ![p].pc = "c2", ![p].add = newP]
+          /\ lockK' = "proc" /\ lockP' = p
+          /\ UNCHANGED sv
+     ELSE Fin(p, TRUE, FALSE)
+  /\ UNCHANGED <<site, jobs, ledger, finN, engN, intervalOn, startup, deleted, userEn, userAu,
+                 bOn, bq, bCancel, pacv, up, booted, preBootJobFail>>
+
+Fetch(p) ==
+  /\ up /\ Free /\ chk[p].pc = "fetch"
+  /\ \/ /\ bud.net > 0                                  \* A4 network/anti-bot/5xx/429/...
+        /\ Dec("net")
+        /\ Fin(p, FALSE, FALSE)
+        /\ UNCHANGED <<pv, bOn, bq, bCancel, pacv, up, booted, preBootJobFail>>
+     \/ /\ booted
+        /\ Commit1(p, SiteList(chk[p].f))
+        /\ UNCHANGED bud
+     \/ /\ booted /\ bud.partial > 0                     \* truncated/malformed listing
+        /\ \E L \in SUBSET SiteList(chk[p].f) :
+             /\ L # SiteList(chk[p].f)
+             /\ Commit1(p, L)
+        /\ Dec("partial")
+
+NewJobs(f, P) ==
+  LET ls == SelectSeq(LinkSeq, LAMBDA c : \E q \in P : q[1] = c) IN
+  [i \in 1..Len(ls) |-> [f |-> f, c |-> ls[i], st |-> "queued", ph |-> "none", att |-> 0]]
+
+\* C3 = dualWriteNewChapters engine.ts:264-277: ledger merge, then
+\* upsertFavorite({...updated(SNAPSHOT), list: stored ∪ new}).
+DualWrite(p) ==
+  LET f == chk[p].f
+      base == IF FixFreshRow THEN fav[f] ELSE chk[p].snap
+      P == chk[p].add
+  IN
+  /\ ledger' = IF MutNoDualWrite THEN ledger ELSE [ledger EXCEPT ![f] = @ \cup {q[1] : q \in P}]
+  /\ fav' = IF MutNoDualWrite THEN fav
+            ELSE [fav EXCEPT ![f] = [base EXCEPT !.ex = TRUE, !.li = fav[f].li \cup P]]
+
+\* engine.ts:182-197 createDownload per new chapter (no idempotency key;
+\* download-lane.ts:257-267 payload DROPS mangaKey/saveTo is never passed).
+C2(p) ==
+  /\ lockK = "proc" /\ lockP = p /\ chk[p].pc = "c2"
+  /\ LET f == chk[p].f
+         P == chk[p].add
+         L == {q[1] : q \in P}
+     IN /\ jobs' = jobs \o NewJobs(f, P)
+        /\ engN' = [engN EXCEPT ![f] = [c \in Links |->
+                      IF c \in L THEN Min(engN[f][c] + 1, 3) ELSE engN[f][c]]]
+        /\ IF FixAtomicEnqueue
+           THEN /\ DualWrite(p) /\ Fin(p, TRUE, FALSE)
+           ELSE /\ chk' = [chk EXCEPT ![p].pc = "c3"]
+                /\ UNCHANGED <<fav, ledger, sv, lockK, lockP>>
+  /\ UNCHANGED <<site, inbox, inboxN, announced, finN, intervalOn, startup, deleted,
+                 userEn, userAu, bOn, bq, bCancel, pacv, up, booted, preBootJobFail, bud>>
+
+C3(p) ==
+  /\ lockK = "proc" /\ lockP = p /\ chk[p].pc = "c3"
+  /\ DualWrite(p)
+  /\ Fin(p, TRUE, FALSE)
+  /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, finN, engN, intervalOn, startup,
+                 deleted, userEn, userAu, bOn, bq, bCancel, pacv, up, booted,
+                 preBootJobFail, bud>>
+
+\* FixSingleFlight: the joined check resolves with the fetching check's result
+JoinDone(p) ==
+  /\ up /\ Free /\ chk[p].pc = "join" /\ ~InFlight(chk[p].f)
+  /\ Fin(p, TRUE, FALSE)
+  /\ UNCHANGED <<pv, bOn, bq, bCancel, pacv, up, booted, preBootJobFail, bud>>
+
+-----------------------------------------------------------------------------
+(* ============== manual + batch checks (favorites-service.ts) ============= *)
+
+\* POST /api/favorites/:id/check  (:118-128) and /check-missing (:136-145)
+CheckNow(f, kind) ==
+  /\ up /\ Free /\ bud.manual > 0
+  /\ kind = "missing" => AllowMissing
+  /\ chk[<<"M", f>>].pc = "idle"
+  /\ fav[f].ex                                   \* :119 404 otherwise
+  /\ Dec("manual")
+  /\ chk' = [chk EXCEPT ![<<"M", f>>] = NewChk(f, kind)]
+  /\ UNCHANGED <<pv, sv, bOn, bq, bCancel, pacv, up, booted, lockK, lockP, preBootJobFail>>
+
+\* checkBatch :147-199 (409 while one runs) ; rows = listFavorites() snapshot
+BatchStart ==
+  /\ up /\ Free /\ bud.batch > 0 /\ ~bOn
+  /\ Dec("batch")
+  /\ \E scope \in {"all", "enabled"} :
+       bq' = SelectSeq(FavSeq, LAMBDA f : fav[f].ex /\ (scope = "all" \/ fav[f].en))
+  /\ bOn' = TRUE /\ bCancel' = FALSE
+  /\ UNCHANGED <<pv, sv, chk, pacv, up, booted, lockK, lockP, preBootJobFail>>
+
+BatchCancel ==                                     \* cancelBatch :201-207
+  /\ up /\ Free /\ bOn /\ ~bCancel
+  /\ bCancel' = TRUE
+  /\ UNCHANGED <<pv, sv, chk, bOn, bq, pacv, mv>>
+
+BatchNext ==                                       \* loop body :168-193
+  /\ up /\ Free /\ bOn /\ chk[BProc].pc = "idle"
+  /\ IF bCancel \/ bq = <<>>
+     THEN /\ bOn' = FALSE /\ bCancel' = FALSE /\ UNCHANGED <<bq, chk>>
+     ELSE LET f == Head(bq) IN
+          /\ bq' = Tail(bq)
+          /\ IF fav[f].ex
+             THEN chk' = [chk EXCEPT ![BProc] = NewChk(f, "check")]
+             ELSE UNCHANGED chk                    \* 404 -> counted failed
+          /\ UNCHANGED <<bOn, bCancel>>
+  /\ UNCHANGED <<pv, sv, pacv, mv>>
+
+-----------------------------------------------------------------------------
+(* ===================== user favorite CRUD + inbox ======================= *)
+
+UserPre == up /\ Free /\ bud.user > 0
+PokeIfFix == IF FixPoke THEN lockK' = "dispatch" ELSE UNCHANGED lockK
+
+\* createFavorite engine.ts:286-309 : downloaded list starts EMPTY
+Add(f, au) ==
+  /\ UserPre /\ ~fav[f].ex
+  /\ Dec("user")
+  /\ fav' = [fav EXCEPT ![f] = [ex |-> TRUE, en |-> TRUE, au |-> au,
+                                li |-> IF FixReAddSeed THEN {<<c, 0>> : c \in ledger[f]} ELSE {}]]
+  /\ deleted' = [deleted EXCEPT ![f] = FALSE]
+  /\ userEn' = [userEn EXCEPT ![f] = TRUE]
+  /\ userAu' = [userAu EXCEPT ![f] = au]
+  /\ PokeIfFix
+  /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn,
+                 startup, sv, cv, pacv, up, booted, lockP, preBootJobFail>>
+
+\* service :111-116 deleteFavorite (inbox rows, ledger and jobs survive)
+RemoveA(f) == /\ UserPre /\ fav[f].ex
+              /\ Dec("user")
+              /\ fav' = [fav EXCEPT ![f] = NoRow]
+              /\ deleted' = [deleted EXCEPT ![f] = TRUE]
+              /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN,
+                             intervalOn, startup, userEn, userAu, sv, cv, pacv,
+                             up, booted, lockK, lockP, preBootJobFail>>
+
+SetEnabled(f, b) ==                                \* service update :95-109 (PATCH enabled)
+  /\ UserPre /\ fav[f].ex /\ fav[f].en # b
+  /\ Dec("user")
+  /\ fav' = [fav EXCEPT ![f].en = b]
+  /\ userEn' = [userEn EXCEPT ![f] = b]
+  /\ IF b THEN PokeIfFix ELSE UNCHANGED lockK
+  /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn,
+                 startup, deleted, userAu, sv, cv, pacv, up, booted, lockP, preBootJobFail>>
+
+SetAuto(f, b) ==                                   \* PATCH autoDownload
+  /\ UserPre /\ fav[f].ex /\ fav[f].au # b
+  /\ Dec("user")
+  /\ fav' = [fav EXCEPT ![f].au = b]
+  /\ userAu' = [userAu EXCEPT ![f] = b]
+  /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn,
+                 startup, deleted, userEn, sv, cv, pacv, up, booted, lockK, lockP,
+                 preBootJobFail>>
+
+Ack(f, c) ==                                       \* inbox.ts:233 acknowledge
+  /\ up /\ Free /\ bud.inbox > 0 /\ inbox[f][c] = "unseen"
+  /\ Dec("inbox")
+  /\ inbox' = [inbox EXCEPT ![f][c] = "seen"]
+  /\ UNCHANGED <<fav, site, inboxN, announced, jobs, ledger, finN, engN, intervalOn, startup,
+                 deleted, userEn, userAu, sv, cv, pacv, up, booted, lockK, lockP, preBootJobFail>>
+
+CaughtUp ==                                        \* inbox.ts:246 caughtUp
+  /\ up /\ Free /\ bud.inbox > 0 /\ \E f \in Favs, c \in Links : inbox[f][c] = "unseen"
+  /\ Dec("inbox")
+  /\ inbox' = [f \in Favs |-> [c \in Links |-> IF inbox[f][c] = "unseen" THEN "seen" ELSE inbox[f][c]]]
+  /\ UNCHANGED <<fav, site, inboxN, announced, jobs, ledger, finN, engN, intervalOn, startup,
+                 deleted, userEn, userAu, sv, cv, pacv, up, booted, lockK, lockP, preBootJobFail>>
+
+\* 30 days elapse, hourly purge (assembly.ts:733-745, inbox.ts:250-252)
+Purge(f, c) ==
+  /\ up /\ Free /\ bud.purge > 0 /\ inbox[f][c] = "seen"
+  /\ Dec("purge")
+  /\ inbox' = [inbox EXCEPT ![f][c] = "none"]
+  /\ UNCHANGED <<fav, site, inboxN, announced, jobs, ledger, finN, engN, intervalOn, startup,
+                 deleted, userEn, userAu, sv, cv, pacv, up, booted, lockK, lockP, preBootJobFail>>
+
+-----------------------------------------------------------------------------
+(* ============================ upstream site ============================= *)
+
+SiteAdd(f, c) ==                                   \* new chapter published
+  /\ Free /\ bud.site > 0 /\ site[f][c] = -1
+  /\ Dec("site")
+  /\ site' = [site EXCEPT ![f][c] = 0]
+  /\ UNCHANGED <<fav, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn, startup,
+                 deleted, userEn, userAu, sv, cv, pacv, up, booted, lockK, lockP, preBootJobFail>>
+
+SiteDrop(f, c) ==                                  \* site removes a chapter (missing-check case)
+  /\ Free /\ bud.site > 0 /\ site[f][c] >= 0
+  /\ Dec("site")
+  /\ site' = [site EXCEPT ![f][c] = -1]
+  /\ UNCHANGED <<fav, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn, startup,
+                 deleted, userEn, userAu, sv, cv, pacv, up, booted, lockK, lockP, preBootJobFail>>
+
+SiteRename(f, c) ==                                \* same link, new title
+  /\ Free /\ bud.rename > 0 /\ site[f][c] >= 0
+  /\ Dec("rename")
+  /\ site' = [site EXCEPT ![f][c] = @ + 1]
+  /\ UNCHANGED <<fav, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn, startup,
+                 deleted, userEn, userAu, sv, cv, pacv, up, booted, lockK, lockP, preBootJobFail>>
+
+-----------------------------------------------------------------------------
+(* ======================= download lane (queue.ts) ======================= *)
+
+LaneClaim(j) ==                                    \* queue.ts:836-837 claim
+  /\ up /\ Free /\ jobs[j].st \in {"queued", "retry"}
+  /\ Cardinality(RunningJobs) < LaneSlots
+  /\ FixLaneBootGate => booted
+  /\ jobs' = [jobs EXCEPT ![j].st = "running", ![j].ph = "acq"]
+  /\ UNCHANGED <<fav, site, inbox, inboxN, announced, ledger, finN, engN, intervalOn, startup,
+                 deleted, userEn, userAu, sv, cv, pacv, mv>>
+
+\* download-lane.ts:753-764: pacer.acquire then createHooks (throws 'unknown
+\* module' pre-boot -> catch :1006 -> failed kind 'net', TERMINAL).
+LaneAcq(j) ==
+  /\ up /\ Free /\ jobs[j].st = "running" /\ jobs[j].ph = "acq"
+  /\ IF FixFinalizeIdem /\ jobs[j].c \in ledger[jobs[j].f]
+     THEN /\ jobs' = [jobs EXCEPT ![j].st = "done", ![j].ph = "none"]
+          /\ UNCHANGED <<pq, preBootJobFail>>
+     ELSE IF booted
+     THEN /\ pq' = Append(pq, [k |-> "job", p |-> BProc, j |-> j])
+          /\ jobs' = [jobs EXCEPT ![j].ph = "pace"]
+          /\ UNCHANGED preBootJobFail
+     ELSE /\ jobs' = [jobs EXCEPT ![j].st = "failed", ![j].ph = "none"]
+          /\ preBootJobFail' = TRUE
+          /\ UNCHANGED pq
+  /\ UNCHANGED <<fav, site, inbox, inboxN, announced, ledger, finN, engN, intervalOn, startup,
+                 deleted, userEn, userAu, sv, cv, token, granted, up, booted, lockK, lockP, bud>>
+
+\* runner.run() -> pack -> finalize + completeChapter (:943-969)
+LaneRun(j) ==
+  /\ up /\ Free /\ jobs[j].st = "running" /\ jobs[j].ph = "run"
+  /\ \/ /\ jobs' = [jobs EXCEPT ![j].ph = "fin"]
+        /\ ledger' = [ledger EXCEPT ![jobs[j].f] = @ \cup {jobs[j].c}]
+        /\ finN' = [finN EXCEPT ![jobs[j].f][jobs[j].c] = Min(@ + 1, 3)]
+        /\ UNCHANGED bud
+     \/ /\ bud.dl > 0 /\ Dec("dl")                  \* image failures -> retry (:815-821, queue.ts:878)
+        /\ jobs' = [jobs EXCEPT ![j].st = IF jobs[j].att + 1 < MaxAttempts THEN "retry" ELSE "failed",
+                                ![j].att = @ + 1, ![j].ph = "none"]
+        /\ UNCHANGED <<ledger, finN>>
+     \/ /\ bud.dl > 0 /\ Dec("dl")                  \* ENOSPC/EACCES/rename/404/anti-bot -> failed
+        /\ jobs' = [jobs EXCEPT ![j].st = "failed", ![j].ph = "none"]
+        /\ UNCHANGED <<ledger, finN>>
+  /\ UNCHANGED <<fav, site, inbox, inboxN, announced, engN, intervalOn, startup,
+                 deleted, userEn, userAu, sv, cv, pacv, up, booted, lockK, lockP, preBootJobFail>>
+
+\* handler finally { await hooks.dispose() } (:1012-1016) THEN applyOutcome
+\* 'done' (queue.ts:874-875): an async gap between finalize and 'done'.
+LaneDone(j) ==
+  /\ up /\ Free /\ jobs[j].st = "running" /\ jobs[j].ph = "fin"
+  /\ jobs' = [jobs EXCEPT ![j].st = "done", ![j].ph = "none"]
+  /\ UNCHANGED <<fav, site, inbox, inboxN, announced, ledger, finN, engN, intervalOn, startup,
+                 deleted, userEn, userAu, sv, cv, pacv, mv>>
+
+JobUser(j) ==                                      \* retry-all / cancel / pause / resume
+  /\ up /\ Free /\ bud.jobops > 0
+  /\ Dec("jobops")
+  /\ \/ /\ jobs[j].st \in {"failed", "cancelled"}   \* retry = chained fresh row (:281, :295-321)
+        /\ jobs' = Append(jobs, [jobs[j] EXCEPT !.st = "queued", !.ph = "none", !.att = 0])
+     \/ /\ jobs[j].st \in {"queued", "retry", "paused"}
+        /\ jobs' = [jobs EXCEPT ![j].st = "cancelled"]
+     \/ /\ jobs[j].st = "queued"
+        /\ jobs' = [jobs EXCEPT ![j].st = "paused"]
+     \/ /\ jobs[j].st = "paused"
+        /\ jobs' = [jobs EXCEPT ![j].st = "queued"]
+  /\ UNCHANGED <<fav, site, inbox, inboxN, announced, ledger, finN, engN, intervalOn, startup,
+                 deleted, userEn, userAu, sv, cv, pacv, up, booted, lockK, lockP, preBootJobFail>>
+
+-----------------------------------------------------------------------------
+
+SysNext ==
+  \/ Dispatch \/ Tick \/ Restart \/ Boot \/ Grant \/ Refill \/ BatchNext
+  \/ \E p \in Procs : Acq(p) \/ Fetch(p) \/ C2(p) \/ C3(p) \/ JoinDone(p)
+  \/ \E j \in 1..Len(jobs) : LaneClaim(j) \/ LaneAcq(j) \/ LaneRun(j) \/ LaneDone(j)
+
+EnvNext ==
+  \/ Crash \/ HardCrash \/ BatchStart \/ BatchCancel \/ CaughtUp
+  \/ \E b \in BOOLEAN : SetInterval(b) \/ SetStartup(b)
+  \/ \E f \in Favs : \/ RemoveA(f)
+                     \/ \E b \in BOOLEAN : Add(f, b) \/ SetEnabled(f, b) \/ SetAuto(f, b)
+                     \/ \E k \in {"check", "missing"} : CheckNow(f, k)
+                     \/ \E c \in Links : Ack(f, c) \/ Purge(f, c) \/ SiteAdd(f, c)
+                                         \/ SiteDrop(f, c) \/ SiteRename(f, c)
+  \/ \E j \in 1..Len(jobs) : JobUser(j)
+
+Next == SysNext \/ EnvNext
+
+\* Fairness: every SYSTEM step is weakly fair (the event loop runs, timers
+\* fire, the container restart policy restarts the process, bootstrap
+\* finishes, the network eventually answers or times out). Environment
+\* actions are unfair and finite (budgets).
+Fairness ==
+  /\ WF_vars(Dispatch) /\ WF_vars(Tick) /\ WF_vars(Restart) /\ WF_vars(Boot)
+  /\ WF_vars(Grant) /\ WF_vars(Refill) /\ WF_vars(BatchNext)
+  /\ \A p \in Procs : WF_vars(Acq(p)) /\ WF_vars(Fetch(p)) /\ WF_vars(C2(p)) /\ WF_vars(C3(p))
+                       /\ WF_vars(JoinDone(p))
+  /\ WF_vars(\E j \in 1..Len(jobs) : LaneClaim(j))
+  /\ WF_vars(\E j \in 1..Len(jobs) : LaneAcq(j))
+  /\ WF_vars(\E j \in 1..Len(jobs) : LaneRun(j))
+  /\ WF_vars(\E j \in 1..Len(jobs) : LaneDone(j))
+
+Spec == Init /\ [][Next]_vars /\ Fairness
+
+-----------------------------------------------------------------------------
+(* =============================== SAFETY ================================= *)
+
+SlotCap == Cardinality(running) <= MaxConc
+\* never two concurrent checks of the SAME favorite (scheduled vs manual vs batch)
+SingleFlight == \A f \in Favs :
+                  Cardinality({p \in Procs : chk[p].pc \notin {"idle", "join"} /\ chk[p].f = f}) <= 1
+\* idempotent detection
+NoDupInbox     == \A f \in Favs, c \in Links : inboxN[f][c] <= 1
+NoDupEngineJob == \A f \in Favs, c \in Links : engN[f][c] <= 1
+NoReDownload   == \A f \in Favs, c \in Links : finN[f][c] <= 1
+\* user intent is never silently reverted by a check
+NoResurrect      == \A f \in Favs : deleted[f] => ~fav[f].ex
+NoLostUserUpdate == \A f \in Favs : (fav[f].ex /\ ~deleted[f]) => (fav[f].en = userEn[f] /\ fav[f].au = userAu[f])
+\* pacing: no two paced requests to the host within one interval
+PacedSpacing == granted <= 1
+\* first sweep not wasted on 'registry not ready'
+FirstSweepNotWasted == ~wasted
+\* queued auto-downloads are not burned by a restart before bootstrap
+NoPreBootJobFail == ~preBootJobFail
+\* scheduler can always make progress: a live favorite that is idle (and
+\* interval>0) has SOME future dispatch trigger (timer or a completion)
+NoStrandedFavorite ==
+  (up /\ ~stopped /\ Free /\ intervalOn /\ (\E f \in Favs : Live(f) /\ f \notin running))
+    => (timer \/ running # {})
+
+TypeOK ==
+  /\ lockK \in {"free", "dispatch", "proc"}
+  /\ running \subseteq Favs
+  /\ \A f \in Favs : nd[f] \in {"none", "due", "wait"}
+  /\ Range(waitQ) \subseteq {f \in Favs : nd[f] = "wait"}
+  /\ token \in 0..Cap
+  /\ granted \in 0..3
+
+(* ============================== LIVENESS ================================ *)
+
+Stable(f) == fav[f].ex /\ fav[f].en /\ intervalOn
+\* every enabled favorite with interval>0 is checked (successfully) infinitely often
+L_Checked == \A f \in Favs : (<>[]Stable(f)) => ([]<>okBit[f] /\ []<>~okBit[f])
+\* a sweep tally is always eventually emitted (or lost to a crash)
+L_Digest == tally ~> ~tally
+\* a listed chapter of a stable favorite reaches the inbox
+L_Inboxed == \A f \in Favs, c \in Links :
+               (<>[](Stable(f) /\ site[f][c] >= 0)) => <>(inbox[f][c] # "none")
+\* a listed chapter of a stable auto-download favorite is eventually downloaded
+L_Delivered == \A f \in Favs, c \in Links :
+               (<>[](Stable(f) /\ fav[f].au /\ site[f][c] >= 0)) => <>(c \in ledger[f])
+
+(* ======================= REACHABILITY WITNESSES ========================= *)
+\* each must be VIOLATED by TLC (MC_witness_*.cfg)
+W_Inboxed     == ~(\E f \in Favs, c \in Links : inbox[f][c] = "unseen")
+W_Downloaded  == ~(\E f \in Favs, c \in Links :
+                     c \in ledger[f] /\ inbox[f][c] # "none" /\ c \notin InitSite
+                     /\ \E j \in 1..Len(jobs) : jobs[j].st = "done" /\ jobs[j].c = c)
+W_Parallel    == ~(Cardinality(running) = 2)
+W_BothChecked == ~(\A f \in Favs : okBit[f])
+\* action witnesses (PROPERTY [][~Event]_vars must be violated)
+\* digest emission = a scheduled completion that ends the sweep (scheduler.ts:294-305)
+W_Digest      == [][~(running # {} /\ running' = {} /\ up' /\ lockK' = "dispatch"
+                      /\ okBit' # okBit /\ \A g \in Favs : nd'[g] # "due")]_vars
+W_Recovery    == [][~(\E f \in Favs : lastFailed[f] /\ ~lastFailed'[f])]_vars
+W_RestartOk   == [][~(bud.crash < B_Crash /\ \E f \in Favs : okBit'[f] # okBit[f])]_vars
+W_RenameNoop  == [][~(\E f \in Favs, c \in Links :
+                        site[f][c] > 0 /\ <<c, 0>> \in fav[f].li /\ okBit'[f] # okBit[f]
+                        /\ engN' = engN)]_vars
+W_BatchDone   == [][~(bOn /\ ~bOn' /\ bq = <<>> /\ ~bCancel /\ up')]_vars
+W_Purged      == [][~(\E f \in Favs, c \in Links : inbox[f][c] = "seen" /\ inbox'[f][c] = "none")]_vars
+W_RetryDone   == [][~(\E j \in 1..Len(jobs) : jobs[j].att > 0 /\ jobs[j].st = "running"
+                                               /\ jobs'[j].st = "done")]_vars
+
+\* state bound for exploration
+JobBound == Len(jobs) <= 6
+=============================================================================

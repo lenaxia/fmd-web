@@ -1,0 +1,79 @@
+# TLA+ models of fmd-web
+
+Six bounded TLA+ models of the protocols where fmd-web had to be correct
+unattended. They were written against the 0.4.4 code (each README models
+the code as it was then, with `file:line` citations from that tree), found
+the bugs fixed in 0.5.0, and carry `fix_*` / `MC_fixed*` configs that state
+the corrected protocol. Shared rules for every model: [`CHARTER.md`](CHARTER.md).
+
+| Model | What it covers | Status | Fixed in 0.5.0 by |
+|---|---|---|---|
+| [`JobLifecycle/`](JobLifecycle/README.md) | download job states, lanes, cancel/pause/delete, resume, idempotency keys, crash recovery | F1–F7 REAL; all fixed. `MC_fixed` re-run on the 0.5.0 tree: no error, 11,448 distinct states | story 12 (`tsk-fabled-myriad-hauls`) |
+| [`EngineState/`](EngineState/README.md) | engine worker offload, shared cookie jar, anti-bot solve, login, main-thread blocking; `SiteLimiter.tla` (image pool × per-host limiter) | F1–F5 and F9 fixed (F5's walk moved to its own thread in story 18); F8 is a known limitation, F10/F11 observations — see README | stories 13 + 18 (`tsk-wrinkled-sequoia-endures`, `tsk-ebony-henna-strolls`) |
+| [`FavoritesPipe/`](FavoritesPipe/README.md) | scheduler → check → inbox + auto-download → lane → ledger, webhook digest | every faithful finding has a counterexample; the fixes landed with regression tests. The liveness and `fix_*` configs were never run (CPU budget, README status line) | stories 02, 03, 16 (`tsk-pitchy-musket-endures`, `tsk-valiant-lobster-restricts`, `tsk-skilled-geyser-feels`) |
+| [`LibraryLayout/`](LibraryLayout/README.md) | folder claim, finalize, rescan/relink, operator actions; `LayoutMigration.tla` (boot-time layout migration) | F1–F10 fixed | story 11 (`tsk-dual-column-verifies`) |
+| [`SyncInstall/`](SyncInstall/README.md) | catalog sync, module-tree sync and swap, D20 bootstrap | F1–F5, F7, F9 fixed; F12 (pin bump at boot) added with the fix | story 15 (`tsk-ebony-steeple-loses`) |
+| [`WsBackfill/`](WsBackfill/README.md) | WebSocket hub ring, hello/backfill/resync, client cache convergence | F1–F8 fixed (F7 was latent) | story 14 (`tsk-usable-moonlight-reviews`) |
+
+Every model has reachability witnesses (`MC_witness_*`, which TLC must
+violate, so the safety results are not vacuous) and mutants
+(`MC_mutant_*`, which remove one guard each, so TLC must find a
+violation). The per-config verdicts, state counts and every counterexample
+translated into a code scenario are in each model's README.
+
+## Running
+
+You need Java 11+ and `tla2tools.jar` from
+<https://github.com/tlaplus/tlaplus/releases>. `tla/tlc` is the wrapper
+every run script calls:
+
+```sh
+export TLA2TOOLS=/path/to/tla2tools.jar      # or drop it at tla/tla2tools.jar (gitignored)
+tla/JobLifecycle/run_all.sh MC_fixed.cfg     # one config, ~1–10 s
+tla/JobLifecycle/run_all.sh                  # every config of one model
+cd tla/WsBackfill && ../tlc -config MC_fixed.cfg WsBackfill.tla   # TLC by hand
+```
+
+| Model | Run script | Output |
+|---|---|---|
+| JobLifecycle | `./run_all.sh [cfg…]` | one summary line per config; logs in `/tmp/opencode/joblife-*.log` |
+| EngineState | `./run.sh [cfg…]` (`MC_*` → `EngineState.tla`, `SL_*` → `SiteLimiter.tla`) | `results/<cfg>.log`; `python3 trace_diff.py results/<cfg>.log` |
+| FavoritesPipe | `./run_all.sh [name…]` (name without `MC_` / `.cfg`) | `results/<name>.out`, `results/SUMMARY.txt` |
+| LibraryLayout | `./run.sh [cfg…]` (`MC_mig*` → `LayoutMigration.tla`) | `results/<cfg>.out`, `results/SUMMARY.txt` |
+| SyncInstall | `./run_all.sh [glob]` | `results/<cfg>.log`, `results/summary.txt` |
+| WsBackfill | `./run.sh MC_x.cfg` | `out/MC_x.log`; condensed trace on stdout (`trace.py`) |
+
+Knobs: `TLC=<other wrapper>`, `TLC_WORKERS` (default 1), `TLC_HEAP`
+(default `4g`), `TLC_TIMEOUT` (FavoritesPipe, WsBackfill). Configs are
+generated: `python3 gen_cfgs.py` (WsBackfill: `./gen.sh`) rewrites the
+checked-in `.cfg` files. A full model sweep takes from minutes to about
+an hour on one worker. Run one config at a time on shared machines.
+
+Only the summary files are tracked. Raw TLC logs, traces and state
+directories are regenerated and ignored (`tla/.gitignore`).
+
+## Reproduction tests vs regression tests
+
+The model READMEs cite reproduction tests at
+`server/test/tla-repro/<model>-*.test.ts`. Those reproductions asserted
+the **pre-fix** behaviour (each passed only while the bug was present),
+so they were not landed. Each finding is pinned by a corrected regression
+test, written to fail on the 0.4.4 code:
+
+| Reproduction (not tracked) | Regression test on main |
+|---|---|
+| `job-lifecycle-cancel-delete` | `server/test/runtime/job-lifecycle-cancel.test.ts`, `server/test/runtime/job-lifecycle-delete.test.ts` |
+| `job-lifecycle-duplicates` | `server/test/runtime/job-lifecycle-duplicates.test.ts` |
+| `engine-state-jar-merge` | `server/test/engine/services/engine-state-jar.test.ts` |
+| `engine-state-login-mainblock` | `server/test/engine/services/engine-state-login.test.ts`, `server/test/engine/services/engine-state-mainloop.test.ts` |
+| `library-layout-findings` | `server/test/jobs/library/library-layout-findings.test.ts` |
+| `sync-install-bootstrap` | `server/test/sync/sync-install-bootstrap.test.ts` |
+| `sync-install-lost-pending` | `server/test/sync/db/sync-install-lost-pending.test.ts` |
+| `sync-install-module-tree` | `server/test/sync/modules/sync-install-module-tree.test.ts` |
+| `sync-install-nonce-collision` | `server/test/sync/db/sync-install-nonce-collision.test.ts` |
+| `ws-backfill-hub` | `server/test/api/ws/ws-backfill-hub.test.ts` |
+| `ws-backfill-client` | `web/test/ws-convergence.test.tsx` |
+
+`server/test/tla-repro/favorites-pipe-engine.test.ts` and
+`favorites-pipe-scheduler.test.ts` are tracked: they were rewritten to
+assert the fixed behaviour (stories 02, 03, 16).

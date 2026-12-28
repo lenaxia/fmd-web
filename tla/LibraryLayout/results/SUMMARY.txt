@@ -1,0 +1,45 @@
+MC_f1_race_crossmodule | 5s | distinct=36 | depth=10 | traceStates=10 | Error: Invariant UniqueFolder is violated.
+MC_f1b_race_clobber | 7s | distinct=38 | depth=11 | traceStates=10 | Error: Invariant NoClobberOther is violated.
+MC_f1c_race_ledgerloss | 8s | distinct=40 | depth=11 | traceStates=11 | Error: Invariant LedgerNoLoss is violated.
+MC_f2_samemodule_sametitle | 8s | distinct=19 | depth=10 | traceStates=10 | Error: Invariant UniqueFolder is violated.
+MC_f3_favclaim_invisible | 9s | distinct=265 | depth=15 | traceStates=14 | Error: Invariant UniqueFolder is violated.
+MC_f4_selfclaim_crash | 7s | distinct=82 | depth=10 | traceStates=10 | Error: Invariant FolderStable is violated.
+MC_f4b_selfclaim_firstwriter | 7s | distinct=81 | depth=8 | traceStates=8 | Error: Invariant FirstWriterClean is violated.
+MC_f5_residue_crash | 7s | distinct=20 | depth=10 | traceStates=5 | Error: Invariant NoResidueAfterRecovery is violated.
+MC_f5b_dotfiles_in_tree | 7s | distinct=4 | depth=4 | traceStates=4 | Error: Invariant ScanSurfaceClean is violated.
+MC_f6_filename_relink | 9s | distinct=496 | depth=10 | traceStates=10 | Error: Invariant NoWrongRelink is violated.
+MC_f7_user_overwrite | 6s | distinct=11 | depth=7 | traceStates=6 | Error: Invariant NoUserOverwrite is violated.
+MC_faithful_dup_job | 8s | distinct=327 | depth=18 | traceStates=0 | Model checking completed. No error has been found.
+MC_faithful_happy | 8s | distinct=242 | depth=16 | traceStates=0 | Model checking completed. No error has been found.
+MC_faithful_holds | 227s | distinct=142070 | depth=27 | traceStates=0 | Model checking completed. No error has been found.
+MC_faithful_title_change | 10s | distinct=504 | depth=14 | traceStates=0 | Model checking completed. No error has been found.
+MC_fixed_concurrency | 224s | distinct=129096 | depth=27 | traceStates=0 | Model checking completed. No error has been found.
+MC_fixed_failures | 44s | distinct=21086 | depth=26 | traceStates=0 | Model checking completed. No error has been found.
+MC_fixed_happy | 11s | distinct=1607 | depth=21 | traceStates=0 | Model checking completed. No error has been found.
+MC_fixed_operator | 55s | distinct=24948 | depth=21 | traceStates=0 | Model checking completed. No error has been found.
+MC_mig_f10_retry_recomputes | 7s | distinct=1832 | depth=15 | traceStates=15 | Error: Invariant MigSeriesOneFolder is violated.
+MC_mig_f10b_idempotence | 9s | distinct=3473 | depth=14 | traceStates=14 | Error: Invariant MigIdempotent is violated.
+MC_mig_f8_crash_split | 7s | distinct=2081 | depth=11 | traceStates=11 | Error: Invariant MigNoLostFile is violated.
+MC_mig_f8b_crash_series_split | 8s | distinct=2736 | depth=13 | traceStates=13 | Error: Invariant MigSeriesFilesOneFolder is violated.
+MC_mig_f9_prune_userdir | 6s | distinct=322 | depth=6 | traceStates=6 | Error: Invariant MigNoUserDirPrune is violated.
+MC_mig_fixed | 31s | distinct=84828 | depth=32 | traceStates=0 | Model checking completed. No error has been found.
+MC_mig_mutant_no_claim_seed | 7s | distinct=3042 | depth=14 | traceStates=14 | Error: Invariant MigUnique is violated.
+MC_mig_mutant_no_collision_check | 7s | distinct=336 | depth=6 | traceStates=6 | Error: Invariant MigStrayUntouched is violated.
+MC_mig_witness_collision_left | 7s | distinct=340 | depth=6 | traceStates=6 | Error: Invariant NotCollisionLeft is violated.
+MC_mig_witness_crash_recovered | 7s | distinct=3205 | depth=14 | traceStates=14 | Error: Invariant NotCrashRecovered is violated.
+MC_mig_witness_migrated | 6s | distinct=757 | depth=12 | traceStates=12 | Error: Invariant NotMigrated is violated.
+MC_mutant_direct_write | 6s | distinct=8 | depth=5 | traceStates=4 | Error: Invariant NoPartialAtFinal is violated.
+MC_mutant_ignore_diskclaim | 8s | distinct=17 | depth=7 | traceStates=6 | Error: Invariant UnattributedRespected is violated.
+MC_mutant_no_claimant_check | 7s | distinct=19 | depth=10 | traceStates=10 | Error: Invariant UniqueFolder is violated.
+MC_mutant_no_persisted_lookup | 7s | distinct=51 | depth=10 | traceStates=10 | Error: Invariant FolderStable is violated.
+MC_mutant_replace_untracked | 7s | distinct=11 | depth=7 | traceStates=6 | Error: Invariant NoUserOverwrite is violated.
+MC_mutant_rescan_delete | 7s | distinct=23 | depth=8 | traceStates=7 | Error: Invariant ReconcileNoDiskWrite is violated.
+MC_mutant_rescan_guess | 9s | distinct=374 | depth=10 | traceStates=10 | Error: Invariant NoWrongRelink is violated.
+MC_mutant_stage_inside | 6s | distinct=12 | depth=5 | traceStates=5 | Error: Invariant NoResidueAfterRecovery is violated.
+MC_witness_correct_relink | 8s | distinct=153 | depth=9 | traceStates=9 | Error: Invariant NotCorrectRelink is violated.
+MC_witness_crash_recovered | 7s | distinct=21 | depth=9 | traceStates=7 | Error: Invariant NotRecoveredAfterCrash is violated.
+MC_witness_dup_suffixed | 7s | distinct=21 | depth=11 | traceStates=11 | Error: Invariant NotDupSuffixed is violated.
+MC_witness_happy | 7s | distinct=33 | depth=11 | traceStates=11 | Error: Invariant NotHappyDone is violated.
+MC_witness_missing_reported | 6s | distinct=17 | depth=8 | traceStates=8 | Error: Invariant NotMissingReported is violated.
+MC_witness_title_stable | 7s | distinct=37 | depth=8 | traceStates=7 | Error: Invariant NotTitleStable is violated.
+MC_witness_unattrib_suffixed | 7s | distinct=21 | depth=7 | traceStates=6 | Error: Invariant NotUnattribSuffixed is violated.

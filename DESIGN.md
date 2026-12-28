@@ -46,7 +46,9 @@ unchanged** — one ecosystem, one module set, no fork of site adapters.
 
 ### Non-Goals (v1)
 
-- Multi-user tenancy (single-user self-host; optional single password).
+- Multi-user tenancy (single-user self-host; no user auth in the app — the
+  optional password was removed in 0.3.2, and since 0.5.0 a reverse proxy is
+  required and owns user authentication, see §8 / docs/REVERSE-PROXY.md).
 - Windows-specific behaviors (registry, self-update exe). Filename
   truncation/path-length **behavior is deliberately Windows-desktop-parity**
   (Decision D5) since `CurrentMaxFileNameLength` semantics are
@@ -56,7 +58,10 @@ unchanged** — one ecosystem, one module set, no fork of site adapters.
 - **Full site coverage in v1**: browser/subprocess-dependent sites are
   knowingly degraded and published as per-module capability flags (§5.9–5.11).
 - `DoCheckMissing` (file-system-based missing-chapter detection,
-  `uFavoritesManager.pas:397–529`) — out of scope (D15).
+  `uFavoritesManager.pas:397–529`) — out of v1 scope (D15). Since 0.3.2 a
+  manual, report-only missing-chapter check ships (`checkMissing` in
+  `server/src/jobs/favorites/engine.ts`: the stored downloaded list diffed
+  against the live chapter list — not a file-system scan).
 
 ### Revision-log
 
@@ -586,8 +591,9 @@ Parity with `TFavoriteThread.DoCheck` (`uFavoritesManager.pas:329–395`):
    `downloaded_chapters` (dual-write, `:1131–1133`).
 5. Scheduling/multi-threading: favorites checked with bounded concurrency
    (`OptionMaxFavoriteThreads` analog).
-6. `DoCheckMissing` (file-based detection, `:397–529`) — **out of scope**
-   (D15); the tag-100 "transfer favorite" bulk-ingest case (`:356–361`)
+6. `DoCheckMissing` (file-based detection, `:397–529`) — **out of v1 scope**
+   (D15; since 0.3.2 a manual report-only check exists — the reverse
+   link-diff, `jobs/favorites/engine.ts` `checkMissing`); the tag-100 "transfer favorite" bulk-ingest case (`:356–361`)
    ships as the favorites-import command (D4).
 
 ### 7.3 Packing (v3, Round-2 M5 — memory/streaming)
@@ -798,7 +804,7 @@ fmd-web/
 | D12 | Same-module concurrency (Round-2 C3) | **concurrent, FMD2-faithful**: shared per-module state service (cookies/Storage/Account/settings/bypass/limiter) with defined locking; Lua engine locals stay per-worker (§5.3) |
 | D13 | zstd (Round-2 M3) | **omit from `Accept-Encoding` by default** (advertise only what we decode: gzip/deflate/br); documented divergence; decoder add-on if smoke tests show sites breaking |
 | D14 | "Popular" endpoint (Round-2 minor) | replaced by `/latest` (jdn DESC) and `/title`; no popularity data exists in schema |
-| D15 | `DoCheckMissing` scope | **out of v1**; favorites-import command covers the transfer-favorite case |
+| D15 | `DoCheckMissing` scope | **out of v1**; favorites-import command covers the transfer-favorite case. Since 0.3.2: manual report-only missing-chapter check (reverse link-diff, no file-system scan; `jobs/favorites/engine.ts` `checkMissing`) |
 | D16 | PDF packing memory (Round-2 M5) | **streaming/append writer commitment**, disk-backed, 512 MB per-job budget, `pack` failure is retryable |
 | D17 | `pb` (lua-protobuf) — Round-3 M1 | **protobufjs-backed `package.preload['pb']` shim** (`decode`/`encode`/`load`) — covers MangaPlus and `utils/protoc.lua`'s `has_pb` branch; on the §8 require allowlist; MangaPlus in Phase-0 seed |
 | D18 | zstd add-on trigger | concrete: nightly live-smoke auto-detects undecoded bodies (content-type/body mismatch); **≥2 affected modules in one week** flips the decoder on and `Accept-Encoding` gains zstd |

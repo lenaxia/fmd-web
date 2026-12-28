@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# TLC wrapper used by every tla/<Model>/run*.sh: tlc [TLC args...] Spec.tla
+# (run from the spec's directory). Needs Java 11+ and tla2tools.jar:
+#   TLA2TOOLS=/path/to/tla2tools.jar   (default: tla/tla2tools.jar, untracked,
+#   then /workspace/.local/tla/tla2tools.jar — the dev sandbox install)
+#   TLC_WORKERS=N                      (default 1; the models are sized for 1–2)
+#   TLC_HEAP=4g                        (default 4g)
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+jar="${TLA2TOOLS:-}"
+if [ -z "$jar" ]; then
+  for candidate in "$here/tla2tools.jar" /workspace/.local/tla/tla2tools.jar; do
+    if [ -f "$candidate" ]; then jar="$candidate"; break; fi
+  done
+fi
+if [ -z "$jar" ] || [ ! -f "$jar" ]; then
+  echo "tla/tlc: tla2tools.jar not found — download it from https://github.com/tlaplus/tlaplus/releases" >&2
+  echo "         and set TLA2TOOLS=/path/to/tla2tools.jar (or drop it at tla/tla2tools.jar)" >&2
+  exit 2
+fi
+workers="${TLC_WORKERS:-1}"
+exec nice -n 15 java -XX:+UseSerialGC -XX:ActiveProcessorCount="$workers" -Xmx"${TLC_HEAP:-4g}" \
+  -cp "$jar" tlc2.TLC -workers "$workers" -cleanup "$@"

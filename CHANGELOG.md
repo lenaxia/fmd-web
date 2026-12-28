@@ -6,6 +6,22 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-28
+
+- **Release prep: version 0.5.0, upgrade notes, TLA+ models in the repo
+  (story 21, `tsk-profane-ironwood-hauls`)** — the root `package.json`
+  (and the workspace mirrors) read 0.5.0, so `/healthz`, the boot log and
+  the OpenAPI document report it. `docs/RELEASE-NOTES.md` gains 0.4.x and
+  0.5.0 sections with the 0.4.x → 0.5.0 upgrade steps (the required
+  reverse proxy first). The six TLA+ models behind the v0.5 fixes
+  (`tla/JobLifecycle`, `EngineState`, `FavoritesPipe`, `LibraryLayout`,
+  `SyncInstall`, `WsBackfill`) are now tracked with a `tla/README.md`
+  index and a portable `tla/tlc` wrapper; raw TLC logs stay untracked.
+  The eleven `server/test/tla-repro/` reproductions that asserted the
+  pre-fix behaviour were not landed — each has a corrected regression
+  test elsewhere in `server/test/` or `web/test/` (map in
+  `tla/README.md`).
+
 - **Fixed: favorites correctness sweep (story 26,
   `tsk-scenic-sleeper-wiggles`)** — auto-download jobs now carry the
   favorite's key (`payload.mangaKey`; the job service dropped it), so a

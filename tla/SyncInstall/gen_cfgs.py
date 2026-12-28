@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Generates the MC_*.cfg files of tla/SyncInstall (run: python3 gen_cfgs.py)."""
+
+BASE = dict(
+    Ids='{"c1"}', ApiW='{"a1"}', MaxUp=2, MaxUpChange=1, MaxIno=3, MaxApiCalls=1,
+    Retries=3, MaxCrash=1, MaxNetFail=1, MaxStoreFail=0, MaxOp=0, MaxPinChange=0,
+    MaxBadTree=0, Collide='FALSE', AllowBadUpstream='FALSE', ApiModule='FALSE',
+    MutInPlace='FALSE', MutReceiptFirst='FALSE', MutNoInvalidate='FALSE',
+    MutShaFirst='FALSE', MutNoValidate='FALSE', MutSidecarAnySha='FALSE',
+    MutRepend304='FALSE', MutNoBackup='FALSE',
+)
+
+SAFE = ("TypeOK NoPartialRead ReceiptConsistent InstalledComplete FtsMatches NoResurrect "
+        "BootDoneInstalled TreeNeverLost NoBrokenTree NoMixedRegistry RegistryCurrent")
+
+CFGS = {
+    # ---- faithful, expected to HOLD ----
+    "MC_catalog": (dict(), SAFE + " NoBadRead", "DoneStable", None),
+    "MC_catalog2": (dict(Ids='{"c1","c2"}', MaxCrash=1, MaxNetFail=1, MaxUpChange=1, MaxApiCalls=1),
+                    SAFE, "DoneStable", None),
+    "MC_storage": (dict(MaxStoreFail=1, MaxNetFail=0, MaxCrash=0),
+                   SAFE + " NoBadRead", "DoneStable", None),
+    "MC_modules": (dict(ApiModule='TRUE', MaxStoreFail=0, MaxCrash=1, MaxBadTree=1,
+                        MaxNetFail=1, ApiW='{}'),
+                   "TypeOK NoBrokenTree NoMixedRegistry RegistryCurrent BootDoneInstalled",
+                   "DoneStable", None),
+    "MC_live": (dict(MaxNetFail=2, MaxCrash=1, ApiW='{}'), "TypeOK", None,
+                "BootEventuallyDone"),
+    "MC_live_api": (dict(MaxNetFail=1, MaxCrash=0, ApiModule="TRUE", MaxApiCalls=1, MaxUpChange=0), "TypeOK", None,
+                    "BootEventuallyDone ApiModuleReturns WorkersReturn"),
+    # ---- faithful, expected to be VIOLATED (findings) ----
+    "MC_F1_collide_partial": (dict(Collide='TRUE', MaxCrash=0, MaxNetFail=0), "NoPartialRead", None, None),
+    "MC_F1_collide_receipt": (dict(Collide='TRUE', MaxCrash=0, MaxNetFail=0), "ReceiptConsistent InstalledComplete", None, None),
+    "MC_F2_lost_pending": (dict(MaxCrash=0, MaxNetFail=0), "NoLostPending", None, None),
+    "MC_F3_swap_gap": (dict(ApiModule='TRUE', MaxCrash=1, MaxNetFail=0, ApiW='{}'), "TreeNeverLost", None, None),
+    "MC_F4_mixed_sweep": (dict(ApiModule='TRUE', MaxCrash=1, MaxPinChange=1, MaxNetFail=0, ApiW='{}'),
+                          "NoMixedRegistry", None, None),
+    "MC_F5_stale_registry": (dict(ApiModule="TRUE", MaxCrash=1, MaxPinChange=1, MaxStoreFail=1, MaxNetFail=0, ApiW="{}"),
+                             "RegistryCurrent", None, None),
+    "MC_F6_retry_exhaust": (dict(MaxNetFail=3, MaxCrash=0, ApiW='{}'), "TypeOK", None, "BootEventuallyDone"),
+    "MC_F7_cancel_done": (dict(MaxCrash=1, MaxNetFail=0, ApiW='{}'), "TypeOK", "CancelSticks", None),
+    "MC_F8_bad_upstream": (dict(AllowBadUpstream='TRUE', MaxCrash=0, MaxNetFail=0, ApiW='{}'), "NoBadRead", None, None),
+    "MC_F9_operator": (dict(MaxOp=1, MaxCrash=1, MaxNetFail=0, ApiW='{}'), "BootDoneInstalled", None, None),
+    "MC_F10_resurrect_after_crash": (dict(MaxStoreFail=1, MaxCrash=1, MaxNetFail=0), "NoResurrect", None, None),
+    "MC_operator_fts": (dict(MaxOp=1, MaxCrash=0, MaxNetFail=0, ApiW='{}'), "FtsMatches NoPartialRead", None, None),
+    # ---- mutations: each MUST be violated ----
+    "MC_mutant_inplace": (dict(MutInPlace='TRUE', MaxCrash=0, MaxNetFail=0, ApiW='{}'), "NoPartialRead", None, None),
+    "MC_mutant_receiptfirst": (dict(MutReceiptFirst='TRUE', MaxNetFail=0, ApiW='{}'), "ReceiptConsistent", None, None),
+    "MC_mutant_noinvalidate": (dict(MutNoInvalidate='TRUE', MaxNetFail=0), "ReceiptConsistent", None, None),
+    "MC_mutant_shafirst": (dict(MutShaFirst='TRUE', MaxNetFail=0, ApiW='{}'), "NoLostPending", None, None),
+    "MC_mutant_novalidate": (dict(MutNoValidate='TRUE', MaxBadTree=1, MaxNetFail=0, MaxCrash=0, ApiW='{}'),
+                             "NoBrokenTree", None, None),
+    "MC_mutant_sidecar": (dict(MutSidecarAnySha='TRUE', MaxOp=1, MaxCrash=0, MaxNetFail=0, ApiW='{}'),
+                          "FtsMatches", None, None),
+    "MC_mutant_repend": (dict(MutRepend304='TRUE', MaxNetFail=1, MaxCrash=0, MaxApiCalls=1), "NoResurrect", None, None),
+    "MC_mutant_nobackup": (dict(MutNoBackup='TRUE', ApiModule='TRUE', MaxStoreFail=1, MaxCrash=0,
+                                MaxNetFail=0, ApiW='{}'), "TreeNeverLost", None, None),
+    # ---- reachability witnesses: each MUST be violated ----
+    "MC_witness_bootdone": (dict(MaxCrash=0, MaxNetFail=0, ApiW='{}'), "NotBootDone", None, None),
+    "MC_witness_updated": (dict(MaxCrash=0, MaxNetFail=0), "NotUpdated", None, None),
+    "MC_witness_304": (dict(MaxCrash=0, MaxNetFail=0), "Not304", None, None),
+    "MC_witness_ratestop": (dict(Ids='{"c1","c2"}', MaxCrash=0, MaxNetFail=1, MaxUpChange=0), "NotRateStop", None, None),
+    "MC_witness_fts": (dict(MaxCrash=0, MaxNetFail=0, ApiW='{}'), "NotFts", None, None),
+    "MC_witness_treeupgrade": (dict(ApiModule='TRUE', MaxPinChange=1, MaxCrash=1, MaxNetFail=0, ApiW='{}'),
+                               "NotTreeUpgraded", None, None),
+    "MC_witness_recovered": (dict(MaxCrash=1, MaxNetFail=0, ApiW='{}'), "NotRecoveredDone", None, None),
+    "MC_witness_batchresume": (dict(MaxCrash=1, MaxNetFail=0, ApiW='{}'), "NotBatchResumed", None, None),
+    "MC_witness_apimodule": (dict(ApiModule='TRUE', MaxCrash=0, MaxNetFail=0, ApiW='{}'), "NotApiModuleOk", None, None),
+}
+
+for name, (over, invs, props, live) in CFGS.items():
+    c = dict(BASE, **over)
+    lines = ["SPECIFICATION Spec", "CONSTANTS"]
+    lines += [f"  {k} = {v}" for k, v in c.items()]
+    lines.append("CONSTRAINT StateConstraint")
+    lines.append("INVARIANTS " + invs)
+    ps = " ".join(x for x in (props, live) if x)
+    if ps:
+        lines.append("PROPERTIES " + ps)
+    lines.append("CHECK_DEADLOCK FALSE")
+    open(f"{name}.cfg", "w").write("\n".join(lines) + "\n")
+print(len(CFGS), "configs written")

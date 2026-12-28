@@ -1,5 +1,334 @@
 # Release notes — fmd-web
 
+## 0.5.0 — 2026-12-28
+
+**Released:** 2026-12-28 · **Tag:** `v0.5.0` (annotated, created after
+the release audit) · **Commits:** `v0.4.4..` → `8991b66` (PR #1: the 17
+v0.5 correctness fixes) → `f5920d6` (PR #2: pull-request CI) →
+`795a582` (PR #6: e2e import race) → `8fe6a9a` (PR #3: required reverse
+proxy) → `da6a18d` (PR #4: favorites correctness sweep) → the
+release-prep commit (release head)
+
+The "safe and correct unattended" release. Six TLA+ models (now in
+`tla/`) and a UX/API/operator review battery found the ways the pipe
+went wrong when nobody was watching: duplicate or resurrected jobs, a
+server crash on delete, lost cookies, live updates that reverted, a
+favorite that treated its whole backlog as new, broken catalogs that
+replaced good ones, two series in one folder. Each one is fixed, with a
+regression test that fails on 0.4.4. The deployment is now safe by
+construction: **a reverse proxy is required**, and the app refuses
+connections it cannot trust. Per-fix detail is in `CHANGELOG.md`
+`[0.5.0]`.
+
+### Upgrading from 0.4.x
+
+Back up the data volume first. 0.5.0 migrates in place (new `app.db`
+keys, a journaled library-layout pass, a boot sweep of old staging
+leftovers) and has no downgrade path.
+
+**1. BREAKING — put the app behind a reverse proxy (PR #3, story 20).**
+fmd-web has no login, and 0.4.x published port 3000 on every interface:
+anyone on the LAN had full control, and any website you visited could
+rotate the API token or set the global proxy with a cross-site request.
+0.5.0 accepts connections only from loopback and `FMD_TRUSTED_PROXIES`,
+checks the Host against `FMD_PUBLIC_ORIGIN` (DNS rebinding), and refuses
+cross-site state-changing requests and WebSocket upgrades. Pick one
+shape (details: [`docs/REVERSE-PROXY.md`](REVERSE-PROXY.md)):
+
+- **Repo compose, this machine only (the new default).**
+  `docker compose -f docker/compose.yml up -d` now starts a digest-pinned
+  Caddy `proxy` in front of `app`. The app's port is no longer
+  published, and the proxy listens on **`127.0.0.1:8080` only**: open
+  <http://localhost:8080> instead of `:3000`. Bookmarks, uptime checks
+  and scripts that used `host:3000` move to `localhost:8080`.
+- **LAN or internet: an explicit overlay that requires SSO.** Add
+  `-f docker/compose.public.yml` and set `FMD_SITE_ADDRESS` (a DNS name
+  gets automatic TLS), `FMD_PUBLIC_ORIGIN` (the URL people type) and
+  `FMD_AUTH` (`authelia`, `authentik` or `oauth2-proxy`, snippets in
+  `docker/caddy-auth/`). The overlay refuses to start without all
+  three, and `FMD_AUTH=none` answers 403. It needs Docker Compose
+  ≥ 2.24. Optional: `FMD_BIND_ADDRESS`, `FMD_HTTP_PORT`,
+  `FMD_HTTPS_PORT`.
+- **Behind your own proxy (Traefik, nginx, Caddy, k8s ingress).** Stop
+  publishing the app port to the network, set
+  `FMD_TRUSTED_PROXIES` to the proxy's address, CIDR or container name,
+  and set `FMD_PUBLIC_ORIGIN` to your URL. **`FMD_PUBLIC_ORIGIN` is
+  required whenever `FMD_TRUSTED_PROXIES` is set**: the app exits at boot
+  (`FATAL: FMD_PUBLIC_ORIGIN is required …`, exit 2) without it. The
+  proxy must pass the original `Host` (or overwrite `X-Forwarded-Host`)
+  and support WebSocket upgrades on `/ws`; allow 100 MB uploads (FMD2
+  import).
+- **Plain `docker run`.** Use the two-container form in the README
+  quickstart (app with no `-p`, Caddy on `127.0.0.1:8080`).
+
+What a missed step looks like: `403 forbidden` (`untrusted_peer`, the
+body names `FMD_TRUSTED_PROXIES`), `421 misdirected_request`
+(`host_not_allowed`: fix `FMD_PUBLIC_ORIGIN`), or `403 cross_origin`
+for a browser on another origin. `/healthz` and `/readyz` stay open to
+any peer, so container and k8s probes keep working. `FMD_ALLOW_DIRECT=1`
+admits any peer for throwaway tests only (WARNING banner at boot).
+
+**2. API scripts.** Scripts that send no `Origin` header (curl, the
+*arr-style token clients) keep working through the proxy, with the same
+token. These responses changed:
+
+- Settings secrets are write-only. `GET /api/settings` and
+  `/api/modules` return `proxy.passSet` / `webhook.secretSet` instead of
+  the proxy password and webhook secret. On `PUT`, an omitted `pass` /
+  `secret` keeps the stored value and `""` clears it. A proxy password
+  is kept only while host and user are unchanged, a webhook secret only
+  while the URL is unchanged. New error codes: `forbidden`,
+  `misdirected_request`.
+- Re-enqueueing a chapter that is already downloaded returns the live
+  job, or `409 already_downloaded`; pass `redownload: true` to download
+  it again. Batch download lists such chapters in a new `skipped` field.
+  There is at most one live job per chapter.
+- Job reads include `idempotencyKey`, and job rows (REST and WebSocket)
+  carry an optional `siteName`. WebSocket frames gain `epoch` and
+  `replay` (additive).
+- Triage gains the causes `module_broken` and `engine_fault`; `other`
+  covers fewer failures, so `POST /api/triage/retry {"cause":"other"}`
+  retries fewer rows. Tolerate cause values you do not know.
+- A save-to that is absolute or escapes the library root (`..`) is
+  rejected with `400`. Save-to is always relative to the library root
+  (`library/`); the UI placeholder no longer suggests
+  `library/<site>/<manga>`.
+- The favorites list re-import answers `409` ("removed during the
+  import — skipped") for a favorite that was deleted or transferred to
+  another site while its live fetch ran, and writes nothing; a website
+  transfer in the same race answers `404`. Before, a re-import
+  recreated the favorite.
+- `POST /api/favorites` fetches the series first (to seed its known
+  chapters, FMD2 parity) and returns `502` if the site cannot be
+  reached; no favorite is created then.
+- `/api/info` fills the series URL before GetInfo (FMD2 `uData.pas`
+  parity), and an anti-bot page or failed fetch is a `502
+  upstream_error` instead of an "N/A" series.
+- Module rows carry an optional `optionValues` (additive).
+
+**3. Check these settings.**
+
+- `FMD_HTTP_ALLOW_HOSTS` now defaults to `*` in the image and compose
+  (any public host; private and link-local IP literals stay refused).
+  If you left it unset on 0.4.x to keep module traffic loopback-only,
+  set it explicitly to a host list.
+- The global proxy and `FMD_HTTP_ALLOW_HOSTS` now apply to every
+  outbound path, page images and covers included, and a dead proxy fails
+  the request instead of going direct. A site whose images come from an
+  off-list CDN needs that CDN in a narrowed allow-list.
+- Favorites with an absolute save-to: their downloads now fail with a
+  clear reason in Attention. Edit the save-to to a path relative to the
+  library root, then Retry: a favorite's auto-download retries with the
+  favorite's current save-to. Manual downloads and rows queued before
+  0.5.0 keep their own save-to.
+- `FMD_CATALOG_LIVE_CONCURRENCY` is capped at 4.
+- Changing `FMD2_LUA_SHA` on an existing data dir now runs a module sync
+  at boot (a refused sync keeps the installed tree and logs it).
+
+**4. One-time effects on the first 0.5.0 boot.**
+
+- Proxy, output defaults and per-module settings are saved in `app.db`
+  from now on. Settings an earlier version lost on restart must be set
+  once more.
+- Download rows a restart failed with "unknown module" are re-enqueued
+  once.
+- Old `.tmp-` staging folders and legacy work dirs are removed. Existing
+  series keep the folder they already use; nothing in the library is
+  moved.
+- A not-downloaded chapter whose inbox row was already purged may appear
+  in the inbox once more, then never again.
+- Memory: about +115 MB RSS while the live-scrape walk thread is warm
+  (it starts on the first browse and stops after 60 s idle).
+
+### What changed
+
+- **Required reverse proxy** — network guard, write-only secrets,
+  bundled Caddy, `docs/REVERSE-PROXY.md` (Caddy, Traefik, nginx,
+  Authelia, Authentik, PocketID). Cross-origin redirects no longer
+  forward `Cookie` or `Authorization`.
+- **Jobs** — deleting a running job never crashes the server; cancel,
+  pause and delete win in every window of a download; one live job per
+  chapter; a SIGTERM drain leaves the job resumable.
+- **Favorites** — a new favorite seeds its current chapters as known
+  (no 1219-chapter backlog); the scheduler always runs, starts after the
+  bootstrap and picks up new favorites; checks are single-flight per
+  favorite and never resurrect a deleted favorite or revert an edit.
+  Auto-downloads carry the favorite's key again, so finished chapters
+  merge into that favorite's list; Retry and Resume of an auto-download
+  use the favorite's current save-to; transfer and list import never
+  write back a stale row.
+- **Library** — one folder per series (the whole sanitized title),
+  staging outside the library, no overwrite of files the ledger does not
+  record, no cross-series relink, a journaled layout migration.
+- **Engine** — browsing and login run off the main thread (the
+  live-scrape walk on its own thread); cookie updates are never lost or
+  reverted; login cookies reach later requests and survive a restart.
+- **Live updates** — a stale refetch never reverts a newer update, a
+  server restart forces a resync, replays fire no toasts, deletes leave
+  no ghost rows.
+- **Sync** — catalogs and module trees are validated before they
+  replace anything; a broken catalog repairs itself; pin bumps are
+  honored; concurrent syncs join.
+- **Errors and triage** — a site failure says what failed instead of
+  "server unreachable"; Attention shows site names and separates site
+  bugs from fmd-web faults.
+- **Outbound** — fail-closed proxy and allow-list on every path;
+  quickstart installs reach live sites; the first-run bootstrap retries
+  with backoff until it succeeds.
+- **Versioning and license** — `/healthz`, Settings → About and the
+  OpenAPI document report the release version from the root
+  `package.json`; license metadata says `GPL-2.0-only`.
+- **CI and tests** — every PR into main runs the full 14-gate battery on
+  amd64 (`.github/workflows/ci.yml`, the same `gates.yml` as the release
+  workflow); flaky tests were fixed and retries reduced; the weekly
+  site-liveness check runs again.
+- **TLA+ models** — `tla/` (index: `tla/README.md`): JobLifecycle,
+  EngineState, FavoritesPipe, LibraryLayout, SyncInstall, WsBackfill.
+
+### Known issues
+
+- **x64 V8 crash in CI (nodejs/node#67556, open).** The offline vitest
+  suite can die with `Check failed: jit_page.has_value()` followed by
+  `ERR_IPC_CHANNEL_CLOSED`, about once in 100–300 runs, in Node 24 on
+  x64 processes that load Emscripten wasm (wasmoon). Re-run the job; a
+  repeat on the same commit is not this flake (`docs/runbook.md`).
+- **Known-broken modules: the same set as 0.1.0.** 83 of 454 modules
+  carry a known-broken flag (`madara.run_html_load` 76,
+  `fmd.subprocess` 3, `webdriver.bypass` 4), shown in-app
+  (`known_broken_flags` on `/api/modules`, Settings badges); the list is
+  in §3 of the 0.1.0 notes below, and the machine-readable source is
+  `server/test/engine/registry/registration-summary.json`. 5 of 417 Lua
+  files still fail to register (98.8%).
+- Modules do not yet receive saved option values at run time (the engine
+  hands Lua the defaults); the values are stored and shown.
+- The SSO snippets in `docker/caddy-auth/` are untested against a live
+  identity provider.
+- With `FMD_HTTP_ALLOW_HOSTS=*`, a public hostname that resolves to a
+  private address is not refused (only IP literals are). Narrow the
+  allow-list if that matters for your network.
+
+### Version string
+
+`package.json` (root and the four workspaces), `/healthz`, the boot log
+and the OpenAPI `info.version` read **0.5.0**. The image's
+`org.opencontainers.image.version` label comes from the tag
+(`FMD_WEB_VERSION`), and the build fails if it disagrees with
+`package.json`.
+
+---
+
+## 0.4.4 — 2026-12-05
+
+**Released:** 2026-12-05 · **Tag:** `v0.4.4` (annotated) · **Commits:**
+`4fe53ff` (queue ladder) → `2ec4a54` (evidence) → `6f6231f` (release
+notes, release head)
+
+The queue-ordering release. The download queue renders by one
+deterministic ladder — running > failed > paused > queued > done or
+cancelled, newest change first within a tier — defined once in
+`@fmd/contract` and used by the server's paging and the Downloads page.
+The active download is always on page 1, and the list re-sorts live as
+WebSocket updates land. The cursor's opaque contents changed (no wire
+schema change).
+
+**Upgrading from 0.4.3:** repull and recreate the container. No settings
+change.
+
+---
+
+## 0.4.3 — 2026-12-05
+
+**Released:** 2026-12-05 · **Tag:** `v0.4.3` (annotated) · **Commits:**
+`c4ea0f6` (union search) → `cf94ba2` (release notes, release head)
+
+The search-quality release. The all-sites union search is **ranked**
+(exact title > prefix > word boundary > substring > summary/genre-only
+matches, chapter count then site name as tiebreaks; zero-chapter and
+"Updating" rows sink, never hide), **deduplicated** per (site,
+canonical title) — the v1 walk could re-serve rows across pages — and
+**visually disambiguated** (cover thumbnails through `/api/cover`, an
+"exact match" badge, muted de-prioritized rows). Result rows carry a
+`relevance` object and an optional `cover`.
+
+**Upgrading from 0.4.2:** repull and recreate. API clients holding a v1
+union-search cursor get a typed 400; start the search again.
+
+---
+
+## 0.4.2 — 2026-12-05
+
+**Released:** 2026-12-05 · **Tag:** `v0.4.2` (annotated) · **Commits:**
+`bd74394` (v0.4.1 incident fixes) → … → `8dea037` (release head); 17
+commits over 0.4.1
+
+The UX-redesign release, plus the fixes for the first real deployment's
+incidents.
+
+### Fixes from the 0.4.1 deployment (`bd74394`)
+
+- The all-sites union search no longer runs the server out of memory on
+  the first search after the bootstrap: FTS sidecars are built row by
+  row and catalog hashing streams.
+- The client renders a typed error, instead of crashing, when the server
+  drops a request or a proxy answers 502/504.
+- The published image serves the SPA without `FMD_STATIC_DIR` (it
+  defaults to the bundled `/app/web/dist-web`).
+
+### UX workflow redesign
+
+- Every empty state names its next action; one shared install-progress
+  experience for every catalog install.
+- The first-run welcome flow and the webhook settings UI.
+- One word per concept: user-facing copy says "site".
+- The sites registry marks mirror groups (×N); primary navigation is six
+  destinations (Library under Downloads).
+
+**Upgrading from 0.4.1:** repull and recreate. An explicit
+`FMD_STATIC_DIR` still overrides the default.
+
+---
+
+## 0.4.1 — 2026-12-03
+
+**Released:** 2026-12-03 · **Tag:** `v0.4.1` (annotated) · **Commits:**
+`81003c5` (hotfix, release head)
+
+A hotfix: the 0.4.0 image crashed at boot on Node 22.14 (the bundled
+undici needs `node:zstd`, Node 22.15+). Both Dockerfile stages now pin
+`node:24-bookworm-slim` by registry digest, the toolchain the release
+gates certify. No application changes.
+
+---
+
+## 0.4.0 — 2026-12-03
+
+**Released:** 2026-12-03 · **Tag:** `v0.4.0` (annotated) · **Commits:**
+`ce346ec` (release pipeline) → … → `9830f16` (release notes, release
+head); 21 commits over 0.3.2
+
+- **First-run onboarding.** The empty inbox carries a first-run card:
+  pick site catalogs from a curated starter set, see where files go,
+  optionally set a webhook. Skippable and re-openable from Settings.
+- **All-sites search.** The "no catalog installed" wall of ~350 badges
+  collapses into one summary chip with a disclosure.
+- **A tag push publishes.** `.github/workflows/release.yml` runs the
+  full gate battery on the tagged commit, then pushes the image to
+  `ghcr.io/lenaxia/fmd-web` (exact tag, `vX.Y` alias and `latest` for
+  the newest stable), with an SBOM, and creates the GitHub Release from
+  the CHANGELOG section. Red gates publish nothing.
+
+**Upgrading from 0.3.2:** install from the published image (README
+quickstart) or rebuild. The data volume is release-agnostic.
+
+### Version string
+
+Through 0.4.4 the server reported `0.1.0` (a hard-coded constant) and
+the workspace `package.json` files lagged; release identity lived in the
+tag. From 0.5.0 the root `package.json` is the single source of truth
+(above).
+
+---
+
 ## 0.3.2 — 2026-11-20
 
 **Released:** 2026-11-20 · **Tag:** `v0.3.2` (annotated) · **Commits:**
@@ -450,7 +779,7 @@ artifacts; runbook procedures: `docs/runbook.md`.
 | Hardening item | Implementation | Verification |
 |---|---|---|
 | Non-root | `USER node` (uid 1000) after setup; `/app/data` chowned; runtime entry runs as `node` | Dockerfile contract grep (compose-check) + e2e asserts `id -u != 0` inside the container (`non-root-id.txt` artifact; process twin asserts the server uid) |
-| Digest-pinned base image | `library/node:22.14.0-bookworm-slim` (exact minor; CI swaps the resolved `@sha256:` digest — recorded + registry-freshness-checked) and `flaresolverr:v3.3.21@sha256:f104…` in the browser profile; e2e mock pinned by digest | `docs/docker-pinning.md` (digests + resolution dates); compose-check asserts the mock pin AND the flaresolverr pin; registry digest re-checked at gate time (fresh 2026-11-15) |
+| Digest-pinned base image | `library/node:22.14.0-bookworm-slim` at 0.1.0 (since 0.4.1 the base is `node:24-bookworm-slim`, digest-pinned in the Dockerfile `FROM` lines — see `docs/docker-pinning.md`; exact minor; CI swaps the resolved `@sha256:` digest — recorded + registry-freshness-checked) and `flaresolverr:v3.3.21@sha256:f104…` in the browser profile; e2e mock pinned by digest | `docs/docker-pinning.md` (digests + resolution dates); compose-check asserts the mock pin AND the flaresolverr pin; registry digest re-checked at gate time (fresh 2026-11-15) |
 | Healthcheck | Dockerfile `HEALTHCHECK` against `/healthz` (liveness); compose e2e gates test startup on `/readyz` (readiness, D20-aware) | Dockerfile contract grep + `wait-on /readyz` step green in both e2e phases |
 | SIGTERM drain drill | bounded drain ≤30 s (`stop_grace_period: 30s`): stop-accepting → queued-job flush logs → catalog close → engine dispose → **exit 0** | Drill executed per e2e run (both phases, 39 ms / 71 ms): millisecond-timed drain, all five flush log lines asserted, clean exit 0 recorded (`drain-ms.txt`, `app-exit.txt` artifacts) |
 | Volume permission notes | named volume `app-data:/app/data`; the image pre-creates + chowns `/app/data` so the named volume inherits `node` ownership on first use; bind-mount deployments must `chown 1000:1000` the host dir (runbook "Volumes & permissions") | runbook procedure + Dockerfile `chown node:node /app/data` |
