@@ -18,14 +18,16 @@ import type {
   WsResyncMessageT,
   WsServerMessageT,
   WsSyncEventMessageT,
+  WsNoticeMessageT,
   CatalogSyncProgressT,
+  OperatorNoticeT,
 } from '@fmd/contract';
 
 export { catalogSyncJobId, CATALOG_SYNC_JOB_PREFIX } from '@fmd/contract';
 
 /** REST-generated job snapshot shape (drift-pinned to `JobT` by test). */
 export type JobWire = components['schemas']['Job'];
-export type { JobT, CatalogSyncProgressT };
+export type { JobT, CatalogSyncProgressT, OperatorNoticeT };
 
 /** Client → server, sent on EVERY open (D19 backfill cursor). */
 export type HelloMessage = WsHelloMessageT;
@@ -40,6 +42,13 @@ export type JobEventMessage = WsJobEventMessageT;
  * events, so D19 backfill covers provisioning for free.
  */
 export type SyncEventMessage = WsSyncEventMessageT;
+
+/**
+ * Server → client: one operator notice (`chapter.new` / `job.failed`) —
+ * the same payload the webhook delivers, ring-buffered under
+ * `notice:<event>` like job events.
+ */
+export type NoticeMessage = WsNoticeMessageT;
 
 /**
  * Server → client: the requested replay window is outside the ring

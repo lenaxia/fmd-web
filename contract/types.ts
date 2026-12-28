@@ -15,6 +15,7 @@
  */
 export * from './schemas.js';
 export * from './tolerance.js';
+import type { ChapterNewDataT, JobFailedDataT } from './schemas.js';
 
 /** 32-hex module ID — the join key across modules, catalogs and DB rows. */
 export type ModuleId = string;
@@ -314,7 +315,13 @@ export interface RouteSpec {
  * `webhook.test` is the POST /api/settings/webhook/test sample — it is
  * an explicit user action and therefore bypasses the event toggles.
  */
-export type WebhookEventClass = 'chapter.downloaded' | 'favorites.digest' | 'failure.digest' | 'webhook.test';
+export type WebhookEventClass =
+  | 'chapter.downloaded'
+  | 'chapter.new'
+  | 'favorites.digest'
+  | 'failure.digest'
+  | 'job.failed'
+  | 'webhook.test';
 
 /**
  * The header carrying the delivery signature: `sha256=<hex>` — the
@@ -406,6 +413,20 @@ export interface FailureDigestData {
   /** The window's most recent failure message. */
   readonly lastError: string;
 }
+
+/**
+ * `chapter.new` payload — ONE per favorites check that found new
+ * chapters, listing them (zod source: `ChapterNewDataSchema`; the WS
+ * `notice` frame carries the same payload).
+ */
+export type ChapterNewData = ChapterNewDataT;
+
+/**
+ * `job.failed` payload — terminal download failures coalesced per site
+ * per window, never one per chapter (zod source: `JobFailedDataSchema`;
+ * the WS `notice` frame carries the same payload).
+ */
+export type JobFailedData = JobFailedDataT;
 
 /** `webhook.test` payload — the sample event the test-send action ships. */
 export interface WebhookTestData {

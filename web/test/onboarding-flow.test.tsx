@@ -503,7 +503,7 @@ describe('OnboardingFlow — step 3 embeds the webhook surface; finish sets the 
     let savedWebhook: Record<string, unknown> = {
       url: '',
       secretSet: false,
-      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true },
+      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true, chapterNew: true, jobFailed: true },
     };
     const settingsStateful: MockRoute = {
       method: 'GET',
@@ -563,7 +563,7 @@ describe('OnboardingFlow — step 3 embeds the webhook surface; finish sets the 
     expect(call.body).toEqual({
       url: 'https://receiver.example/hook',
       secret: 's3cret',
-      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true },
+      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true, chapterNew: true, jobFailed: true },
     });
 
     // Test-send unlocks once the SAVED url is non-empty.
@@ -662,7 +662,7 @@ describe('SettingsPage — the webhook settings form’s permanent home [tsk-wea
     let savedWebhook: Record<string, unknown> = {
       url: 'https://existing.example/hook',
       secretSet: false,
-      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true },
+      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true, chapterNew: true, jobFailed: true },
     };
     const settingsStateful: MockRoute = {
       method: 'GET',
@@ -709,7 +709,7 @@ describe('SettingsPage — the webhook settings form’s permanent home [tsk-wea
     expect(call?.body).toEqual({
       url: 'https://existing.example/hook',
       secret: 's3cret',
-      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true },
+      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true, chapterNew: true, jobFailed: true },
     });
   });
 });

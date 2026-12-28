@@ -504,10 +504,14 @@ const OPERATIONS: readonly RouteOperation[] = [
       '`""` makes deliveries unsigned; ' +
       'responses report only `webhook.secretSet`. ' +
       'A non-empty `secret` HMAC-SHA256-signs every delivery: X-FMD-Signature: sha256=<hex> over ' +
-      'the exact request body. `events` toggles the three runtime classes independently: ' +
-      'chapter.downloaded (individual, per finalized chapter), favorites.digest (ONE summary per ' +
-      'completed check sweep) and failure.digest (per-SITE coalesced check failures — a dead site ' +
-      'with 50 favorites produces ONE entry per 15-minute digest window, never 50). Delivery is ' +
+      'the exact request body. `events` toggles the five runtime classes independently: ' +
+      'chapter.downloaded (individual, per finalized chapter), chapter.new (ONE per favorites ' +
+      'check that found new chapters, listing them), favorites.digest (ONE summary per ' +
+      'completed check sweep), failure.digest (per-SITE coalesced check failures — a dead site ' +
+      'with 50 favorites produces ONE entry per 15-minute digest window, never 50) and ' +
+      'job.failed (terminal download failures, per-SITE coalesced in the same 15-minute window; ' +
+      'each failure also writes one structured `job_failed` log line). chapter.new and ' +
+      'job.failed are also published on /ws as `notice` frames (not toggle-gated). Delivery is ' +
       'fire-and-forget with 2 retries then drop (logged) — advisory and lossy-tolerated; the ' +
       'inbox remains the source of truth. Persisted in app.db (app_settings `webhook.config`).',
     tags: ['settings'],
@@ -1092,7 +1096,11 @@ const OPERATIONS: readonly RouteOperation[] = [
       'SERVER-SIDE: caught up once, caught up everywhere — the documented multi-device ' +
       'posture of the single-user instance (D1 §4/R2). A GET never mutates (D1 §3): the ' +
       'archive window is a WHERE clause and the physical purge is scheduled housekeeping. ' +
-      '`newCount` (the unacknowledged total) rides both views.',
+      '`newCount` (the unacknowledged total) rides both views. Pagination (additive): `limit` ' +
+      'pages the view and `nextCursor` (null on the last page) continues it — a keyset cursor ' +
+      'over the view\'s sort order, stable under concurrent detections and acknowledgments (new ' +
+      'rows sort ahead of it; nothing repeats or shifts), bound to its view (400 otherwise). ' +
+      'Without `limit` the whole view is served (nextCursor null).',
     tags: ['favorites'],
     query: InboxListQuerySchema,
     responses: {

@@ -264,6 +264,8 @@ node -e '
 ```
 
 Frames: `{type:"event", id, job, epoch, replay?}` job snapshots,
+`{type:"notice", id, notice:{event, data}, epoch, replay?}` operator notices
+(`chapter.new` / `job.failed` — the webhook payloads, see Webhook below),
 `{type:"gap", fromId, toId}` after a slow-consumer drop, `{type:"resync"}` when
 your cursor cannot be reconstructed — refetch state over REST. **Reconnect/
 backfill**: on reconnect send
@@ -308,6 +310,31 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
 # re-importing an existing favorite that is deleted or transferred away while
 # the import fetches it → 409 conflict, nothing written (the row stays gone)
 ```
+
+### Inbox — new-chapter arrivals (paged)
+
+```bash
+# whole view (no limit → every row, nextCursor null)
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/inbox?view=new" | jq '{newCount, n: (.entries|length)}'
+
+# paged: follow nextCursor until it is null
+CURSOR=""
+while :; do
+  PAGE=$(curl -s -G -H "Authorization: Bearer $TOKEN" "$BASE/api/inbox" \
+    --data-urlencode view=new --data-urlencode limit=50 \
+    ${CURSOR:+--data-urlencode "cursor=$CURSOR"})
+  echo "$PAGE" | jq -r '.entries[] | "\(.mangaTitle) — \(.chapterLabel)"'
+  CURSOR=$(echo "$PAGE" | jq -r '.nextCursor // empty')
+  [ -z "$CURSOR" ] && break
+done
+```
+
+The cursor is a keyset over the view's sort order (`new`: newest
+detection first; `archive`: newest acknowledgment first), so it is
+stable while you page: chapters detected (or acknowledged) meanwhile
+sort ahead of it and never repeat or shift later pages; a row that
+leaves the view is simply absent. A cursor only works with the view
+that issued it (400 otherwise). `limit` is 1–500.
 
 ### Import from FMD2 (the desktop app's own files)
 
@@ -370,7 +397,8 @@ from this webhook — that translation is yours, not this app's.
 curl -s -X PUT -H "Authorization: Bearer $TOKEN" "$BASE/api/settings/webhook" \
   -H 'content-type: application/json' \
   -d '{"url":"https://receiver.example/hook","secret":"signing-secret",
-       "events":{"chapterDownloaded":true,"favoritesDigest":true,"failureDigest":true}}' \
+       "events":{"chapterDownloaded":true,"chapterNew":true,"favoritesDigest":true,
+                 "failureDigest":true,"jobFailed":true}}' \
   | jq .webhook   # (the response is the settings snapshot: {"url":…,"secretSet":true,"events":{…}})
 
 # Test-send (one awaited delivery, honest report back)
@@ -389,6 +417,94 @@ Event classes (the `event` field every envelope carries):
   with 50 favorites produces ONE entry per 15-minute window (with
   `failureCount`, affected-favorite count + sample, first/last error),
   never 50 notifications.
+- `chapter.new` — ONE per favorites check that found new chapters
+  (scheduler sweep, check-now or batch check), listing them. Fired when
+  the chapters enter the inbox, so each chapter is announced once.
+  Toggle: `chapterNew`.
+- `job.failed` — terminal download failures, coalesced per SITE: the
+  window opens on the site's first terminal failure and closes 15
+  minutes later with ONE notice (count per cause, a 5-job sample,
+  first/last error). A dead site failing 40 chapters is one notice, not
+  40. Toggle: `jobFailed`.
+
+`chapter.new` example:
+
+```json
+{
+  "event": "chapter.new",
+  "sentAt": "2026-12-28T09:00:04.512Z",
+  "data": {
+    "moduleId": "a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8",
+    "siteName": "ExampleScans",
+    "mangaKey": "a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8https://example.org/manga/alpha-quest",
+    "mangaUrl": "https://example.org/manga/alpha-quest",
+    "mangaTitle": "Alpha Quest",
+    "detectedAt": "2026-12-28T09:00:04.501Z",
+    "chapterCount": 2,
+    "chapters": [
+      { "chapterKey": "a1b2…|https://example.org/manga/alpha-quest/ch-41", "link": "https://example.org/manga/alpha-quest/ch-41", "name": "Chapter 41" },
+      { "chapterKey": "a1b2…|https://example.org/manga/alpha-quest/ch-42", "link": "https://example.org/manga/alpha-quest/ch-42", "name": "Chapter 42" }
+    ]
+  }
+}
+```
+
+`chapters` is capped at 100 entries; `chapterCount` is always exact.
+`chapterKey` is the inbox identity — pass it to `POST /api/inbox/ack`
+to mark the chapter seen from your receiver.
+
+`job.failed` example:
+
+```json
+{
+  "event": "job.failed",
+  "sentAt": "2026-12-28T09:15:00.020Z",
+  "data": {
+    "moduleId": "a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8",
+    "siteName": "ExampleScans",
+    "windowStartedAt": "2026-12-28T09:00:00.000Z",
+    "windowEndedAt": "2026-12-28T09:15:00.004Z",
+    "failureCount": 7,
+    "failureKinds": { "net": 7 },
+    "affectedSeriesCount": 2,
+    "sample": [
+      {
+        "jobId": "311",
+        "mangaUrl": "https://example.org/manga/alpha-quest",
+        "mangaTitle": "Alpha Quest",
+        "chapterLink": "https://example.org/manga/alpha-quest/ch-41",
+        "chapterName": "Chapter 41",
+        "failureKind": "net",
+        "error": "3 image(s) failed — #1: HTTP 503; #2: HTTP 503; #3: HTTP 503",
+        "failedAt": "2026-12-28T09:00:00.000Z"
+      }
+    ],
+    "firstError": "3 image(s) failed — #1: HTTP 503; #2: HTTP 503; #3: HTTP 503",
+    "lastError": "module session failed: HTTP 503"
+  }
+}
+```
+
+`failureKind` is the typed cause: `net`, `pack`, `engine_oom` or
+`worker_stalled` (the TRIAGE grouping). The failed jobs stay in
+`GET /api/jobs?state=failed` for retry.
+
+Every terminal download failure ALSO writes one structured log line
+immediately (not coalesced, not toggle-gated), e.g.:
+
+```json
+{"ts":"2026-12-28T09:00:00.000Z","level":"warn","msg":"download failed (net) for job 311: module session failed: HTTP 503","event":"job_failed","jobId":"311","failureKind":"net","cause":"module session failed: HTTP 503","attempts":1,"chapterLink":"https://example.org/manga/alpha-quest/ch-41","mangaUrl":"https://example.org/manga/alpha-quest","mangaTitle":"Alpha Quest","module":"a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8"}
+```
+
+Alert on `event == "job_failed"` in your log pipeline if you prefer
+logs to webhooks.
+
+**WS counterparts.** `chapter.new` and `job.failed` are also published
+on `/ws` at the same moment, with the same payload:
+`{"type":"notice","id":"…","epoch":"…","notice":{"event":"job.failed","data":{…}}}`.
+Notice frames share the event-id space and the backfill rules of job
+events (ring key `notice:<event>`). The toggles only choose what the
+webhook delivers; the WS stream always carries both.
 
 Delivery contract: fire-and-forget POST, `content-type:
 application/json`, 2 retries then drop (logged, never queued — the
@@ -396,6 +512,31 @@ inbox remains the source of truth). With a `secret` set, every attempt
 carries `X-FMD-Signature: sha256=<hex>` — the HMAC-SHA256 of the raw
 request body under that secret (verify by recomputing over exactly the
 bytes you received). `url: ""` is the off state.
+
+Verifying the signature (Node; compare in constant time, over the RAW
+body — never a re-serialized parse):
+
+```js
+const { createHmac, timingSafeEqual } = require('node:crypto');
+const http = require('node:http');
+
+http.createServer((req, res) => {
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    const raw = Buffer.concat(chunks);
+    const expected = 'sha256=' + createHmac('sha256', process.env.FMD_WEBHOOK_SECRET).update(raw).digest('hex');
+    const got = String(req.headers['x-fmd-signature'] ?? '');
+    const ok = got.length === expected.length && timingSafeEqual(Buffer.from(got), Buffer.from(expected));
+    if (!ok) { res.writeHead(401).end(); return; }
+    const { event, data } = JSON.parse(raw.toString('utf8'));
+    console.log(event, data);           // forward wherever you like
+    res.writeHead(204).end();
+  });
+}).listen(8099);
+```
+
+The same check in a shell: `printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET"`.
 
 ## Reverse-proxy / scripts-first recipe
 

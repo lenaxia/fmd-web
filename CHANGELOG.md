@@ -6,6 +6,22 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Headless observability: new chapters and failed downloads reach the
+  operator without the UI (story 23, `tsk-smooth-honeycomb-restricts`)** —
+  two new webhook events, each behind its own toggle (both default on):
+  `chapter.new`, one per favorites check that found new chapters, listing
+  them (sent when they enter the inbox, so each chapter is announced
+  once), and `job.failed`, terminal download failures grouped per site in
+  a 15-minute window. A dead site failing 40 chapters sends one
+  notification, not 40. Every terminal download failure also writes one
+  structured log line (`event: "job_failed"`) with its cause; before,
+  download failures were never logged. Both events are also published on
+  `/ws` as `notice` frames with the same payload. `GET /api/inbox` now
+  pages: `limit` + `cursor`, with a stable keyset `nextCursor` (no
+  `limit` serves the whole view, as before). docs/API.md documents both
+  events with examples and a signature-verification snippet. Still one
+  webhook and no channel adapters.
+
 - **Portable data dir (story 22, `tsk-quixotic-tornado-weeds`)** —
   library rows store paths relative to `<dataDir>/library`. A cold
   copy of the data dir booted at another path now serves every file,

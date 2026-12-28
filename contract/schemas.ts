@@ -421,10 +421,116 @@ export const WsSyncEventMessageSchema = z.object({
 });
 export type WsSyncEventMessageT = z.infer<typeof WsSyncEventMessageSchema>;
 
+// ── headless operator notices (webhook `chapter.new` / `job.failed`) ──
+
+/** Cap on the chapters listed by one `chapter.new` notice (`chapterCount` is exact). */
+export const CHAPTER_NEW_LIST_CAP = 100;
+
+/** Cap on the per-job sample riding one coalesced `job.failed` notice. */
+export const JOB_FAILED_SAMPLE_CAP = 5;
+
+/**
+ * `chapter.new` payload — ONE per favorites check that found new
+ * chapters (any check: scheduler sweep, manual check-now, batch), listing
+ * them. Fired from the same seam that writes the inbox rows, so a
+ * chapter is announced once per favorite — exactly when it enters the
+ * inbox. The inbox stays the source of truth.
+ */
+export const ChapterNewDataSchema = z.object({
+  moduleId: z.string().min(1),
+  /** Site display name when the module is installed. */
+  siteName: z.string().optional(),
+  /** The favorite's identity key. */
+  mangaKey: z.string().min(1),
+  mangaUrl: z.string().min(1),
+  /** Series title snapshot (absent when the favorite has none). */
+  mangaTitle: z.string().optional(),
+  /** When the check detected the chapters (RFC 3339 UTC). */
+  detectedAt: TimestampSchema,
+  /** Exact number of new chapters this check found. */
+  chapterCount: z.number().int().positive(),
+  /**
+   * The new chapters in live-list order, capped at
+   * `CHAPTER_NEW_LIST_CAP` (`chapterCount` > length means truncated).
+   * `chapterKey` is the inbox seen identity (POST /api/inbox/ack).
+   */
+  chapters: z
+    .array(z.object({ chapterKey: z.string().min(1), link: z.string().min(1), name: z.string() }))
+    .min(1),
+});
+export type ChapterNewDataT = z.infer<typeof ChapterNewDataSchema>;
+
+/** One failed job inside a coalesced `job.failed` notice. */
+export const JobFailedSampleSchema = z.object({
+  jobId: z.string().min(1),
+  mangaUrl: z.string(),
+  mangaTitle: z.string().optional(),
+  chapterLink: z.string(),
+  chapterName: z.string().optional(),
+  failureKind: JobFailureKindSchema,
+  /** The terminal cause as the job row records it. */
+  error: z.string(),
+  failedAt: TimestampSchema,
+});
+export type JobFailedSampleT = z.infer<typeof JobFailedSampleSchema>;
+
+/**
+ * `job.failed` payload — terminal download failures coalesced per SITE
+ * (module) per window: the window opens on the site's first terminal
+ * failure and closes `windowMs` later, emitting ONE notice. A dead site
+ * failing 50 chapters produces one notice per window, never 50
+ * (DESIGN-NORTHSTAR §2 TRIAGE: grouped by cause, not per-chapter noise).
+ */
+export const JobFailedDataSchema = z.object({
+  moduleId: z.string().min(1),
+  siteName: z.string().optional(),
+  windowStartedAt: TimestampSchema,
+  windowEndedAt: TimestampSchema,
+  /** Terminal failures coalesced in the window. */
+  failureCount: z.number().int().positive(),
+  /** Count per typed cause (the TRIAGE grouping key). */
+  failureKinds: z.partialRecord(JobFailureKindSchema, z.number().int().positive()),
+  /** Distinct series affected in the window. */
+  affectedSeriesCount: z.number().int().positive(),
+  /** The first `JOB_FAILED_SAMPLE_CAP` failures, oldest first. */
+  sample: z.array(JobFailedSampleSchema).min(1),
+  firstError: z.string(),
+  lastError: z.string(),
+});
+export type JobFailedDataT = z.infer<typeof JobFailedDataSchema>;
+
+/** A headless notice: the same event + payload the webhook delivers. */
+export const OperatorNoticeSchema = z.discriminatedUnion('event', [
+  z.object({ event: z.literal('chapter.new'), data: ChapterNewDataSchema }),
+  z.object({ event: z.literal('job.failed'), data: JobFailedDataSchema }),
+]);
+export type OperatorNoticeT = z.infer<typeof OperatorNoticeSchema>;
+
+/** Ring key of one notice class (`notice:chapter.new`, `notice:job.failed`). */
+export const NOTICE_RING_PREFIX = 'notice:';
+
+/**
+ * Hub → client: one operator notice — the WS counterpart of the
+ * `chapter.new` / `job.failed` webhooks, published at the same moment
+ * with the same payload. Shares the event id space, the ring buffers
+ * (key `notice:<event>`) and the D19 replay rules with job events.
+ * Not gated by the webhook toggles: those choose what the ONE webhook
+ * delivers; the WS stream is the app's own live feed.
+ */
+export const WsNoticeMessageSchema = z.object({
+  type: z.literal('notice'),
+  id: WsEventIdSchema,
+  notice: OperatorNoticeSchema,
+  epoch: WsEpochSchema.optional(),
+  replay: z.boolean().optional(),
+});
+export type WsNoticeMessageT = z.infer<typeof WsNoticeMessageSchema>;
+
 /** Every server → client frame (discriminated on `type`). */
 export const WsServerMessageSchema = z.discriminatedUnion('type', [
   WsJobEventMessageSchema,
   WsSyncEventMessageSchema,
+  WsNoticeMessageSchema,
   WsGapMessageSchema,
   WsResyncMessageSchema,
 ]);

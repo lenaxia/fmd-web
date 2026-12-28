@@ -21,7 +21,7 @@ const STORED = {
   webhook: {
     url: 'https://hooks.example/x',
     secretSet: true,
-    events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true },
+    events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true },
   },
 };
 

@@ -53,6 +53,34 @@ describe('client parser vs the shared contract schemas', (): void => {
         replay: true,
         sync: { jobId: catalogSyncJobId('a'.repeat(32)), moduleId: 'a'.repeat(32), phase: 'checking' },
       } as WsSyncEventMessageT,
+      {
+        type: 'notice',
+        id: '4',
+        epoch: 'aB3_-x',
+        notice: {
+          event: 'job.failed',
+          data: {
+            moduleId: 'a'.repeat(32),
+            windowStartedAt: '2026-12-28T00:00:00.000Z',
+            windowEndedAt: '2026-12-28T00:15:00.000Z',
+            failureCount: 2,
+            failureKinds: { net: 2 },
+            affectedSeriesCount: 1,
+            sample: [
+              {
+                jobId: '7',
+                mangaUrl: 'https://site.example/m',
+                chapterLink: 'https://site.example/m/1',
+                failureKind: 'net',
+                error: 'HTTP 503',
+                failedAt: '2026-12-28T00:00:00.000Z',
+              },
+            ],
+            firstError: 'HTTP 503',
+            lastError: 'HTTP 503',
+          },
+        },
+      },
       { type: 'resync' },
       { type: 'gap', fromId: '4', toId: '9' },
     ];

@@ -67,8 +67,12 @@ import {
   WS_RING_CAPACITY,
   WS_RING_MAX_AGE_MS,
   CatalogSyncProgressSchema,
+  NOTICE_RING_PREFIX,
+  OperatorNoticeSchema,
   type CatalogSyncProgressT,
+  type OperatorNoticeT,
   type WsJobEventMessageT,
+  type WsNoticeMessageT,
   type WsServerMessageT,
   type WsSyncEventMessageT,
   type JobT,
@@ -81,7 +85,7 @@ import { JobEventRingBuffer } from './ring-buffer.js';
  * — both share the id/ring/replay machinery, so D19 backfill covers
  * catalog provisioning for free.
  */
-export type WsStreamEventT = WsJobEventMessageT | WsSyncEventMessageT;
+export type WsStreamEventT = WsJobEventMessageT | WsSyncEventMessageT | WsNoticeMessageT;
 
 /** Minimal socket surface the hub needs (the `ws` server socket satisfies it). */
 export interface HubSocket {
@@ -238,6 +242,24 @@ export class WsHub {
     this.nextId += 1;
     const message: WsSyncEventMessageT = { type: 'sync', id: String(id), sync, epoch: this.epochValue };
     this.bufferStreamEvent(sync.jobId, id, message);
+    return message;
+  }
+
+  /**
+   * Publish one operator notice (`chapter.new` / `job.failed` — the WS
+   * counterpart of the webhook): same id assignment, ring buffering
+   * (key `notice:<event>`) and live fanout as job events.
+   */
+  publishNotice(rawNotice: OperatorNoticeT): WsNoticeMessageT {
+    if (this.closedHub) {
+      throw new Error('hub is closed');
+    }
+    const notice: OperatorNoticeT = OperatorNoticeSchema.parse(rawNotice);
+    this.sweepAll();
+    const id = this.nextId;
+    this.nextId += 1;
+    const message: WsNoticeMessageT = { type: 'notice', id: String(id), notice, epoch: this.epochValue };
+    this.bufferStreamEvent(`${NOTICE_RING_PREFIX}${notice.event}`, id, message);
     return message;
   }
 
@@ -549,7 +571,7 @@ export class WsHub {
       if (dropped.type === 'gap') {
         fromId = Math.min(fromId, Number(dropped.fromId));
         toId = Math.max(toId, Number(dropped.toId));
-      } else if (dropped.type === 'event') {
+      } else if (dropped.type === 'event' || dropped.type === 'notice') {
         fromId = Math.min(fromId, Number(dropped.id));
         toId = Math.max(toId, Number(dropped.id));
         droppedEvents += 1;

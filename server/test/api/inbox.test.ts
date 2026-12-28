@@ -205,4 +205,103 @@ describe('Inbox API — the Home feed routes', () => {
     const caughtRes = await harness.app.inject({ method: 'POST', url: '/api/inbox/caught-up' });
     expect(caughtRes.statusCode).toBe(404);
   });
+
+  describe('pagination (story 23: a stable keyset cursor)', () => {
+    type Page = { entries: Array<{ chapterKey: string; chapterLink: string }>; nextCursor: string | null; newCount: number };
+
+    /** 7 arrivals; two share a detection stamp (tie broken by chapterKey). */
+    function seedMany(service: SqliteInboxService): void {
+      for (const [n, at] of [[1, 1_000], [2, 2_000], [3, 3_000], [4, 3_000], [5, 4_000], [6, 5_000], [7, 6_000]] as const) {
+        service.record({
+          moduleId: MODULE,
+          mangaKey: 'k',
+          mangaUrl: MANGA_URL,
+          chapters: [{ link: `https://site.example/ch/${String(n)}`, name: `Ch. ${String(n)}` }],
+          at,
+        });
+      }
+    }
+
+    async function page(h: ReturnType<typeof openHarnessWithInbox>, query: string): Promise<Page> {
+      const res = await h.harness.app.inject({ method: 'GET', url: `/api/inbox?${query}` });
+      expect(res.statusCode).toBe(200);
+      return res.json() as Page;
+    }
+
+    it('walks the whole view in order with no repeats; the last page carries nextCursor null', async () => {
+      const h = openHarnessWithInbox();
+      seedMany(h.service);
+      const full = await page(h, 'view=new');
+      expect(full.nextCursor).toBeNull();
+      expect(full.entries).toHaveLength(7);
+
+      const walked: string[] = [];
+      let cursor: string | null = null;
+      let pages = 0;
+      do {
+        const p: Page = await page(h, `view=new&limit=3${cursor !== null ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+        expect(p.entries.length).toBeLessThanOrEqual(3);
+        expect(p.newCount).toBe(7);
+        walked.push(...p.entries.map((e) => e.chapterKey));
+        cursor = p.nextCursor;
+        pages += 1;
+      } while (cursor !== null);
+      expect(pages).toBe(3);
+      expect(walked).toEqual(full.entries.map((e) => e.chapterKey));
+    });
+
+    it('is stable under concurrent writes: new arrivals and acks never shift or repeat later pages', async () => {
+      const h = openHarnessWithInbox();
+      seedMany(h.service);
+      const first = await page(h, 'view=new&limit=3');
+      expect(first.entries.map((e) => e.chapterLink)).toEqual([
+        'https://site.example/ch/7',
+        'https://site.example/ch/6',
+        'https://site.example/ch/5',
+      ]);
+      // Between pages: a NEW chapter arrives (sorts ahead of the cursor)
+      // and a row of the next page is acknowledged (leaves the view).
+      h.service.record({
+        moduleId: MODULE,
+        mangaKey: 'k',
+        mangaUrl: MANGA_URL,
+        chapters: [{ link: 'https://site.example/ch/8', name: 'Ch. 8' }],
+        at: 9_000,
+      });
+      h.service.acknowledge([inboxChapterKey(MODULE, 'https://site.example/ch/2')], 9_500);
+
+      const rest: string[] = [];
+      let cursor = first.nextCursor;
+      while (cursor !== null) {
+        const p = await page(h, `view=new&limit=3&cursor=${encodeURIComponent(cursor)}`);
+        rest.push(...p.entries.map((e) => e.chapterLink));
+        cursor = p.nextCursor;
+      }
+      expect(rest).toEqual(['https://site.example/ch/3', 'https://site.example/ch/4', 'https://site.example/ch/1']);
+    });
+
+    it('archive pages too; a cursor is bound to its view and garbage is a typed 400', async () => {
+      const h = openHarnessWithInbox();
+      seedMany(h.service);
+      h.service.caughtUp(Date.now());
+      const first = await page(h, 'view=archive&limit=4');
+      expect(first.entries).toHaveLength(4);
+      expect(first.nextCursor).not.toBeNull();
+      const second = await page(h, `view=archive&limit=4&cursor=${encodeURIComponent(first.nextCursor ?? '')}`);
+      expect(second.entries).toHaveLength(3);
+      expect(second.nextCursor).toBeNull();
+      expect(new Set([...first.entries, ...second.entries].map((e) => e.chapterKey)).size).toBe(7);
+
+      const crossView = await h.harness.app.inject({
+        method: 'GET',
+        url: `/api/inbox?view=new&cursor=${encodeURIComponent(first.nextCursor ?? '')}`,
+      });
+      expect(crossView.statusCode).toBe(400);
+      const garbage = await h.harness.app.inject({ method: 'GET', url: '/api/inbox?cursor=not-a-cursor' });
+      expect(garbage.statusCode).toBe(400);
+      expect((garbage.json() as { error: { code: string } }).error.code).toBe('bad_request');
+      const badLimit = await h.harness.app.inject({ method: 'GET', url: '/api/inbox?limit=0' });
+      expect(badLimit.statusCode).toBe(400);
+    });
+  });
 });

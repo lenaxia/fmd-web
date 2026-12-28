@@ -26,7 +26,15 @@
  *   lastEventId and invokes onResync exactly once per hint.)
  */
 import type { components } from '../api/openapi';
-import type { JobEventMessage, SyncEventMessage, CatalogSyncProgressT, WsServerMessage, HelloMessage } from './ws-protocol';
+import type {
+  JobEventMessage,
+  NoticeMessage,
+  OperatorNoticeT,
+  SyncEventMessage,
+  CatalogSyncProgressT,
+  WsServerMessage,
+  HelloMessage,
+} from './ws-protocol';
 
 export type WsStatus = 'idle' | 'connecting' | 'open' | 'backfilling' | 'reconnecting';
 
@@ -50,6 +58,9 @@ export interface WsBackfillOptions {
   /** Catalog-provision progress snapshots (`sync` frames, site-first
    * browse). Optional; the jobs feed omits it and ignores sync frames. */
   readonly onSyncEvent?: (event: SyncEventMessage) => void;
+  /** Operator notices (`chapter.new` / `job.failed`, the webhook's WS
+   * counterpart). Optional; the cursor advances either way. */
+  readonly onNotice?: (event: NoticeMessage) => void;
   /** Fired on a `resync` hint: refetch full job state (D19). */
   readonly onResync: () => void;
   readonly webSocketFactory?: WebSocketFactory;
@@ -223,6 +234,13 @@ export class WsBackfillController {
         this.opts.onSyncEvent?.(message);
         break;
       }
+      case 'notice': {
+        if (this.statusValue === 'backfilling') this.setStatus('open');
+        this.lastEventIdValue = message.id;
+        this.epochValue = message.epoch;
+        this.opts.onNotice?.(message);
+        break;
+      }
       case 'resync':
       case 'gap': {
         // D19 resync / D21 gap: the replay window (or the dropped id
@@ -297,6 +315,18 @@ export function parseServerMessage(data: unknown): WsServerMessage | null {
     typeof (record['sync'] as Record<string, unknown>)['phase'] === 'string'
   ) {
     return { type: 'sync', id: record['id'], sync: record['sync'] as CatalogSyncProgressT, ...streamMeta(record) };
+  }
+  if (
+    record['type'] === 'notice' &&
+    isEventId(record['id']) &&
+    typeof record['notice'] === 'object' &&
+    record['notice'] !== null &&
+    ((record['notice'] as Record<string, unknown>)['event'] === 'chapter.new' ||
+      (record['notice'] as Record<string, unknown>)['event'] === 'job.failed') &&
+    typeof (record['notice'] as Record<string, unknown>)['data'] === 'object' &&
+    (record['notice'] as Record<string, unknown>)['data'] !== null
+  ) {
+    return { type: 'notice', id: record['id'], notice: record['notice'] as OperatorNoticeT, ...streamMeta(record) };
   }
   return null;
 }

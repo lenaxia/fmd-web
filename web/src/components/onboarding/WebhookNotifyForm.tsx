@@ -64,6 +64,8 @@ export function WebhookNotifyForm(props: {
           chapterDownloaded: true,
           favoritesDigest: true,
           failureDigest: true,
+          chapterNew: true,
+          jobFailed: true,
         },
       },
       {

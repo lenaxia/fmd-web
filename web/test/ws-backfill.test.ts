@@ -154,6 +154,27 @@ describe('WsBackfillController — D19 reconnect/backfill state machine', (): vo
     controller.stop();
   });
 
+  it('operator notice frames advance the cursor too (shared id space)', (): void => {
+    const onEvent = vi.fn();
+    const { controller, sockets } = makeController({ onEvent });
+    controller.start();
+    const ws = must(sockets()[0]);
+    ws.serverOpen();
+    ws.serverMessage(eventMessage('e1'));
+    ws.serverMessage(
+      JSON.stringify({
+        type: 'notice',
+        id: '7',
+        epoch: 'ep1',
+        notice: { event: 'chapter.new', data: { moduleId: 'm', chapters: [] } },
+      }),
+    );
+    expect(controller.lastEventId).toBe('7');
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    expect(parseServerMessage(JSON.stringify({ type: 'notice', id: '8', notice: { event: 'other', data: {} } }))).toBeNull();
+    controller.stop();
+  });
+
   it('close → reconnecting with exponential backoff; hello REPLAYS lastEventId (backfill)', (): void => {
     const timers = makeTimers();
     const { controller, sockets } = makeController({ timers });

@@ -38,6 +38,8 @@
  * writes, safe to call fire-and-forget from the check path).
  */
 import type Database from 'better-sqlite3';
+import { ApiError } from '../api/errors.js';
+import { decodeCursor, encodeCursor } from '../api/cursor.js';
 import { asciiLowerCase } from '../jobs/library/merge.js';
 
 /**
@@ -88,13 +90,55 @@ export interface InboxRecordInput {
   readonly at: number;
 }
 
+/**
+ * One page request: `limit` absent = every remaining row (the pre-cursor
+ * behavior); `cursor` = the previous page's `nextCursor`.
+ */
+export interface InboxPageRequest {
+  readonly limit?: number;
+  readonly cursor?: string;
+}
+
+/** One feed view page. `nextCursor` is null on the last page. */
+export interface InboxPage {
+  readonly entries: readonly InboxEntry[];
+  readonly newCount: number;
+  readonly nextCursor: string | null;
+}
+
+/**
+ * Keyset cursor over a view's sort order — (`detected_at` DESC,
+ * `chapter_key` ASC) for `new`, (`seen_at` DESC, `chapter_key` ASC) for
+ * `archive`: the next page starts strictly AFTER the last row served.
+ * Stable under concurrent writes: newly detected (or newly acknowledged)
+ * rows sort ahead of the cursor and never shift or repeat later pages;
+ * a row that leaves the view (acknowledged, purged) is simply absent.
+ * Bound to its view — replaying a `new` cursor against `archive` is a 400.
+ */
+interface InboxCursor {
+  readonly view: 'new' | 'archive';
+  readonly at: number;
+  readonly key: string;
+}
+
+function parseInboxCursor(raw: string, view: 'new' | 'archive'): InboxCursor {
+  const record = decodeCursor(raw);
+  const at = record['at'];
+  const key = record['key'];
+  if (record['view'] !== view || typeof at !== 'number' || !Number.isSafeInteger(at) || typeof key !== 'string' || key === '') {
+    throw new ApiError(400, 'bad_request', `invalid cursor for the ${view} view`);
+  }
+  return { view, at, key };
+}
+
 /** The app-level seam the API layer consumes (tests inject fakes). */
 export interface InboxService {
   /** Record newly detected chapters (idempotent per chapter_key). */
   record(input: InboxRecordInput): number;
   /** One feed view: `new` = unacknowledged, `archive` = acknowledged
-   * within the rolling 30-day window (both newest-first). */
-  list(view: 'new' | 'archive', now?: number): { entries: readonly InboxEntry[]; newCount: number };
+   * within the rolling 30-day window (both newest-first), paged by a
+   * stable keyset cursor (see {@link InboxPageRequest}). */
+  list(view: 'new' | 'archive', now?: number, page?: InboxPageRequest): InboxPage;
   /** Acknowledge EXACTLY the named chapters (unknown/already-seen
    * keys are no-ops). Returns how many rows flipped. */
   acknowledge(chapterKeys: readonly string[], at: number): number;
@@ -157,7 +201,9 @@ export class SqliteInboxService implements InboxService {
   private readonly ackOneRow: Database.Statement;
   private readonly ackAllRows: Database.Statement;
   private readonly listNewRows: Database.Statement;
+  private readonly listNewRowsAfter: Database.Statement;
   private readonly listArchiveRows: Database.Statement;
+  private readonly listArchiveRowsAfter: Database.Statement;
   private readonly countNewRows: Database.Statement;
   private readonly purgeRows: Database.Statement;
   private readonly db: Database.Database;
@@ -174,7 +220,14 @@ export class SqliteInboxService implements InboxService {
     );
     this.listNewRows = db.prepare(
       `SELECT * FROM inbox_event WHERE seen_at IS NULL
-       ORDER BY detected_at DESC, chapter_key ASC`,
+       ORDER BY detected_at DESC, chapter_key ASC
+       LIMIT @limit`,
+    );
+    this.listNewRowsAfter = db.prepare(
+      `SELECT * FROM inbox_event WHERE seen_at IS NULL
+         AND (detected_at < @at OR (detected_at = @at AND chapter_key > @key))
+       ORDER BY detected_at DESC, chapter_key ASC
+       LIMIT @limit`,
     );
     this.ackOneRow = db.prepare(
       'UPDATE inbox_event SET seen_at = ? WHERE chapter_key = ? AND seen_at IS NULL',
@@ -182,8 +235,16 @@ export class SqliteInboxService implements InboxService {
     this.ackAllRows = db.prepare('UPDATE inbox_event SET seen_at = ? WHERE seen_at IS NULL');
     this.listArchiveRows = db.prepare(
       `SELECT * FROM inbox_event
-       WHERE seen_at IS NOT NULL AND seen_at >= ?
-       ORDER BY seen_at DESC, chapter_key ASC`,
+       WHERE seen_at IS NOT NULL AND seen_at >= @floor
+       ORDER BY seen_at DESC, chapter_key ASC
+       LIMIT @limit`,
+    );
+    this.listArchiveRowsAfter = db.prepare(
+      `SELECT * FROM inbox_event
+       WHERE seen_at IS NOT NULL AND seen_at >= @floor
+         AND (seen_at < @at OR (seen_at = @at AND chapter_key > @key))
+       ORDER BY seen_at DESC, chapter_key ASC
+       LIMIT @limit`,
     );
     this.countNewRows = db.prepare(
       'SELECT COUNT(*) AS n FROM inbox_event WHERE seen_at IS NULL',
@@ -216,17 +277,42 @@ export class SqliteInboxService implements InboxService {
     })();
   }
 
-  public list(
-    view: 'new' | 'archive',
-    now: number = Date.now(),
-  ): { entries: readonly InboxEntry[]; newCount: number } {
-    const rows =
+  public list(view: 'new' | 'archive', now: number = Date.now(), page: InboxPageRequest = {}): InboxPage {
+    const after = page.cursor !== undefined ? parseInboxCursor(page.cursor, view) : undefined;
+    // One extra row tells whether another page exists; -1 = no LIMIT.
+    const limit = page.limit !== undefined ? page.limit + 1 : -1;
+    const params: Record<string, number | string> = { limit };
+    if (after !== undefined) {
+      params['at'] = after.at;
+      params['key'] = after.key;
+    }
+    if (view === 'archive') {
+      params['floor'] = now - INBOX_ARCHIVE_WINDOW_MS;
+    }
+    const statement =
       view === 'archive'
-        ? (this.listArchiveRows.all(now - INBOX_ARCHIVE_WINDOW_MS) as RowShape[])
-        : (this.listNewRows.all() as RowShape[]);
+        ? after !== undefined
+          ? this.listArchiveRowsAfter
+          : this.listArchiveRows
+        : after !== undefined
+          ? this.listNewRowsAfter
+          : this.listNewRows;
+    const rows = statement.all(params) as RowShape[];
+    const more = page.limit !== undefined && rows.length > page.limit;
+    const served = more ? rows.slice(0, page.limit) : rows;
+    const last = served[served.length - 1];
+    const nextCursor =
+      more && last !== undefined
+        ? encodeCursor({
+            view,
+            at: view === 'archive' ? (last.seen_at ?? 0) : last.detected_at,
+            key: last.chapter_key,
+          })
+        : null;
     return {
-      entries: rows.map(toEntry),
+      entries: served.map(toEntry),
       newCount: (this.countNewRows.get() as { n: number }).n,
+      nextCursor,
     };
   }
 
