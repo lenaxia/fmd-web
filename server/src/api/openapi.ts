@@ -1234,7 +1234,8 @@ const OPERATIONS: readonly RouteOperation[] = [
       'job (if still present) is not touched; the downloaded_chapters ledger keeps its links. ' +
       'Realpath-clamped to the CURRENT library root: a row whose file lies outside it (an unconverted ' +
       'path of the original data dir a copy booted beside, a symlink escape) is a typed 403 ' +
-      '`path_outside_library_root` and nothing is touched.',
+      '`path_outside_library_root` and nothing is touched — unless nothing exists at that path any more, ' +
+      'in which case only the row is removed (no file is touched).',
     tags: ['library'],
     responses: {
       200: { description: 'Deleted', schema: z.object({ ok: z.literal(true) }) },

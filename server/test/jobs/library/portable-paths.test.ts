@@ -8,7 +8,7 @@
  * restored pre-claim series resolves (its own folder — never the
  * `<title> [<module>]` duplicate).
  */
-import { existsSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -417,6 +417,31 @@ describe('migrateLibraryPathsToRelative — a v0.5 db with absolute paths', (): 
       expect(existsSync(join(root, 'Naruto', file))).toBe(true);
     }
     expect(storedPaths(db)).toHaveLength(2);
+  });
+
+  it('round 4 — an outside-root row whose file is already GONE can be removed: the row goes, no file is touched', (): void => {
+    const base = tmp();
+    const root = join(base, 'data', 'library');
+    const gone = join(base, 'old', 'library', 'Naruto', '1.cbz'); // never created
+    const dangling = join(base, 'old', 'library', 'Naruto', '2.cbz');
+    const copied = join(root, 'Naruto', '1.cbz');
+    touch(copied);
+    writeFileSync(copied, 'copied, mtime lost'); // not provable → the row stays absolute
+    mkdirSync(join(base, 'old', 'library', 'Naruto'), { recursive: true });
+    symlinkSync(join(base, 'nowhere.cbz'), dangling); // a dangling symlink IS something
+    const db = v05Db(join(base, 'app.db'), [
+      { path: gone, manga: 'Naruto', file: '1.cbz' },
+      { path: dangling, manga: 'Naruto', file: '2.cbz' },
+    ]);
+    const store = new SqliteLibraryStore({ db, libraryRoot: root });
+    expect(storedPaths(db)).toEqual([gone, dangling]);
+    expect(store.deleteLibraryFileByPath(gone)).toEqual({ deleted: true });
+    expect(storedPaths(db)).toEqual([dangling]);
+    expect(existsSync(copied)).toBe(true);
+    // Something (even a dangling link) at the outside path: refused, untouched.
+    expect(store.deleteLibraryFileByPath(dangling)).toEqual({ deleted: false, reason: 'outside_library_root' });
+    expect(lstatSync(dangling).isSymbolicLink()).toBe(true);
+    expect(storedPaths(db)).toEqual([dangling]);
   });
 
   it('round 2 F2 — a row inside the root whose file is a symlink out of it is refused (realpath clamp)', (): void => {

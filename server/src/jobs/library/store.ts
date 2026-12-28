@@ -23,7 +23,7 @@
  * finalize precedes the ledger write so the ledger never cites a
  * missing artifact).
  */
-import { existsSync, rmSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { downloadedChaptersKey, linesToText, mergeCaseInsensitive } from './merge.js';
@@ -1258,13 +1258,19 @@ export class SqliteLibraryStore implements LibraryStore {
     if (row === undefined) {
       return { deleted: false, reason: 'not_in_library' };
     }
-    // NORTHSTAR §3 realpath clamp: a delete only ever touches the CURRENT
-    // library root. A row still recording another location (an
-    // unconverted path of the ORIGINAL data dir a copy booted beside, an
-    // outside-root saveTo) or resolving out through a symlink is refused
-    // whole — no unlink, the row stays.
+    // NORTHSTAR §3 realpath clamp: a delete only ever touches files in
+    // the CURRENT library root. A row still recording another location
+    // (an unconverted path of the ORIGINAL data dir a copy booted beside,
+    // an outside-root saveTo) or resolving out through a symlink is
+    // refused — no unlink, the row stays — while anything is at that
+    // path. When nothing is there at all, there is nothing to delete:
+    // the ROW alone goes, no file is touched.
     if (!this.insideCurrentRoot(row.path)) {
-      return { deleted: false, reason: 'outside_library_root' };
+      if (!nothingAt(row.path)) {
+        return { deleted: false, reason: 'outside_library_root' };
+      }
+      this.options.db.prepare('DELETE FROM library_files WHERE id = ?').run(row.id);
+      return { deleted: true };
     }
     // Remove the artifact when it is still on disk (a re-download may
     // have replaced it; a wiped dir is not an error). Regular files
@@ -1314,6 +1320,21 @@ export class SqliteLibraryStore implements LibraryStore {
         'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
       )
       .run(key, value);
+  }
+}
+
+/**
+ * Nothing at all at `path` (not even a dangling symlink): lstat says
+ * ENOENT/ENOTDIR. Any other answer (present, EACCES, EIO) is "maybe
+ * something" — a delete outside the root then refuses.
+ */
+function nothingAt(path: string): boolean {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (error: unknown) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR';
   }
 }
 

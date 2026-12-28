@@ -112,10 +112,23 @@ docker compose start app
   `app.db-wal`/`app.db-shm` exist after the exit (a SIGKILL, a crash),
   they are part of the database and must travel WITH `app.db`. SQLite
   replays them at the next open.
-- `cp -a` keeps sizes and timestamps. The path conversion below checks
-  each relocated file by its recorded size, so a copy tool that rewrites
-  files (re-compression, an archive that drops partial files) leaves
-  those rows unconverted.
+- Copy with `cp -a` or `rsync -a` (or `tar`, which keeps mtimes to the
+  second). They keep sizes AND modification times, and the path
+  conversion below proves each relocated file by its recorded size and
+  mtime (± 5 s). A copy that resets mtimes (`cp -r`, `rsync -r` without
+  `-t`, most drag-and-drop/file-manager copies, a re-compressing
+  archive) leaves those rows unconverted. Nothing is lost, but they
+  show up like a skipped Restore step 2: 403 on download, and the rescan
+  reports them as `outsideRoot` with the copied files as `orphans`.
+  Recovery: stop the app, re-copy the data dir from the source (or the
+  backup) with `cp -a`/`rsync -a`, and boot again. The rows are still
+  unconverted, so the next boot proves and converts them. If the source
+  is gone, the files can't be proven. They stay listed as
+  outsideRoot/orphans; nothing is re-pointed by guess. The copied files
+  stay in the library folder, so Komga/Kavita still see them. To clean
+  fmd-web's view, delete those entries in the Library. With the old file
+  gone, only the entry is removed and no file is touched. A rescan then
+  lists the copied files as orphans.
 
 ### Restore (same path or a new one)
 
@@ -184,7 +197,9 @@ What converts (nothing on disk is ever moved or renamed):
   mtime changed. Deletes never follow such a row: every delete (Library
   → delete, Downloads → Delete job + data) is realpath-clamped to the
   CURRENT library root and refuses (`403 path_outside_library_root` /
-  `dataNotDeletedReason: outside_library_root`) instead.
+  `dataNotDeletedReason: outside_library_root`) while a file exists at
+  the recorded path. If nothing is there any more, the delete removes
+  only the entry and touches no file.
 - A row left unconverted because the original still existed converts at
   a later boot, once the original is gone.
 - The last rescan report (the Library "orphans" chip) is a snapshot from
