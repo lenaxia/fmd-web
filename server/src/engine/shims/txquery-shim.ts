@@ -11,6 +11,14 @@ import { parseHTML } from 'linkedom';
 import fontoxpath from 'fontoxpath';
 const { evaluateXPath, registerCustomXPathFunction } = fontoxpath;
 import { transformExpression } from './query-dialect.js';
+import {
+  FN_PARSE_JSON_OPTIONS,
+  InternetToolsJsonNumber,
+  PXP_JSON_OPTIONS,
+  parseInternetToolsJson,
+  type InternetToolsJsonOptions,
+  type InternetToolsJsonValue,
+} from './internettools-json.js';
 
 /**
  * TXQuery shim (DESIGN.md §5.6): FontoXPath over linkedom behind the
@@ -136,46 +144,49 @@ function jsonKindOf(node: unknown): JsonKind | undefined {
   return undefined;
 }
 
-function jsonToNode(value: unknown, doc: DuckDocument, tag: string, kind: JsonKind): DuckElement {
+function jsonToNode(value: InternetToolsJsonValue, doc: DuckDocument, tag: string, kind: JsonKind): DuckElement {
   const el = doc.createElement(tag);
   jsonKinds.set(el, kind);
-  if (kind === 'array') {
-    for (const item of value as readonly unknown[]) {
+  if (Array.isArray(value)) {
+    for (const item of value) {
       el.appendChild(jsonToNode(item, doc, 'item', jsonKindOfValue(item)));
     }
     return el;
   }
-  if (kind === 'map') {
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+  if (value instanceof Map) {
+    for (const [k, v] of value) {
       el.appendChild(jsonToNode(v, doc, k, jsonKindOfValue(v)));
     }
     return el;
   }
-  el.textContent = value === null || value === undefined ? '' : String(value);
+  el.textContent = value === null ? '' : value instanceof InternetToolsJsonNumber ? value.text : String(value);
   return el;
 }
 
-function jsonKindOfValue(value: unknown): JsonKind {
+function jsonKindOfValue(value: InternetToolsJsonValue): JsonKind {
   if (Array.isArray(value)) {
     return 'array';
   }
-  if (value !== null && typeof value === 'object') {
+  if (value instanceof Map) {
     return 'map';
   }
-  if (typeof value === 'number') {
+  if (value instanceof InternetToolsJsonNumber) {
     return 'number';
   }
   if (typeof value === 'boolean') {
     return 'boolean';
   }
-  if (value === null || value === undefined) {
+  if (value === null) {
     return 'null';
   }
   return 'string';
 }
 
-/** Parse the joined string → node tree; throws on malformed JSON. */
-function parseJsonOf(items: readonly unknown[]): unknown[] {
+/**
+ * Parse the joined string → top-level JSON items with the InternetTools
+ * reader (`internettools-json.ts`); throws on malformed JSON.
+ */
+function parseJsonOf(items: readonly unknown[], options: InternetToolsJsonOptions): InternetToolsJsonValue[] {
   if (items.length === 0) {
     return [];
   }
@@ -185,14 +196,8 @@ function parseJsonOf(items: readonly unknown[]): unknown[] {
   } catch {
     return []; // FOTY0014 stringification error → json() yields empty
   }
-  if (raw.trim() === '') {
-    // empty input parses to an EMPTY sequence, no error
-    // (fastjsonreader: tkEOF with jpoLiberal → no data, no raise)
-    return [];
-  }
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(raw) as unknown;
+    return parseInternetToolsJson(raw, options);
   } catch (error) {
     // EXQEvaluationException propagates OUT of json() — FMD2's Eval
     // try/except then aborts the WHOLE expression to empty
@@ -200,7 +205,6 @@ function parseJsonOf(items: readonly unknown[]): unknown[] {
       `pxp:JSON JSON parse error: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  return [parsed];
 }
 
 function asSeq(seq: unknown): readonly unknown[] {
@@ -229,17 +233,20 @@ export function registerFmdFunctions(): void {
   functionsRegistered = true;
   const fallbackDoc = parseHTML('<html/>').document as unknown as DuckDocument;
 
-  const jsonAdapter = (_dc: unknown, seq: unknown): unknown[] => {
+  // json() parses LIBERALLY (single quotes, trailing commas, several
+  // top-level items — the DefaultJSONParser options, xquery.pas:8410);
+  // parse-json() strictly (xquery__functions.pas:6586-6596).
+  // Named arrows (never anonymous): the swallowed-error stacks land in the
+  // committed corpus report, and runners name anonymous frames differently.
+  const jsonNodes = (seq: unknown, options: InternetToolsJsonOptions): unknown[] => {
     const items = asSeq(seq);
-    const parsed = parseJsonOf(items);
-    if (parsed.length === 0) {
-      return [];
-    }
-    const node = jsonToNode(parsed[0], ownerDocOf(items[0], fallbackDoc), 'json-root', jsonKindOfValue(parsed[0]));
-    return [node];
+    const doc = ownerDocOf(items[0], fallbackDoc);
+    return parseJsonOf(items, options).map((value) => jsonToNode(value, doc, 'json-root', jsonKindOfValue(value)));
   };
+  const jsonAdapter = (_dc: unknown, seq: unknown): unknown[] => jsonNodes(seq, PXP_JSON_OPTIONS);
+  const parseJsonAdapter = (_dc: unknown, seq: unknown): unknown[] => jsonNodes(seq, FN_PARSE_JSON_OPTIONS);
   registerCustomXPathFunction({ namespaceURI: FMD_NS, localName: 'json' }, ['item()*'], 'item()*', jsonAdapter);
-  registerCustomXPathFunction({ namespaceURI: FMD_NS, localName: 'parse-json' }, ['item()*'], 'item()*', jsonAdapter);
+  registerCustomXPathFunction({ namespaceURI: FMD_NS, localName: 'parse-json' }, ['item()*'], 'item()*', parseJsonAdapter);
   registerCustomXPathFunction({ namespaceURI: FMD_NS, localName: 'css' }, ['xs:string'], 'node()*', (dc: unknown, selector: string) => {
     const carrier = dc as { currentContext?: { currentContext?: unknown } } | undefined;
     const root = carrier?.currentContext?.currentContext;
@@ -299,7 +306,7 @@ export function jsonEbv(items: readonly unknown[]): boolean {
         return text === 'true';
       }
       if (kind === 'number') {
-        const d = Number(text);
+        const d = text === 'INF' ? Infinity : text === '-INF' ? -Infinity : Number(text);
         return !Number.isNaN(d) && d !== 0;
       }
       if (kind === 'string') {

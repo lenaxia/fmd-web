@@ -1,0 +1,980 @@
+{
+  "fixtureId": "capture/json-liberal-0031",
+  "moduleId": "3c4d5e6f778899aabbccddeeff001122",
+  "document": "html",
+  "documentNote": "Story 36: liberal json() (DefaultJSONParser options, xquery.pas:8410) vs strict parse-json() (xquery__functions.pas:6586-6596) through the InternetTools JSON reader (fastjsonscanner.pas / fastjsonreader.pas). Replayed by server/test/engine/shims/txquery-json-liberal.test.ts.",
+  "expressions": [
+    {
+      "id": "sq-trailing/json-members",
+      "expression": "json(//p[@id=\"sq-trailing\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "sq-trailing/json-count",
+      "expression": "count(json(//p[@id=\"sq-trailing\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "sq-trailing/parse-json-members",
+      "expression": "parse-json(//p[@id=\"sq-trailing\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "sq-trailing/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"sq-trailing\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "sq-mixed/json-members",
+      "expression": "json(//p[@id=\"sq-mixed\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "sq-mixed/json-count",
+      "expression": "count(json(//p[@id=\"sq-mixed\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "sq-mixed/parse-json-members",
+      "expression": "parse-json(//p[@id=\"sq-mixed\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "sq-mixed/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"sq-mixed\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "sq-inner-dq/json-members",
+      "expression": "json(//p[@id=\"sq-inner-dq\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "sq-inner-dq/json-count",
+      "expression": "count(json(//p[@id=\"sq-inner-dq\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "sq-inner-dq/parse-json-members",
+      "expression": "parse-json(//p[@id=\"sq-inner-dq\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "sq-inner-dq/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"sq-inner-dq\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "sq-escaped/json-members",
+      "expression": "json(//p[@id=\"sq-escaped\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "sq-escaped/json-count",
+      "expression": "count(json(//p[@id=\"sq-escaped\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "sq-escaped/parse-json-members",
+      "expression": "parse-json(//p[@id=\"sq-escaped\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "sq-escaped/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"sq-escaped\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "obj-liberal/json-members",
+      "expression": "json(//p[@id=\"obj-liberal\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "obj-liberal/json-count",
+      "expression": "count(json(//p[@id=\"obj-liberal\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "obj-liberal/parse-json-members",
+      "expression": "parse-json(//p[@id=\"obj-liberal\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "obj-liberal/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"obj-liberal\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "multi-top/json-members",
+      "expression": "json(//p[@id=\"multi-top\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "multi-top/json-count",
+      "expression": "count(json(//p[@id=\"multi-top\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "multi-top/parse-json-members",
+      "expression": "parse-json(//p[@id=\"multi-top\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "multi-top/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"multi-top\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "integers/json-members",
+      "expression": "json(//p[@id=\"integers\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "integers/json-count",
+      "expression": "count(json(//p[@id=\"integers\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "integers/parse-json-members",
+      "expression": "parse-json(//p[@id=\"integers\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "integers/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"integers\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "decimals/json-members",
+      "expression": "json(//p[@id=\"decimals\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "decimals/json-count",
+      "expression": "count(json(//p[@id=\"decimals\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "decimals/parse-json-members",
+      "expression": "parse-json(//p[@id=\"decimals\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "decimals/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"decimals\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "doubles/json-members",
+      "expression": "json(//p[@id=\"doubles\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "doubles/json-count",
+      "expression": "count(json(//p[@id=\"doubles\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "doubles/parse-json-members",
+      "expression": "parse-json(//p[@id=\"doubles\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "doubles/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"doubles\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "ci-literals/json-members",
+      "expression": "json(//p[@id=\"ci-literals\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "ci-literals/json-count",
+      "expression": "count(json(//p[@id=\"ci-literals\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "ci-literals/parse-json-members",
+      "expression": "parse-json(//p[@id=\"ci-literals\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "ci-literals/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"ci-literals\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "dup-key/json-members",
+      "expression": "json(//p[@id=\"dup-key\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "dup-key/json-count",
+      "expression": "count(json(//p[@id=\"dup-key\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "dup-key/parse-json-members",
+      "expression": "parse-json(//p[@id=\"dup-key\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "dup-key/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"dup-key\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "key-order/json-members",
+      "expression": "json(//p[@id=\"key-order\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "key-order/json-count",
+      "expression": "count(json(//p[@id=\"key-order\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "key-order/parse-json-members",
+      "expression": "parse-json(//p[@id=\"key-order\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "key-order/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"key-order\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "uescape/json-members",
+      "expression": "json(//p[@id=\"uescape\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "uescape/json-count",
+      "expression": "count(json(//p[@id=\"uescape\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "uescape/parse-json-members",
+      "expression": "parse-json(//p[@id=\"uescape\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "uescape/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"uescape\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "surrogates/json-members",
+      "expression": "json(//p[@id=\"surrogates\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "surrogates/json-count",
+      "expression": "count(json(//p[@id=\"surrogates\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "surrogates/parse-json-members",
+      "expression": "parse-json(//p[@id=\"surrogates\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "surrogates/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"surrogates\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "inf-nan/json-members",
+      "expression": "json(//p[@id=\"inf-nan\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "inf-nan/json-count",
+      "expression": "count(json(//p[@id=\"inf-nan\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "inf-nan/parse-json-members",
+      "expression": "parse-json(//p[@id=\"inf-nan\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "inf-nan/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"inf-nan\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "nulls/json-members",
+      "expression": "json(//p[@id=\"nulls\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "nulls/json-count",
+      "expression": "count(json(//p[@id=\"nulls\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "nulls/parse-json-members",
+      "expression": "parse-json(//p[@id=\"nulls\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "nulls/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"nulls\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "nested/json-members",
+      "expression": "json(//p[@id=\"nested\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "nested/json-count",
+      "expression": "count(json(//p[@id=\"nested\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "nested/parse-json-members",
+      "expression": "parse-json(//p[@id=\"nested\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "nested/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"nested\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "objs/json-members",
+      "expression": "json(//p[@id=\"objs\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "objs/json-count",
+      "expression": "count(json(//p[@id=\"objs\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "objs/parse-json-members",
+      "expression": "parse-json(//p[@id=\"objs\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "objs/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"objs\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "blank/json-members",
+      "expression": "json(//p[@id=\"blank\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "blank/json-count",
+      "expression": "count(json(//p[@id=\"blank\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "blank/parse-json-members",
+      "expression": "parse-json(//p[@id=\"blank\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "blank/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"blank\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "double-comma/json-members",
+      "expression": "json(//p[@id=\"double-comma\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "double-comma/json-count",
+      "expression": "count(json(//p[@id=\"double-comma\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "double-comma/parse-json-members",
+      "expression": "parse-json(//p[@id=\"double-comma\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "double-comma/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"double-comma\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "missing-comma/json-members",
+      "expression": "json(//p[@id=\"missing-comma\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "missing-comma/json-count",
+      "expression": "count(json(//p[@id=\"missing-comma\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "missing-comma/parse-json-members",
+      "expression": "parse-json(//p[@id=\"missing-comma\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "missing-comma/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"missing-comma\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "unterminated/json-members",
+      "expression": "json(//p[@id=\"unterminated\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "unterminated/json-count",
+      "expression": "count(json(//p[@id=\"unterminated\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "unterminated/parse-json-members",
+      "expression": "parse-json(//p[@id=\"unterminated\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "unterminated/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"unterminated\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "unclosed-array/json-members",
+      "expression": "json(//p[@id=\"unclosed-array\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "unclosed-array/json-count",
+      "expression": "count(json(//p[@id=\"unclosed-array\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "unclosed-array/parse-json-members",
+      "expression": "parse-json(//p[@id=\"unclosed-array\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "unclosed-array/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"unclosed-array\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "unclosed-object/json-members",
+      "expression": "json(//p[@id=\"unclosed-object\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "unclosed-object/json-count",
+      "expression": "count(json(//p[@id=\"unclosed-object\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "unclosed-object/parse-json-members",
+      "expression": "parse-json(//p[@id=\"unclosed-object\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "unclosed-object/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"unclosed-object\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "raw-tab/json-members",
+      "expression": "json(//p[@id=\"raw-tab\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "raw-tab/json-count",
+      "expression": "count(json(//p[@id=\"raw-tab\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "raw-tab/parse-json-members",
+      "expression": "parse-json(//p[@id=\"raw-tab\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "raw-tab/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"raw-tab\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "bare-ident/json-members",
+      "expression": "json(//p[@id=\"bare-ident\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "bare-ident/json-count",
+      "expression": "count(json(//p[@id=\"bare-ident\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "bare-ident/parse-json-members",
+      "expression": "parse-json(//p[@id=\"bare-ident\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "bare-ident/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"bare-ident\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "empty-trailing/json-members",
+      "expression": "json(//p[@id=\"empty-trailing\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "empty-trailing/json-count",
+      "expression": "count(json(//p[@id=\"empty-trailing\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "empty-trailing/parse-json-members",
+      "expression": "parse-json(//p[@id=\"empty-trailing\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "empty-trailing/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"empty-trailing\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "lead-comma/json-members",
+      "expression": "json(//p[@id=\"lead-comma\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "lead-comma/json-count",
+      "expression": "count(json(//p[@id=\"lead-comma\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "lead-comma/parse-json-members",
+      "expression": "parse-json(//p[@id=\"lead-comma\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "lead-comma/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"lead-comma\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "num-key/json-members",
+      "expression": "json(//p[@id=\"num-key\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "num-key/json-count",
+      "expression": "count(json(//p[@id=\"num-key\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "num-key/parse-json-members",
+      "expression": "parse-json(//p[@id=\"num-key\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "num-key/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"num-key\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "obj-empty-value/json-members",
+      "expression": "json(//p[@id=\"obj-empty-value\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "obj-empty-value/json-count",
+      "expression": "count(json(//p[@id=\"obj-empty-value\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "obj-empty-value/parse-json-members",
+      "expression": "parse-json(//p[@id=\"obj-empty-value\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "obj-empty-value/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"obj-empty-value\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "slash-escape/json-members",
+      "expression": "json(//p[@id=\"slash-escape\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "slash-escape/json-count",
+      "expression": "count(json(//p[@id=\"slash-escape\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "slash-escape/parse-json-members",
+      "expression": "parse-json(//p[@id=\"slash-escape\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "slash-escape/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"slash-escape\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "bad-escape/json-members",
+      "expression": "json(//p[@id=\"bad-escape\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "bad-escape/json-count",
+      "expression": "count(json(//p[@id=\"bad-escape\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "bad-escape/parse-json-members",
+      "expression": "parse-json(//p[@id=\"bad-escape\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "bad-escape/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"bad-escape\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "bs-escape/json-members",
+      "expression": "json(//p[@id=\"bs-escape\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "bs-escape/json-count",
+      "expression": "count(json(//p[@id=\"bs-escape\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "bs-escape/parse-json-members",
+      "expression": "parse-json(//p[@id=\"bs-escape\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "bs-escape/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"bs-escape\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "truthy-suffix/json-members",
+      "expression": "json(//p[@id=\"truthy-suffix\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "truthy-suffix/json-count",
+      "expression": "count(json(//p[@id=\"truthy-suffix\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "truthy-suffix/parse-json-members",
+      "expression": "parse-json(//p[@id=\"truthy-suffix\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "truthy-suffix/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"truthy-suffix\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "comment/json-members",
+      "expression": "json(//p[@id=\"comment\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "comment/json-count",
+      "expression": "count(json(//p[@id=\"comment\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "comment/parse-json-members",
+      "expression": "parse-json(//p[@id=\"comment\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "comment/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"comment\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "nbsp-only/json-members",
+      "expression": "json(//p[@id=\"nbsp-only\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "nbsp-only/json-count",
+      "expression": "count(json(//p[@id=\"nbsp-only\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "nbsp-only/parse-json-members",
+      "expression": "parse-json(//p[@id=\"nbsp-only\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "nbsp-only/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"nbsp-only\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "strict-valid/json-members",
+      "expression": "json(//p[@id=\"strict-valid\"])()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "strict-valid/json-count",
+      "expression": "count(json(//p[@id=\"strict-valid\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "strict-valid/parse-json-members",
+      "expression": "parse-json(//p[@id=\"strict-valid\"])?*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "strict-valid/parse-json-count",
+      "expression": "count(parse-json(//p[@id=\"strict-valid\"]))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "obj-liberal/json-.a",
+      "expression": "json(//p[@id=\"obj-liberal\"]).a",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "obj-liberal/parse-json-?a",
+      "expression": "parse-json(//p[@id=\"obj-liberal\"])?a",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "obj-liberal/json-.b",
+      "expression": "json(//p[@id=\"obj-liberal\"]).b",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "obj-liberal/parse-json-?b",
+      "expression": "parse-json(//p[@id=\"obj-liberal\"])?b",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "dup-key/json-.a",
+      "expression": "json(//p[@id=\"dup-key\"]).a",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "dup-key/parse-json-?a",
+      "expression": "parse-json(//p[@id=\"dup-key\"])?a",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "strict-valid/json-.n",
+      "expression": "json(//p[@id=\"strict-valid\"]).n",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "strict-valid/parse-json-?n",
+      "expression": "parse-json(//p[@id=\"strict-valid\"])?n",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "strict-valid/json-.k",
+      "expression": "json(//p[@id=\"strict-valid\"]).k",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "strict-valid/parse-json-?k",
+      "expression": "parse-json(//p[@id=\"strict-valid\"])?k",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "obj-liberal/json-c-members",
+      "expression": "json(//p[@id=\"obj-liberal\"]).c()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "objs/json-t",
+      "expression": "json(//p[@id=\"objs\"])().t",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "surrogates/codepoints",
+      "expression": "string-join(for $s in json(//p[@id=\"surrogates\"])() return string-join(string-to-codepoints($s), \".\"), \",\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "bs-escape/codepoints",
+      "expression": "string-join(string-to-codepoints(json(//p[@id=\"bs-escape\"])(1)), \".\")",
+      "engine": "xpath",
+      "output": "scalar"
+    }
+  ]
+}

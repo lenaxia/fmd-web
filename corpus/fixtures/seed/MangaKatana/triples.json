@@ -136,6 +136,45 @@
       "output": "scalar",
       "resultKind": "empty",
       "result": ""
+    },
+    {
+      "fixtureId": "seed/MangaKatana/chapter",
+      "id": "102#1",
+      "expression": "//script[contains(., \"thzq\")]",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "$(document).on('change', '#img_err_chk', function(e) {\n\t\t$('#browser_info').toggle();\n\t\t$(\"#page1\")[0].scrollIntoView();\n\t});\n\tvar sv_checked = $('#switch_sv input:checked').attr('id');\n\t$(document).on('click', '#switch_sv input', function(e) {\n\t\tvar url = $(this).attr('data-url');\n\t\tif($(this).attr('id') != 'sv1') window.document.cookie = \"s_r=\"+$(this).attr('id')+\"; max-age=259200; path=/\";\n\t\telse document.cookie = 's_r=; path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;';\n\t\tif($(this).attr('id') != sv_checked) window.location = 'http://mangakatana.com/manga/haunted-peak.27846/c27'+url;\n\t});\n\t\tif(window.location.href.indexOf('sv=') > 0){\n\t\tvar cur_url = new URL(window.location.href);\n\t\tcur_url.searchParams.delete('sv');\n\t\twindow.history.replaceState({}, '', cur_url.toString());\n\t}\n\t\n\tvar ytaw=['https://i1.mangakatana.com/token/5a2cf4ed4010844789080%3At%3A061.823p20-8c320w%3A7%3A25r%3A9q504376950/0.jpg',];\n\tvar thzq=['https://i1.mangakatana.com/token/5a2cf4ed4010844789080%3At%3A061.823p20-8c320w%3A7%3A25r%3A9q504376950/0.jpg','https://i1.mangakatana.com/token/b0dad68e40108447890n0%3At%3A061.88qp20-8c330w%3A7%3A25r%3A9q304876271/1.jpg','https://i1.mangakatana.com/token/2d617f144010844789090%3At%3A061.8rnp20-8c360w%3A7%3A25r%3A9qs04n768p2/2.jpg','https://i1.mangakatana.com/token/94e0ccc84010844789030%3At%3A061.842p20-8c310w%3A7%3A25r%3A9qr040765r3/3.jpg','https://i1.mangakatana.com/token/d5a9060540108447890p0%3At%3A061.893p20-8c3n0w%3A7%3A25r%3A9q104176s64/4.jpg','https://i1.mangakatana.com/token/954c05294010844789070%3At%3A061.8q2p20-8c3r0w%3A7%3A25r%3A9qo04p764q5/5.jpg','https://i1.mangakatana.com/token/24d7f41a4010844789090%3At%3A061.874p20-8c3n0w%3A7%3A25r%3A9q304376196/6.jpg','https://i1.mangakatana.com/token/8bf9b5544010844789070%3At%3A061.8o1p20-8c320w%3A7%3A25r%3A9q8045762o7/7.jpg','https://i1.mangakatana.com/token/e2d27f5b4010844789070%3At%3A061.8o6p20-8c3r0w%3A7%3A25r%3A9q004276s08/8.jpg','https://i1.mangakatana.com/token/98d003694010844789060%3At%3A061.87np20-8c390w%3A7%3A25r%3A9qs04o76199/9.jpg','https://i1.mangakatana.com/token/0d5c54004010844789.nr2800%3A%3A61%3Anqpt698c370w17%3A200%3Apq404o75r-0/10.jpg','https://i1.mangakatana.com/token/f59135784010844789.2r2800%3A%3A61%3A1s3t698c350w17%3A200%3Apq604q754-1/11.jpg','https://i1.mangakatana.com/token/8a4b7ed24010844789.pr2800%3A%3A61%3Aq96t698c300w17%3A200%3Apqp04n75q-2/12.jpg','https://i1.mangakatana.com/token/b35ddf754010844789.pr2800%3A%3A61%3A0q2t698c3o0w17%3A200%3Apqn04475q-3/13.jpg','https://i1.mangakatana.com/token/4139ce7b4010844789.pr2800%3A%3A61%3A6nqt698c3n0w17%3A200%3Apqs045751-4/14.jpg','https://i1.mangakatana.com/token/9a63b3484010844789.4r2800%3A%3A61%3Aq3rt698c3p0w17%3A200%3Apq6045752-5/15.jpg','https://i1.mangakatana.com/token/295b5d7f4010844789.1r2800%3A%3A61%3A8p2t698c3q0w17%3A200%3Apqs048752-6/16.jpg','https://i1.mangakatana.com/token/3d3342ed4010844789.5r2800%3A%3A61%3Aso4t698c340w17%3A200%3Apqp04r75r-7/17.jpg','https://i1.mangakatana.com/token/5a7b5bfd4010844789.or2800%3A%3A61%3Ap61t698c3r0w17%3A200%3Apqs04375s-8/18.jpg','https://i1.mangakatana.com/token/aded4df14010844789.8r2800%3A%3A61%3Ao63t698c3o0w17%3A200%3Apq704775r-9/19.jpg',];function kxatz(){for(i=thzq.length-1;i>=0;i--){/*thzq[i]=thzq[i].split(\"\").reverse().join(\"\");*/var obj=$('#imgs .wrap_img:eq('+i+') img')//,alt = $('#imgs').attr('data-alt');obj.attr('alt',alt+' - '+obj.attr('alt'));\n\t\tobj.attr('data-src', thzq[i]);\n\t}}\n\tvar ads_c_path = '';\n\t\n\t$(document).on('click', '.confirm_remove_ad_bt', function(e) {\n\t\t$('#remove_ad_panel .remove_ad_bt').data('id', $(this).data('id'));\n\t\tvar modal = UIkit.modal('#remove_ad_panel');\n\t\tmodal.show();\n\t});\n\t\n\t$(document).on('click', '#remove_ad_panel .remove_ad_bt', function(e) {\n\t\tvar a = readCookie('hide_ad');\n\t\tif(a == null) a = '|';\n\t\tif(a.indexOf($(this).data('id'))<0){\n\t\t\ta+=$(this).data('id')+'|';\n\t\t}\n\t\twindow.document.cookie = 'hide_ad='+a+'; max-age=259200; path=/';\n\t\t$('.confirm_remove_ad_bt[data-id=\"'+$(this).data('id')+'\"]').parent().html('');\n\t\t$('#remove_ad_panel .uk-close').trigger('click');\n\t});\n\t\n\t$(document).on('click', '#remove_ad_panel .cancel_remove_ad_bt', function(e) {\n\t\t$('#remove_ad_panel .uk-close').trigger('click');\n\t});\n\t\n\t$(document).on('change', '#hide_cm_chk', function(e) {\n\t\tif($(this).is(':checked')){\n\t\t\t$('#comment').hide();\n\t\t\twindow.document.cookie = 'hide_cm_c=1; max-age=864000; path=/';\n\t\t}\n\t\telse{\n\t\t\t$('#comment').show();\n\t\t\twindow.document.cookie = 'hide_cm_c=0; max-age=-1; path=/';\n\t\t}\n\t\t$('#hide_comments').hide();\n\t});"
+    },
+    {
+      "fixtureId": "seed/MangaKatana/chapter-thzq",
+      "id": "103#1",
+      "expression": "json(*)()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "https://i1.mangakatana.com/token/5a2cf4ed4010844789080%3At%3A061.823p20-8c320w%3A7%3A25r%3A9q504376950/0.jpg",
+        "https://i1.mangakatana.com/token/b0dad68e40108447890n0%3At%3A061.88qp20-8c330w%3A7%3A25r%3A9q304876271/1.jpg",
+        "https://i1.mangakatana.com/token/2d617f144010844789090%3At%3A061.8rnp20-8c360w%3A7%3A25r%3A9qs04n768p2/2.jpg",
+        "https://i1.mangakatana.com/token/94e0ccc84010844789030%3At%3A061.842p20-8c310w%3A7%3A25r%3A9qr040765r3/3.jpg",
+        "https://i1.mangakatana.com/token/d5a9060540108447890p0%3At%3A061.893p20-8c3n0w%3A7%3A25r%3A9q104176s64/4.jpg",
+        "https://i1.mangakatana.com/token/954c05294010844789070%3At%3A061.8q2p20-8c3r0w%3A7%3A25r%3A9qo04p764q5/5.jpg",
+        "https://i1.mangakatana.com/token/24d7f41a4010844789090%3At%3A061.874p20-8c3n0w%3A7%3A25r%3A9q304376196/6.jpg",
+        "https://i1.mangakatana.com/token/8bf9b5544010844789070%3At%3A061.8o1p20-8c320w%3A7%3A25r%3A9q8045762o7/7.jpg",
+        "https://i1.mangakatana.com/token/e2d27f5b4010844789070%3At%3A061.8o6p20-8c3r0w%3A7%3A25r%3A9q004276s08/8.jpg",
+        "https://i1.mangakatana.com/token/98d003694010844789060%3At%3A061.87np20-8c390w%3A7%3A25r%3A9qs04o76199/9.jpg",
+        "https://i1.mangakatana.com/token/0d5c54004010844789.nr2800%3A%3A61%3Anqpt698c370w17%3A200%3Apq404o75r-0/10.jpg",
+        "https://i1.mangakatana.com/token/f59135784010844789.2r2800%3A%3A61%3A1s3t698c350w17%3A200%3Apq604q754-1/11.jpg",
+        "https://i1.mangakatana.com/token/8a4b7ed24010844789.pr2800%3A%3A61%3Aq96t698c300w17%3A200%3Apqp04n75q-2/12.jpg",
+        "https://i1.mangakatana.com/token/b35ddf754010844789.pr2800%3A%3A61%3A0q2t698c3o0w17%3A200%3Apqn04475q-3/13.jpg",
+        "https://i1.mangakatana.com/token/4139ce7b4010844789.pr2800%3A%3A61%3A6nqt698c3n0w17%3A200%3Apqs045751-4/14.jpg",
+        "https://i1.mangakatana.com/token/9a63b3484010844789.4r2800%3A%3A61%3Aq3rt698c3p0w17%3A200%3Apq6045752-5/15.jpg",
+        "https://i1.mangakatana.com/token/295b5d7f4010844789.1r2800%3A%3A61%3A8p2t698c3q0w17%3A200%3Apqs048752-6/16.jpg",
+        "https://i1.mangakatana.com/token/3d3342ed4010844789.5r2800%3A%3A61%3Aso4t698c340w17%3A200%3Apqp04r75r-7/17.jpg",
+        "https://i1.mangakatana.com/token/5a7b5bfd4010844789.or2800%3A%3A61%3Ap61t698c3r0w17%3A200%3Apqs04375s-8/18.jpg",
+        "https://i1.mangakatana.com/token/aded4df14010844789.8r2800%3A%3A61%3Ao63t698c3o0w17%3A200%3Apq704775r-9/19.jpg"
+      ]
     }
   ]
 }

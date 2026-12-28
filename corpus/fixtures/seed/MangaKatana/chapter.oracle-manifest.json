@@ -1,0 +1,13 @@
+{
+  "fixtureId": "seed/MangaKatana/chapter",
+  "moduleId": "29826228ef9e4d1bad17f4c22e8d9951",
+  "document": "html",
+  "expressions": [
+    {
+      "id": "102#1",
+      "expression": "//script[contains(., \"thzq\")]",
+      "engine": "xpath",
+      "output": "scalar"
+    }
+  ]
+}
