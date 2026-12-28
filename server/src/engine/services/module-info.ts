@@ -18,12 +18,11 @@ import type { SwallowSharedDeduper } from '../shims/txquery-shim.js';
 import { normalizeMangaInfo } from '../normalize/udata.js';
 import { fillHost } from '../lua/pascal-strings.js';
 import type { HttpPipeline } from '../shims/http-pipeline.js';
-import { checkAntiBot } from '../state/antibot.js';
 import type { RegistrationRecord } from '../registry/capabilities.js';
 import type { ModuleSharedState } from '../state/module-state.js';
 import {
-  ANTIBOT_REASON_PREFIX,
-  antiBotOutcome,
+  antiBotCauseOf,
+  blockedOutcome,
   classifyHttpOutcome,
   readHttpOutcome,
   type AvailabilitySink,
@@ -231,7 +230,7 @@ export class EngineInfoService implements ModuleInfoPort {
         this.reportAvailability(
           descriptor.id,
           engine,
-          failure !== undefined && antiBot !== undefined ? antiBotOutcome(antiBot) : undefined,
+          failure !== undefined && antiBot !== undefined ? blockedOutcome(antiBot) : undefined,
         );
         if (sharedState !== undefined) {
           await sharedState.persist();
@@ -393,17 +392,11 @@ export class EngineInfoService implements ModuleInfoPort {
   }
 }
 
-/**
- * The anti-bot verdict on the dispatch's last hop (FMD2 `____CheckAntiBot`,
- * checkantibot.lua:5-12 — the same heuristic the download interceptor
- * runs), read from the pipeline snapshot that survives a module Reset.
- */
+/** The anti-bot verdict on the dispatch's last hop (the shared
+ * availability helper; read from the pipeline snapshot that survives a
+ * module Reset). */
 function antiBotCause(pipeline: HttpPipeline | undefined): string | undefined {
-  const view = pipeline?.lastResponse;
-  if (view === undefined || !checkAntiBot(view)) {
-    return undefined;
-  }
-  return `${ANTIBOT_REASON_PREFIX} (HTTP ${String(view.resultCode)}, Server: ${view.server})`;
+  return antiBotCauseOf(pipeline?.lastResponse);
 }
 
 /** Shape used only for the log projection of a failed dispatch. */

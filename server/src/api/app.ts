@@ -369,6 +369,7 @@ function toJobWire(job: JobRecord, modules: Pick<ModuleService, 'siteName'>): Jo
     ...(job.paused === true ? { paused: true } : {}),
     // §4/§7.3 typed classification — failed rows only (additive).
     ...(job.state === 'failed' && job.failureKind !== undefined ? { failureKind: job.failureKind } : {}),
+    ...(job.state === 'failed' && job.failureCause !== undefined ? { failureCause: job.failureCause } : {}),
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
   };

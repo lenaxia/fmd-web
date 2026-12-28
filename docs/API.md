@@ -451,3 +451,25 @@ environment:
   second token, expiry schedule or scoping (permanent non-goal, R2/R4).
 - The token settings route is readable by whoever can reach the app
   (auth-None parity — put a proxy in front when that matters).
+- **Additive enum values (clients must tolerate unknown values).** The API
+  only ever widens response enums within a minor line; a strict client that
+  switches exhaustively on one must keep a default branch. Added in the
+  release after 0.5.0 (story 25):
+  - module `availability.status` gains **`blocked`** (next to `reachable` /
+    `unreachable` / `unknown`): an anti-bot page answered the site's traffic,
+    so the site is alive but challenging automated access. It is a hint,
+    like `unreachable`: it dims and explains, never hides or gates.
+  - failed jobs carry an optional **`failureCause`** — `module_error` |
+    `network` | `antibot` | `engine` | `storage` | `policy` — set where the
+    failure happened (also on `GET /api/triage` rows, `null` for rows failed
+    before it existed). `policy` means this server's own outbound policy
+    (the `FMD_HTTP_ALLOW_HOSTS` allow-list, the private-address guard or a
+    proxy host not on the list) refused the request before anything was
+    sent: fix the configuration, not the site. Triage files it under
+    `engine_fault`.
+
+```bash
+# failed jobs by cause
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/jobs?state=failed&limit=100" \
+  | jq '[.jobs[] | .failureCause // "unknown"] | group_by(.) | map({(.[0]): length}) | add'
+```

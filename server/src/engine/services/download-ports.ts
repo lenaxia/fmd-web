@@ -8,6 +8,7 @@
  * download-hooks service implements them, and a substitute substrate
  * implements them without touching jobs code.
  */
+import type { JobFailureCause } from '@fmd/contract';
 import type { PipelineWorkId } from '../pipeline/chapter-pipeline.js';
 
 /** The bytes + type of one fetched image (the §5.4 HTTP.Document view). */
@@ -51,6 +52,21 @@ export interface ChapterModuleHooks {
   saveImage?(dir: string, fileName: string, image: FetchedImage): Promise<string>;
   /** `DoAfterImageSaved` (:408-410) — false fails the image. */
   afterImageSaved?(savedPath: string): Promise<boolean>;
+  /**
+   * §4 cancellation INTO the engine (tla/EngineState F10): the job was
+   * cancelled — stop issuing module requests for this chapter (the
+   * worker sees `HTTP.Terminated`, queued calls never run). Idempotent;
+   * absent = the hooks hold nothing cancellable.
+   */
+  cancel?(reason?: string): void;
+  /**
+   * The typed cause behind the most recent hook call: set at the source
+   * when the call returned false (e.g. GetPageNumber after a 503), or
+   * when it reported success over a failed last hop (FMD2's GET succeeds
+   * on any non-empty body, so a challenge page can "succeed" and list
+   * nothing). Undefined = the last call's last hop was clean / unknown.
+   */
+  lastFailureCause?(): JobFailureCause | undefined;
 }
 
 /**
@@ -84,6 +100,11 @@ export interface ImageFetchResult {
   readonly error?: string;
   /** The outbound policy refused the hop (deterministic — never retried). */
   readonly refused?: boolean;
+  /**
+   * The answer was an anti-bot challenge page (checkantibot.lua:5-12:
+   * 403/429/503 + text/html + cloudflare/ddos-guard Server header).
+   */
+  readonly antiBot?: boolean;
 }
 
 /**

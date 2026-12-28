@@ -423,6 +423,9 @@ export class ModuleBacking {
       category: this.category,
       accountSupport: this.accountSupport,
       totalDirectory: this.totalDirectory,
+      // present only when the module declared one (0 = FMD2 "no limit")
+      ...(this.maxConnectionLimit > 0 ? { maxConnectionLimit: this.maxConnectionLimit } : {}),
+      ...(this.maxThreadPerTaskLimit > 0 ? { maxThreadPerTaskLimit: this.maxThreadPerTaskLimit } : {}),
       options,
       eventHandlers,
       sourceFile,

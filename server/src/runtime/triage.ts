@@ -61,7 +61,7 @@
  * until retention pruning — it must not linger in the triage groups).
  */
 import { ApiError } from '@fmd/contract';
-import type { JobFailureKind } from '@fmd/contract';
+import type { JobFailureCause, JobFailureKind } from '@fmd/contract';
 import {
   TRIAGE_CAUSES,
   type JobActionTypeT,
@@ -134,10 +134,16 @@ const MODULE_SUSPECT_PATTERN = /produced no pages|TaskStart returned false|after
 export interface TriageClassificationInput {
   /** The typed §4/§7.3 kind recorded on the `→ failed` transition. */
   readonly failureKind: JobFailureKind | undefined;
+  /**
+   * [story 25] Where the failure came from, set at the source on the
+   * `→ failed` transition. Undefined on rows recorded before it existed
+   * — those keep the text classification below.
+   */
+  readonly failureCause?: JobFailureCause | undefined;
   /** The row's last failure text (may be absent). */
   readonly error: string | undefined;
   /** The module's LIVE availability record status (unknown when none). */
-  readonly availability: 'reachable' | 'unreachable' | 'unknown';
+  readonly availability: 'reachable' | 'unreachable' | 'blocked' | 'unknown';
   /** The record's reason (an anti-bot `unreachable` is not a dead site). */
   readonly availabilityReason?: string | null;
 }
@@ -148,6 +154,12 @@ export interface TriageClassificationInput {
  * retry-all can never disagree about membership.
  *
  * Order of authority:
+ * 0. [story 25] the typed failure CAUSE set at the source (module_error
+ *   → module_broken; antibot → antibot; engine/storage/policy → engine_fault;
+ *   network → split by the availability record — blocked → antibot,
+ *   unreachable → site_dead — then 429 → throttled, anti-bot/403
+ *   vocabulary → antibot, else other). Rows without one (recorded
+ *   before the column existed) take the text path below unchanged:
  * 1. the typed failure kind (pack/engine/worker faults are
  *   `engine_fault` before anything else is read — a zip error
  *   mentioning "403" in a file name must not land in anti-bot, and an
@@ -168,11 +180,45 @@ export function classifyFailedJob(input: TriageClassificationInput): TriageCause
   if (input.failureKind !== undefined && NON_SITE_FAILURE_KINDS.includes(input.failureKind)) {
     return 'engine_fault';
   }
+  // [story 25] The typed cause, set where the failure happened, is the
+  // authority — no text is read to decide the family. Only the network
+  // family is split further (dead / blocked / throttled), by the
+  // availability record and the HTTP status vocabulary, exactly as the
+  // operator acts on them.
+  switch (input.failureCause) {
+    case 'module_error':
+      return 'module_broken';
+    case 'antibot':
+      return 'antibot';
+    // `policy`: fmd-web's own outbound policy (allow-list / private-target
+    // guard / proxy host) refused the hop — nothing reached the site, and
+    // the fix is this server's configuration, never the site or its module.
+    case 'engine':
+    case 'storage':
+    case 'policy':
+      return 'engine_fault';
+    case 'network':
+      if (input.availability === 'blocked') {
+        return 'antibot';
+      }
+      if (input.availability === 'unreachable') {
+        return isAntiBotAvailabilityReason(input.availabilityReason) ? 'antibot' : 'site_dead';
+      }
+      if (RATE_LIMITED_PATTERN.test(error)) {
+        return 'throttled';
+      }
+      return ANTIBOT_PATTERN.test(error) ? 'antibot' : 'other';
+    case undefined:
+      break; // a row from before the typed cause: the text fallback below
+  }
   if (MODULE_FAULT_PATTERN.test(error)) {
     return 'module_broken';
   }
   if (ENGINE_FAULT_PATTERN.test(error)) {
     return 'engine_fault';
+  }
+  if (input.availability === 'blocked') {
+    return 'antibot';
   }
   if (input.availability === 'unreachable') {
     return isAntiBotAvailabilityReason(input.availabilityReason) ? 'antibot' : 'site_dead';
@@ -206,6 +252,7 @@ function toTriageJob(job: JobRecord): TriageJobT {
     chapterName: payloadString(job.payload, 'chapterName'),
     error: job.error !== undefined && job.error !== '' ? job.error : null,
     failureKind: job.failureKind ?? 'net',
+    failureCause: job.failureCause ?? null,
     updatedAt: job.updatedAt,
   };
 }
@@ -351,6 +398,7 @@ export class TriageService {
         const record: SiteAvailabilityRecord | undefined = availability?.get(job.moduleId);
         const cause = classifyFailedJob({
           failureKind: job.failureKind,
+          failureCause: job.failureCause,
           error: job.error,
           availability: record?.status ?? 'unknown',
           availabilityReason: record?.reason ?? null,

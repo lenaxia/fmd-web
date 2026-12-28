@@ -1,5 +1,6 @@
 import type { ImageWorkerPool, PoolItemFailure } from './types.js';
 import type { PipelineWorkId } from '../../engine/facade.js';
+import { failureCauseOf } from '../../engine/facade.js';
 
 /**
  * ImageWorkerPool — the download-phase thread pool (DESIGN §7.1; FMD2
@@ -33,9 +34,11 @@ export class ConcurrentImageWorkerPool implements ImageWorkerPool {
         try {
           await worker(workId);
         } catch (error) {
+          const cause = failureCauseOf(error);
           failures.push({
             workId,
             error: error instanceof Error ? error.message : String(error),
+            ...(cause !== undefined ? { cause } : {}),
           });
         }
       }

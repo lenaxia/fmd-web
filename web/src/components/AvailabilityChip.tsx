@@ -9,7 +9,7 @@
  * token utilities (success / destructive / muted-foreground).
  */
 import type { ReactElement } from 'react';
-import { CircleCheck, CircleHelp, WifiOff } from 'lucide-react';
+import { CircleCheck, CircleHelp, ShieldAlert, WifiOff } from 'lucide-react';
 import type { ModuleAvailabilityT } from '../api/hooks';
 import { cn } from 'cn';
 
@@ -34,7 +34,7 @@ export function formatCheckedAgo(checkedAt: string | null): string {
   return `${String(days)} d ago`;
 }
 
-/** The tooltip text: status + age + reason (when unreachable). */
+/** The tooltip text: status + age + reason (when unreachable / blocked). */
 export function availabilityTitle(availability: ModuleAvailabilityT): string {
   if (availability.status === 'unknown') {
     return 'Last check: never (status becomes visible once the site is used or checked)';
@@ -44,6 +44,13 @@ export function availabilityTitle(availability: ModuleAvailabilityT): string {
     return `Last check: reachable (${when})`;
   }
   const reason: string = (availability.reason ?? '').trim();
+  if (availability.status === 'blocked') {
+    // Story 25: alive but challenging traffic — explained, never a gate.
+    return (
+      `Last check: blocked by an anti-bot challenge (${when})${reason === '' ? '' : ` — ${reason}`}. ` +
+      'The site is up, but needs a bypass (a FlareSolverr sidecar) to serve content; you can still use it.'
+    );
+  }
   return `Last check: unreachable (${when})${reason === '' ? '' : ` — ${reason}`}`;
 }
 
@@ -60,6 +67,11 @@ const SHAPE: Record<
     icon: <WifiOff aria-hidden="true" />,
     className: 'availability-chip-down text-destructive',
     label: 'Site unreachable at last check',
+  },
+  blocked: {
+    icon: <ShieldAlert aria-hidden="true" />,
+    className: 'availability-chip-blocked text-(--warning)',
+    label: 'Site blocked by an anti-bot challenge at last check',
   },
   unknown: {
     icon: <CircleHelp aria-hidden="true" />,

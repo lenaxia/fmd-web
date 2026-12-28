@@ -120,6 +120,7 @@
         "category": "Russian",
         "accountSupport": false,
         "totalDirectory": 0,
+        "maxConnectionLimit": 3,
         "options": [],
         "eventHandlers": {
           "GetDirectoryPageNumber": "GetDirectoryPageNumber",
@@ -354,6 +355,7 @@
         "category": "English",
         "accountSupport": true,
         "totalDirectory": 0,
+        "maxConnectionLimit": 4,
         "options": [
           {
             "name": "dark_mode",

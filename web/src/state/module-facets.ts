@@ -32,10 +32,11 @@ export type CatalogFacetValue = 'installed' | 'missing';
 
 /**
  * LAST CHECK facet values (site availability): 'all' is the unfiltered
- * default; the three concrete values are single-select (an availability
- * status is mutually exclusive by nature). 'unknown' = never checked.
+ * default; the concrete values are single-select (an availability
+ * status is mutually exclusive by nature). 'unknown' = never checked;
+ * 'blocked' = an anti-bot challenge answered (alive, needs a bypass).
  */
-export type AvailabilityFacetValue = 'reachable' | 'unreachable' | 'unknown';
+export type AvailabilityFacetValue = 'reachable' | 'unreachable' | 'blocked' | 'unknown';
 
 export interface ModuleFilterState {
   /** Free-text search over name/id/category (contains, case-insensitive). */
@@ -221,6 +222,7 @@ export const CATALOG_FACET_LABELS: Readonly<Record<CatalogFacetValue, string>> =
 export const AVAILABILITY_FACET_LABELS: Readonly<Record<AvailabilityFacetValue, string>> = {
   reachable: 'Reachable',
   unreachable: 'Unreachable',
+  blocked: 'Blocked (anti-bot)',
   unknown: 'Unknown',
 };
 
@@ -229,7 +231,7 @@ export const AVAILABILITY_FACET_LABELS: Readonly<Record<AvailabilityFacetValue, 
 const H_VALUES: readonly HFacetValue[] = ['h', 'safe'];
 const SETUP_VALUES: readonly SetupFacetValue[] = ['creds', 'no-setup'];
 const CATALOG_VALUES: readonly CatalogFacetValue[] = ['installed', 'missing'];
-const AVAIL_VALUES: readonly AvailabilityFacetValue[] = ['reachable', 'unreachable', 'unknown'];
+const AVAIL_VALUES: readonly AvailabilityFacetValue[] = ['reachable', 'unreachable', 'blocked', 'unknown'];
 
 function parseCsv(raw: string | undefined, allowed?: readonly string[]): readonly string[] {
   if (raw === undefined || raw === '') {

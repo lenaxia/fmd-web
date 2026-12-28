@@ -253,3 +253,63 @@ describe('Settings registry: status column + per-row Check', (): void => {
     );
   });
 });
+
+describe("story 25: 'blocked' (anti-bot) — dimmed, explained, never hidden or gated", (): void => {
+  const BLOCKED = {
+    status: 'blocked' as const,
+    checkedAt: '2026-11-19T00:00:00Z',
+    reason: 'anti-bot challenge (HTTP 403, Server: cloudflare)',
+  };
+
+  it('the chip has its own marker and the tooltip explains it (alive, needs a bypass)', (): void => {
+    renderWithProviders(<AvailabilityChip availability={BLOCKED} />);
+    const chip = screen.getByRole('img');
+    expect(chip.className).toContain('availability-chip-blocked');
+    expect(chip.className).not.toContain('availability-chip-down');
+    expect(chip).toHaveAttribute('title', expect.stringContaining('Last check: blocked by an anti-bot challenge'));
+    expect(chip).toHaveAttribute('title', expect.stringContaining('Server: cloudflare'));
+    expect(chip).toHaveAttribute('title', expect.stringContaining('The site is up'));
+    expect(availabilityTitle(BLOCKED)).not.toContain('unreachable');
+  });
+
+  it('a blocked row DIMS with its explanation but stays fully clickable', async (): Promise<void> => {
+    const onPick = vi.fn();
+    const module = moduleFixture({ id: 'f'.repeat(32), name: 'ShieldedSite', availability: BLOCKED });
+    renderWithProviders(<SiteRow module={module} onPick={onPick} />);
+    const row = screen.getByText('ShieldedSite').closest('.site-row') as HTMLElement;
+    expect(row.dataset['unavailable']).toBe('true');
+    expect(row.className).toContain('site-row-unavailable');
+    const button = screen.getByRole('button', { name: /ShieldedSite/ });
+    expect(button).toHaveAttribute('aria-label', expect.stringContaining('blocked by an anti-bot challenge'));
+    expect(button).toHaveAttribute('title', expect.stringContaining('needs a bypass'));
+    expect(button).toBeEnabled();
+    await userEvent.click(button);
+    expect(onPick).toHaveBeenCalledWith(module);
+  });
+
+  it('Hide unavailable hides DEAD sites only — a blocked site is never hidden', async (): Promise<void> => {
+    const modules: readonly ModuleSummaryT[] = [
+      moduleFixture({ id: '1'.repeat(32), name: 'AliveSite', category: 'Manga', availability: REACHABLE }),
+      moduleFixture({ id: '2'.repeat(32), name: 'DeadSite', category: 'Manga', availability: UNREACHABLE }),
+      moduleFixture({ id: '4'.repeat(32), name: 'ShieldedSite', category: 'Manga', availability: BLOCKED }),
+    ];
+    const { fetch } = mockFetch([
+      {
+        method: 'GET',
+        match: (url): boolean => url.pathname === '/api/modules',
+        respond: (): { body: unknown } => ({ body: { modules, count: modules.length } }),
+      },
+    ]);
+    renderWithProviders(
+      <SitePickerPage route={parseHash('#/browse?sites=1')} onPick={(): void => {}} />,
+      { fetch, hash: '#/browse?sites=1' },
+    );
+    expect(await screen.findByText('ShieldedSite')).toBeVisible();
+    await userEvent.click(screen.getByTestId('hide-unavailable-toggle'));
+    await waitFor((): void => {
+      expect(screen.queryByText('DeadSite')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('ShieldedSite')).toBeVisible();
+    expect(screen.getByText('AliveSite')).toBeVisible();
+  });
+});

@@ -50,7 +50,7 @@
  * arrived meanwhile, and re-reads the jar when it resumes — so a queued
  * info or download step waits about one page, not the whole walk.
  */
-import type { MessagePort } from 'node:worker_threads';
+import { threadId, type MessagePort } from 'node:worker_threads';
 import type { HostLogRecord } from '@fmd/contract';
 import { ApiError } from '@fmd/contract';
 import { createModuleRuntime } from './module-runtime.js';
@@ -79,6 +79,9 @@ import {
 import type { RegistrationRecord } from '../registry/capabilities.js';
 import type { ModuleSharedState } from '../state/module-state.js';
 import type { TaskWriter } from './download-ports.js';
+import { ConnectionQueuedTransport, ownerIdFor, type ConnectionQueueCells } from '../state/connection-queue.js';
+import { isWalkCancelled } from './walk-cancel.js';
+import { failureCauseOf, type JobFailureCause } from './failure-cause.js';
 
 /** Plain transport/egress configuration marshaled per operation. */
 export interface EngineThreadDeps {
@@ -91,10 +94,17 @@ export interface EngineThreadDeps {
   readonly bypassUrl?: string;
   /** Settings-resolved proxy for the run (plain config; null = direct). */
   readonly proxy?: ProxyConfig | null;
+  /**
+   * The module's `MaxConnectionLimit` queue (shared cells — FMD2
+   * `THTTPQueue`, httpsendthread.pas:413-437); absent = no limit.
+   */
+  readonly connectionQueue?: ConnectionQueueCells;
 }
 
 interface ChapterSession {
   readonly hooks: ModuleDownloadHooks;
+  /** Main-flipped cancel cell (F10: cancel reaches the worker). */
+  readonly cancelCell: Int32Array | undefined;
   readonly jar: DeltaCookieJar;
   readonly records: HostLogRecord[];
   /** Site-availability outcomes collected across the session's dispatches. */
@@ -114,6 +124,10 @@ export interface SerializedError {
   /** A typed §6.8 walk failure (the live-scrape store maps the kind). */
   readonly catalogFallback?: { readonly kind: CatalogFallbackErrorKind };
   readonly message: string;
+  /** The typed cause set at the source (failure-cause.ts). */
+  readonly failureCause?: JobFailureCause;
+  /** The op did not run because its chapter was cancelled (F10). */
+  readonly cancelled?: boolean;
 }
 
 /** Worker → main: the cookie changes an op made so far (a walk ships
@@ -157,7 +171,11 @@ interface WorkerResponse {
   /** Site-availability outcomes (dead-site discovery) riding every op. */
   readonly availability?: readonly SerializedAvailabilityOutcome[];
   /** The raw probe outcome (availability.check op only). */
-  readonly probe?: { readonly resultCode: number; readonly resultString: string };
+  readonly probe?: { readonly resultCode: number; readonly resultString: string; readonly antiBot?: string };
+  /** chapter.call: the typed cause of a `false` result (set at the source). */
+  readonly failureCause?: JobFailureCause;
+  /** ping: chapter sessions alive on this worker (diagnostics/tests). */
+  readonly sessions?: number;
 }
 
 /** The TaskWriter fields that cross the thread boundary. */
@@ -170,16 +188,19 @@ export interface TaskSnapshot {
 }
 
 export function serializeError(cause: unknown): SerializedError {
+  const failureCause = failureCauseOf(cause);
+  const typed = failureCause !== undefined ? { failureCause } : {};
   if (cause instanceof ApiError) {
     return {
       api: { status: cause.status, code: cause.code, message: cause.message },
       message: cause.message,
+      ...typed,
     };
   }
   if (cause instanceof CatalogFallbackError) {
-    return { catalogFallback: { kind: cause.kind }, message: cause.message };
+    return { catalogFallback: { kind: cause.kind }, message: cause.message, ...typed };
   }
-  return { message: cause instanceof Error ? cause.message : String(cause) };
+  return { message: cause instanceof Error ? cause.message : String(cause), ...typed };
 }
 
 /** Worker-local dedup for swallowed expression WARNs (bounded set). */
@@ -238,7 +259,10 @@ function depsKey(deps: EngineThreadDeps): string {
  * proxy into its HTTP objects. A configured proxy that is unreachable
  * fails the hop; nothing falls back to a direct connection.
  */
-export function transportFor(deps: EngineThreadDeps): HttpTransportPort {
+export function transportFor(
+  deps: EngineThreadDeps,
+  isTerminated?: () => boolean,
+): HttpTransportPort {
   const socket = transports.get(depsKey(deps), (): LoopbackHttpTransport => {
     const allowedHosts = [...deps.allowedHosts];
     return new LoopbackHttpTransport({
@@ -247,7 +271,12 @@ export function transportFor(deps: EngineThreadDeps): HttpTransportPort {
       ...(deps.tlsVerify !== undefined ? { tlsVerify: deps.tlsVerify } : {}),
     });
   }, (t): void => { t.dispose(); });
-  return new OutboundPolicy({ allowedHosts: deps.allowedHosts, proxy: deps.proxy ?? null }).enforce(socket);
+  const enforced = new OutboundPolicy({ allowedHosts: deps.allowedHosts, proxy: deps.proxy ?? null }).enforce(socket);
+  // MaxConnectionLimit (F11): every hop of every op of the module holds
+  // one slot of the module's shared queue for its duration.
+  return deps.connectionQueue === undefined
+    ? enforced
+    : new ConnectionQueuedTransport(enforced, deps.connectionQueue, ownerIdFor(threadId), isTerminated);
 }
 
 function bypassFor(deps: EngineThreadDeps): FlareSolverrBypassExecutor | undefined {
@@ -353,11 +382,15 @@ async function createChapterSession(
   deps: EngineThreadDeps,
   moduleId: string,
   readJar: SharedJarReader,
+  cancelCell: Int32Array | undefined,
 ): Promise<Partial<WorkerResponse>> {
   const records: HostLogRecord[] = [];
   const availability: SerializedAvailabilityOutcome[] = [];
   const jar = new DeltaCookieJar(await readJar());
-  const transport = transportFor(deps);
+  const transport = transportFor(
+    deps,
+    cancelCell !== undefined ? (): boolean => isWalkCancelled(cancelCell) : undefined,
+  );
   const bypass = bypassFor(deps);
   const hooks = await EngineDownloadHooks.create(moduleId, {
     luaRoot: deps.luaRoot,
@@ -373,10 +406,19 @@ async function createChapterSession(
     ...(bypass !== undefined ? { bypass } : {}),
     moduleState: (): Promise<ModuleSharedState> => Promise.resolve(fakeSharedState(moduleId, jar)),
     hostFactory: workerSubstrate.createHostFactory(),
+    ...(cancelCell !== undefined ? { cancelCell } : {}),
   });
+  // The main side gave up while the session was being built (its
+  // chapter.create deadline flips the cell, as does a cancel): it never
+  // learns this session id, so registering it would leak the module VM
+  // until the worker retires. Dispose it here instead.
+  if (cancelCell !== undefined && isWalkCancelled(cancelCell)) {
+    await hooks.dispose();
+    return { error: { message: 'chapter.create abandoned: chapter cancelled or past its deadline', failureCause: 'engine', cancelled: true } };
+  }
   const sessionId = `s${String(nextSessionId)}`;
   nextSessionId += 1;
-  sessions.set(sessionId, { hooks, jar, records, availability });
+  sessions.set(sessionId, { hooks, cancelCell, jar, records, availability });
   return { sessionId, jarDelta: jar.takeDelta(), records, availability };
 }
 
@@ -390,6 +432,11 @@ async function callChapterSession(
   const session = sessions.get(sessionId);
   if (session === undefined) {
     throw new Error(`engine thread: unknown chapter session ${JSON.stringify(sessionId)}`);
+  }
+  // F10: a call that was queued behind other ops when its chapter was
+  // cancelled never runs — no module code, no request, no jar merge.
+  if (session.cancelCell !== undefined && isWalkCancelled(session.cancelCell)) {
+    return { error: { message: `${method} cancelled: chapter cancelled`, failureCause: 'engine', cancelled: true } };
   }
   // A chapter session lives for the whole chapter while other ops for
   // the module run in between: re-read the shared jar before EVERY call
@@ -418,8 +465,10 @@ async function callChapterSession(
       availability: [...session.availability.splice(0, session.availability.length)],
     };
   }
+  const failureCause = session.hooks.lastFailureCause?.();
   return {
     value,
+    ...(failureCause !== undefined ? { failureCause } : {}),
     task: snapshotOf(writer),
     jarDelta: session.jar.takeDelta(),
     records: [...session.records.splice(0, session.records.length)],
@@ -470,7 +519,10 @@ async function runDirectoryWalk(
   const walker = new EngineDirectoryWalker({
     luaRoot: deps.luaRoot,
     modules: (): readonly RegistrationRecord[] => deps.modules,
-    transport: transportFor(deps),
+    transport: transportFor(
+      deps,
+      cancelCell !== undefined ? (): boolean => isWalkCancelled(cancelCell) : undefined,
+    ),
     egress: new EgressPolicy({ allow: [...deps.egressAllow] }),
     ...(gate !== undefined ? { hostGate: gate } : {}),
     swallowDeduper: deduper,
@@ -536,8 +588,15 @@ interface EngineThreadRequest {
   readonly args?: { readonly url?: string; readonly workId?: number };
   readonly hostGate?: HostGateConfig;
   readonly credentials?: ModuleLoginCredentials;
-  /** directory.walk: the shared cancel cell (main flips it). */
+  /** directory.walk / chapter.create: the shared cancel cell (main flips it). */
   readonly cancelCell?: Int32Array;
+}
+
+/** Worker → main: the op left the queue and started executing (the
+ * main side arms the op's deadline from here, never from post time). */
+export interface OpStartNotice {
+  readonly kind: 'op.start';
+  readonly opId: number;
 }
 
 /** Entry point invoked by the bootstrap script (see engine-thread.ts). */
@@ -559,6 +618,7 @@ export function startEngineWorkerThread(parentPort: MessagePort): void {
     const reply = (body: Partial<WorkerResponse> & { readonly ok: boolean }): void => {
       parentPort.postMessage({ id: message.id, ...body });
     };
+    parentPort.postMessage({ kind: 'op.start', opId: message.id } satisfies OpStartNotice);
     const readJar: SharedJarReader = () =>
       new Promise((resolve): void => {
         const reqId = nextJarReq;
@@ -580,7 +640,7 @@ export function startEngineWorkerThread(parentPort: MessagePort): void {
           if (message.deps === undefined || message.moduleId === undefined) {
             throw new Error('engine thread: malformed chapter.create request');
           }
-          const result = await createChapterSession(message.deps, message.moduleId, readJar);
+          const result = await createChapterSession(message.deps, message.moduleId, readJar, message.cancelCell);
           reply({ ok: result.error === undefined, ...result });
           return;
         }
@@ -661,7 +721,7 @@ export function startEngineWorkerThread(parentPort: MessagePort): void {
           return;
         }
         case 'ping': {
-          reply({ ok: true });
+          reply({ ok: true, sessions: sessions.size });
           return;
         }
         default:

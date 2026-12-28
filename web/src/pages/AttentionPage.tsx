@@ -48,7 +48,8 @@ const CAUSE_SHAPES: Readonly<Record<TriageCauseT, {
     label: 'Anti-bot',
     icon: <ShieldAlert aria-hidden="true" />,
     blurb: 'The site is blocking automated access (anti-bot page, bypass unavailable).',
-    hint: 'The origin is alive but challenging traffic — spacing retries per host is the honest pace.',
+    hint:
+      'The origin is alive but challenging traffic (availability: blocked) — configuring a bypass sidecar is the fix; spacing retries per host is the honest pace. Never a gate: retry stays yours.',
   },
   throttled: {
     label: 'Rate limited',
@@ -65,8 +66,8 @@ const CAUSE_SHAPES: Readonly<Record<TriageCauseT, {
   engine_fault: {
     label: 'fmd-web faults',
     icon: <Cpu aria-hidden="true" />,
-    blurb: 'A problem on this server, not the site — packing, disk writes, memory or a stalled worker.',
-    hint: 'Check disk space and the server log; the site itself is not at fault.',
+    blurb: 'A problem on this server, not the site — packing, disk writes, memory, a stalled worker, or this server\'s own proxy or allowed-hosts setting refusing the request.',
+    hint: 'Check disk space, the proxy and allowed-hosts settings (FMD_HTTP_ALLOW_HOSTS), and the server log; the site itself is not at fault.',
   },
   other: {
     label: 'Other failures',

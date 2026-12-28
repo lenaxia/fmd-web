@@ -40,10 +40,12 @@ export function siteRowDisabledReason(module: ModuleSummaryT): string | undefine
   );
 }
 
-/** Dead-site discovery: an unreachable LAST CHECK dims the row as a HINT
- * (never a gate — the row stays fully clickable; the site may be back). */
+/** Dead-site discovery: an unreachable — or (story 25) anti-bot
+ * blocked — LAST CHECK dims the row as a HINT (never a gate, never
+ * hidden — the row stays fully clickable; the site may be back, or the
+ * bypass may be configured). The chip + tooltip explain which. */
 export function siteRowUnavailable(module: ModuleSummaryT): boolean {
-  return module.availability.status === 'unreachable';
+  return module.availability.status === 'unreachable' || module.availability.status === 'blocked';
 }
 
 function safeHost(url: string): string {
@@ -153,7 +155,9 @@ export function SiteRow(props: {
             disabled
               ? ' (unavailable: known broken upstream)'
               : unavailable
-                ? ' (last check failed — the site may be back, picking it still works)'
+                ? module.availability.status === 'blocked'
+                  ? ' (blocked by an anti-bot challenge at last check — picking it still works)'
+                  : ' (last check failed — the site may be back, picking it still works)'
                 : ''
           }`}
           className={cn(

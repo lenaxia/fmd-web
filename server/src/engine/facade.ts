@@ -165,8 +165,28 @@ export {
   offloadEngineSubstrate,
   probeOnEngineThread,
 } from './services/engine-thread.js';
-export { runRootUrlProbe, classifyHttpOutcome, isAntiBotAvailabilityReason } from './services/availability.js';
-export type { AvailabilitySink, SiteAvailabilityOutcome } from './services/availability.js';
+export {
+  DEFAULT_CHAPTER_OP_DEADLINE_MS,
+  type EngineCallOptions,
+} from './services/engine-thread.js';
+export {
+  runRootUrlProbe,
+  classifyHttpOutcome,
+  isAntiBotAvailabilityReason,
+  blockedOutcome,
+} from './services/availability.js';
+export type { AvailabilitySink, SiteAvailabilityOutcome, RootUrlProbeOutcome } from './services/availability.js';
+// [story 25] typed failure causes (set at the source) + the module
+// MaxConnectionLimit queue (FMD2 THTTPQueue) the image downloads share.
+export {
+  CausedError,
+  failureCauseOf,
+  isJobFailureCause,
+  isStorageError,
+  withFailureCause,
+  type JobFailureCause,
+} from './services/failure-cause.js';
+export { moduleConnectionGate, type ModuleConnectionGate } from './state/connection-queue.js';
 export type { BypassExecutorPort } from './sidecar/bypass-adapter.js';
 export { FlareSolverrBypassExecutor } from './sidecar/bypass-adapter.js';
 export type { ModuleSharedState } from './state/module-state.js';

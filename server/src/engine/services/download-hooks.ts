@@ -17,8 +17,11 @@ import type { HostLogRecord } from '@fmd/contract';
 import type { EventDispatchResult, EventDispatcher, LuaEngine, LuaHost, LuaHostFactory, LuaModuleDescriptor } from '../contract.js';
 import type { RegistrationRecord } from '../registry/capabilities.js';
 import type { ModuleSharedState } from '../state/module-state.js';
-import { classifyHttpOutcome, type AvailabilitySink } from './availability.js';
+import { antiBotCauseOf, blockedOutcome, classifyHttpOutcome, type AvailabilitySink } from './availability.js';
 import type { ChapterModuleHooks, TaskWriter } from './download-ports.js';
+import type { HttpAbortHandle } from '../contract.js';
+import { CausedError, causeOfLastHop, withFailureCause, type JobFailureCause } from './failure-cause.js';
+import { isWalkCancelled } from './walk-cancel.js';
 
 /**
  * Engine-backed download hooks (§7.1): one wasmoon engine per chapter
@@ -83,6 +86,33 @@ export interface EngineDownloadOptions {
    * hosts (test doubles) wire in here without touching these hooks.
    */
   readonly hostFactory: LuaHostFactory;
+  /**
+   * F10 cancel cell (Int32 over a SharedArrayBuffer; cell 0 ≠ 0 =
+   * cancelled), flipped by the main thread when the job is cancelled:
+   * the chapter's abort handle reads it, so `HTTP.Terminated` turns
+   * true, no further request is sent and queued hops fail fast.
+   */
+  readonly cancelCell?: Int32Array;
+}
+
+/** The chapter's abort handle: its deadline handle OR the cancel cell. */
+class ChapterAbortHandle implements HttpAbortHandle {
+  constructor(
+    private readonly inner: DeadlineAbortHandle,
+    private readonly cancel: Int32Array,
+  ) {}
+
+  abort(reason?: string): void {
+    this.inner.abort(reason);
+  }
+
+  get terminated(): boolean {
+    return isWalkCancelled(this.cancel) || this.inner.terminated;
+  }
+
+  get reason(): string | undefined {
+    return isWalkCancelled(this.cancel) ? 'chapter cancelled' : this.inner.reason;
+  }
 }
 
 type DispatchResult = EventDispatchResult;
@@ -100,6 +130,8 @@ export class EngineDownloadHooks implements ModuleDownloadHooks {
   private readonly beforeDownloadImageHandler: string | undefined;
   /** TASK.PageLinks mirror — the seed for the next dispatch. */
   private readonly pageLinksMirror: string[] = [];
+  /** Typed cause of the last call that returned false (see port doc). */
+  private lastCause: JobFailureCause | undefined;
 
   private constructor(
     private readonly dispatcher: EventDispatcher,
@@ -124,14 +156,19 @@ export class EngineDownloadHooks implements ModuleDownloadHooks {
   ): Promise<EngineDownloadHooks> {
     const registration = options.modules().find((m) => m.id === moduleId);
     if (registration === undefined) {
-      throw new ApiError(404, 'not_found', `unknown module: ${moduleId}`);
+      throw Object.assign(new ApiError(404, 'not_found', `unknown module: ${moduleId}`), {
+        failureCause: 'module_error' as const,
+      });
     }
     const sink = options.logSink;
     const logger: MemoryLogger = sink === undefined
       ? createMemoryLogger()
       : new TeeMemoryLogger(sink);
     const host = options.hostFactory.createHost(logger);
-    const abort = new DeadlineAbortHandle(createDeadlineCells());
+    const deadlineAbort = new DeadlineAbortHandle(createDeadlineCells());
+    const abort: HttpAbortHandle = options.cancelCell !== undefined
+      ? new ChapterAbortHandle(deadlineAbort, options.cancelCell)
+      : deadlineAbort;
     const resolver = new RecordedResponseResolver([]);
     const luaRoot = options.luaRoot;
     const hook = initShimsHook({
@@ -143,11 +180,20 @@ export class EngineDownloadHooks implements ModuleDownloadHooks {
       ...(options.bypass !== undefined ? { bypass: options.bypass } : {}),
     });
     const modulePath = `modules/${registration.file}`;
-    const descriptors = await loadRealModuleFile(host, luaRoot, modulePath, hook);
+    // A module that cannot load (Lua syntax/load error) is the module's
+    // failure, typed at the source.
+    const descriptors = await loadRealModuleFile(host, luaRoot, modulePath, hook).catch(
+      async (error: unknown): Promise<never> => {
+        await host.dispose();
+        throw withFailureCause(error instanceof Error ? error : new Error(String(error)), 'module_error');
+      },
+    );
     const descriptor = descriptors.find((d) => d.id === moduleId) ?? descriptors[0];
     if (descriptor === undefined) {
       await host.dispose();
-      throw new ApiError(502, 'upstream_error', `module ${moduleId} failed to initialize`);
+      throw Object.assign(new ApiError(502, 'upstream_error', `module ${moduleId} failed to initialize`), {
+        failureCause: 'module_error' as const,
+      });
     }
     const engine = await host.createEngine();
     try {
@@ -225,26 +271,47 @@ export class EngineDownloadHooks implements ModuleDownloadHooks {
     this.reportAvailability();
     return this.toBoolean(result, 'TaskStart');
   }
-  /** dispatch result → boolean, failures carrying the engine log tail. */
+  lastFailureCause(): JobFailureCause | undefined {
+    return this.lastCause;
+  }
+
+  /**
+   * The typed cause of a failed dispatch, set HERE at the source: the
+   * module's last HTTP hop decides (anti-bot page → antibot; transport
+   * failure / error status → network); a clean or absent hop means the
+   * module itself failed (module_error).
+   */
+  private causeOfFailure(): JobFailureCause {
+    return causeOfLastHop(this.lastHttpHandle()?.pipeline) ?? 'module_error';
+  }
+
+  /** dispatch result → boolean, failures carrying the engine log tail
+   * and their typed cause. */
   private toBoolean(result: DispatchResult, event: string): boolean {
+    this.lastCause = undefined;
     if (result.kind === 'failed') {
       const tail = this.logger.records
         .slice(-3)
         .map((r) => r.message)
         .join(' | ');
-      throw new Error(
+      throw new CausedError(
         `${event} failed: ${result.reason}${result.timedOut ? ' (deadline)' : ''}${tail === '' ? '' : ` — ${tail}`}`,
+        this.causeOfFailure(),
       );
     }
-    if (result.kind === 'code') {
-      return result.value === NO_ERROR;
+    const ok = result.kind === 'code'
+      ? result.value === NO_ERROR
+      : result.kind === 'boolean' ? result.value : false;
+    if (!ok) {
+      this.lastCause = this.causeOfFailure();
     }
-    return result.kind === 'boolean' ? result.value : false;
+    return ok;
   }
 
   /** §5.2 GetPageNumber — module sets TASK.PageNumber + TASK.PageLinks[]. */
   async getPageNumber(task: TaskWriter, url: string): Promise<boolean> {
     if (this.getPageNumberHandler === undefined) {
+      this.lastCause = 'module_error';
       return false;
     }
     const result = this.dispatcher.dispatch(this.descriptor, 'GetPageNumber', {
@@ -255,6 +322,10 @@ export class EngineDownloadHooks implements ModuleDownloadHooks {
     if (!this.toBoolean(result, 'GetPageNumber')) {
       return false;
     }
+    // FMD2's HTTP.GET succeeds on any non-empty body (httpsendthread.pas:717),
+    // so a module can report success over a challenge/error page and list
+    // nothing: keep the last hop's verdict for the runner's "no pages" case.
+    this.lastCause = causeOfLastHop(this.lastHttpHandle()?.pipeline);
     return this.adoptReadBack(task, true);
   }
 
@@ -266,6 +337,7 @@ export class EngineDownloadHooks implements ModuleDownloadHooks {
    */
   async getImageURL(task: TaskWriter, workId: number, url: string): Promise<boolean> {
     if (this.getImageURLHandler === undefined) {
+      this.lastCause = 'module_error';
       return false;
     }
     const result = this.dispatcher.dispatch(this.descriptor, 'GetImageURL', {
@@ -342,7 +414,13 @@ export class EngineDownloadHooks implements ModuleDownloadHooks {
     if (handle === undefined) {
       return;
     }
-    const outcome = classifyHttpOutcome(handle.pipeline.resultCode, handle.pipeline.resultString);
+    // An anti-bot page is recorded as `blocked` (alive, but this server
+    // cannot get content without a bypass) — never `unreachable`, which
+    // a Cloudflare 503 challenge would otherwise read as.
+    const antiBot = antiBotCauseOf(handle.pipeline.lastResponse);
+    const outcome = antiBot !== undefined
+      ? blockedOutcome(antiBot)
+      : classifyHttpOutcome(handle.pipeline.resultCode, handle.pipeline.resultString);
     if (outcome === undefined) {
       return;
     }

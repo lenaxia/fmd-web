@@ -256,13 +256,14 @@ const OPERATIONS: readonly RouteOperation[] = [
     description:
       '[site-availability] ONE probe of the module RootURL through the module\'s own ' +
       'engine HTTP path (worker-isolated in production, module-appropriate headers). ' +
-      'Classification matches the opportunistic traffic seam (except its one GetInfo-only ' +
-      'case: an anti-bot page that cost a GetInfo its result records `unreachable` with an ' +
-      '`anti-bot challenge` reason — the probe reads no headers, so it never writes that): ' +
+      'Classification matches the opportunistic traffic seam: an anti-bot challenge page ' +
+      '(403/429/503 + text/html + a cloudflare/ddos-guard Server header) writes `blocked` + ' +
+      'an `anti-bot challenge` reason (the origin is alive, but content needs a bypass — a ' +
+      'hint that dims and explains, never a gate); ' +
       'transport-class failures (DNS, connect refused, timeout, TLS) and the HTTP ' +
       '5xx/523 family write `unreachable` + a short reason; 2xx/3xx answers write ' +
       '`reachable` (a later success flips an unreachable record back — self-healing, ' +
-      'no timers); HTTP 4xx (403/429 anti-bot, rate-limit) writes NOTHING — verdict ' +
+      'no timers); any other HTTP 4xx (a plain 403, rate-limit) writes NOTHING — verdict ' +
       '`none`, the record stays unchanged (origin alive but possibly blocking). ' +
       'Deliberately single-site: batch check-all is a documented deferral (anti-bot ' +
       'risk + low value; revisit when cold-start friction is felt) and nothing is ' +
@@ -1005,16 +1006,22 @@ const OPERATIONS: readonly RouteOperation[] = [
     description:
       '[triage] The one attention surface\'s data — a READ-SIDE aggregation over state that ' +
       'already exists (no new state machine): the §7.1 `failed` job rows, their typed failure ' +
-      'kinds + error text, joined with the [site-availability] record. Groups (fixed order, all ' +
+      'kinds, their typed `failureCause` (module_error | network | antibot | engine | storage | ' +
+      'policy, set at the source — when present it decides the family: module_error → ' +
+      '`module_broken`, antibot → `antibot`, engine/storage/policy (fmd-web\'s own outbound ' +
+      'allow-list or proxy refused the request — a configuration fix) → `engine_fault`, network → split below by the ' +
+      'availability record and the HTTP status vocabulary; rows recorded before the cause ' +
+      'existed are classified by their error text as described here), joined with the ' +
+      '[site-availability] record. Groups (fixed order, all ' +
       'six ALWAYS present so the shape is stable): `site_dead` — the module\'s availability ' +
       'record says unreachable for an origin-trouble reason (transport-class failures and 5xx ' +
       'answers, written by the ONE shared classifier, so this group is exactly "the pipe already ' +
       'observed origin trouble"; rows dim and cross-link to the registry availability column ' +
       'but NEVER gate their own retry — hints dim and explain, an explicit user action wins); ' +
-      '`antibot` — the module\'s availability record says unreachable with an `anti-bot ' +
-      'challenge` reason (a GetInfo that lost its result to an anti-bot page — 403/429/503 + ' +
-      'text/html + cloudflare/ddos-guard — records the site unreachable that way; such a site is ' +
-      'blocked, not dead), or anti-bot / bypass-unavailable vocabulary in the failure text ' +
+      '`antibot` — the failure cause is antibot, or the module\'s availability record says ' +
+      '`blocked` (an anti-bot page — 403/429/503 + text/html + cloudflare/ddos-guard — answered ' +
+      'the site\'s traffic; such a site is blocked, not dead), or anti-bot / bypass-unavailable ' +
+      'vocabulary in the failure text ' +
       '(any other HTTP 4xx writes no availability verdict); `throttled` ' +
       '— HTTP 429 vocabulary; `module_broken` — the site module itself failed (Lua runtime ' +
       'error, missing handler, a page list parsed as empty — NORTHSTAR TRIAGE "module ' +

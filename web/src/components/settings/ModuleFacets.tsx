@@ -266,7 +266,7 @@ export function ModuleFacets(props: {
         {/* Single-select by nature (statuses are mutually exclusive):
          * pressing the active chip returns to All. The All count is the
          * sum of the three (modules under the OTHER groups' constraints). */}
-        {(['all', 'reachable', 'unreachable', 'unknown'] as const).map(
+        {(['all', 'reachable', 'unreachable', 'blocked', 'unknown'] as const).map(
           (value): ReactElement => (
             <FacetChip
               key={value}

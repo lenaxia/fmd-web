@@ -42,7 +42,13 @@ import { DownloadChapterRunner } from '../jobs/download/download-runner.js';
 import { SaveToEscapeError } from '../jobs/library/save-to.js';
 import type { OutboundPolicy } from '../engine/facade.js';
 import { ConcurrentImageWorkerPool } from '../jobs/download/image-worker-pool.js';
-import { PerHostSiteLimiter } from '../jobs/download/site-limiter.js';
+import {
+  currentMaxThread,
+  ModuleConnectionSiteLimiter,
+  PerHostSiteLimiter,
+} from '../jobs/download/site-limiter.js';
+import { failureCauseOf, isStorageError, moduleConnectionGate } from '../engine/facade.js';
+import type { JobFailureCause } from '@fmd/contract';
 import type { HostPacerPort } from '../jobs/host-pacing.js';
 import { indexFileName } from '../jobs/download/filenames.js';
 import { readMarkers, writeMarkers } from '../jobs/download/marker-store.js';
@@ -112,6 +118,8 @@ export function toJobWire(job: QueueJob): JobT {
     // state machine requires it on `→ failed`); the triage surface
     // groups on it without re-deriving cause from text alone.
     ...(job.state === 'failed' && job.failureKind !== undefined ? { failureKind: job.failureKind } : {}),
+    // [story 25] where it came from, set at the source (failed rows only).
+    ...(job.state === 'failed' && job.failureCause !== undefined ? { failureCause: job.failureCause } : {}),
     createdAt: new Date(job.createdAt).toISOString(),
     updatedAt: new Date(job.updatedAt).toISOString(),
   };
@@ -131,6 +139,7 @@ function toJobRecord(job: QueueJob): JobRecord {
     ...(wire.idempotencyKey !== undefined ? { idempotencyKey: wire.idempotencyKey } : {}),
     ...(wire.paused !== undefined ? { paused: wire.paused } : {}),
     ...(wire.failureKind !== undefined ? { failureKind: wire.failureKind } : {}),
+    ...(wire.failureCause !== undefined ? { failureCause: wire.failureCause } : {}),
     createdAt: wire.createdAt,
     updatedAt: wire.updatedAt,
   };
@@ -842,6 +851,28 @@ export interface DownloadLaneDeps {
   readonly outbound?: (moduleId: string) => OutboundPolicy;
 }
 
+/** Where the download handler is (the fallback failure-cause source). */
+type LanePhase = 'prepare' | 'hooks' | 'download' | 'pack';
+
+/**
+ * The typed cause of an error that escaped to the handler's catch-all
+ * (story 25): the cause the source attached wins (engine hooks, the
+ * engine thread); a filesystem error is `storage`; a save-to outside
+ * the library root is `storage` (the local layout refused it); in the
+ * pack/finalize phase everything is local (`storage`); otherwise it is
+ * the engine's own side (`engine`).
+ */
+function causeOfLaneError(error: unknown, phase: LanePhase): JobFailureCause {
+  const typed = failureCauseOf(error);
+  if (typed !== undefined) {
+    return typed;
+  }
+  if (error instanceof SaveToEscapeError || isStorageError(error) || phase === 'pack') {
+    return 'storage';
+  }
+  return 'engine';
+}
+
 /** Deterministic work-dir segment for a URL's tail (path-safe) — the
  * shared derivation now lives in jobs/library/filenames.ts (urlSegment). */
 
@@ -896,7 +927,7 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
   const handler: LaneHandler = async (job, ctx): Promise<LaneHandlerOutcome> => {
     const payload = job.payload;
     if (payload.type !== 'download') {
-      return { type: 'failed', kind: 'worker_stalled', error: `non-download payload on the download lane: ${payload.type}` };
+      return { type: 'failed', kind: 'worker_stalled', cause: 'engine', error: `non-download payload on the download lane: ${payload.type}` };
     }
     // [library-integrity] the WHOLE sanitized title (FMD2 '%MANGA%'
     // parity), never its last '/'-segment; the work dir is keyed by the
@@ -957,6 +988,9 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
       // Applied as a lost race (the row is cancelled or gone).
       return { type: 'failed', kind: 'net', error: `cancelled during ${where}` };
     };
+    // [story 25] where the handler is — the fallback cause of an error
+    // that carries none (set at the source wherever the source knows).
+    let phase: LanePhase = 'prepare';
     try {
       if (!stillRunning()) {
         return abandon('start');
@@ -998,11 +1032,23 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
         deps.createHooks ??
         (async (moduleId: string, options: EngineDownloadOptions): Promise<ModuleDownloadHooks> =>
           (await import('../engine/index.js')).EngineDownloadHooks.create(moduleId, options));
+      phase = 'hooks';
       hooks = await createHooks(payload.moduleId, deps.engine);
       if (!stillRunning()) {
         return abandon('hook creation');
       }
-      const limiter = new PerHostSiteLimiter();
+      // [story 25] F11: the module's MaxConnectionLimit (FMD2
+      // ConnectionsQueue, WebsiteModules.pas:309,358) bounds EVERY
+      // connection of the module — this job's images, the other running
+      // chapters' images and the engine workers' module requests share
+      // one queue; the thread count is clamped like
+      // TTaskThread.GetCurrentLimit (uDownloadsManager.pas:869-880).
+      const registration = deps.engine.modules().find((m): boolean => m.id === payload.moduleId);
+      const connectionGate = moduleConnectionGate(payload.moduleId, registration?.maxConnectionLimit);
+      const limiter = connectionGate !== undefined
+        ? new ModuleConnectionSiteLimiter(connectionGate)
+        : new PerHostSiteLimiter();
+      phase = 'download';
       const resumeMarkers = readMarkers(workDir);
       // Downloads parity: FMD2 shows the HTTP transfer rate while a
       // task is in DOWNLOAD — the meter feeds the WS progress payload.
@@ -1017,7 +1063,11 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
           workDir,
           // [parity-sweep] M10: threads-per-chapter (FMD2
           // MaxThreadPerTaskLimit) + retry count, read per-job.
-          maxThreadPerTaskLimit: deps.performance?.().threadsPerChapter ?? 1,
+          maxThreadPerTaskLimit: currentMaxThread(
+            deps.performance?.().threadsPerChapter ?? 1,
+            registration?.maxThreadPerTaskLimit,
+            registration?.maxConnectionLimit,
+          ),
           ...(resumeMarkers !== undefined ? { resumeMarkers } : {}),
           imageRetryBudget: deps.performance?.().retryCount ?? deps.imageRetryBudget ?? 2,
           ...(deps.outbound !== undefined ? { outbound: deps.outbound(payload.moduleId) } : {}),
@@ -1060,15 +1110,22 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
           return {
             type: 'retry',
             error: `${String(result.failures.length)} image(s) failed — ${detail}`,
+            ...(result.cause !== undefined ? { cause: result.cause } : {}),
           };
         }
-        return { type: 'failed', kind: 'net', error: result.reason ?? 'chapter download failed' };
+        return {
+          type: 'failed',
+          kind: 'net',
+          error: result.reason ?? 'chapter download failed',
+          ...(result.cause !== undefined ? { cause: result.cause } : {}),
+        };
       }
       // run() reports done when the last image landed even if a cancel
       // arrived meanwhile (it checks isFinished() first) — the row decides.
       if (!stillRunning()) {
         return abandon('the image run');
       }
+      phase = 'pack';
 
       // ── pack (§7.3): savedFiles in WorkId order → archive in the work dir ──
       // Format comes from the output defaults (FMD2 Save-to parity,
@@ -1248,7 +1305,7 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
         deps.log(
           `job ${job.id}: finalized ${finalized.path} but recording it failed — ${message} (${finalized.replaced ? 'kept the replaced file' : 'rolled back'}; will retry)`,
         );
-        return { type: 'retry', error: `library record failed after finalize: ${message}` };
+        return { type: 'retry', error: `library record failed after finalize: ${message}`, cause: 'storage' };
       }
       deps.log(`job ${job.id}: done — ${finalized.path} (${String(finalized.bytes)}B, ${String(pages.length)} pages)`);
       // Final + recorded: the work dir (images, markers, archive) is spent (NEW-2).
@@ -1298,6 +1355,7 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
         type: 'failed',
         kind: error instanceof SaveToEscapeError ? 'pack' : 'net',
         error: error instanceof Error ? error.message : String(error),
+        cause: causeOfLaneError(error, phase),
       };
     } finally {
       deps.active.unregister(job.id);

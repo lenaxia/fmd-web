@@ -94,7 +94,7 @@ describe('blocked pages are failures, not N/A series', () => {
       await service.dispose();
     }
     expect(outcomes).toEqual([
-      { verdict: 'unreachable', reason: 'anti-bot challenge (HTTP 403, Server: cloudflare)' },
+      { verdict: 'blocked', reason: 'anti-bot challenge (HTTP 403, Server: cloudflare)' },
     ]);
   }, 60_000);
 
@@ -130,7 +130,7 @@ describe('blocked pages are failures, not N/A series', () => {
       await service.dispose();
     }
     expect(outcomes).toEqual([
-      { verdict: 'unreachable', reason: 'anti-bot challenge (HTTP 403, Server: cloudflare)' },
+      { verdict: 'blocked', reason: 'anti-bot challenge (HTTP 403, Server: cloudflare)' },
     ]);
   }, 60_000);
 
