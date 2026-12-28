@@ -927,7 +927,7 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
   const handler: LaneHandler = async (job, ctx): Promise<LaneHandlerOutcome> => {
     const payload = job.payload;
     if (payload.type !== 'download') {
-      return { type: 'failed', kind: 'worker_stalled', error: `non-download payload on the download lane: ${payload.type}` };
+      return { type: 'failed', kind: 'worker_stalled', cause: 'engine', error: `non-download payload on the download lane: ${payload.type}` };
     }
     // [library-integrity] the WHOLE sanitized title (FMD2 '%MANGA%'
     // parity), never its last '/'-segment; the work dir is keyed by the

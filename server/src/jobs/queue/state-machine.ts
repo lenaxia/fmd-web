@@ -51,6 +51,7 @@ export const JOB_FAILURE_CAUSES: readonly JobFailureCause[] = [
   'antibot',
   'engine',
   'storage',
+  'policy',
 ];
 
 /** Extra context accepted on any transition (error text, worker id). */

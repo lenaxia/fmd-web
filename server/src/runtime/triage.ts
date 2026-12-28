@@ -155,7 +155,7 @@ export interface TriageClassificationInput {
  *
  * Order of authority:
  * 0. [story 25] the typed failure CAUSE set at the source (module_error
- *   → module_broken; antibot → antibot; engine/storage → engine_fault;
+ *   → module_broken; antibot → antibot; engine/storage/policy → engine_fault;
  *   network → split by the availability record — blocked → antibot,
  *   unreachable → site_dead — then 429 → throttled, anti-bot/403
  *   vocabulary → antibot, else other). Rows without one (recorded
@@ -190,8 +190,12 @@ export function classifyFailedJob(input: TriageClassificationInput): TriageCause
       return 'module_broken';
     case 'antibot':
       return 'antibot';
+    // `policy`: fmd-web's own outbound policy (allow-list / private-target
+    // guard / proxy host) refused the hop — nothing reached the site, and
+    // the fix is this server's configuration, never the site or its module.
     case 'engine':
     case 'storage':
+    case 'policy':
       return 'engine_fault';
     case 'network':
       if (input.availability === 'blocked') {

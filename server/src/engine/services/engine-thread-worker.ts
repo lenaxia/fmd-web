@@ -174,6 +174,8 @@ interface WorkerResponse {
   readonly probe?: { readonly resultCode: number; readonly resultString: string; readonly antiBot?: string };
   /** chapter.call: the typed cause of a `false` result (set at the source). */
   readonly failureCause?: JobFailureCause;
+  /** ping: chapter sessions alive on this worker (diagnostics/tests). */
+  readonly sessions?: number;
 }
 
 /** The TaskWriter fields that cross the thread boundary. */
@@ -406,6 +408,14 @@ async function createChapterSession(
     hostFactory: workerSubstrate.createHostFactory(),
     ...(cancelCell !== undefined ? { cancelCell } : {}),
   });
+  // The main side gave up while the session was being built (its
+  // chapter.create deadline flips the cell, as does a cancel): it never
+  // learns this session id, so registering it would leak the module VM
+  // until the worker retires. Dispose it here instead.
+  if (cancelCell !== undefined && isWalkCancelled(cancelCell)) {
+    await hooks.dispose();
+    return { error: { message: 'chapter.create abandoned: chapter cancelled or past its deadline', failureCause: 'engine', cancelled: true } };
+  }
   const sessionId = `s${String(nextSessionId)}`;
   nextSessionId += 1;
   sessions.set(sessionId, { hooks, cancelCell, jar, records, availability });
@@ -711,7 +721,7 @@ export function startEngineWorkerThread(parentPort: MessagePort): void {
           return;
         }
         case 'ping': {
-          reply({ ok: true });
+          reply({ ok: true, sessions: sessions.size });
           return;
         }
         default:

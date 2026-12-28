@@ -62,6 +62,13 @@ export interface RawHttpResult {
   /** Set-Cookie header values in response order. */
   readonly setCookie: readonly string[];
   readonly body: Uint8Array;
+  /**
+   * [story 25] fmd-web's own outbound policy refused the hop (host not
+   * on the allow-list, proxy host not allowed) — nothing was sent. Set
+   * at the refusal, so the failure is typed `policy`, never blamed on
+   * the origin or the module.
+   */
+  readonly refused?: boolean;
 }
 
 /** One-hop transport port (synchronous). */
@@ -385,12 +392,12 @@ const LOOPBACK_WORKER_SCRIPT = `
     const secure = u.protocol === 'https:';
     const originPort = u.port === '' ? (secure ? 443 : 80) : Number(u.port);
     if (!isAllowedHost(u.hostname)) {
-      writeResult(seq, { ok: false, error: 'loopback transport refuses non-loopback host: ' + u.hostname + ' — ' + ALLOW_HOSTS_FIX_HINT, status: 0, statusText: '', headers: [], setCookie: [], bodyB64: '' });
+      writeResult(seq, { ok: false, error: 'loopback transport refuses non-loopback host: ' + u.hostname + ' — ' + ALLOW_HOSTS_FIX_HINT, status: 0, statusText: '', headers: [], setCookie: [], bodyB64: '', refused: true });
       return;
     }
     const proxy = req.proxy || null;
     if (proxy !== null && !isAllowedHost(proxy.host)) {
-      writeResult(seq, { ok: false, error: 'loopback transport refuses non-loopback proxy host: ' + proxy.host + ' — ' + ALLOW_HOSTS_FIX_HINT, status: 0, statusText: '', headers: [], setCookie: [], bodyB64: '' });
+      writeResult(seq, { ok: false, error: 'loopback transport refuses non-loopback proxy host: ' + proxy.host + ' — ' + ALLOW_HOSTS_FIX_HINT, status: 0, statusText: '', headers: [], setCookie: [], bodyB64: '', refused: true });
       return;
     }
     const body = Buffer.from(req.bodyB64, 'base64');
@@ -730,7 +737,7 @@ export class LoopbackHttpTransport implements HttpTransportPort {
       !this.allowedHosts.includes('*') &&
       !this.allowedHosts.includes(urlHost.toLowerCase())
     ) {
-      return TRANSPORT_ERROR(allowListRefusal(urlHost));
+      return { ...TRANSPORT_ERROR(allowListRefusal(urlHost)), refused: true };
     }
     // Wire-boundary guard, host side (audit F-1): module-controlled
     // header values keep FMD2-raw storage (the jar stores verbatim), but
@@ -806,6 +813,7 @@ export class LoopbackHttpTransport implements HttpTransportPort {
       headers: Array<[string, string]>;
       setCookie: string[];
       bodyB64: string;
+      refused?: boolean;
     };
     try {
       parsed = JSON.parse(Buffer.from(this.resBuf, 8, len).toString('utf8'));
@@ -820,6 +828,7 @@ export class LoopbackHttpTransport implements HttpTransportPort {
       headers: parsed.headers,
       setCookie: parsed.setCookie,
       body: Buffer.from(parsed.bodyB64, 'base64'),
+      ...(parsed.refused === true ? { refused: true } : {}),
     };
   }
 }

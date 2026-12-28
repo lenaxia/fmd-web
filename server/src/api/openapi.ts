@@ -1006,9 +1006,10 @@ const OPERATIONS: readonly RouteOperation[] = [
     description:
       '[triage] The one attention surface\'s data — a READ-SIDE aggregation over state that ' +
       'already exists (no new state machine): the §7.1 `failed` job rows, their typed failure ' +
-      'kinds, their typed `failureCause` (module_error | network | antibot | engine | storage, ' +
-      'set at the source — when present it decides the family: module_error → `module_broken`, ' +
-      'antibot → `antibot`, engine/storage → `engine_fault`, network → split below by the ' +
+      'kinds, their typed `failureCause` (module_error | network | antibot | engine | storage | ' +
+      'policy, set at the source — when present it decides the family: module_error → ' +
+      '`module_broken`, antibot → `antibot`, engine/storage/policy (fmd-web\'s own outbound ' +
+      'allow-list or proxy refused the request — a configuration fix) → `engine_fault`, network → split below by the ' +
       'availability record and the HTTP status vocabulary; rows recorded before the cause ' +
       'existed are classified by their error text as described here), joined with the ' +
       '[site-availability] record. Groups (fixed order, all ' +

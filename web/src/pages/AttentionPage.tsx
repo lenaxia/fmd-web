@@ -66,8 +66,8 @@ const CAUSE_SHAPES: Readonly<Record<TriageCauseT, {
   engine_fault: {
     label: 'fmd-web faults',
     icon: <Cpu aria-hidden="true" />,
-    blurb: 'A problem on this server, not the site — packing, disk writes, memory or a stalled worker.',
-    hint: 'Check disk space and the server log; the site itself is not at fault.',
+    blurb: 'A problem on this server, not the site — packing, disk writes, memory, a stalled worker, or this server\'s own proxy or allowed-hosts setting refusing the request.',
+    hint: 'Check disk space, the proxy and allowed-hosts settings (FMD_HTTP_ALLOW_HOSTS), and the server log; the site itself is not at fault.',
   },
   other: {
     label: 'Other failures',

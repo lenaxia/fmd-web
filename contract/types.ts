@@ -47,11 +47,14 @@ export type JobFailureKind = 'worker_stalled' | 'engine_oom' | 'net' | 'pack';
  * - `engine`       — fmd-web's own engine side (engine thread death, an
  *   op deadline, OOM, a stalled worker);
  * - `storage`      — the local filesystem / packer (disk full, write
- *   errors, a save-to outside the library root).
+ *   errors, a save-to outside the library root);
+ * - `policy`       — fmd-web's own outbound policy refused the hop before
+ *   anything was sent (host not on the allow-list, private target, proxy
+ *   host not allowed): the remedy is configuration, not the site/module.
  * Orthogonal to {@link JobFailureKind} (the §4 lifecycle kind). Rows
  * written before the column existed carry none (text fallback).
  */
-export type JobFailureCause = 'module_error' | 'network' | 'antibot' | 'engine' | 'storage';
+export type JobFailureCause = 'module_error' | 'network' | 'antibot' | 'engine' | 'storage' | 'policy';
 
 /** FMD2 net-status constants bound for code-returning events (§5.2). */
 export type NetStatusCode = 0 | 1 | 2;

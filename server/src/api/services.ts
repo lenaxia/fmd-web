@@ -957,7 +957,7 @@ export interface JobRecord {
   failureKind?: JobFailureKind;
   /**
    * [story 25] where the failure came from, set at the source
-   * (module_error | network | antibot | engine | storage) — failed rows
+   * (module_error | network | antibot | engine | storage | policy) — failed rows
    * only; absent on rows recorded before it existed.
    */
   failureCause?: JobFailureCause;

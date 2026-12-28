@@ -122,6 +122,8 @@ interface ThreadResponse {
   readonly probe?: { readonly resultCode: number; readonly resultString: string; readonly antiBot?: string };
   /** chapter.call: the typed cause behind the call (download-ports.ts). */
   readonly failureCause?: JobFailureCause;
+  /** ping: chapter sessions alive on the worker (diagnostics/tests). */
+  readonly sessions?: number;
 }
 
 /** Per-call options (F10). */

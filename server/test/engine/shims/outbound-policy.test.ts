@@ -116,6 +116,8 @@ describe('OutboundPolicy.enforce (the synchronous §5.4 transport)', (): void =>
     const result = new OutboundPolicy({ allowedHosts: ['site.test'] }).enforce(inner).send(request('http://other.test/'));
     expect(result.ok).toBe(false);
     expect(result.error).toBe(allowListRefusal('other.test'));
+    // [story 25] typed at the refusal: the failure becomes cause `policy`
+    expect(result.refused).toBe(true);
     expect(inner.seen).toHaveLength(0);
   });
 

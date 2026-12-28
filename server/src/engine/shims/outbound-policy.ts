@@ -241,6 +241,7 @@ export class OutboundPolicy {
             headers: [],
             setCookie: [],
             body: new Uint8Array(0),
+            refused: true,
           };
         }
         const proxy = this.rawProxy();

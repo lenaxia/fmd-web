@@ -221,6 +221,21 @@ describe('F10: cancel reaches the engine worker; chapter ops have a deadline', (
   }, 60_000);
 });
 
+describe('F10: a chapter.create past its deadline leaves no session behind', (): void => {
+  it('the worker disposes a session whose create the main side already abandoned (no VM leak until the worker retires)', async (): Promise<void> => {
+    const registration = limitRegistration(origin.base, undefined);
+    const before = (await thread.call('ping')).sessions;
+    expect(before).toBe(0);
+    // 1 ms: the main side gives up long before the module VM is built
+    await expect(
+      offloadEngineSubstrate({} as ModuleRuntime, thread, { chapterOpDeadlineMs: 1 })
+        .createDownloadHooks(LIMIT_PROBE_ID, engineOptions(registration)),
+    ).rejects.toMatchObject({ failureCause: 'engine' });
+    // ping queues behind the abandoned create on the worker's FIFO
+    expect((await thread.call('ping')).sessions).toBe(0);
+  }, 60_000);
+});
+
 describe('story 25: an anti-bot page is typed at the source', (): void => {
   it('a chapter hop answered by a Cloudflare challenge records availability `blocked` and the failure cause `antibot`', async (): Promise<void> => {
     const registration = limitRegistration(origin.base, undefined);
@@ -248,6 +263,42 @@ describe('story 25: an anti-bot page is typed at the source', (): void => {
       expect(outcomes).toEqual([
         { moduleId: LIMIT_PROBE_ID, verdict: 'blocked', reason: 'anti-bot challenge (HTTP 403, Server: cloudflare)' },
       ]);
+    } finally {
+      await hooks.dispose();
+    }
+  }, 60_000);
+});
+
+describe('story 25: a hop refused by our own outbound policy is typed `policy` at the source', (): void => {
+  it('a module hop to a host off the allow-list fails the chapter with cause `policy` (not module_error) and records no availability verdict', async (): Promise<void> => {
+    const registration = limitRegistration(origin.base, undefined);
+    const outcomes: Array<{ moduleId: string; verdict: string }> = [];
+    const hooks = await offloadEngineSubstrate({} as ModuleRuntime, thread).createDownloadHooks(
+      LIMIT_PROBE_ID,
+      engineOptions(registration, (moduleId, outcome): void => {
+        outcomes.push({ moduleId, verdict: outcome.verdict });
+      }),
+    );
+    try {
+      await origin.reset();
+      // GetPageNumber's HTTP.GET(URL) targets a host the worker's
+      // allow-list (FMD_HTTP_ALLOW_HOSTS, empty here) refuses: nothing
+      // is sent, the module returns false.
+      const runner = new DownloadChapterRunner(
+        { module: hooks, pool: new ConcurrentImageWorkerPool(), limiter: new PerHostSiteLimiter() },
+        {
+          moduleId: LIMIT_PROBE_ID,
+          mangaUrl: `${origin.base}/manga/x`,
+          chapterLink: 'http://not-allowed.invalid/chapter/1',
+          workDir: mkdtempSync(join(workRoot, 'refused-')),
+        },
+      );
+      const result = await runner.run();
+      expect(result).toMatchObject({ state: 'failed', cause: 'policy' });
+      expect(hooks.lastFailureCause?.()).toBe('policy');
+      // a refusal is ours, not the origin's: the site is not marked down
+      expect(outcomes).toEqual([]);
+      expect((await origin.stats()).seen).toHaveLength(0);
     } finally {
       await hooks.dispose();
     }

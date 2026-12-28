@@ -404,8 +404,10 @@ export class DownloadChapterRunner {
             ? `download failed (${fetched.status}: ${fetched.error})`
             : `download failed (${fetched.status})`,
           // set at the source: an anti-bot page, our own outbound policy
-          // refusing the hop, or the origin (transport / status / empty body)
-          fetched.antiBot === true ? 'antibot' : fetched.refused === true ? 'engine' : 'network',
+          // refusing the hop (a configuration fix — the same `policy` a
+          // refused module hop carries), or the origin (transport /
+          // status / empty body)
+          fetched.antiBot === true ? 'antibot' : fetched.refused === true ? 'policy' : 'network',
         );
         return;
       }

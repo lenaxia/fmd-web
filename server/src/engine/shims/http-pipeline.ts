@@ -142,6 +142,12 @@ export class HttpPipeline {
    * the body was an anti-bot page. Never visible to Lua.
    */
   lastResponse: { readonly resultCode: number; readonly contentType: string; readonly server: string } | undefined;
+  /**
+   * [story 25] Host-side readback: the last hop was refused by fmd-web's
+   * own outbound policy (egress deny, allow-list, proxy host) before
+   * anything was sent. Set at the refusal; never visible to Lua.
+   */
+  refused = false;
 
   private readonly transport: HttpTransportPort;
   private readonly egress: EgressPolicy;
@@ -289,6 +295,7 @@ export class HttpPipeline {
 
   private run(furl: string, method: string): boolean {
     this.lastResponse = undefined;
+    this.refused = false;
     const snapshot = this.cloneHeaders(this.headers);
     let redirectCounter = 0;
     let currentMethod = method;
@@ -375,6 +382,7 @@ export class HttpPipeline {
     if (!verdict.allowed) {
       this.resultCode = 0;
       this.resultString = verdict.reason;
+      this.refused = true;
       return { sent: false, status: 0, denied: true };
     }
 
@@ -429,6 +437,7 @@ export class HttpPipeline {
         // (the MangaPark parked-domain/slow-origin incident).
         this.resultCode = 500;
         this.resultString = result.error;
+        this.refused = result.refused === true;
         this.lastResponse = undefined;
         this.document.clear();
         this.headers.clear();
@@ -437,6 +446,7 @@ export class HttpPipeline {
 
       this.resultCode = result.status;
       this.resultString = result.statusText;
+      this.refused = false;
       this.lastURL = url;
       const header = (name: string): string =>
         result.headers.find(([key]): boolean => key.toLowerCase() === name)?.[1] ?? '';

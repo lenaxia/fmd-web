@@ -1338,7 +1338,7 @@ export const TriageJobSchema = z.object({
   failureKind: JobFailureKindSchema,
   /**
    * [story 25] Where the failure came from, set at the source
-   * (module_error | network | antibot | engine | storage); null on rows
+   * (module_error | network | antibot | engine | storage | policy); null on rows
    * recorded before it existed (those are grouped by their error text).
    */
   failureCause: JobFailureCauseSchema.nullable(),

@@ -38,6 +38,14 @@
  * Divergence (documented): FMD2's spin is not FIFO and neither is this
  * one; abort-awareness is added (a queued request of a cancelled job
  * fails fast instead of waiting for a slot it will never use, §4).
+ *
+ * Known coupling (documented, not fixed): FMD2 waits on the requesting
+ * task's own thread. Here the Lua HTTP call is synchronous on a SHARED
+ * engine worker, so a module request waiting for a slot (one held, say,
+ * by that module's own image downloads) holds the worker: other sites'
+ * ops queued on it wait too, and the wait counts toward the event
+ * deadline (DEFAULT_EVENT_DEADLINE_MS). Waits are bounded by the slot
+ * holders' request timeouts; yielding would need an async Lua HTTP path.
  */
 
 import type { HttpTransportPort, RawHttpRequest, RawHttpResult } from '../shims/http-transport.js';

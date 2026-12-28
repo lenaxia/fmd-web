@@ -7,7 +7,7 @@
  * failure as kind `net`, and triage regex-matched the message).
  *
  * The vocabulary is the contract's `JobFailureCause`
- * (module_error | network | antibot | engine | storage). A cause rides
+ * (module_error | network | antibot | engine | storage | policy). A cause rides
  * a thrown Error as the `failureCause` property ({@link CausedError}),
  * survives the engine-thread boundary in the serialized error envelope,
  * and is read back with {@link failureCauseOf}.
@@ -28,7 +28,7 @@ export class CausedError extends Error {
   }
 }
 
-const CAUSES: readonly JobFailureCause[] = ['module_error', 'network', 'antibot', 'engine', 'storage'];
+const CAUSES: readonly JobFailureCause[] = ['module_error', 'network', 'antibot', 'engine', 'storage', 'policy'];
 
 /** Type guard for the cause vocabulary. */
 export function isJobFailureCause(value: unknown): value is JobFailureCause {
@@ -54,31 +54,39 @@ export interface LastHopView {
   readonly resultCode: number;
   readonly resultString: string;
   readonly lastResponse?: { readonly resultCode: number; readonly contentType: string; readonly server: string } | undefined;
+  /** fmd-web's own outbound policy refused the hop (set at the refusal). */
+  readonly refused?: boolean;
 }
 
 /**
  * What the module's LAST hop says about a failed step:
+ * - refused by fmd-web's own outbound policy (allow-list, private-target
+ *   guard, proxy host — the pipeline's `refused` flag, set where the
+ *   refusal happened) → `policy`: nothing reached the site, the fix is
+ *   configuration;
  * - an anti-bot page (FMD2 `____CheckAntiBot`, checkantibot.lua:5-12:
  *   403/429/503 + text/html + cloudflare/ddos-guard) → `antibot`;
  * - a transport failure (the pipeline's synthetic 500 with the
  *   transport's text) or any HTTP error status ≥ 400 → `network`;
- * - a clean hop (or no hop at all, or a cancelled/refused one) →
- *   undefined: the step failed for the module's own reasons.
+ * - a clean hop (or no hop at all, or a cancelled one) → undefined: the
+ *   step failed for the module's own reasons.
  */
 export function causeOfLastHop(hop: LastHopView | undefined): JobFailureCause | undefined {
   if (hop === undefined) {
     return undefined;
+  }
+  if (hop.refused === true) {
+    return 'policy';
   }
   if (hop.lastResponse !== undefined && checkAntiBot(hop.lastResponse)) {
     return 'antibot';
   }
   const code = Math.trunc(hop.resultCode);
   if (!Number.isFinite(code) || code === 0) {
-    return undefined; // no hop / egress-policy deny / cancelled before sending
+    return undefined; // no hop / a header refused at the wire boundary / cancelled before sending
   }
-  const text = hop.resultString.trim();
-  if (text === 'Terminated' || text.startsWith('loopback transport refuses') || text.startsWith('outbound refused')) {
-    return undefined; // our own cancellation or policy refusal, not the origin
+  if (hop.resultString.trim() === 'Terminated') {
+    return undefined; // our own cancellation, not the origin
   }
   return code >= 400 ? 'network' : undefined;
 }

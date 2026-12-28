@@ -39,9 +39,9 @@ export type JobFailureKindT = z.infer<typeof JobFailureKindSchema>;
 
 /**
  * Where a failure came from, set at the source (module_error | network
- * | antibot | engine | storage — see `JobFailureCause` in types.ts).
+ * | antibot | engine | storage | policy — see `JobFailureCause` in types.ts).
  */
-export const JobFailureCauseSchema = z.enum(['module_error', 'network', 'antibot', 'engine', 'storage']);
+export const JobFailureCauseSchema = z.enum(['module_error', 'network', 'antibot', 'engine', 'storage', 'policy']);
 export type JobFailureCauseT = z.infer<typeof JobFailureCauseSchema>;
 
 /** The §9 `job` row projection shared by REST `/api/jobs*` and every WS event frame. */
@@ -75,7 +75,7 @@ export const JobSchema = z.object({
   failureKind: JobFailureKindSchema.optional(),
   /**
    * Where the failure came from, set at the source (module_error |
-   * network | antibot | engine | storage) — `failed` rows only.
+   * network | antibot | engine | storage | policy) — `failed` rows only.
    * Additive: absent on rows recorded before it existed (triage then
    * falls back to the error text) and on every other state.
    */

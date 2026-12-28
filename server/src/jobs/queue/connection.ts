@@ -84,7 +84,7 @@ export function ensureJobSchema(db: Database.Database): void {
       updated_at      INTEGER NOT NULL,
       paused          INTEGER NOT NULL DEFAULT 0,
       next_attempt_at INTEGER,
-      failure_cause   TEXT    CHECK (failure_cause IS NULL OR failure_cause IN ('module_error','network','antibot','engine','storage'))
+      failure_cause   TEXT    CHECK (failure_cause IS NULL OR failure_cause IN ('module_error','network','antibot','engine','storage','policy'))
     );
     CREATE INDEX IF NOT EXISTS job_type_state ON job (type, state);
     CREATE INDEX IF NOT EXISTS job_retention  ON job (state, updated_at);
@@ -104,12 +104,12 @@ export function ensureJobSchema(db: Database.Database): void {
     db.exec('ALTER TABLE job ADD COLUMN next_attempt_at INTEGER');
   }
   // [story 25] where a failure came from, set at the source (module_error
-  // | network | antibot | engine | storage). Additive + nullable: rows
+  // | network | antibot | engine | storage | policy). Additive + nullable: rows
   // failed before this column existed keep NULL and triage falls back
   // to their error text.
   if (!columns.some((c): boolean => c.name === 'failure_cause')) {
     db.exec(
-      "ALTER TABLE job ADD COLUMN failure_cause TEXT CHECK (failure_cause IS NULL OR failure_cause IN ('module_error','network','antibot','engine','storage'))",
+      "ALTER TABLE job ADD COLUMN failure_cause TEXT CHECK (failure_cause IS NULL OR failure_cause IN ('module_error','network','antibot','engine','storage','policy'))",
     );
   }
   // Job ids are NEVER reused (api-surface I3; TLA+ JobLifecycle F2
@@ -272,6 +272,7 @@ export function parseFailureCause(raw: string | null | undefined): JobFailureCau
     case 'antibot':
     case 'engine':
     case 'storage':
+    case 'policy':
       return raw;
     default:
       throw new Error(`corrupt job row: unknown failure cause ${JSON.stringify(raw)}`);

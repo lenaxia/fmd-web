@@ -25,7 +25,7 @@ import { TriageService } from '../../src/runtime/triage.js';
 import type { SiteAvailabilityRecord } from '../../src/runtime/site-availability.js';
 import type { ChapterModuleHooks, TaskWriter } from '../../src/jobs/download/types.js';
 import type { EngineDownloadOptions, ModuleDownloadHooks } from '../../src/engine/facade.js';
-import { CausedError } from '../../src/engine/facade.js';
+import { CausedError, OutboundPolicy } from '../../src/engine/facade.js';
 import type { JobFailureCause } from '@fmd/contract';
 import { mkTmpDir, openHarness, rmDir } from '../jobs/helpers.js';
 
@@ -114,6 +114,25 @@ const SCENARIOS: readonly Scenario[] = [
         },
       }),
   },
+  {
+    label: 'a page image refused by our own outbound policy (host not allowed) → policy',
+    moduleId: id('9'),
+    expected: 'policy',
+    hooks: async () =>
+      hooksOf({
+        getPageNumber: async (task: TaskWriter): Promise<boolean> => {
+          task.pageNumber = 1;
+          task.pageLinks[0] = 'http://not-allowed.invalid/img/1.png'; // refused before any lookup
+          return true;
+        },
+      }),
+  },
+  {
+    label: 'GetPageNumber returned false after its hop was refused by our outbound policy → policy',
+    moduleId: id('a'),
+    expected: 'policy',
+    hooks: async () => hooksOf({ lastFailureCause: () => 'policy' }),
+  },
 ];
 
 async function until(cond: () => boolean, ms = 15_000): Promise<void> {
@@ -161,6 +180,8 @@ describe('typed failure causes: set at the source, persisted, grouped by triage'
       active: new ActiveDownloadRegistry(),
       log: (): void => undefined,
       imageRetryBudget: 0,
+      // the story-07 page-image policy: loopback only (no FMD_HTTP_ALLOW_HOSTS)
+      outbound: (): OutboundPolicy => new OutboundPolicy({ allowedHosts: [] }),
     };
     const runner = new LaneRunner(queue, {
       maxAttempts: 1,
@@ -209,6 +230,8 @@ describe('typed failure causes: set at the source, persisted, grouped by triage'
       ['module_error', 'module_broken'],
       ['storage', 'engine_fault'],
       ['network', 'other'], // network, no record, no vocabulary
+      ['policy', 'engine_fault'], // our configuration refused the image — never the site
+      ['policy', 'engine_fault'], // ...nor the module, when it refused a module hop
     ]);
     expect(groupOf(legacy.id)).toBe('module_broken'); // text fallback
     const job = snapshot.groups.flatMap((g) => g.sites.flatMap((s) => s.jobs)).find((j) => j.id === ids[2]);
