@@ -56,7 +56,7 @@ describe('live egress default — Dockerfile / compose / README quickstarts (ope
   });
 
   it('the e2e overlay pins the allow-list back to the mock (base environment beats overlay env_file)', (): void => {
-    expect(appEnv('docker/compose.e2e.yml')['FMD_HTTP_ALLOW_HOSTS']).toBe('e2e-mock');
+    expect(appEnv('docker/compose.e2e.yml')['FMD_HTTP_ALLOW_HOSTS']).toBe('e2e-mock.test');
   });
 
   it('every README quickstart carries the live setting', (): void => {

@@ -837,7 +837,7 @@ A green run leaves no trace artifacts (retained on failure only).
   above). The transport re-checks the
   same set. Code default empty = loopback-only;
   the image ENV and `docker/compose.yml` ship `*`, the e2e overlay pins
-  `e2e-mock`. The boot log states the posture (`egress: …`) and a
+  `e2e-mock.test`. The boot log states the posture (`egress: …`) and a
   refusal names the variable and the fix), `FMD_STATIC_DIR` (SPA dist),
   `FMD_BOOTSTRAP_DELAY_MS`
   (demo/e2e stage pacing; leave 0 in production),

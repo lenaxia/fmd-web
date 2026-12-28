@@ -104,10 +104,10 @@ if not any(v.get("target") == "/app/data" for v in vols):
 # app env: the e2e env_file landed (interpolated into the merge)
 env = app.get("environment") or {}
 required_env = {
-    "FMD2_CODELOAD_URL": "http://e2e-mock:8081/codeload",
-    "FMD_DB_URL": "http://e2e-mock:8081/FMD2-DB/master",
-    "FMD_DB_API_BASE": "http://e2e-mock:8081/api-github",
-    "FMD_HTTP_ALLOW_HOSTS": "e2e-mock",
+    "FMD2_CODELOAD_URL": "http://e2e-mock.test:8081/codeload",
+    "FMD_DB_URL": "http://e2e-mock.test:8081/FMD2-DB/master",
+    "FMD_DB_API_BASE": "http://e2e-mock.test:8081/api-github",
+    "FMD_HTTP_ALLOW_HOSTS": "e2e-mock.test",
     "FMD_STATIC_DIR": "/app/web/dist-web",
     "FMD_WEB_DATA_DIR": "/app/data",
     "PORT": "3000",
@@ -135,6 +135,11 @@ if "mock-upstream.mjs" not in cmd or "--port 8081" not in cmd:
 mock_ports = mock.get("ports") or []
 if not any(str(p.get("published")) == "8091" and str(p.get("target")) == "8081" for p in mock_ports):
     fail(f"e2e-mock must map host 8091 -> 8081, got {mock_ports}")
+# the app addresses the mock by a DOTTED alias: FMD2's SplitURL only
+# sees a host with a dot, so chapter links on `e2e-mock` would be dropped
+aliases = ((mock.get("networks") or {}).get("default") or {}).get("aliases") or []
+if "e2e-mock.test" not in aliases:
+    fail(f"e2e-mock must carry the default-network alias e2e-mock.test, got {aliases}")
 for v in mock.get("volumes") or []:
     src = v.get("source", "")
     # `compose config` renders bind sources absolute; if a relative path
@@ -236,7 +241,7 @@ sidecar = app_env.get("FMD_WEB_BROWSER_SIDECAR_URL")
 if sidecar is None:
     fail("app must carry the FMD_WEB_BROWSER_SIDECAR_URL env pass-through (empty default)")
 # Operator F1: the standalone (user-facing) compose renders the live
-# egress default; the e2e merge above stays pinned to e2e-mock.
+# egress default; the e2e merge above stays pinned to the mock (e2e-mock.test).
 allow = app_env.get("FMD_HTTP_ALLOW_HOSTS")
 if os.environ.get("FMD_HTTP_ALLOW_HOSTS") is None and allow != "*":
     fail(f"docker/compose.yml app must default FMD_HTTP_ALLOW_HOSTS to '*' (live site traffic), got {allow!r}")

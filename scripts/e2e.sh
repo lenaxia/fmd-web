@@ -103,7 +103,9 @@ npm run build -w @fmd/web --silent
 # module fetches those URLs verbatim (live info), so the base must be
 # the one THIS mode's app can actually reach.
 if [[ "$MODE" == "compose" ]]; then
-  MOCK_BASE="http://e2e-mock:8081"
+  # dotted network alias of the e2e-mock service: FMD2's SplitURL needs
+  # a dot to see a host (docker/compose.e2e.yml)
+  MOCK_BASE="http://e2e-mock.test:8081"
 else
   MOCK_BASE="http://127.0.0.1:8091"
 fi
