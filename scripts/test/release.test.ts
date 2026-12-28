@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -7,10 +7,12 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { computeImageTags, parseSemverTag } from '../release/image-tags';
 import {
   extractSection,
+  findReleaseSection,
   isStableTag,
   renderFallbackBody,
   resolveReleaseBody,
 } from '../release/notes';
+import { checkStamp, parseVersion, preflight } from '../release/version-check';
 
 // The repo root (for spawning the CLI entrypoints the way the release
 // workflow does: `node_modules/.bin/tsx scripts/release/…`).
@@ -236,15 +238,24 @@ describe('release metadata: version single source of truth (root package.json)',
     expect(workflow).toMatch(/build-args: \|\n\s+FMD_WEB_VERSION=\$\{\{ env\.FMD_WEB_VERSION \}\}/);
   });
 
-  // Execute the Dockerfile's own guard line (verbatim) against a temp
-  // package.json: a tag that disagrees with package.json fails the
-  // image build; a matching tag or a local (unset) build passes.
+  // Execute the Dockerfile's own guard line (verbatim) in a temp tree
+  // laid out like the build stage (/app: package.json + the copied
+  // scripts/release files), on plain node like the image: a tag whose
+  // core version disagrees with package.json fails the image build; a
+  // matching tag, a prerelease of it, or a local (unset) build passes.
   describe('the Dockerfile build-stage version guard', () => {
-    const guard = dockerfile
-      .split('\n')
-      .find((l) => l.startsWith('RUN node -e') && l.includes('FMD_WEB_VERSION'));
+    const lines = dockerfile.split('\n');
+    const guard = lines.find((l) => l.startsWith('RUN ') && l.includes('FMD_WEB_VERSION'));
+    const copy = lines.find((l) => l.startsWith('COPY scripts/release/'));
     const dir = mkdtempSync(join(tmpdir(), 'fmd-version-guard-'));
-    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'fmd-web', version: '1.2.3' }));
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({ name: 'fmd-web', version: '1.2.3', type: 'module' }),
+    );
+    mkdirSync(join(dir, 'scripts', 'release'), { recursive: true });
+    for (const src of (copy ?? '').split(/\s+/).slice(1, -1)) {
+      copyFileSync(join(REPO_ROOT, src), join(dir, src));
+    }
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
     const run = (version: string): string =>
       execFileSync('sh', ['-c', (guard ?? 'exit 99').replace(/^RUN /, '')], {
@@ -254,11 +265,16 @@ describe('release metadata: version single source of truth (root package.json)',
         stdio: ['ignore', 'pipe', 'pipe'],
       });
 
-    it('exists', () => {
-      expect(guard).toBeDefined();
+    it('exists, runs version-check.ts --stamp, and runs before npm ci', () => {
+      expect(guard).toBe('RUN node scripts/release/version-check.ts --stamp "$FMD_WEB_VERSION"');
+      expect(copy).toBe('COPY scripts/release/version-check.ts scripts/release/notes.ts scripts/release/');
+      expect(lines.indexOf(guard as string)).toBeLessThan(lines.indexOf('RUN npm ci --no-audit --no-fund'));
     });
     it('passes when the tag version equals package.json', () => {
       expect(run('1.2.3')).toContain('version stamp OK: 1.2.3');
+    });
+    it('passes a prerelease of the package.json version (v1.2.3-rc2 on 1.2.3)', () => {
+      expect(run('1.2.3-rc2')).toContain('version stamp OK: 1.2.3-rc2 (prerelease of package.json 1.2.3)');
     });
     it('passes a local build (arg unset)', () => {
       expect(run('')).toContain('local build (package.json 1.2.3)');
@@ -266,5 +282,191 @@ describe('release metadata: version single source of truth (root package.json)',
     it('fails the build when the tag disagrees with package.json', () => {
       expect(() => run('1.2.4')).toThrowError(/FMD_WEB_VERSION=1\.2\.4 != package\.json version 1\.2\.3/);
     });
+    it('fails a prerelease of a different core version (1.2.4-rc1, 1.2.2-rc1 on 1.2.3)', () => {
+      expect(() => run('1.2.4-rc1')).toThrowError(/core version 1\.2\.4 must equal package\.json/);
+      expect(() => run('1.2.2-rc1')).toThrowError(/core version 1\.2\.2 must equal package\.json/);
+    });
+    it('fails a non-semver arg', () => {
+      expect(() => run('1.2')).toThrowError(/not a semver version/);
+    });
+  });
+});
+
+describe('release metadata: OCI revision + source labels', () => {
+  const dockerfile = readRepo('docker/Dockerfile');
+  const workflow = readRepo('.github/workflows/release.yml');
+
+  it('the runtime stage labels revision (build arg) and source (repo URL)', () => {
+    expect(dockerfile).toMatch(/^ARG FMD_WEB_REVISION=""$/m);
+    expect(dockerfile).toMatch(
+      /^\s*org\.opencontainers\.image\.revision="\$\{FMD_WEB_REVISION:-unknown\}"/m,
+    );
+    expect(dockerfile).toMatch(
+      /^\s*org\.opencontainers\.image\.source="https:\/\/github\.com\/lenaxia\/fmd-web"/m,
+    );
+    // The label is in the runtime stage (an ARG does not cross FROM).
+    const runtime = dockerfile.slice(dockerfile.indexOf(' AS runtime'));
+    expect(runtime).toContain('ARG FMD_WEB_REVISION=""');
+    expect(runtime).toContain('org.opencontainers.image.revision=');
+  });
+
+  it('the image job passes the checked-out tagged commit as FMD_WEB_REVISION', () => {
+    expect(workflow).toContain('echo "FMD_WEB_REVISION=$(git rev-parse HEAD)"');
+    expect(workflow).toMatch(/\n\s+FMD_WEB_REVISION=\$\{\{ env\.FMD_WEB_REVISION \}\}/);
+  });
+});
+
+describe('release workflow: the version check runs first (fail fast)', () => {
+  const workflow = readRepo('.github/workflows/release.yml');
+  const job = (name: string): string => {
+    const start = workflow.indexOf(`\n  ${name}:\n`);
+    const next = workflow.slice(start + 1).search(/\n {2}[a-z]+:\n/);
+    return next === -1 ? workflow.slice(start) : workflow.slice(start, start + 1 + next);
+  };
+
+  it('a preflight job runs version-check.ts on plain node (no npm ci) and gates needs it', () => {
+    const pre = job('preflight');
+    expect(pre).toContain('run: node scripts/release/version-check.ts "$TAG"');
+    expect(pre).not.toContain('npm ci');
+    expect(pre).toContain('contents: read');
+    expect(pre).not.toContain('write');
+    expect(job('gates')).toMatch(/\n\s+needs: preflight\n/);
+    expect(job('release')).toContain('needs: [preflight, gates, image]');
+  });
+
+  it('the image job re-checks before npm ci and before the docker build', () => {
+    const image = job('image');
+    const check = image.indexOf('node scripts/release/version-check.ts "$TAG"');
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(image.indexOf('run: npm ci'));
+    expect(check).toBeLessThan(image.indexOf('docker/build-push-action'));
+  });
+});
+
+// ── Prerelease end to end: tag × package.json 0.5.0 ─────────────────
+// The run 52269399575 regression: v0.5.0-rc1 on package.json 0.5.0
+// passed every gate, then the image job refused the tag, and notes.ts
+// would have shipped the fallback body instead of [0.5.0]. Each piece
+// was tested alone; these tests pair them for one tag.
+describe('release pipeline: a prerelease and a final tag on package.json 0.5.0', () => {
+  const PKG = '0.5.0';
+  const KNOWN = ['v0.4.0', 'v0.4.3', 'v0.4.4', 'v0.5.0-rc1'];
+  const CHANGELOG_050 = `# Changelog
+
+## [Unreleased]
+
+## [0.5.0] — 2026-12-28
+
+- The 0.5.0 notes.
+
+## [0.4.4] — 2026-12-05
+
+- older.
+`;
+  const manifests = ['contract', 'server', 'corpus', 'web'].map((w) => ({
+    path: `${w}/package.json`,
+    version: PKG,
+  }));
+  const pre = (tag: string, changelog = CHANGELOG_050) =>
+    preflight({ tag, rootVersion: PKG, manifests, changelog });
+
+  it('v0.5.0-rc2: version check passes, exact tag only, body = CHANGELOG [0.5.0]', () => {
+    expect(checkStamp('0.5.0-rc2', PKG).ok).toBe(true);
+    expect(pre('v0.5.0-rc2')).toMatchObject({ ok: true, errors: [], warnings: [] });
+    const tags = computeImageTags('v0.5.0-rc2', [...KNOWN, 'v0.5.0-rc2']);
+    expect(tags).toEqual(['v0.5.0-rc2']);
+    expect(tags).not.toContain('latest');
+    expect(tags).not.toContain('v0.5');
+    const body = resolveReleaseBody(CHANGELOG_050, 'v0.5.0-rc2');
+    expect(body).toEqual({ body: '## [0.5.0] — 2026-12-28\n\n- The 0.5.0 notes.', missing: false });
+    expect(findReleaseSection(CHANGELOG_050, 'v0.5.0-rc2')?.version).toBe('0.5.0');
+  });
+
+  it('v0.5.0: version check passes, v0.5.0 + v0.5 + latest, body = CHANGELOG [0.5.0]', () => {
+    expect(checkStamp('0.5.0', PKG).ok).toBe(true);
+    expect(pre('v0.5.0')).toMatchObject({ ok: true, errors: [] });
+    expect(computeImageTags('v0.5.0', [...KNOWN, 'v0.5.0'])).toEqual(['v0.5.0', 'v0.5', 'latest']);
+    expect(resolveReleaseBody(CHANGELOG_050, 'v0.5.0').body).toContain('The 0.5.0 notes.');
+  });
+
+  it('an rc that has its own section uses it ([0.5.0-rc2] before [0.5.0])', () => {
+    const withRc = CHANGELOG_050.replace(
+      '## [0.5.0] —',
+      '## [0.5.0-rc2] — 2026-12-28\n\n- rc notes.\n\n## [0.5.0] —',
+    );
+    expect(findReleaseSection(withRc, 'v0.5.0-rc2')?.version).toBe('0.5.0-rc2');
+    expect(resolveReleaseBody(withRc, 'v0.5.0-rc2').body).toContain('rc notes.');
+  });
+
+  it('mismatched core versions still fail (v0.5.1-rc1, v0.5.1, v0.4.9 on 0.5.0)', () => {
+    for (const tag of ['v0.5.1-rc1', 'v0.5.1', 'v0.4.9', 'v0.6.0-rc1']) {
+      expect(checkStamp(tag.slice(1), PKG).ok).toBe(false);
+      const result = pre(tag);
+      expect(result.ok).toBe(false);
+      expect(result.errors.join('\n')).toMatch(/must equal package\.json/);
+    }
+  });
+
+  it('preflight fails a stable tag with no section; a prerelease with none warns (fallback body)', () => {
+    const noSection = CHANGELOG_050.replace('## [0.5.0] — 2026-12-28', '## [0.4.9] — x');
+    expect(pre('v0.5.0', noSection)).toMatchObject({ ok: false });
+    expect(pre('v0.5.0', noSection).errors.join()).toMatch(/no CHANGELOG\.md section \[0\.5\.0\]/);
+    const rc = pre('v0.5.0-rc2', noSection);
+    expect(rc.ok).toBe(true);
+    expect(rc.warnings.join()).toMatch(/fallback body/);
+    expect(resolveReleaseBody(noSection, 'v0.5.0-rc2')).toMatchObject({ missing: true });
+  });
+
+  it('preflight fails a workspace manifest that does not mirror the root', () => {
+    const result = preflight({
+      tag: 'v0.5.0',
+      rootVersion: PKG,
+      manifests: [...manifests.slice(1), { path: 'contract/package.json', version: '0.4.4' }],
+      changelog: CHANGELOG_050,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.errors).toEqual(['contract/package.json version 0.4.4 != root package.json version 0.5.0']);
+  });
+
+  it('preflight refuses a non-release tag', () => {
+    expect(pre('0.5.0').ok).toBe(false);
+    expect(pre('v0.5').ok).toBe(false);
+    expect(parseVersion('0.5.0-rc.2')).toEqual({ core: '0.5.0', prerelease: 'rc.2' });
+  });
+
+  // The workflow's preflight command, verbatim on plain node, against
+  // the REPO's own package.json + CHANGELOG (the next tags to cut).
+  it('version-check.ts CLI on this repo: an rc of the root version passes, a bumped core fails', () => {
+    const rootVersion = (JSON.parse(readRepo('package.json')) as { version: string }).version;
+    const cli = (tag: string): string =>
+      execFileSync(process.execPath, ['scripts/release/version-check.ts', tag], {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    const rc = cli(`v${rootVersion}-rc9`);
+    expect(rc).toContain(`release body: CHANGELOG.md [${rootVersion}]`);
+    expect(rc).toContain('kind: prerelease');
+    expect(cli(`v${rootVersion}`)).toContain('kind: stable');
+    const [major, minor, patch] = rootVersion.split('.').map(Number);
+    expect(() => cli(`v${major}.${minor}.${(patch ?? 0) + 1}-rc1`)).toThrowError(
+      /must equal package\.json/,
+    );
+  });
+
+  it('notes.ts CLI prints the [0.5.0] section for v0.5.0-rc2', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fmd-release-rc-'));
+    try {
+      const changelog = join(dir, 'CHANGELOG.md');
+      writeFileSync(changelog, CHANGELOG_050, 'utf8');
+      const stdout = execFileSync(
+        'node_modules/.bin/tsx',
+        ['scripts/release/notes.ts', 'v0.5.0-rc2', '--changelog', changelog],
+        { encoding: 'utf8', cwd: REPO_ROOT },
+      );
+      expect(stdout.trim()).toBe('## [0.5.0] — 2026-12-28\n\n- The 0.5.0 notes.');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

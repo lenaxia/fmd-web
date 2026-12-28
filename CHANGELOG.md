@@ -8,6 +8,26 @@ semver (0.x = pre-1.0 development line).
 
 ## [0.5.0] — 2026-12-28
 
+- **Fixed: release candidates can publish (story 37,
+  `tsk-profound-songbird-thirsts`)** — the `v0.5.0-rc1` tag passed every
+  gate, but the image build then refused it: it required the tag
+  version (`0.5.0-rc1`) to equal `package.json` (`0.5.0`) exactly, so
+  no release-candidate tag could ever publish. Nothing was published.
+  Changes in the release pipeline:
+  - The version check compares the tag's core version.
+    `vX.Y.Z-rcN` builds on `package.json` `X.Y.Z`, and a different core
+    version (`v0.5.1-rc1` on 0.5.0) still fails. A release candidate
+    gets its exact image tag only (no `vX.Y` alias, never `latest`) and
+    is a GitHub prerelease. Its image label reads `0.5.0-rcN`, while
+    `/healthz` reads `0.5.0`.
+  - A release candidate's GitHub Release body is the CHANGELOG section
+    of its core version (`[0.5.0]`), not the generic fallback text.
+  - The check now runs first. A new `preflight` job runs
+    `scripts/release/version-check.ts` on plain node in seconds, before
+    the ~11 min gate battery, and the Docker build stage runs the same
+    script before `npm ci`. You can run it locally before tagging.
+  - Images carry the `org.opencontainers.image.revision` (tagged commit
+    SHA) and `org.opencontainers.image.source` labels.
 - **Fixed: release-audit gaps (story 34, `tsk-tranquil-kelp-tints`)** —
   the pre-tag audit (`AUDIT: FAIL`) found these, and they ship in 0.5.0:
   - **Favorites added on 0.4.x no longer flood their backlog.** 0.4.x

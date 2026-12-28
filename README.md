@@ -313,6 +313,11 @@ docker compose -f docker/compose.yml up --build
 A release is a **tag push** — pushing `v*` (e.g. `v0.5.0`) to the repo
 triggers `.github/workflows/release.yml`:
 
+0. **preflight** — seconds, plain `node`, no install:
+   `scripts/release/version-check.ts <tag>` checks the tag against the
+   root and workspace `package.json` versions and CHANGELOG.md, and
+   prints the image tags the run will push. A bad tag fails here, not
+   after the gate battery.
 1. **gates** — the FULL battery re-runs in CI at the tagged commit via
    `scripts/ci.sh` (the single gate definition: contract, lint, tsc,
    engine-boundary + mutation, full vitest, design /
@@ -325,7 +330,9 @@ triggers `.github/workflows/release.yml`:
    SBOM (SPDX-JSON, `syft`) is attached to the run.
 3. **release** — the GitHub Release is created from the tag with that
    version's CHANGELOG.md section as the body and `sbom.json` as its
-   asset. Prerelease tags are marked as prereleases.
+   asset. Prerelease tags are marked as prereleases, and their body is
+   the section of their core version (`v0.5.0-rc2` → `[0.5.0]`) unless
+   the CHANGELOG has a section for the exact prerelease.
 
 **Version = the root `package.json` `version`** — the single source of
 truth. The server reads it at runtime (`server/src/version.ts`:
@@ -333,10 +340,20 @@ truth. The server reads it at runtime (`server/src/version.ts`:
 workspace `package.json` mirrors it, and the image job passes the tag
 minus its `v` as the `FMD_WEB_VERSION` build arg: the Dockerfile stamps
 it into `org.opencontainers.image.version` and **fails the build when
-the tag disagrees with `package.json`**. So a release bumps the root +
-workspace `package.json` versions (and `npm run api:snapshot`) in the
-release commit BEFORE tagging (`scripts/test/release.test.ts` pins the
-invariants). Local builds without the arg are labelled `local`.
+the tag's core version disagrees with `package.json`**. So a release
+bumps the root + workspace `package.json` versions (and `npm run
+api:snapshot`) in the release commit BEFORE tagging
+(`scripts/test/release.test.ts` pins the invariants). Local builds
+without the arg are labelled `local`.
+
+**Release candidates** are tagged `vX.Y.Z-rcN` on a commit whose
+`package.json` already says `X.Y.Z` — the core version is compared, so
+`v0.5.0-rc2` builds on `0.5.0` and `v0.5.1-rc1` does not. The image
+label reads the full tag (`0.5.0-rc2`); `/healthz` and Settings → About
+read `package.json` (`0.5.0`). The final `vX.Y.Z` tag then goes on the
+same (or a later) commit with no version bump. Each image also carries
+`org.opencontainers.image.revision` (the tagged commit SHA) and
+`org.opencontainers.image.source` (this repository).
 
 `workflow_dispatch` re-runs the same pipeline for an existing tag
 (releases are updated, images re-pushed, idempotent). No new secrets:

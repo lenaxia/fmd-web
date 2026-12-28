@@ -294,8 +294,12 @@ token. These responses changed:
 `package.json` (root and the four workspaces), `/healthz`, the boot log
 and the OpenAPI `info.version` read **0.5.0**. The image's
 `org.opencontainers.image.version` label comes from the tag
-(`FMD_WEB_VERSION`), and the build fails if it disagrees with
-`package.json`.
+(`FMD_WEB_VERSION`), and the build fails if the tag's core version
+disagrees with `package.json`. A release candidate `v0.5.0-rcN` is
+therefore labelled `0.5.0-rcN` while `/healthz` reads `0.5.0`. The image
+also carries `org.opencontainers.image.revision` (the tagged commit) and
+`org.opencontainers.image.source`. (`v0.5.0-rc1` published nothing: the
+build then required an exact match. Story 37 fixed that before 0.5.0.)
 
 ---
 
