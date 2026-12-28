@@ -41,7 +41,10 @@ semver (0.x = pre-1.0 development line).
   `POST`/`PUT`/`DELETE` and runs a strict openapi-typescript generation,
   so spec/server drift fails CI. "Sync all" toasts keep the failed count
   ("2 of 5 catalog(s) failed to sync"). Sync calls still block until they finish
-  (progress streams over `/ws`). See `docs/API.md`.
+  (progress streams over `/ws`). Every cursor listing now ends the same
+  way: `GET /api/inbox` (new in this release) leaves `nextCursor` out on
+  its last page like jobs, library and catalog, instead of sending
+  `null`. See `docs/API.md`.
 
 - **V8 wasm crash mitigated in the server and in the test gate (story
   40, `tsk-amber-parsley-refrains`)**. On Node 24 x64, a process running

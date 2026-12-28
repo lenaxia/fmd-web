@@ -785,7 +785,7 @@ export interface paths {
         };
         /**
          * The Home feed: new-chapter arrivals with per-chapter seen state (D1 §2 INBOX)
-         * @description [inbox] The inbox IS the source of truth for what arrived (webhook notifications are advisory and complement it, never gate it). ONE row per detected new chapter, written by the ONE check-engine detection path (`FavoritesEngine.checkFavorite` — scheduler sweeps, manual check-now and batch checks all flow through it; no second detection path exists anywhere). `view=new` (default) serves the unacknowledged arrivals newest-first; `view=archive` serves the acknowledged entries inside the rolling 30-day window, newest acknowledgment first (a feed, not a ledger — the downloaded-truth ledger is separate and permanent). Seen state is PER CHAPTER (`chapterKey` = lowercased `module|link`, D1 §3 "a chapter = its link") and SERVER-SIDE: caught up once, caught up everywhere — the documented multi-device posture of the single-user instance (D1 §4/R2). A GET never mutates (D1 §3): the archive window is a WHERE clause and the physical purge is scheduled housekeeping. `newCount` (the unacknowledged total) rides both views. Pagination (additive): `limit` pages the view and `nextCursor` (null on the last page) continues it — a keyset cursor over the view's sort order, stable under concurrent detections and acknowledgments (new rows sort ahead of it; nothing repeats or shifts), bound to its view (400 otherwise). Without `limit` the whole view is served (nextCursor null).
+         * @description [inbox] The inbox IS the source of truth for what arrived (webhook notifications are advisory and complement it, never gate it). ONE row per detected new chapter, written by the ONE check-engine detection path (`FavoritesEngine.checkFavorite` — scheduler sweeps, manual check-now and batch checks all flow through it; no second detection path exists anywhere). `view=new` (default) serves the unacknowledged arrivals newest-first; `view=archive` serves the acknowledged entries inside the rolling 30-day window, newest acknowledgment first (a feed, not a ledger — the downloaded-truth ledger is separate and permanent). Seen state is PER CHAPTER (`chapterKey` = lowercased `module|link`, D1 §3 "a chapter = its link") and SERVER-SIDE: caught up once, caught up everywhere — the documented multi-device posture of the single-user instance (D1 §4/R2). A GET never mutates (D1 §3): the archive window is a WHERE clause and the physical purge is scheduled housekeeping. `newCount` (the unacknowledged total) rides both views. Pagination (additive): `limit` pages the view and `nextCursor` (absent on the last page, as on every cursor listing) continues it — a keyset cursor over the view's sort order, stable under concurrent detections and acknowledgments (new rows sort ahead of it; nothing repeats or shifts), bound to its view (400 otherwise). Without `limit` the whole view is served (no `nextCursor`).
          */
         get: operations["listInbox"];
         put?: never;
@@ -4075,7 +4075,7 @@ export interface operations {
                         view: "new" | "archive";
                         newCount: number;
                         entries: components["schemas"]["InboxEntry"][];
-                        nextCursor: string | null;
+                        nextCursor?: string;
                     };
                 };
             };

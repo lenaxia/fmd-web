@@ -1480,10 +1480,11 @@ export const InboxListResponseSchema = z.object({
   newCount: z.number().int().nonnegative(),
   entries: z.array(InboxEntrySchema),
   /**
-   * Opaque keyset cursor for the next page (pass as `cursor`); null on
-   * the last page and whenever `limit` was absent.
+   * Opaque keyset cursor for the next page (pass as `cursor`); absent on
+   * the last page and whenever `limit` was absent (every cursor listing
+   * ends the same way: no `nextCursor`).
    */
-  nextCursor: z.string().nullable(),
+  nextCursor: z.string().optional(),
 });
 export type InboxListResponseT = z.infer<typeof InboxListResponseSchema>;
 

@@ -207,7 +207,7 @@ describe('Inbox API — the Home feed routes', () => {
   });
 
   describe('pagination (story 23: a stable keyset cursor)', () => {
-    type Page = { entries: Array<{ chapterKey: string; chapterLink: string }>; nextCursor: string | null; newCount: number };
+    type Page = { entries: Array<{ chapterKey: string; chapterLink: string }>; nextCursor?: string; newCount: number };
 
     /** 7 arrivals; two share a detection stamp (tie broken by chapterKey). */
     function seedMany(service: SqliteInboxService): void {
@@ -228,24 +228,24 @@ describe('Inbox API — the Home feed routes', () => {
       return res.json() as Page;
     }
 
-    it('walks the whole view in order with no repeats; the last page carries nextCursor null', async () => {
+    it('walks the whole view in order with no repeats; the last page carries no nextCursor', async () => {
       const h = openHarnessWithInbox();
       seedMany(h.service);
       const full = await page(h, 'view=new');
-      expect(full.nextCursor).toBeNull();
+      expect(full).not.toHaveProperty('nextCursor');
       expect(full.entries).toHaveLength(7);
 
       const walked: string[] = [];
-      let cursor: string | null = null;
+      let cursor: string | undefined;
       let pages = 0;
       do {
-        const p: Page = await page(h, `view=new&limit=3${cursor !== null ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+        const p: Page = await page(h, `view=new&limit=3${cursor !== undefined ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
         expect(p.entries.length).toBeLessThanOrEqual(3);
         expect(p.newCount).toBe(7);
         walked.push(...p.entries.map((e) => e.chapterKey));
         cursor = p.nextCursor;
         pages += 1;
-      } while (cursor !== null);
+      } while (cursor !== undefined);
       expect(pages).toBe(3);
       expect(walked).toEqual(full.entries.map((e) => e.chapterKey));
     });
@@ -272,7 +272,7 @@ describe('Inbox API — the Home feed routes', () => {
 
       const rest: string[] = [];
       let cursor = first.nextCursor;
-      while (cursor !== null) {
+      while (cursor !== undefined) {
         const p = await page(h, `view=new&limit=3&cursor=${encodeURIComponent(cursor)}`);
         rest.push(...p.entries.map((e) => e.chapterLink));
         cursor = p.nextCursor;
@@ -286,10 +286,10 @@ describe('Inbox API — the Home feed routes', () => {
       h.service.caughtUp(Date.now());
       const first = await page(h, 'view=archive&limit=4');
       expect(first.entries).toHaveLength(4);
-      expect(first.nextCursor).not.toBeNull();
+      expect(first.nextCursor).toEqual(expect.any(String));
       const second = await page(h, `view=archive&limit=4&cursor=${encodeURIComponent(first.nextCursor ?? '')}`);
       expect(second.entries).toHaveLength(3);
-      expect(second.nextCursor).toBeNull();
+      expect(second).not.toHaveProperty('nextCursor');
       expect(new Set([...first.entries, ...second.entries].map((e) => e.chapterKey)).size).toBe(7);
 
       const crossView = await h.harness.app.inject({

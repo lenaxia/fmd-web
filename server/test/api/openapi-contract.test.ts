@@ -307,6 +307,23 @@ describe('live responses + real ids validate against the served spec', (): void 
 
     const deleted = await call('delete', '/api/jobs/{id}', { params: { id: ids[2] as string } });
     expect(deleted.status).toBe(200);
+
+    // Story 22's delete surface on the same real ids: `?data=true` answers
+    // `dataDeleted` (+ `dataNotDeletedReason` when nothing was removed),
+    // and DELETE /api/library/{id} takes the decimal library id.
+    const withData = await call('delete', '/api/jobs/{id}', { params: { id: ids[1] as string }, query: { data: 'true' } });
+    expect(withData.status).toBe(200);
+    expect(withData.body).toHaveProperty('dataDeleted');
+    const lastFile = walkedFiles[walkedFiles.length - 1] as string;
+    const fileGone = await call('delete', '/api/library/{id}', { params: { id: lastFile } });
+    expect([200, 404]).toContain(fileGone.status);
+    const noArtifact = await call('delete', '/api/jobs/{id}', { params: { id: ids[0] as string }, query: { data: 'true' } });
+    expect(noArtifact.status).toBe(200);
+    const body = noArtifact.body as { dataDeleted: boolean; dataNotDeletedReason?: string };
+    expect(body.dataDeleted || body.dataNotDeletedReason !== undefined).toBe(true);
+
+    // Story 25's triage snapshot (typed failureCause rows) validates too.
+    expect((await call('get', '/api/triage')).status).toBe(200);
   }, 60_000);
 
   it('favorites: the real LowerCase(ModuleID+Link) id round-trips through every {id} route', async (): Promise<void> => {
@@ -324,6 +341,45 @@ describe('live responses + real ids validate against the served spec', (): void 
     expect((await call('post', '/api/favorites/{id}/check', { params: { id } })).status).toBe(200);
     expect((await call('delete', '/api/favorites/{id}', { params: { id } })).status).toBe(200);
     expect((await call('get', '/api/favorites/{id}', { params: { id } })).status).toBe(404);
+  }, 30_000);
+
+  it('inbox: both views walk to the end with nextCursor; a garbage or cross-view cursor is a declared 400', async (): Promise<void> => {
+    const created = await call('post', '/api/favorites', {
+      body: { moduleId: STUB_MODULE_ID, url: STUB_MANGA_URL, autoDownload: false },
+    });
+    expect(created.status).toBe(201);
+    const id = (created.body as { favorite: { id: string } }).favorite.id;
+    // Chapters 1-3 are already downloaded (the jobs walk above), so 4-6 are the arrivals.
+    stub.chapters = [1, 2, 3, 4, 5, 6].map(stubChapter);
+    expect((await call('post', '/api/favorites/{id}/check', { params: { id } })).status).toBe(200);
+
+    const whole = await call('get', '/api/inbox', { query: { view: 'new' } });
+    expect(whole.status).toBe(200);
+    const all = (whole.body as { entries: Array<{ chapterKey: string }> }).entries.map((e): string => e.chapterKey);
+    expect(all.length).toBeGreaterThanOrEqual(2);
+    expect(whole.body).not.toHaveProperty('nextCursor');
+
+    const walked: string[] = [];
+    let cursor: string | undefined;
+    let first: string | undefined;
+    for (let i = 0; i < 20; i += 1) {
+      const page = await call('get', '/api/inbox', { query: { view: 'new', limit: 1, ...(cursor !== undefined ? { cursor } : {}) } });
+      expect(page.status).toBe(200);
+      const body = page.body as { entries: Array<{ chapterKey: string }>; nextCursor?: string };
+      walked.push(...body.entries.map((e): string => e.chapterKey));
+      cursor = body.nextCursor;
+      first ??= cursor;
+      if (cursor === undefined) {
+        break;
+      }
+    }
+    expect(cursor).toBeUndefined();
+    expect(walked).toEqual(all);
+
+    expect((await call('get', '/api/inbox', { query: { cursor: 'not-a-cursor' } })).status).toBe(400);
+    expect((await call('get', '/api/inbox', { query: { view: 'archive', cursor: first as string } })).status).toBe(400);
+    expect((await call('get', '/api/inbox', { query: { view: 'archive', limit: 1 } })).status).toBe(200);
+    expect((await call('delete', '/api/favorites/{id}', { params: { id } })).status).toBe(200);
   }, 30_000);
 
   it('catalog: latest and title walk to the end with nextCursor (I5), search pages validate', async (): Promise<void> => {
@@ -444,6 +500,11 @@ describe('live responses + real ids validate against the served spec', (): void 
       'get /api/library 200',
       'get /api/library/{id}/file 200',
       'get /api/favorites/{id} 200',
+      'get /api/inbox 200',
+      'get /api/inbox 400',
+      'delete /api/jobs/{id} 200',
+      'delete /api/library/{id} 200',
+      'get /api/triage 200',
       'get /api/catalog/{id}/latest 200',
       'get /api/catalog/{id}/title 200',
       'get /api/catalog/{id}/search 200',

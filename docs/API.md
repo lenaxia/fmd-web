@@ -334,10 +334,10 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
 ### Inbox — new-chapter arrivals (paged)
 
 ```bash
-# whole view (no limit → every row, nextCursor null)
+# whole view (no limit → every row, no nextCursor)
 curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/inbox?view=new" | jq '{newCount, n: (.entries|length)}'
 
-# paged: follow nextCursor until it is null
+# paged: follow nextCursor until a page comes back without one
 CURSOR=""
 while :; do
   PAGE=$(curl -s -G -H "Authorization: Bearer $TOKEN" "$BASE/api/inbox" \

@@ -1131,10 +1131,10 @@ const OPERATIONS: readonly RouteOperation[] = [
       'posture of the single-user instance (D1 §4/R2). A GET never mutates (D1 §3): the ' +
       'archive window is a WHERE clause and the physical purge is scheduled housekeeping. ' +
       '`newCount` (the unacknowledged total) rides both views. Pagination (additive): `limit` ' +
-      'pages the view and `nextCursor` (null on the last page) continues it — a keyset cursor ' +
+      'pages the view and `nextCursor` (absent on the last page, as on every cursor listing) continues it — a keyset cursor ' +
       'over the view\'s sort order, stable under concurrent detections and acknowledgments (new ' +
       'rows sort ahead of it; nothing repeats or shifts), bound to its view (400 otherwise). ' +
-      'Without `limit` the whole view is served (nextCursor null).',
+      'Without `limit` the whole view is served (no `nextCursor`).',
     tags: ['favorites'],
     query: InboxListQuerySchema,
     responses: {
