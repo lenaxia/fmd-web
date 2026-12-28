@@ -6,6 +6,22 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Formal re-verification of the favorites pipe and the catalog sync on
+  the 0.5.0 code (story 31, `tsk-secluded-orange-pearls`)** — the
+  FavoritesPipe and SyncInstall TLA+ models now state the fixes as they
+  shipped in 0.5.0 (stories 02, 03, 08, 12, 15, 16), and every config
+  deferred for CPU budget has a recorded result in `tla/FavoritesPipe/`,
+  `tla/SyncInstall/` and the `tla/README.md` index. The shipped favorites
+  pipe passes its liveness checks (every enabled favorite keeps being
+  checked; queued auto-downloads are delivered) and every safety property
+  except the known open F9 (a crash between finalize and `done`
+  downloads the chapter again). The proposed F9 fix is corrected:
+  skipping a job "already in the ledger" would skip every auto-download.
+  New, not fixed here: the favorites digest webhook is never sent while a
+  sweep takes longer than the check interval, and check-missing can fetch
+  alongside a scheduled check of the same favorite. No product code
+  changes.
+
 - **v0.5 audit follow-ups: engine redirects keep credentials on-site,
   web/dist-web is a build output, PR CI builds the image and runs the
   compose stack (story 35, `tsk-pristine-pamphlet-endures`)** — a module
