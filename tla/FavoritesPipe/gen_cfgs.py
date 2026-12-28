@@ -14,7 +14,7 @@ BASE = dict(
     AutoChoices='{FALSE}', IntervalChoices='{TRUE}', StartupChoices='{TRUE}',
     B_Crash=0, B_Hard=0, B_Net=0, B_Partial=0, B_Site=0, B_Rename=0, B_User=0,
     B_Manual=0, B_Batch=0, B_Settings=0, B_Inbox=0, B_Purge=0, B_JobOps=0, B_Dl=0,
-    AllowMissing='FALSE', AssumeRestartSlow='TRUE',
+    AllowMissing='FALSE', AssumeRestartSlow='TRUE', AssumeSweepFits='FALSE',
     FixStartAfterBoot='FALSE', FixPoke='FALSE', FixSingleFlight='FALSE',
     FixFreshRow='FALSE', FixAnnounce='FALSE', FixLaneBootGate='FALSE',
     FixFinalizeIdem='FALSE', FixReAddSeed='FALSE', FixAtomicEnqueue='FALSE',
@@ -58,7 +58,9 @@ CFGS = {
     'live_faithful': (m(TWO, StartupChoices='{TRUE, FALSE}', B_Crash=1, B_Net=1),
                       ['TypeOK'], ['L_Checked', 'L_Digest']),
     'live_faithful_startup': (m(TWO, B_Crash=1, B_Net=1),
-                              ['TypeOK', 'SlotCap', 'PacedSpacing'], ['L_Checked', 'L_Digest']),
+                              ['TypeOK', 'SlotCap', 'PacedSpacing'], ['L_Checked']),
+    'live_faithful_startup_digest': (m(TWO, B_Crash=1, B_Net=1, AssumeSweepFits='TRUE'),
+                                     ['TypeOK'], ['L_Digest']),
     'live_orphan_faithful': (m(NFavs=1, InitFavs='{}', B_User=1),
                              ['TypeOK'], ['L_Checked']),
     'live_fixed_nopoke': (m(NFavs=1, InitFavs='{}', B_User=1,
@@ -67,7 +69,12 @@ CFGS = {
     'live_fixed': (m(TWO, ALLFIX, InitFavs='{"f1"}', StartupChoices='{TRUE, FALSE}', B_Crash=1,
                      B_Net=1, B_User=2, B_Settings=1),
                    ['TypeOK', 'FirstSweepNotWasted', 'NoStrandedFavorite', 'SlotCap'],
-                   ['L_Checked', 'L_Digest']),
+                   ['L_Checked']),
+    'live_fixed_digest': (m(TWO, ALLFIX, InitFavs='{"f1"}', StartupChoices='{TRUE, FALSE}', B_Crash=1,
+                            B_Net=1, B_User=2, B_Settings=1, AssumeSweepFits='TRUE'),
+                          ['TypeOK'], ['L_Digest']),
+    # F13: without the sweep-fits assumption the digest can starve
+    'live_digest_starve': (m(TWO, ALLFIX), ['TypeOK'], ['L_Digest']),
     'live_fixed_1fav': (m(ALLFIX, NFavs=1, InitFavs='{}', StartupChoices='{TRUE, FALSE}',
                           B_Crash=1, B_Net=1, B_User=3, B_Settings=2),
                         ['TypeOK', 'FirstSweepNotWasted', 'NoStrandedFavorite'],
@@ -120,6 +127,8 @@ CFGS = {
                                  SAFETY_ALL, []),
     # the F9 design fix (FixFinalizeIdem) closes the crash_finalize scenario
     'f9fix_crash_finalize': (m(AUTO, F9FIX, B_Crash=1), SAFETY_ALL, []),
+    'f9fix_crash_preboot_job': (m(AUTO, F9FIX, B_Crash=1), SAFETY_ALL, []),
+    'f9fix_hardcrash_enqueue': (m(AUTO, F9FIX, B_Hard=1), SAFETY_ALL, []),
     # checkMissing is not single-flighted: it can fetch alongside a check
     'fix_missing_singleflight': (m(ALLFIX, B_Manual=1, AllowMissing='TRUE'), ['SingleFlight'], []),
     # ---------------- mutants (each MUST be violated) ----------------------
@@ -140,6 +149,8 @@ CFGS = {
     'mutant_nodual_noguard': (m(AUTO, NOGUARD, MutNoDualWrite='TRUE'), ['NoDupEngineJob'], []),
     'mutant_singleflight_off_noguard': (m(AUTO, NOGUARD, FixSingleFlight='FALSE', FixFreshRow='FALSE',
                                           B_Manual=1), ['NoDupEngineJob'], []),
+    'mutant_singleflight_off_bare': (m(AUTO, NOGUARD, FixReAddSeed='FALSE', FixSingleFlight='FALSE',
+                                       FixFreshRow='FALSE', B_Manual=1), ['NoDupEngineJob'], []),
     # ---------------- reachability witnesses (each MUST be violated) -------
     'witness_inboxed': (m(), ['W_Inboxed'], []),
     'witness_downloaded': (m(AUTO, TWOLINKS, B_Site=1), ['W_Downloaded'], []),

@@ -18,8 +18,7 @@ run_one() {
   local secs=$(( $(date +%s) - start ))
   local verdict
   if grep -q "Model checking completed. No error has been found" "results/$n.out"; then verdict=PASS
-  elif grep -q "is violated" "results/$n.out"; then verdict="VIOLATED($(grep -o 'Invariant [A-Za-z_]* is violated\|Temporal properties were violated\|Action property [A-Za-z_]* is violated' "results/$n.out" | head -1 | tr ' ' '_'))"
-  elif grep -q "Temporal properties were violated" "results/$n.out"; then verdict="VIOLATED(temporal)"
+  elif grep -q "is violated\|was violated\|were violated" "results/$n.out"; then verdict="VIOLATED($(grep -o 'Invariant [A-Za-z_]* is violated\|Temporal propert[a-z]* [A-Za-z_, ]* w[a-z]* violated\|Action property [A-Za-z_]* is violated' "results/$n.out" | head -1 | tr ' ,' '__'))"
   else verdict="ERROR(rc=$rc)"; fi
   local states=$(grep -o '[0-9,]* distinct states found' "results/$n.out" | tail -1 | tr -d ',' | awk '{print $1}')
   local depth=$(grep -o 'depth of the complete state graph search is [0-9]*' "results/$n.out" | awk '{print $NF}')

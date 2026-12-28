@@ -90,6 +90,7 @@ CONSTANTS
   B_Batch, B_Settings, B_Inbox, B_Purge, B_JobOps, B_Dl,
   AllowMissing,                  \* manual missing-chapter check (report only)
   AssumeRestartSlow,             \* a restart (process boot + D20 bootstrap) takes >= one pacing interval
+  AssumeSweepFits,               \* a full check sweep is shorter than the check interval (liveness of L_Digest)
   \* FIX flags (proposed code changes; FALSE = faithful code)
   FixStartAfterBoot, FixPoke, FixSingleFlight, FixFreshRow, FixAnnounce,
   FixLaneBootGate, FixFinalizeIdem, FixReAddSeed, FixAtomicEnqueue,
@@ -260,9 +261,14 @@ Dispatch ==
 
 \* Time passes: the oldest waiting stamps become due; a pending wake timer
 \* fires (arm() :341-346: armedAt=undefined; if !stopped dispatch()).
+\* AssumeSweepFits: no interval elapses while a scheduled check runs, i.e. a
+\* sweep (MaxConc slots x per-check time x favorites) is shorter than the
+\* interval. Without it a stamp can expire during every check and the
+\* scheduler is never idle (README F13).
 Tick ==
   /\ up /\ Free
   /\ waitQ # <<>> \/ timer
+  /\ AssumeSweepFits => running = {}
   /\ \E n \in (IF waitQ = <<>> THEN {0} ELSE 1..Len(waitQ)) :
        LET pre == Range(SubSeq(waitQ, 1, n)) IN
        /\ nd' = [f \in Favs |-> IF f \in pre THEN "due" ELSE nd[f]]
@@ -762,7 +768,11 @@ Next == SysNext \/ EnvNext
 \* finishes, the network eventually answers or times out). Environment
 \* actions are unfair and finite (budgets).
 Fairness ==
-  /\ WF_vars(Dispatch) /\ WF_vars(Tick) /\ WF_vars(Restart) /\ WF_vars(Boot)
+  \* Boot is STRONGLY fair: the D20 bootstrap is its own async task; under the
+  \* abstract timer a pre-boot 503 loop (Acq -> Fin -> Dispatch -> Tick) can
+  \* disable it (lockK) at every other step, and weak fairness would then let
+  \* the bootstrap never finish -- a model artifact, not a code behaviour.
+  /\ WF_vars(Dispatch) /\ WF_vars(Tick) /\ WF_vars(Restart) /\ SF_vars(Boot)
   /\ WF_vars(Grant) /\ WF_vars(Refill) /\ WF_vars(BatchNext)
   /\ \A p \in Procs : WF_vars(Acq(p)) /\ WF_vars(Fetch(p)) /\ WF_vars(C2(p)) /\ WF_vars(C3(p))
                        /\ WF_vars(JoinDone(p))
