@@ -25,10 +25,10 @@ describe('webhook settings API', (): void => {
     const h = buildHarness();
     const res = await h.app.inject({ method: 'GET', url: '/api/settings' });
     expect(res.statusCode).toBe(200);
-    const body = res.json() as { webhook: { url: string; secret: string; events: Record<string, boolean> } };
+    const body = res.json() as { webhook: { url: string; secretSet: boolean; events: Record<string, boolean> } };
     expect(body.webhook).toEqual({
       url: '',
-      secret: '',
+      secretSet: false,
       events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true },
     });
   });
@@ -41,9 +41,12 @@ describe('webhook settings API', (): void => {
       payload: { url: WEBHOOK_URL, secret: 'signing-secret', events: { failureDigest: false } },
     });
     expect(put.statusCode).toBe(200);
-    const after = (put.json() as { webhook: { url: string; secret: string; events: Record<string, boolean> } }).webhook;
+    const after = (put.json() as { webhook: { url: string; secretSet: boolean; events: Record<string, boolean> } }).webhook;
     expect(after.url).toBe(WEBHOOK_URL);
-    expect(after.secret).toBe('signing-secret');
+    // Story 20: write-only — the response says a secret is stored, never which.
+    expect(after.secretSet).toBe(true);
+    expect(put.payload).not.toContain('signing-secret');
+    expect(h.settings.getWebhookSettings().secret).toBe('signing-secret');
     expect(after.events).toEqual({ chapterDownloaded: true, favoritesDigest: true, failureDigest: false });
     const get = await h.app.inject({ method: 'GET', url: '/api/settings' });
     expect(((get.json() as { webhook: { url: string } }).webhook).url).toBe(WEBHOOK_URL);
@@ -66,7 +69,7 @@ describe('webhook settings API', (): void => {
     const h = buildHarness();
     const res = await h.app.inject({ method: 'PUT', url: '/api/settings/webhook', payload: {} });
     expect(res.statusCode).toBe(200);
-    const webhook = (res.json() as { webhook: { url: string; secret: string; events: Record<string, boolean> } }).webhook;
+    const webhook = (res.json() as { webhook: { url: string; secretSet: boolean; events: Record<string, boolean> } }).webhook;
     expect(webhook.url).toBe('');
     expect(webhook.events.chapterDownloaded).toBe(true);
   });

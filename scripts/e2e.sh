@@ -123,7 +123,7 @@ if [[ "$MODE" == "compose" ]]; then
   trap 'down' EXIT
   log "building the app image"
   $COMPOSE build app
-  log "starting the compose stack (app + e2e-mock, test profile)"
+  log "starting the compose stack (proxy + app + e2e-mock, test profile)"
   $COMPOSE up -d
 else
   log "starting the mock upstream (process mode)"

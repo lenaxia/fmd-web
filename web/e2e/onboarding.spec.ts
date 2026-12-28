@@ -46,7 +46,7 @@ async function installStatefulOnboarding(page: Page): Promise<void> {
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        proxy: { type: '', host: '', port: '', user: '', pass: '' },
+        proxy: { type: '', host: '', port: '', user: '', passSet: false },
         output: {
           format: 'cbz',
           chapterNameTemplate: '%NUMBERING% %CHAPTER%',
@@ -60,7 +60,7 @@ async function installStatefulOnboarding(page: Page): Promise<void> {
         retention: { days: 30 },
         filenamePolicy: { normalizePaths: false },
         diagnostics: { logEnabled: true, logLevel: 'info' },
-        webhook: { url: '', secret: '', events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true } },
+        webhook: { url: '', secretSet: false, events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true } },
         onboarding: { completed },
         browser: { enabled: false, url: '' },
       }),

@@ -14,32 +14,49 @@
  */
 import { useState, type FormEvent, type ReactElement } from 'react';
 import { ChevronDown, Globe } from 'lucide-react';
-import { useSettings, useUpdateProxy, type ProxySettingsT } from '../api/hooks';
+import { proxyUpdateFromView, useSettings, useUpdateProxy, type ProxySettingsUpdateT } from '../api/hooks';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/patterns/NativeSelect';
 import { ErrorBanner } from '@/components/patterns/ErrorBanner';
 
-const EMPTY_PROXY: ProxySettingsT = { type: '', host: '', port: '', user: '', pass: '' };
+const EMPTY_PROXY: ProxySettingsUpdateT = { type: '', host: '', port: '', user: '' };
 
 export function ProxySettingsSection(): ReactElement {
   const settings = useSettings();
   const update = useUpdateProxy();
-  const [draft, setDraft] = useState<ProxySettingsT | undefined>(undefined);
+  const [draft, setDraft] = useState<ProxySettingsUpdateT | undefined>(undefined);
   const [open, setOpen] = useState(false);
 
-  const current = draft ?? settings.data?.proxy ?? EMPTY_PROXY;
+  // The stored password is write-only: the editor never sees it. An
+  // omitted `pass` keeps it (same host + user); typing replaces it.
+  const stored = settings.data?.proxy;
+  const current: ProxySettingsUpdateT = draft ?? (stored !== undefined ? proxyUpdateFromView(stored) : EMPTY_PROXY);
+  const passSet: boolean = stored?.passSet ?? false;
+  // An emptied field means "keep" (never a silent clear); clearing the
+  // stored password is the explicit checkbox below.
+  const [clearPass, setClearPass] = useState(false);
+  const credentialMoved: boolean =
+    passSet && stored !== undefined && (current.host !== stored.host || current.user !== stored.user);
   const browser = settings.data?.browser;
 
   const setType = (type: string): void => {
     // switching to "none" clears the whole config (SetNoProxy parity)
-    setDraft(type === '' ? EMPTY_PROXY : { ...current, type: type as ProxySettingsT['type'] });
+    setDraft(type === '' ? EMPTY_PROXY : { ...current, type: type as ProxySettingsUpdateT['type'] });
   };
 
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    update.mutate(current);
+    const { pass, ...rest } = current;
+    const body: ProxySettingsUpdateT =
+      pass !== undefined && pass !== '' ? { ...rest, pass } : clearPass ? { ...rest, pass: '' } : rest;
+    update.mutate(body, {
+      onSuccess: (): void => {
+        setDraft(undefined);
+        setClearPass(false);
+      },
+    });
   };
 
   const summary: string =
@@ -143,12 +160,36 @@ export function ProxySettingsSection(): ReactElement {
               <Input
                 id="proxy-pass"
                 type="password"
-                value={current.pass}
-                disabled={current.type === ''}
+                autoComplete="new-password"
+                placeholder={passSet ? 'stored — leave empty to keep' : ''}
+                value={current.pass ?? ''}
+                disabled={current.type === '' || clearPass}
                 onChange={(e): void => {
                   setDraft({ ...current, pass: e.target.value });
                 }}
               />
+              {passSet ? (
+                <label htmlFor="proxy-pass-clear" className="col-start-2 flex items-center gap-2 text-sm">
+                  <input
+                    id="proxy-pass-clear"
+                    type="checkbox"
+                    className="size-4 accent-(--primary)"
+                    checked={clearPass}
+                    onChange={(e): void => {
+                      setClearPass(e.target.checked);
+                      if (e.target.checked) {
+                        setDraft({ ...current, pass: '' });
+                      }
+                    }}
+                  />
+                  Remove the stored password
+                </label>
+              ) : null}
+              {credentialMoved && (current.pass ?? '') === '' && !clearPass ? (
+                <p className="col-start-2 text-xs text-muted-foreground" data-testid="proxy-pass-moved-hint">
+                  A new host or user drops the stored password — enter it again to keep it.
+                </p>
+              ) : null}
               <div className="col-start-2 mt-2">
                 <Button type="submit" size="sm" disabled={update.isPending || draft === undefined}>
                   {update.isPending ? 'Saving…' : 'Save proxy'}

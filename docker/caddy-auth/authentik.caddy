@@ -1,0 +1,12 @@
+# FMD_AUTH=authentik — Authentik proxy provider (forward auth, embedded or
+# standalone outpost). UNTESTED AGAINST A LIVE AUTHENTIK: follows
+# https://docs.goauthentik.io/add-secure-apps/providers/proxy/server_caddy/
+# (inside the site's `route`, so the outpost path is proxied BEFORE
+# forward_auth runs) and was exercised only against a stub outpost.
+reverse_proxy /outpost.goauthentik.io/* {$FMD_AUTH_UPSTREAM:authentik-server:9000}
+forward_auth {$FMD_AUTH_UPSTREAM:authentik-server:9000} {
+	uri /outpost.goauthentik.io/auth/caddy
+	# capitalization matters (Authentik docs)
+	copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Entitlements X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+	trusted_proxies private_ranges
+}

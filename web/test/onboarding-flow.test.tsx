@@ -502,7 +502,7 @@ describe('OnboardingFlow — step 3 embeds the webhook surface; finish sets the 
     // test-send button gates on the SAVED url.
     let savedWebhook: Record<string, unknown> = {
       url: '',
-      secret: '',
+      secretSet: false,
       events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true },
     };
     const settingsStateful: MockRoute = {
@@ -516,7 +516,12 @@ describe('OnboardingFlow — step 3 embeds the webhook surface; finish sets the 
       method: 'PUT',
       match: (url): boolean => url.pathname === '/api/settings/webhook',
       respond: (_url, body): { body: object } => {
-        savedWebhook = { ...(body as Record<string, unknown>) };
+        // The real server's write-only projection: never echo the secret.
+        const { secret, ...rest } = body as Record<string, unknown>;
+        savedWebhook = {
+          ...rest,
+          secretSet: typeof secret === 'string' ? secret !== '' : savedWebhook['secretSet'] === true,
+        };
         return { body: { ...FULL_SETTINGS, onboarding: { completed: false }, webhook: savedWebhook } };
       },
     };
@@ -656,7 +661,7 @@ describe('SettingsPage — the webhook settings form’s permanent home [tsk-wea
     // persists, the follow-up GET serves it.
     let savedWebhook: Record<string, unknown> = {
       url: 'https://existing.example/hook',
-      secret: '',
+      secretSet: false,
       events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true },
     };
     const settingsStateful: MockRoute = {
@@ -670,7 +675,12 @@ describe('SettingsPage — the webhook settings form’s permanent home [tsk-wea
       method: 'PUT',
       match: (url): boolean => url.pathname === '/api/settings/webhook',
       respond: (_url, body): { body: object } => {
-        savedWebhook = { ...(body as Record<string, unknown>) };
+        // The real server's write-only projection: never echo the secret.
+        const { secret, ...rest } = body as Record<string, unknown>;
+        savedWebhook = {
+          ...rest,
+          secretSet: typeof secret === 'string' ? secret !== '' : savedWebhook['secretSet'] === true,
+        };
         return { body: { ...FULL_SETTINGS, onboarding: { completed: true }, webhook: savedWebhook } };
       },
     };

@@ -27,6 +27,7 @@ import type {
 import { CatalogFallbackError, JobStateSchema, MANGAINFO_TITLE_PLACEHOLDER, type JobStateT } from '@fmd/contract';
 import type { FmdMetrics } from '../observability/metrics.js';
 import { ApiError, isAlreadyDownloaded, toErrorBody, notFound, validationError } from './errors.js';
+import { NetworkGuard, SECURITY_HEADERS, refusalBody, wsAdmission, type GuardRefusal } from './network-guard.js';
 import {
   AccountListResponseSchema,
   AccountLoginResponseSchema,
@@ -95,7 +96,9 @@ import {
   DiagnosticsSettingsUpdateRequestSchema,
   ProxyUpdateRequestSchema,
   ReadyzResponseSchema,
-  SettingsResponseSchema,
+  toSettingsResponse,
+  mergeProxyUpdate,
+  mergeWebhookUpdate,
   SyncModulesResponseSchema,
   FavoriteCheckBatchCancelResponseSchema,
   FavoriteCheckBatchRequestSchema,
@@ -330,6 +333,17 @@ export interface AppOptions {
    * test fakes stay minimal).
    */
   readonly metrics?: FmdMetrics;
+  /**
+   * Required-reverse-proxy enforcement (owner ruling 2026-12-27,
+   * api/network-guard.ts): peer admission + Host + Origin checks on
+   * every request and `/ws` upgrade. Absent → the STRICT default
+   * (loopback only, no trusted proxies, loopback Host names) — never
+   * an open app. The runtime builds it from FMD_TRUSTED_PROXIES /
+   * FMD_PUBLIC_ORIGIN / FMD_ALLOW_DIRECT.
+   */
+  readonly networkGuard?: NetworkGuard;
+  /** Called once per refused request (the runtime logs, rate-limited). */
+  readonly onGuardRefusal?: (refusal: GuardRefusal) => void;
 }
 
 export const DEFAULT_INFO_CACHE_TTL_MS = 60_000;
@@ -486,6 +500,32 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
     void reply.code(404).send({ error: { code: 'not_found', message: 'route not found' } });
   });
 
+  // ── required reverse proxy (owner ruling 2026-12-27) ──────────────
+  // FIRST hook: nothing — static assets, the SPA shell, multipart
+  // parsing — runs for a refused peer, a foreign Host or a
+  // cross-origin write. The raw-http bridge (main.ts respondAsync)
+  // hands the REAL socket peer to inject, so `req.raw.socket` is the
+  // TCP peer here exactly as under app.listen().
+  const networkGuard: NetworkGuard = options.networkGuard ?? new NetworkGuard();
+  app.addHook('onRequest', async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    const verdict = await networkGuard.check({
+      remoteAddress: req.raw.socket.remoteAddress,
+      method: req.method,
+      url: req.url,
+      headers: req.headers,
+    });
+    if (!verdict.ok) {
+      options.onGuardRefusal?.(verdict);
+      await reply.code(verdict.status).header('cache-control', 'no-store').send(refusalBody(verdict));
+    }
+  });
+  app.addHook('onSend', async (_req: FastifyRequest, reply: FastifyReply, payload: unknown): Promise<unknown> => {
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+      void reply.header(name, value);
+    }
+    return payload;
+  });
+
   // ── multipart uploads (import-from-FMD2 only consumer) ───────────
   // buildApp stays sync; fastify queues plugin registration and loads
   // it at ready() — every consumer (inject, listen) triggers ready.
@@ -511,12 +551,15 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   const auth: AuthService = options.authService ?? new AuthService(options.auth ?? {});
 
   // ── /ws (§10 + D19) — real-socket upgrades only; inject never sees them ──
-  // Open hub: with the password flow removed there is no credential
-  // wall on upgrades (browser live tiles never demanded a bearer; the
-  // R4 token is accepted wherever presented but never gates).
+  // No credential wall on upgrades (browser live tiles never demanded
+  // a bearer; the R4 token is accepted wherever presented but never
+  // gates) — but the network guard admits the peer, Host and Origin
+  // first (cross-site WebSocket hijacking).
   let wsAttachment: WsAttachment | undefined;
   if (options.wsHub !== undefined) {
-    wsAttachment = attachWebSocketHub(app.server, options.wsHub);
+    wsAttachment = attachWebSocketHub(app.server, options.wsHub, {
+      admit: wsAdmission(networkGuard, options.onGuardRefusal),
+    });
     app.addHook('onClose', async (): Promise<void> => {
       wsAttachment?.dispose();
     });
@@ -594,7 +637,12 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
         ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
         ...(patch.options !== undefined ? { options: patch.options } : {}),
         ...(patch.cookies !== undefined ? { cookies: patch.cookies } : {}),
-        ...(patch.proxy !== undefined ? { proxy: patch.proxy } : {}),
+        ...(patch.proxy !== undefined
+          ? {
+              proxy:
+                patch.proxy === null ? null : mergeProxyUpdate(patch.proxy, settings.moduleProxyOverride(id)),
+            }
+          : {}),
       }),
     );
   });
@@ -689,12 +737,12 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
 
   // ── settings (global proxy + §5.11 browser profile state) ────────
   app.get('/api/settings', async (): Promise<SettingsResponseT> => {
-    return SettingsResponseSchema.parse(settings.get());
+    return toSettingsResponse(settings.get());
   });
 
   app.put('/api/settings/proxy', async (req): Promise<SettingsResponseT> => {
     const proxy = parseOr400(ProxyUpdateRequestSchema, req.body, 'proxy update body');
-    return SettingsResponseSchema.parse(settings.setProxy(proxy));
+    return toSettingsResponse(settings.setProxy(mergeProxyUpdate(proxy, settings.get().proxy)));
   });
 
   // Output defaults (FMD2 Save-to options parity, additive): default
@@ -702,7 +750,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   // download lane on NEW jobs (packer selection + §7.1 finalize).
   app.put('/api/settings/output', async (req): Promise<SettingsResponseT> => {
     const output = parseOr400(OutputDefaultsUpdateRequestSchema, req.body, 'output defaults body');
-    return SettingsResponseSchema.parse(settings.setOutput(output));
+    return toSettingsResponse(settings.setOutput(output));
   });
 
   // [parity-sweep] M10: Performance group (FMD2 Connections subset) —
@@ -711,27 +759,27 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   // threads per chapter (image-worker width).
   app.put('/api/settings/performance', async (req): Promise<SettingsResponseT> => {
     const performance = parseOr400(PerformanceSettingsUpdateRequestSchema, req.body, 'performance settings body');
-    return SettingsResponseSchema.parse(settings.setPerformance(performance));
+    return toSettingsResponse(settings.setPerformance(performance));
   });
 
   // [parity-sweep] M2: job-history retention — auto-delete finished
   // job history after N days (0 = keep forever); drives the prune sweep.
   app.put('/api/settings/retention', async (req): Promise<SettingsResponseT> => {
     const retention = parseOr400(RetentionSettingsUpdateRequestSchema, req.body, 'retention settings body');
-    return SettingsResponseSchema.parse(settings.setRetention(retention));
+    return toSettingsResponse(settings.setRetention(retention));
   });
 
   // [parity-sweep] M4: filename policy — Linux-normalized vs the
   // FMD2-desktop-parity default (precedence: env > setting > parity).
   app.put('/api/settings/filename-policy', async (req): Promise<SettingsResponseT> => {
     const policy = parseOr400(FilenamePolicySettingsUpdateRequestSchema, req.body, 'filename policy body');
-    return SettingsResponseSchema.parse(settings.setFilenamePolicy(policy));
+    return toSettingsResponse(settings.setFilenamePolicy(policy));
   });
 
   // [parity-sweep] M13: diagnostics — structured-log enable + level.
   app.put('/api/settings/diagnostics', async (req): Promise<SettingsResponseT> => {
     const diagnostics = parseOr400(DiagnosticsSettingsUpdateRequestSchema, req.body, 'diagnostics settings body');
-    return SettingsResponseSchema.parse(settings.setDiagnostics(diagnostics));
+    return toSettingsResponse(settings.setDiagnostics(diagnostics));
   });
 
   // Favorites scheduler settings (Options → Updates parity, additive):
@@ -744,7 +792,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
       req.body,
       'favorites scheduler settings body',
     );
-    return SettingsResponseSchema.parse(settings.setFavoritesSettings(body));
+    return toSettingsResponse(settings.setFavoritesSettings(body));
   });
 
   // ── the ONE outbound webhook (D1 §3: at most one, zero adapters) ──
@@ -756,7 +804,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   // source of truth.
   app.put('/api/settings/webhook', async (req): Promise<SettingsResponseT> => {
     const body = parseOr400(WebhookSettingsUpdateRequestSchema, req.body, 'webhook settings body');
-    return SettingsResponseSchema.parse(settings.setWebhookSettings(body));
+    return toSettingsResponse(settings.setWebhookSettings(mergeWebhookUpdate(body, settings.getWebhookSettings())));
   });
 
   // ── first-run onboarding flag ([salted-pintail-shines]) ───────────
@@ -766,7 +814,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   // rides GET /api/settings like every other settings group.
   app.put('/api/settings/onboarding', async (req): Promise<SettingsResponseT> => {
     parseOr400(OnboardingCompleteRequestSchema, req.body, 'onboarding complete body');
-    return SettingsResponseSchema.parse(settings.completeOnboarding());
+    return toSettingsResponse(settings.completeOnboarding());
   });
 
   // Test-send action: ONE awaited full delivery cycle (initial + up to

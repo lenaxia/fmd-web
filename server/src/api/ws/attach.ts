@@ -13,6 +13,7 @@ import type { Server } from 'node:http';
 import type { IncomingMessage } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { WsHub, type HubSocket, type WsSubscription } from './hub.js';
+import { refusalBody, SECURITY_HEADERS, type GuardRefusal } from '../network-guard.js';
 
 export const DEFAULT_WS_PATH = '/ws';
 
@@ -27,6 +28,13 @@ export interface WsAttachOptions {
    * as a seam for embedders/tests that need an upgrade gate.
    */
   readonly authenticate?: (req: IncomingMessage) => boolean | Promise<boolean>;
+  /**
+   * Network-guard admission (api/network-guard.ts — required reverse
+   * proxy): runs FIRST; a refusal answers the upgrade with the guard's
+   * status (403/421) and the §10 envelope body naming the setting, and
+   * the socket is destroyed before any handshake.
+   */
+  readonly admit?: (req: IncomingMessage) => Promise<GuardRefusal | undefined>;
 }
 
 function adaptSocket(ws: WebSocket): HubSocket {
@@ -43,8 +51,18 @@ function adaptSocket(ws: WebSocket): HubSocket {
   };
 }
 
-function rejectUpgrade(socket: import('node:net').Socket, status: number, text: string): void {
-  socket.write(`HTTP/1.1 ${String(status)} ${text}\r\nConnection: close\r\n\r\n`);
+function rejectUpgrade(socket: import('node:net').Socket, status: number, text: string, body?: string): void {
+  if (body === undefined) {
+    socket.write(`HTTP/1.1 ${String(status)} ${text}\r\nConnection: close\r\n\r\n`);
+  } else {
+    const headers = Object.entries(SECURITY_HEADERS)
+      .map(([name, value]): string => `${name}: ${value}\r\n`)
+      .join('');
+    socket.write(
+      `HTTP/1.1 ${String(status)} ${text}\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\n` +
+        `Content-Length: ${String(Buffer.byteLength(body))}\r\n${headers}\r\n${body}`,
+    );
+  }
   socket.destroy();
 }
 
@@ -74,8 +92,23 @@ export function attachWebSocketHub(
       return;
     }
     void Promise.resolve()
-      .then(async () => options.authenticate?.(req) ?? true)
+      .then(async (): Promise<boolean> => {
+        const refusal = await options.admit?.(req);
+        if (refusal !== undefined) {
+          rejectUpgrade(
+            socket,
+            refusal.status,
+            refusal.status === 421 ? 'Misdirected Request' : 'Forbidden',
+            JSON.stringify(refusalBody(refusal)),
+          );
+          return false;
+        }
+        return (await options.authenticate?.(req)) ?? true;
+      })
       .then((allowed: boolean) => {
+        if (socket.destroyed) {
+          return;
+        }
         if (!allowed) {
           rejectUpgrade(socket, 401, 'Unauthorized');
           return;

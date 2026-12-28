@@ -170,9 +170,19 @@ re-derive them.
 
 1. **Single user per instance** (R2) — one operator, one queue, one
    trust domain.
-2. **A reverse proxy owns user auth**: Authelia/Authentik/PocketID in
-   front of fmd-web is the expected deployment; we do not re-implement
-   user identity, and the API token is for scripts, not people.
+2. **A reverse proxy owns user auth — and is REQUIRED** (owner ruling
+   2026-12-27; enforced since story 20): Authelia/Authentik/PocketID in
+   front of fmd-web is *the* deployment, not an expectation. We do not
+   re-implement user identity, and the API token is for scripts, not
+   people. The app enforces the shape this assumption needs
+   (server/src/api/network-guard.ts): it accepts connections only from
+   loopback and `FMD_TRUSTED_PROXIES`, serves only the
+   `FMD_PUBLIC_ORIGIN` host (anti-DNS-rebinding), refuses cross-origin
+   writes and WebSocket upgrades (anti-CSRF), forbids framing, and never
+   returns stored secrets. The shipped compose puts Caddy in front with
+   the app port unpublished; docs/REVERSE-PROXY.md documents Caddy,
+   Traefik, nginx and the SSO forward-auth setups. `FMD_ALLOW_DIRECT=1`
+   is a loudly-logged, test-only escape hatch.
 3. **Readers are the parsers** — Komga/Kavita parse, organize, and
    render; our exit format exists to be scanned, not read.
 4. **FMD2-DB remains the module source** — we sync and run the real
@@ -199,7 +209,7 @@ the same ruling with a named reopen trigger.)
 | Chapter-number parsing / cross-site alignment | KILLED | Numbers parsed from titles are lossy and site-idiosyncratic; numbering is positional per site (§7) — alignment is unbounded toil with zero ledger value. |
 | Batch site probing ("check all sites") | KILLED | A synchronized fan-out across ~454 sites is exactly the traffic shape that gets an IP challenged; the opportunistic availability record covers real use ([site-availability] ruling). |
 | Export / backup feature | KILLED | SQLite-scale: a cold file-level copy of the data dir *is* the backup (runbook); an export format duplicates it worse. |
-| Reverse-proxy documentation | KILLED | We do not document other products' deployments; auth belongs to the operator's proxy (§4.2), not to this repo. |
+| Reverse-proxy documentation | **REVERSED** (2026-12-27, owner) | Was KILLED ("we do not document other products' deployments"). Reversed because §4.2 only holds if the proxy actually exists: the documented deployment was a bare LAN port with no auth, so cross-site requests could rotate the token or set the global proxy (validated findings S1/S2/NEW-1). fmd-web now REQUIRES a reverse proxy, enforces it, ships one in compose, and documents Caddy/Traefik/nginx + Authelia/Authentik/PocketID in docs/REVERSE-PROXY.md (story 20). |
 | Multi-user / per-user preferences | KILLED | R2: single-operator is a feature — one auth model, one queue, one trust domain; not "later", not behind a flag. |
 | Rename operations (library UI) | KILLED | Renames desync ledger from disk and violate "nothing auto-deletes/renames user files"; the folder is computed-once-persisted (§3). |
 | File contents over HTTP (beyond the artifact route) | KILLED | R1 boundary: the packed-artifact download route is the only byte-serving surface; everything else is metadata under the realpath clamp. |

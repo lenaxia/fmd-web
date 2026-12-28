@@ -93,7 +93,9 @@ import {
   RetentionSettingsUpdateRequestSchema,
   FilenamePolicySettingsUpdateRequestSchema,
   DiagnosticsSettingsUpdateRequestSchema,
-  ProxySettingsSchema,
+  ProxySettingsViewSchema,
+  ProxySettingsUpdateSchema,
+  WebhookSettingsViewSchema,
   ProxyUpdateRequestSchema,
   ReadyzResponseSchema,
   SettingsResponseSchema,
@@ -125,7 +127,9 @@ const REGISTRY: readonly [z.ZodType, string][] = [
   [TriageSiteSchema, 'TriageSite'],
   [TriageGroupSchema, 'TriageGroup'],
   [InboxEntrySchema, 'InboxEntry'],
-  [ProxySettingsSchema, 'ProxySettings'],
+  [ProxySettingsViewSchema, 'ProxySettings'],
+  [ProxySettingsUpdateSchema, 'ProxySettingsUpdate'],
+  [WebhookSettingsViewSchema, 'WebhookSettings'],
   [OutputDefaultsSchema, 'OutputDefaults'],
   [SettingsResponseSchema, 'SettingsResponse'],
   [ApiTokenResponseSchema, 'ApiTokenResponse'],
@@ -345,7 +349,9 @@ const OPERATIONS: readonly RouteOperation[] = [
       'the output defaults (FMD2 Save-to parity subset: default archive format zip/cbz/pdf/epub ' +
       '+ chapter filename template, honored on NEW download jobs) and the ' +
       '§5.11 browser profile state (enabled ⇒ the D2 sidecar is wired and the satisfied §5.10 ' +
-      'known-broken flags are dropped from /api/modules).',
+      'known-broken flags are dropped from /api/modules). Secrets are write-only: the proxy password ' +
+      'and the webhook signing secret are never returned — `proxy.passSet` / `webhook.secretSet` ' +
+      'report whether one is stored; the API token is not part of this snapshot.',
     tags: ['settings'],
     responses: {
       200: { description: 'Settings snapshot', schema: SettingsResponseSchema },
@@ -359,7 +365,8 @@ const OPERATIONS: readonly RouteOperation[] = [
     summary: 'Replace the global proxy config',
     description:
       'Full replacement with SetProxy semantics: a config with a non-empty type requires a host; the ' +
-      'all-empty config is the SetNoProxy path. Per-module overrides (PUT /api/modules/{id} proxy) ' +
+      'all-empty config is the SetNoProxy path. `pass` is write-only: omitted keeps the stored password ' +
+      'when host and user are unchanged (otherwise it is cleared), `""` clears it. Per-module overrides (PUT /api/modules/{id} proxy) ' +
       'take precedence for their module.',
     tags: ['settings'],
     body: ProxyUpdateRequestSchema,
@@ -490,6 +497,8 @@ const OPERATIONS: readonly RouteOperation[] = [
       'adapters") — one generic JSON POST destination; translating events into any chat/push ' +
       'service is the receiving operator\'s business, never adapter code in this app. `url` is ' +
       'the OFF state when empty (default); a non-empty url must be http(s) (typed 400 otherwise). ' +
+      '`secret` is write-only: omitted keeps the stored secret, `""` makes deliveries unsigned; ' +
+      'responses report only `webhook.secretSet`. ' +
       'A non-empty `secret` HMAC-SHA256-signs every delivery: X-FMD-Signature: sha256=<hex> over ' +
       'the exact request body. `events` toggles the three runtime classes independently: ' +
       'chapter.downloaded (individual, per finalized chapter), favorites.digest (ONE summary per ' +
@@ -1824,7 +1833,13 @@ export function generateOpenApiDocument(version: string): OpenApiDocument {
         'fmd-web server API (DESIGN.md §10). Contract-based: every schema here is generated from ' +
         'the zod source of truth (server/src/api/schemas.ts); the committed snapshot ' +
         '(server/src/api/openapi.snapshot.json) fails CI on unintended drift. ' +
-        'Errors use one typed envelope: { error: { code, message, details? } }.',
+        'Errors use one typed envelope: { error: { code, message, details? } }. ' +
+        'Every route sits behind the network guard (a reverse proxy is REQUIRED — docs/REVERSE-PROXY.md): ' +
+        'a peer that is neither loopback nor in FMD_TRUSTED_PROXIES gets 403 `forbidden` ' +
+        '(details.reason `untrusted_peer`), a Host / X-Forwarded-Host that is not FMD_PUBLIC_ORIGIN gets ' +
+        '421 `misdirected_request`, and a state-changing request whose Origin is not the app\'s own gets ' +
+        '403 `forbidden` (details.reason `cross_origin`). Scripts send no Origin header and are unaffected. ' +
+        'GET/HEAD /healthz and /readyz are exempt.',
     },
     servers: [{ url: '/' }],
     tags: [

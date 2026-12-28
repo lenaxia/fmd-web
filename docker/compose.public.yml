@@ -1,0 +1,32 @@
+# LAN / internet exposure of the bundled proxy — an explicit opt-in.
+#
+#   FMD_SITE_ADDRESS=fmd.example.com \
+#   FMD_PUBLIC_ORIGIN=https://fmd.example.com \
+#   FMD_AUTH=authelia \
+#     docker compose -f docker/compose.yml -f docker/compose.public.yml up -d
+#
+# fmd-web performs no user auth (R4), so anyone who reaches an exposed
+# proxy without single sign-on controls the instance. This overlay
+# therefore REQUIRES all three settings — compose refuses to start when
+# one is missing — and mounts docker/caddy-auth/refuse.caddy over
+# none.caddy, so FMD_AUTH=none answers every request with 403 instead of
+# forwarding it. Run the SSO service itself (Authelia, Authentik, or
+# oauth2-proxy in front of PocketID) in this project or reach it via
+# FMD_AUTH_UPSTREAM; see docs/REVERSE-PROXY.md §Single sign-on.
+
+services:
+  proxy:
+    ports: !override
+      # All interfaces (or FMD_BIND_ADDRESS, e.g. one LAN address).
+      - "${FMD_BIND_ADDRESS:-0.0.0.0}:${FMD_HTTP_PORT:-80}:80"
+      - "${FMD_BIND_ADDRESS:-0.0.0.0}:${FMD_HTTPS_PORT:-443}:443"
+      - "${FMD_BIND_ADDRESS:-0.0.0.0}:${FMD_HTTPS_PORT:-443}:443/udp"
+    environment:
+      FMD_SITE_ADDRESS: ${FMD_SITE_ADDRESS:?set FMD_SITE_ADDRESS to the DNS name people use (e.g. fmd.example.com) — docs/REVERSE-PROXY.md}
+      FMD_AUTH: ${FMD_AUTH:?set FMD_AUTH to authelia, authentik or oauth2-proxy — exposure without single sign-on is refused (docs/REVERSE-PROXY.md)}
+    volumes:
+      - ./caddy-auth/refuse.caddy:/etc/caddy/auth/none.caddy:ro
+
+  app:
+    environment:
+      FMD_PUBLIC_ORIGIN: ${FMD_PUBLIC_ORIGIN:?set FMD_PUBLIC_ORIGIN to the URL people type (e.g. https://fmd.example.com) — docs/REVERSE-PROXY.md}

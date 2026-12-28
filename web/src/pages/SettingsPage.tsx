@@ -42,7 +42,8 @@ import {
   useSyncModules,
   useUpdateModule,
   type ModuleSummaryT,
-  type ProxySettingsT,
+  proxyUpdateFromView,
+  type ProxySettingsUpdateT,
 } from '../api/hooks';
 import { AccountsSection } from '../components/AccountsSection';
 import { ApiTokenSection } from '../components/ApiTokenSection';
@@ -137,12 +138,17 @@ export function settingsSectionAnchor(id: string): string {
   return `settings-section-${id}`;
 }
 
-const EMPTY_PROXY: ProxySettingsT = { type: '', host: '', port: '', user: '', pass: '' };
+const EMPTY_PROXY: ProxySettingsUpdateT = { type: '', host: '', port: '', user: '' };
 
 function ModuleProxyEditor(props: { module: ModuleSummaryT }): ReactElement {
   const update = useUpdateModule();
   const [override, setOverride] = useState(props.module.proxy !== null);
-  const [draft, setDraft] = useState<ProxySettingsT>(props.module.proxy ?? EMPTY_PROXY);
+  // The override's password is write-only (`passSet`); this editor has
+  // no password field, so the update omits `pass` and the server keeps
+  // the stored one while host + user are unchanged.
+  const [draft, setDraft] = useState<ProxySettingsUpdateT>(
+    props.module.proxy !== null ? proxyUpdateFromView(props.module.proxy) : EMPTY_PROXY,
+  );
 
   const save = (): void => {
     // unchecked = inherit the global config (explicit null clears the override)
@@ -177,7 +183,7 @@ function ModuleProxyEditor(props: { module: ModuleSummaryT }): ReactElement {
             id={`proxy-type-${props.module.id}`}
             value={draft.type}
             onChange={(e): void => {
-              const type = e.target.value as ProxySettingsT['type'];
+              const type = e.target.value as ProxySettingsUpdateT['type'];
               setDraft(type === '' ? EMPTY_PROXY : { ...draft, type });
             }}
           >

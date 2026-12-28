@@ -31,6 +31,20 @@ REMOVED — owner decision 2026-11): the app performs no user authentication.
 For user-facing auth, put **Authelia, Authentik or PocketID** in front via
 your reverse proxy — that is the documented and supported pattern.
 
+**The reverse proxy is REQUIRED** (owner ruling 2026-12-27): the app admits
+only loopback and `FMD_TRUSTED_PROXIES` peers (403 `forbidden`, reason
+`untrusted_peer`, otherwise), serves only the `FMD_PUBLIC_ORIGIN` host (421
+`misdirected_request`), and refuses state-changing requests and `/ws`
+upgrades whose `Origin` is not its own (403 `forbidden`, reason
+`cross_origin`). **Scripts are unaffected** as long as they go through the
+proxy: curl and HTTP libraries send no `Origin` header. `$BASE` below is
+then your proxy URL — `http://localhost:8080` for the bundled compose
+(loopback only), or e.g. `https://fmd.example.com` behind SSO (scripts
+then need the SSO's own non-interactive credentials, see
+REVERSE-PROXY.md). The process twin also answers on
+`http://localhost:3000` from its own machine. Setup and SSO recipes:
+[REVERSE-PROXY.md](REVERSE-PROXY.md).
+
 Send the key on every request:
 
 ```bash
@@ -57,7 +71,13 @@ Facts that matter to scripts:
   `GET /api/settings` (it lives only on `GET /api/settings/api-token`,
   readable by whoever can reach the app, exactly *arr's auth-None semantics —
   your reverse proxy owns that read in gated deployments).
-- `/healthz` and `/readyz` are plain reads (Docker healthchecks).
+- `/healthz` and `/readyz` are plain reads (Docker healthchecks), reachable
+  from any peer (exempt from the network guard).
+- **Secrets are write-only** (BREAKING, v0.5): `GET /api/settings` and
+  `/api/modules` report `proxy.passSet` / `webhook.secretSet` booleans, never
+  the proxy password or the webhook signing secret. On `PUT`, omit `pass` /
+  `secret` to keep the stored value (`""` clears it); a stored proxy password
+  is kept only while `host` and `user` are unchanged.
 - `fmd_http_requests_total{auth="none|token",…}` in `/api/metrics`
   counts every request by how it authenticated.
 
@@ -340,12 +360,14 @@ want pings in a chat or push app, run a small receiver that bridges
 from this webhook — that translation is yours, not this app's.
 
 ```bash
-# Configure (url + optional secret + per-event-class toggles)
+# Configure (url + optional secret + per-event-class toggles). The secret is
+# write-only: responses say `"secretSet":true`; omit `secret` on later PUTs to
+# keep it, send "" to make deliveries unsigned.
 curl -s -X PUT -H "Authorization: Bearer $TOKEN" "$BASE/api/settings/webhook" \
   -H 'content-type: application/json' \
   -d '{"url":"https://receiver.example/hook","secret":"signing-secret",
        "events":{"chapterDownloaded":true,"favoritesDigest":true,"failureDigest":true}}' \
-  | jq .settings.webhook   # (the response is the settings snapshot)
+  | jq .webhook   # (the response is the settings snapshot: {"url":…,"secretSet":true,"events":{…}})
 
 # Test-send (one awaited delivery, honest report back)
 curl -s -X POST -H "Authorization: Bearer $TOKEN" "$BASE/api/settings/webhook/test" | jq .
@@ -382,10 +404,12 @@ environment:
   FMD_WEB_API_TOKEN: ${FMD_WEB_API_TOKEN}
 ```
 
-- The deployment is **open**: every `/api` route, state-changing POSTs
-  included, and `/ws` answer without a credential (`/healthz` +
-  `/readyz` are plain reads). Scripts send the Bearer key anyway — it
-  is accepted everywhere.
+- The deployment is **open behind its required proxy**: every `/api`
+  route, state-changing POSTs included, and `/ws` answer without a
+  credential to whoever the proxy lets through (`/healthz` + `/readyz`
+  are plain reads). Scripts send the Bearer key anyway — it is accepted
+  everywhere. Never configure the proxy to skip SSO because an
+  `Authorization` header is present: a wrong key is served as anonymous.
 - `GET /api/settings/api-token` reports `{"token":null,"envManaged":true}`
   — the UI shows "Managed via environment" and hides Regenerate.
 - Without the env pin a token is still generated on first run (script

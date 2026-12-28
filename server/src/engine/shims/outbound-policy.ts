@@ -136,6 +136,15 @@ export interface OutboundFetchInit {
   readonly signal?: AbortSignal;
 }
 
+const CREDENTIAL_HEADERS = new Set(['cookie', 'authorization', 'proxy-authorization']);
+
+/** Request headers minus the credential-bearing ones (cross-origin redirect hop). */
+export function stripCredentialHeaders(headers: Readonly<Record<string, string>>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(headers).filter(([name]): boolean => !CREDENTIAL_HEADERS.has(name.toLowerCase())),
+  );
+}
+
 function causeText(error: unknown): string {
   if (!(error instanceof Error)) {
     return String(error);
@@ -254,6 +263,7 @@ export class OutboundPolicy {
     const dispatcher = proxy === undefined ? undefined : this.dispatchers.get(proxy);
     let target = url;
     let method = init.method ?? 'GET';
+    let headers: Record<string, string> | undefined = init.headers !== undefined ? { ...init.headers } : undefined;
     for (let hop = 0; ; hop += 1) {
       const verdict = this.check(target);
       if (!verdict.allowed) {
@@ -263,7 +273,7 @@ export class OutboundPolicy {
       try {
         response = await undiciFetch(target, {
           method,
-          ...(init.headers !== undefined ? { headers: { ...init.headers } } : {}),
+          ...(headers !== undefined ? { headers: { ...headers } } : {}),
           ...(init.signal !== undefined ? { signal: init.signal } : {}),
           redirect: 'manual',
           ...(dispatcher !== undefined ? { dispatcher } : {}),
@@ -282,7 +292,14 @@ export class OutboundPolicy {
       if (hop >= MAX_OUTBOUND_REDIRECTS) {
         throw new Error(`too many redirects (> ${String(MAX_OUTBOUND_REDIRECTS)}) from ${url}`);
       }
-      target = new URL(location, target).toString();
+      const next = new URL(location, target);
+      if (headers !== undefined && next.origin !== new URL(target).origin) {
+        // A cross-origin redirect never carries the module's credentials
+        // (the Fetch spec's Authorization rule, extended to Cookie): the
+        // session cookie for site A must not reach host B.
+        headers = stripCredentialHeaders(headers);
+      }
+      target = next.toString();
       if (response.status === 303) {
         method = 'GET';
       }

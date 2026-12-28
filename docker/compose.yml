@@ -1,6 +1,58 @@
 name: fmd-web
 
+# fmd-web REQUIRES a reverse proxy (owner ruling 2026-12-27,
+# docs/REVERSE-PROXY.md): the app performs no user auth and refuses any
+# peer that is not loopback or in FMD_TRUSTED_PROXIES. This file ships
+# the proxy (Caddy, automatic TLS) in front of the app; the app's port
+# is NOT published — it is reachable only on this compose network.
+#
+# DEFAULT = THIS MACHINE ONLY: the proxy is published on 127.0.0.1:8080
+# (http://localhost:8080). The loopback BIND is the protection — Caddy's
+# site address only matches the Host header, which any client can send.
+#
+#   docker compose -f docker/compose.yml up -d        # → http://localhost:8080
+#
+# LAN / internet exposure is an explicit opt-in that REQUIRES a real site
+# address, the public origin and single sign-on (it refuses to start, or
+# answers 403, without them):
+#
+#   FMD_SITE_ADDRESS=fmd.example.com FMD_PUBLIC_ORIGIN=https://fmd.example.com \
+#   FMD_AUTH=authelia docker compose -f docker/compose.yml -f docker/compose.public.yml up -d
+#
+# Behind an EXISTING proxy instead, drop the `proxy` service and follow
+# docs/REVERSE-PROXY.md §Behind an existing proxy.
+
 services:
+  proxy:
+    # Digest-pinned (docs/docker-pinning.md; index digest resolved from
+    # Docker Hub 2026-12-28).
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    depends_on:
+      - app
+    ports:
+      # LOOPBACK ONLY — deliberately not parameterized: widening the bind
+      # without auth is exactly the exposure this setup exists to prevent.
+      # Use docker/compose.public.yml (requires FMD_AUTH) to expose it.
+      - "127.0.0.1:${FMD_HTTP_PORT:-8080}:80"
+    environment:
+      # Caddy serves ONLY this host (anti-rebinding). Under the public
+      # overlay a DNS name here gets automatic HTTPS.
+      FMD_SITE_ADDRESS: ${FMD_SITE_ADDRESS:-http://localhost}
+      # Forward-auth snippet (docker/caddy-auth/<FMD_AUTH>.caddy):
+      # none | authelia | authentik | oauth2-proxy (PocketID / any OIDC).
+      FMD_AUTH: ${FMD_AUTH:-none}
+      # The SSO service's address as seen from this container; passed
+      # only when set (null = unset in the container, so each snippet's
+      # own default — authelia:9091, authentik-server:9000,
+      # oauth2-proxy:4180 — applies; an EMPTY value would drop it).
+      FMD_AUTH_UPSTREAM:
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-auth:/etc/caddy/auth:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
   app:
     build:
       context: ..
@@ -16,10 +68,19 @@ services:
     # (then `up -d --no-build`).
     image: ${FMD_WEB_IMAGE:-fmd-web}:${FMD_WEB_IMAGE_TAG:-local}
     init: true
-    ports:
-      - "3000:3000"
+    # NO `ports:` — the app is reachable only through `proxy`. Publishing
+    # 3000 here would be refused anyway (403: the peer is not a trusted
+    # proxy) unless FMD_ALLOW_DIRECT=1 — testing only, never production.
+    expose:
+      - "3000"
     environment:
       PORT: "3000"
+      # Required reverse proxy (api/network-guard.ts): only the `proxy`
+      # service (resolved by name on this network) may forward requests.
+      FMD_TRUSTED_PROXIES: ${FMD_TRUSTED_PROXIES:-proxy}
+      # The browser-facing origin — REQUIRED with a trusted proxy (the app
+      # refuses to boot without it). Default = the loopback-only proxy.
+      FMD_PUBLIC_ORIGIN: ${FMD_PUBLIC_ORIGIN:-http://localhost:8080}
       NODE_ENV: production
       FMD_WEB_DATA_DIR: /app/data
       # Live site traffic (operator F1): `*` = any PUBLIC host for module
@@ -36,7 +97,8 @@ services:
       FMD_WEB_BROWSER_SIDECAR_URL: ${FMD_WEB_BROWSER_SIDECAR_URL:-}
       # FMD_WEB_SECRET: set in production (account encryption, §8)
       # Auth: token-only (R4 API key) — the app performs no user auth;
-      # front it with Authelia/Authentik/PocketID via reverse proxy.
+      # the proxy owns it: Authelia/Authentik/PocketID via forward_auth
+      # in docker/Caddyfile (docs/REVERSE-PROXY.md).
       # FMD_WEB_API_TOKEN: pin the script key in the environment.
     volumes:
       - app-data:/app/data
@@ -77,3 +139,5 @@ services:
 
 volumes:
   app-data:
+  caddy-data:
+  caddy-config:

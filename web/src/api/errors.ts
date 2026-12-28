@@ -90,6 +90,9 @@ const APP_ERROR_CODE_SET = {
   internal_error: true,
   no_site_match: true,
   ambiguous_site: true,
+  path_outside_library_root: true,
+  forbidden: true,
+  misdirected_request: true,
 } as const satisfies Record<AppErrorCode, true>;
 export const APP_ERROR_CODES: readonly AppErrorCode[] = Object.keys(APP_ERROR_CODE_SET) as AppErrorCode[];
 

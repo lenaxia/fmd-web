@@ -30,6 +30,9 @@ services:
       # into the hermetic leg. Pin the e2e allow-list back to the mock
       # container explicitly (same value e2e.env carries).
       FMD_HTTP_ALLOW_HOSTS: e2e-mock
+      # The trusted proxy requires the pinned public origin (the specs
+      # browse http://localhost:3000 through the proxy).
+      FMD_PUBLIC_ORIGIN: http://localhost:3000
     healthcheck:
       # Faster cadence than the base image default — the e2e gate keys
       # on /readyz (bootstrap-gated), /healthz stays the liveness probe.
@@ -44,6 +47,16 @@ services:
       timeout: 5s
       start_period: 90s
       retries: 5
+
+  # The e2e leg goes through the bundled proxy exactly like a real
+  # install (the app port stays unpublished): Caddy listens on :3000
+  # for ANY host so the host-side specs keep http://localhost:3000.
+  proxy:
+    restart: "no"
+    ports: !override
+      - "127.0.0.1:3000:3000"
+    environment:
+      FMD_SITE_ADDRESS: "http://:3000"
 
   e2e-mock:
     # Digest-pinned base (DESIGN §3); see docs/docker-pinning.md.

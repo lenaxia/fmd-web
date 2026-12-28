@@ -423,6 +423,8 @@ export function buildHarness(
     /** [inbox] the Home feed seam (absent → the /api/inbox routes are
      * not mounted; the inbox tests wire the REAL SqliteInboxService). */
     inbox?: import('../../src/runtime/inbox.js').InboxService;
+    /** Required reverse proxy: guard override (default: the strict loopback-only guard). */
+    networkGuard?: import('../../src/api/network-guard.js').NetworkGuard;
   } = {},
 ): Harness {
   const jobs = opts.jobs ?? new InMemoryJobService();
@@ -442,6 +444,7 @@ export function buildHarness(
     ...(opts.wsHub !== undefined ? { wsHub: opts.wsHub } : {}),
     ...(opts.metrics !== undefined ? { metrics: opts.metrics } : {}),
     ...(opts.onAudit !== undefined ? { onAudit: opts.onAudit } : {}),
+    ...(opts.networkGuard !== undefined ? { networkGuard: opts.networkGuard } : {}),
   };
   const modules = new InMemoryModuleService(
     [...defaultRegistrations(), ...(opts.extraRegistrations ?? [])],

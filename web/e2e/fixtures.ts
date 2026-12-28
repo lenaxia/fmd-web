@@ -170,7 +170,7 @@ export async function installMockApi(page: Page): Promise<void> {
   await page.route(API('settings$'), (route): void => {
     void route.fulfill(
       json({
-        proxy: { type: '', host: '', port: '', user: '', pass: '' },
+        proxy: { type: '', host: '', port: '', user: '', passSet: false },
         output: {
           format: 'zip',
           chapterNameTemplate: '',

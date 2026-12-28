@@ -22,6 +22,7 @@ runner is pinned to the certified environment just like the app image.
 | Image | Tag (compose) | Multi-arch index digest | Resolved |
 |---|---|---|---|
 | `ghcr.io/flaresolverr/flaresolverr` | `v3.3.21` (`--profile browser`, §5.11) | `sha256:f104ee51e5124d83cf3be9b37480649355d223f7d8f9e453d0d5ef06c6e3b31b` | 2026-11-15 |
+| `caddy` | `2.11.9-alpine` (`proxy` service — the required reverse proxy, story 20) | `sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0` | 2026-12-28 |
 | `library/node` (gates container: release + PR CI) | `24-bookworm` (`.github/workflows/gates.yml`, called by `release.yml` + `ci.yml`) | `sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f` | 2026-12-02 |
 
 Verify the flaresolverr pin (ghcr token flow; scripts/compose-check.sh
