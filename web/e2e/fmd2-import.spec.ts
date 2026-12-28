@@ -100,7 +100,10 @@ test('Settings → Import from FMD2: upload → preview → confirm → result (
     mimeType: 'application/octet-stream',
     buffer: Buffer.from('SQLite format 3\0-e2e-fixture'),
   });
-  await expect(analyzeRequests[0] ?? '').toContain('favorites.db');
+  // The request event fires asynchronously after setInputFiles resolves;
+  // poll instead of reading the array synchronously (the race surfaced on
+  // main's CI run 52218878473 once story 17 dropped Playwright retries to 0).
+  await expect.poll((): string => analyzeRequests[0] ?? '').toContain('favorites.db');
 
   // The preview: counts, site row, unmapped id surfaced, settings ON,
   // credentials OFF by default.
