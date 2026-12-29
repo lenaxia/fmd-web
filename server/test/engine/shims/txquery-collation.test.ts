@@ -8,6 +8,7 @@ import { collationCompare, strCompareClever } from '../../../src/engine/shims/in
 import { explainRewrite } from '../../../src/engine/shims/xpath-collation-rewrite.js';
 import { recordSourceElementNames, scanStartTagNames, sourceElementName } from '../../../src/engine/shims/html-source-names.js';
 import { parseHTML } from 'linkedom';
+import { CssParseError, cssToXPath } from '../../../src/engine/shims/internettools-css.js';
 
 /**
  * Story 47 — the InternetTools default collation and the remaining XPath
@@ -16,7 +17,12 @@ import { parseHTML } from 'linkedom';
  *   comparison typing, every collation-aware function, element name tests,
  *   name()/local-name(), attribute nodes as function arguments;
  * - corpus/fixtures/capture/module-sample-0034: real FMD2 module
- *   expressions (ids carry the module file:line) whose result changes.
+ *   expressions (ids carry the module file:line) whose result changes;
+ * - corpus/fixtures/capture/css-0035: css() selectors (InternetTools
+ *   compiles them to collation-aware terms, xquery.pas:8749-9145),
+ *   including EHentai.lua:71, JapScan.lua:20 and 9hentai.lua:5;
+ * - corpus/fixtures/capture/attr-order-0036: `@*` and attribute unions in
+ *   source order (NewToki.lua:75, MHScans.lua:73, SubManhwa.lua:83).
  * Both were captured by corpus/harness/bin/fmd_capture at the pinned
  * internettools commit. FMD2 keeps the default collation
  * (case-insensitive-clever, xquery.pas:10507): XQueryEngineHTML.pas
@@ -43,8 +49,6 @@ function batch(name: string): { triples: Triple[]; html: string } {
  * this list to change.
  */
 const KNOWN_GAPS: Readonly<Record<string, string>> = {
-  'o-attr-order': 'fontoxpath orders attributes by name (attribute pointers use nodeName as the document-order key); InternetTools keeps source order',
-  'o-attr-order2': 'same attribute-order limitation',
   'e-name-json': 'JSON values are a node tree in the shim; in InternetTools they are objects, and /*/name() over an object is empty',
   'e-node-name': 'node-name() returns an xs:QName; fontoxpath serializes it as Q{ns}local and has no source spelling',
 };
@@ -94,6 +98,8 @@ function replay(name: string, minimum: number, knownGaps: Readonly<Record<string
 describe('InternetTools default collation vs the FPC oracle', () => {
   replay('collation-0033', 180, KNOWN_GAPS);
   replay('module-sample-0034', 17, {});
+  replay('css-0035', 47, {});
+  replay('attr-order-0036', 24, {});
 });
 
 describe('striCompareClever port (bbutils.pas:4559-4605)', () => {
@@ -160,5 +166,36 @@ describe('element source names', () => {
     const html = '<html><body></p>text</body></html>';
     const { document } = parseHTML(html);
     expect(recordSourceElementNames(document, `${html}<b>`)).toBe(false);
+  });
+});
+
+describe('parseCSSTerm port (xquery.pas:8749-9145)', () => {
+  it('emits the InternetTools term shapes as XPath', () => {
+    expect(cssToXPath('table.ptt>tbody>tr>td:nth-last-child(2)>a')).toBe(
+      '(descendant-or-self::table[fmd:split-equal(@class, "ptt", " ")]/child::tbody/child::tr/child::td[count(following-sibling::*) = 1]/child::a)',
+    );
+    expect(cssToXPath('div#info > h1')).toBe('(descendant-or-self::div[@id = "info"]/child::h1)');
+    expect(cssToXPath('li:nth-child(2n+1), p + span')).toBe(
+      '((descendant-or-self::li[fmd:is-nth(count(preceding-sibling::*), 2, 0)]) | (descendant-or-self::p/following-sibling::*[1][self::span]))',
+    );
+    expect(cssToXPath('a[href^=x]')).toBe('(descendant-or-self::a[starts-with(@href, "x")])');
+  });
+
+  it('raises pxp:CSS on what InternetTools rejects', () => {
+    expect(() => cssToXPath('a::before')).toThrow(CssParseError);
+    expect(() => cssToXPath('a:hover')).toThrow(CssParseError);
+  });
+
+  it('keeps a non-literal css() argument on the linkedom lookup', () => {
+    expect(transformExpression('css(concat("a", ""))')).toContain('fmd:css(');
+    expect(transformExpression('css("a.b")')).not.toContain('fmd:css(');
+  });
+});
+
+describe('attribute source order', () => {
+  it('rewrites @* steps and attribute unions, leaves single named attributes alone', () => {
+    expect(transformExpression('//img/@*')).toContain('fmd:attributes(.)');
+    expect(transformExpression('//img/(@data-src|@src)')).toContain('fmd:source-order(');
+    expect(transformExpression('//img/@src')).not.toContain('fmd:source-order(');
   });
 });

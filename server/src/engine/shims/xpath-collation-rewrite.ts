@@ -1,4 +1,5 @@
 import fontoxpath from 'fontoxpath';
+import { cssToXPath } from './internettools-css.js';
 const { parseScript, evaluateXPath } = fontoxpath;
 
 /**
@@ -257,7 +258,7 @@ const COLLATION_FUNCTIONS: Readonly<Record<string, readonly number[]>> = {
 };
 
 /** The dialect's own custom functions whose arguments may carry attribute nodes. */
-const FMD_WRAPPED_FUNCTIONS: ReadonlySet<string> = new Set(['json', 'parse-json', 'not', 'string', 'string-join']);
+const FMD_WRAPPED_FUNCTIONS: ReadonlySet<string> = new Set(['json', 'parse-json', 'not', 'string', 'string-join', 'split-equal']);
 
 const LITERAL_EXPRS: ReadonlySet<string> = new Set([
   'stringConstantExpr',
@@ -303,6 +304,11 @@ function collectEdits(root: AstElement, source: string): Edit[] {
       });
     } else if (node.localName === 'functionCallExpr') {
       collectCallEdit(node, source, edits);
+    } else if (node.localName === 'pathExpr') {
+      collectAttributeOrderEdit(node, source, edits);
+    }
+    if (SET_OPS.has(node.localName) || node.localName === 'pathExpr') {
+      collectSourceOrderEdit(node, source, edits);
     }
     for (const c of elementChildren(node)) {
       visit(c);
@@ -327,6 +333,10 @@ function collectCallEdit(node: AstElement, source: string, edits: Edit[]): void 
   const isFn = (prefix === '' || prefix === 'fn') && (uri === undefined || uri === FN_NS);
   const isFmd = prefix === 'fmd';
   const arities = isFn ? COLLATION_FUNCTIONS[local] : undefined;
+  if (isFmd && local === 'css') {
+    collectCssEdit(node, args, edits);
+    return;
+  }
   const wrapsFmd = isFmd && FMD_WRAPPED_FUNCTIONS.has(local);
   if ((arities === undefined || !arities.includes(args.length)) && !wrapsFmd) {
     return;
@@ -365,6 +375,226 @@ function collectCallEdit(node: AstElement, source: string, edits: Edit[]): void 
     render = (r) => `fmd:${local}(${spans.map((_s, i) => wrapped(r, i)).join(', ')})`;
   }
   edits.push({ start: span.start, end: span.end, render });
+}
+
+/**
+ * `css("literal")` → the InternetTools CSS term tree as XPath
+ * (internettools-css.ts), itself run through this rewrite so class, id,
+ * attribute and element-name matching use the collation. A selector that
+ * does not parse raises, as pxp:CSS does (FMD2 swallows it to empty).
+ * Non-literal arguments keep the linkedom `fmd:css` lookup.
+ */
+function collectCssEdit(node: AstElement, args: readonly AstElement[], edits: Edit[]): void {
+  if (args.length !== 1) {
+    return;
+  }
+  const span = ownSpan(node);
+  const arg = args[0] === undefined || args[0].localName !== 'stackTrace' ? null : spanOfStackTrace(args[0]);
+  if (span === null || arg === null || arg.expr.localName !== 'stringConstantExpr') {
+    return;
+  }
+  const valueEl = child(arg.expr, 'value');
+  const selector = valueEl === undefined ? '' : textOf(valueEl);
+  let xpath: string;
+  try {
+    xpath = applyInternetToolsSemantics(cssToXPath(selector));
+  } catch {
+    xpath = 'fn:error()';
+  }
+  edits.push({ start: span.start, end: span.end, render: () => `(${xpath})` });
+}
+
+/**
+ * `@*` in source attribute order. fontoxpath sorts attribute nodes of one
+ * element by local name (its document-order comparator, fontoxpath.js
+ * `rd()`: `c.value.node.localName > d.value.node.localName`); InternetTools
+ * keeps the parser's source order. A path whose only wildcard attribute
+ * step is `P/@*[preds]rest` becomes
+ * `(P) ! (if (. instance of element()) then fmd:attributes(.)[preds] else ())`
+ * — the simple map keeps element order and each element's source order.
+ * A trailing single function step (`/name()`, `/string()`) is mapped with
+ * `!` so it is not re-sorted; longer rests keep `/` (their node results are
+ * in document order anyway).
+ */
+function collectAttributeOrderEdit(path: AstElement, source: string, edits: Edit[]): void {
+  const steps = elementChildren(path).filter((c) => c.localName === 'stepExpr');
+  const wildcardAttr = steps.filter((st) => {
+    const axis = child(st, 'xpathAxis');
+    return axis !== undefined && textOf(axis) === 'attribute' && child(st, 'Wildcard') !== undefined;
+  });
+  if (wildcardAttr.length !== 1) {
+    return;
+  }
+  const span = ownSpan(path);
+  if (span === null) {
+    return;
+  }
+  const step = wildcardAttr[0] as AstElement;
+  const stepIndex = steps.indexOf(step);
+  const predicates = child(step, 'predicates');
+  const predSpans = predicates === undefined ? [] : elementChildren(predicates).map((p) => (p.localName === 'stackTrace' ? spanOfStackTrace(p) : null));
+  if (predSpans.some((p) => p === null)) {
+    return;
+  }
+  // locate the step text: the last `@*` / `attribute::*` before the first predicate (or the rest)
+  const nested = collectNestedSpans(path).filter((n) => n.start >= span.start && n.end <= span.end);
+  const masked = maskRanges(source, span.start, span.end, nested);
+  const searchEnd = predSpans.length > 0 ? (predSpans[0] as Span).start : span.end;
+  const re = /@\s*\*|attribute\s*::\s*\*/gu;
+  let token: RegExpExecArray | null = null;
+  for (let m = re.exec(masked); m !== null; m = re.exec(masked)) {
+    if (span.start + m.index + m[0].length <= searchEnd) {
+      token = m;
+    }
+  }
+  if (token === null) {
+    return;
+  }
+  const tokenStart = span.start + token.index;
+  let tokenEnd = tokenStart + token[0].length;
+  if (predSpans.length > 0) {
+    const close = source.indexOf(']', (predSpans[predSpans.length - 1] as Span).end);
+    if (close === -1) {
+      return;
+    }
+    tokenEnd = close + 1;
+  }
+  const before = source.slice(span.start, tokenStart);
+  const sep = /(\/\/|\/)\s*$/u.exec(before);
+  if (stepIndex > 0 && sep === null) {
+    return;
+  }
+  const prefixEnd = sep === null ? tokenStart : span.start + sep.index;
+  const rest = steps.slice(stepIndex + 1);
+  const restIsOneFunctionStep = rest.length === 1 && child(rest[0] as AstElement, 'filterExpr') !== undefined
+    && /^\s*\/(?!\/)/u.test(source.slice(tokenEnd, span.end));
+  edits.push({
+    start: span.start,
+    end: span.end,
+    render: (r) => {
+      const prefix = prefixEnd > span.start ? r({ start: span.start, end: prefixEnd }) : '';
+      let base: string;
+      if (sep === null) {
+        base = '.';
+      } else if (sep[1] === '//') {
+        base = `${prefix}/descendant-or-self::node()`;
+      } else {
+        base = prefix === '' ? '/' : prefix;
+      }
+      const preds = predSpans.map((p) => `[${r(p as Span)}]`).join('');
+      const attrs = `(${base}) ! (if (. instance of element()) then fmd:attributes(.)${preds} else ())`;
+      if (tokenEnd >= span.end) {
+        return `(${attrs})`;
+      }
+      const restText = r({ start: tokenEnd, end: span.end });
+      return restIsOneFunctionStep ? `((${attrs}) ! ${restText.replace(/^\s*\//u, '')})` : `((${attrs})${restText})`;
+    },
+  });
+}
+
+const SET_OPS: ReadonlySet<string> = new Set(['unionOp', 'intersectOp', 'exceptOp']);
+
+function containsAttributeStep(node: AstElement): boolean {
+  if (node.localName === 'xpathAxis' && textOf(node) === 'attribute') {
+    return true;
+  }
+  return elementChildren(node).some(containsAttributeStep);
+}
+
+/** A union / intersect / except over attribute steps somewhere inside `node` (or `node` itself). */
+function hasAttributeSetOp(node: AstElement): boolean {
+  if (SET_OPS.has(node.localName) && containsAttributeStep(node)) {
+    return true;
+  }
+  return elementChildren(node).some(hasAttributeSetOp);
+}
+
+let sourceOrderCounter = 0;
+
+/** `(E)` with each run of attributes of one element put back in source order. */
+function sourceOrdered(rendered: string): string {
+  sourceOrderCounter += 1;
+  const v = `$fmd-so-${sourceOrderCounter}`;
+  return `(let ${v} := (${rendered}) return for $fmd-i in fmd:source-order(${v} ! (if (. instance of attribute()) then map{"fmd:owner": .., "fmd:name": fn:name(.)} else .)) return ${v}[$fmd-i])`;
+}
+
+/**
+ * Document order of attributes produced by unions (`img/(@data-src|@src)`,
+ * MHScans.lua:73, SubManhwa.lua:83). Every fontoxpath operator that sorts
+ * — `|`, `intersect`, `except` and the path operator — orders attributes
+ * of one element by local name (fontoxpath.js `rd()`), so the set
+ * operation and every path around it is re-sorted: within document order
+ * only runs of same-element attributes move, which is exactly where
+ * InternetTools' order (source order) differs. A path ending in a single
+ * function step (`…/(@a|@b)/string()`) is split so the step maps over the
+ * re-ordered nodes with `!`. Positional predicates applied to such a set
+ * inside a path still see fontoxpath's order.
+ */
+function collectSourceOrderEdit(node: AstElement, source: string, edits: Edit[]): void {
+  if (!hasAttributeSetOp(node)) {
+    return;
+  }
+  const span = ownSpan(node);
+  if (span === null) {
+    return;
+  }
+  if (node.localName === 'pathExpr') {
+    const steps = elementChildren(node).filter((c) => c.localName === 'stepExpr');
+    const last = steps[steps.length - 1];
+    const lastFilter = last === undefined ? undefined : child(last, 'filterExpr');
+    const lastIsFunction = last !== undefined && lastFilter !== undefined && child(last, 'predicates') === undefined
+      && steps.length > 1 && hasDescendant(lastFilter, 'functionCallExpr') && !hasAttributeSetOp(lastFilter);
+    if (lastIsFunction) {
+      const text = source.slice(span.start, span.end);
+      const m = /\/\s*((fn:|fmd:)?[\w.-]+\s*\((?:[^()]|\([^()]*\))*\))\s*$/u.exec(text);
+      if (m === null || m[1] === undefined) {
+        return;
+      }
+      const sepAt = span.start + m.index;
+      const fnStart = span.start + m.index + m[0].indexOf(m[1]);
+      edits.push({
+        start: span.start,
+        end: span.end,
+        render: (r) => `(${sourceOrdered(r({ start: span.start, end: sepAt }))} ! ${r({ start: fnStart, end: span.end })})`,
+      });
+      return;
+    }
+  }
+  edits.push({ start: span.start, end: span.end, render: (r) => sourceOrdered(r(span)) });
+}
+
+function hasDescendant(node: AstElement, localName: string): boolean {
+  return elementChildren(node).some((c) => c.localName === localName || hasDescendant(c, localName));
+}
+
+/** Spans of the sub-expressions nested in a path (predicates, filter expressions). */
+function collectNestedSpans(path: AstElement): Span[] {
+  const out: Span[] = [];
+  const visit = (node: AstElement): void => {
+    for (const c of elementChildren(node)) {
+      if (c.localName === 'stackTrace') {
+        const sp = spanOfStackTrace(c);
+        if (sp !== null) {
+          out.push(sp);
+        }
+        continue;
+      }
+      visit(c);
+    }
+  };
+  visit(path);
+  return out;
+}
+
+/** Source slice [start, end) with nested ranges blanked (offsets preserved, relative to start). */
+function maskRanges(source: string, start: number, end: number, ranges: readonly Span[]): string {
+  const chars = source.slice(start, end).split('');
+  for (const r of ranges) {
+    for (let i = r.start; i < r.end; i += 1) {
+      chars[i - start] = ' ';
+    }
+  }
+  return chars.join('');
 }
 
 /**

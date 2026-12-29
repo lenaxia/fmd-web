@@ -668,6 +668,61 @@ function nameIs(element: unknown, test: string, view: SemanticsNodeView): boolea
   return view.jsonKind(element) !== undefined ? name === test : collationEqual(name, test);
 }
 
+/** pxp:split-equal (xquery__functions.pas:1756): strSplit then collation.equal. */
+function splitEqual(list: readonly unknown[], searched: readonly unknown[], sep: string, view: SemanticsNodeView): boolean {
+  const s = stringArg(searched, view);
+  return stringArg(list, view).split(sep).some((part) => collationEqual(part, s));
+}
+
+/** pxp:is-nth (xquery__functions.pas:1921): i = a·n + b for some n ≥ 0. */
+function isNth(i: number, a: number, b: number): boolean {
+  if (a === 0) {
+    return i === b;
+  }
+  const n = Math.trunc((i - b) / a);
+  return n >= 0 && i === a * n + b;
+}
+
+/**
+ * Permutation (1-based) that puts every run of consecutive attributes of
+ * one element into the element's source attribute order, leaving all
+ * other items in place. Items are `{fmd:owner, fmd:name}` records for
+ * attributes (xpath-collation-rewrite.ts sourceOrdered) or anything else.
+ */
+function sourceOrder(items: readonly unknown[]): number[] {
+  const out: number[] = [];
+  let i = 0;
+  const ownerOf = (item: unknown): object | null => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      return null;
+    }
+    const owner = (item as Record<string, unknown>)['fmd:owner'];
+    return owner !== null && typeof owner === 'object' && !isAttributeRecord(item) ? owner : null;
+  };
+  while (i < items.length) {
+    const owner = ownerOf(items[i]);
+    if (owner === null) {
+      out.push(i + 1);
+      i += 1;
+      continue;
+    }
+    let j = i;
+    while (j < items.length && ownerOf(items[j]) === owner) {
+      j += 1;
+    }
+    const names = Array.from((owner as { attributes?: Iterable<{ name: string }> }).attributes ?? [], (a) => a.name);
+    const run: { at: number; index: number }[] = [];
+    for (let k = i; k < j; k += 1) {
+      const name = String((items[k] as Record<string, unknown>)['fmd:name']);
+      run.push({ at: k + 1, index: names.indexOf(name) });
+    }
+    run.sort((x, y) => x.index - y.index || x.at - y.at);
+    out.push(...run.map((r) => r.at));
+    i = j;
+  }
+  return out;
+}
+
 function seq(value: unknown): readonly unknown[] {
   return Array.isArray(value) ? value : value === null || value === undefined ? [] : [value];
 }
@@ -703,4 +758,12 @@ export function registerInternetToolsSemantics(view: SemanticsNodeView): void {
   fn('name', [items], 'xs:string', (a) => nodeName(seq(a), false, view));
   fn('local-name', [items], 'xs:string', (a) => nodeName(seq(a), true, view));
   fn('name-is', ['element()', 'xs:string'], 'xs:boolean', (el, test) => nameIs(el, String(test), view));
+  fn('split-equal', [items, items, 'xs:string'], 'xs:boolean', (a, b, sep) => splitEqual(seq(a), seq(b), String(sep), view));
+  fn('is-nth', ['xs:integer', 'xs:integer', 'xs:integer'], 'xs:boolean', (i, a, b) => isNth(Number(i), Number(a), Number(b)));
+  fn('source-order', [items], 'xs:integer*', (a) => sourceOrder(seq(a)));
+  // attributes in the parser's source order (fontoxpath orders them by name)
+  fn('attributes', ['element()'], 'attribute()*', (el) => {
+    const attrs = (el as { attributes?: Iterable<unknown> }).attributes;
+    return attrs === undefined ? [] : Array.from(attrs);
+  });
 }

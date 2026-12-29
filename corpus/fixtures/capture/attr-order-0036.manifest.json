@@ -1,0 +1,152 @@
+{
+  "fixtureId": "capture/attr-order-0036",
+  "moduleId": "00000000000000000000000000000000",
+  "document": "html",
+  "documentNote": "Story 47 review: @* returns attributes in source order in InternetTools; fontoxpath orders them by local name. NewToki.lua:75 enumerates @*. Replayed by server/test/engine/shims/txquery-collation.test.ts.",
+  "expressions": [
+    {
+      "id": "order-names",
+      "expression": "//img[1]/@*/name()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-values",
+      "expression": "//img[1]/@*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-two-elements",
+      "expression": "//img/@*",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-first",
+      "expression": "//img/@*[1]/name()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-last",
+      "expression": "//img/@*[last()]/name()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-pred",
+      "expression": "//img[1]/@*[contains(name(), \"data-\")]",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-axis",
+      "expression": "//img[1]/attribute::*/name()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-string",
+      "expression": "//img[1]/@*/string()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-count",
+      "expression": "count(//img/@*)",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "order-parent",
+      "expression": "count(//img/@*/..)",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "order-join",
+      "expression": "string-join(//img[1]/@*/name(), \",\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "order-relative",
+      "expression": "//img[@zz]/@*[2]/name()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-desc",
+      "expression": "//body//@*[starts-with(name(), \"data\")]/name()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-newtoki-75",
+      "expression": "//img[@src=\"/img/loading-image.gif\"]/@*[contains(name(), \"data-\")]",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-filter",
+      "expression": "(//img[1]/@*)[2]/name()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-union",
+      "expression": "(//img[1]/@zz | //img[1]/@aa)/name()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-union-values",
+      "expression": "//figure/img/(@data-src|@src)",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-mhscans-73",
+      "expression": "//div[contains(@class, \"page-img-wrap\")]/img/(@data-src|@src)",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-submanhwa-83",
+      "expression": "//div[@id=\"all\"]/img/(@data-src|@src)[not(contains(., \"data:\"))]",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-union-string",
+      "expression": "//figure/img/(@data-src|@src)/string()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-union-top",
+      "expression": "//figure/img/@src | //figure/img/@data-src",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-union-join",
+      "expression": "string-join(//figure/img/(@data-src|@src), \" \")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "order-union-positional",
+      "expression": "//figure/img/(@data-src|@src)[1]",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "order-union-last",
+      "expression": "//figure/img/(@src|@data-src)[last()]/name()",
+      "engine": "xpath",
+      "output": "list"
+    }
+  ]
+}

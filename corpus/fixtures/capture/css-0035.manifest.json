@@ -1,0 +1,290 @@
+{
+  "fixtureId": "capture/css-0035",
+  "moduleId": "00000000000000000000000000000000",
+  "document": "html",
+  "documentNote": "Story 47 review: css() selectors compile to InternetTools terms that use the default collation (xquery.pas:8749-9145 parseCSSTerm; split-equal xquery__functions.pas:1756). Includes the three FMD2 module selectors (EHentai.lua:71, JapScan.lua:20, 9hentai.lua:5). Replayed by server/test/engine/shims/txquery-collation.test.ts.",
+  "expressions": [
+    {
+      "id": "class-ci",
+      "expression": "count(css(\"table.ptt\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "class-multi",
+      "expression": "count(css(\"div.chapter-list\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "class-two",
+      "expression": "count(css(\"div.chapter-list.big\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "id-ci",
+      "expression": "count(css(\"div#main a\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "attr-contains-ci",
+      "expression": "count(css(\"a[href*=read]\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "attr-eq-ci",
+      "expression": "count(css(\"a[title='CH 1']\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "attr-eq-dq",
+      "expression": "css(\"a[title=\\\"ch 1\\\"]\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "attr-starts",
+      "expression": "css(\"a[href^=/READ]\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "attr-ends",
+      "expression": "css(\"a[href$='/2']\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "attr-exists",
+      "expression": "count(css(\"a[title]\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "attr-tilde",
+      "expression": "css(\"p[class~=B]\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "attr-dash",
+      "expression": "css(\"p[data-k|=KEY]\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "attr-name-ci",
+      "expression": "css(\"a[HREF='/p']\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "elem-ci",
+      "expression": "count(css(\"TABLE td\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "ehentai-71",
+      "expression": "css(\"table.ptt>tbody>tr>td:nth-last-child(2)>a\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "japscan-20",
+      "expression": "css(\"div#chapters_list div.chapters_list > a\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "9hentai-5",
+      "expression": "css(\"div#info > h1\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "nth-child-odd",
+      "expression": "css(\"ul.items li:nth-child(odd)\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "nth-child-even",
+      "expression": "css(\"ul.items li:nth-child(even)\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "nth-child-2n1",
+      "expression": "css(\"ul.items li:nth-child(2n+1)\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "nth-child-n",
+      "expression": "css(\"ul.items li:nth-child(-n+2)\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "nth-child-3",
+      "expression": "css(\"ul.items li:nth-child(3)\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "nth-last-child",
+      "expression": "css(\"ul.items li:nth-last-child(1)\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "nth-of-type",
+      "expression": "css(\"body > span:nth-of-type(2)\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "nth-last-of-type",
+      "expression": "css(\"body > p:nth-last-of-type(1)\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "first-child",
+      "expression": "css(\"ul.items li:first-child\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "last-child",
+      "expression": "css(\"ul.items li:last-child\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "first-of-type",
+      "expression": "css(\"body > span:first-of-type\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "last-of-type",
+      "expression": "css(\"body > span:last-of-type\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "only-child",
+      "expression": "css(\"div#info h1:only-child\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "only-of-type",
+      "expression": "css(\"div#info h2:only-of-type\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "empty",
+      "expression": "count(css(\"ul.items li:empty\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "not-class",
+      "expression": "css(\"ul.items li:not(.odd)\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "not-elem",
+      "expression": "css(\"div#info > :not(h1)\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "adjacent",
+      "expression": "css(\"p + span\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "sibling",
+      "expression": "css(\"p ~ span\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "group",
+      "expression": "css(\"h1, h2\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "universal",
+      "expression": "count(css(\"ul.items *\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "checked",
+      "expression": "css(\"input:checked\")/@name",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "link",
+      "expression": "count(css(\"a:link\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "lang",
+      "expression": "css(\"a:lang('en-US')\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "root",
+      "expression": "count(css(\"html:root\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "wild-class",
+      "expression": "count(css(\".odd\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "bad-pseudo",
+      "expression": "css(\"a:hover\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "bad-elem",
+      "expression": "css(\"a::before\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "context",
+      "expression": "//div[@id=\"info\"]/css(\"h1\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "context-self",
+      "expression": "count(//ul/css(\"ul\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    }
+  ]
+}

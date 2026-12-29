@@ -135,9 +135,16 @@ semver (0.x = pre-1.0 development line).
   modules with such expressions: ManhwaTo, MangaTown, Wnacg, MangaDenizi,
   TheBlank, and the GroupLe, WPComics and SPA templates. Oracle batches
   `corpus/fixtures/capture/collation-0033` (182 cases) and
-  `module-sample-0034` (17 real module expressions); the corpus gate stays
-  at 915/915. Still different from FMD2: the order of `@*` (fontoxpath
-  sorts attributes by name), `node-name()`, and `name()` over JSON values.
+  `module-sample-0034` (17 real module expressions). `css("…")` now
+  compiles like InternetTools' CSS parser (`xquery.pas:8749`), so class,
+  id, attribute and element matches are case-insensitive too. The
+  selectors of EHentai (page count), JapScan (chapters) and 9hentai
+  (title) go through it (oracle batch `css-0035`). `@*` and attribute unions such as
+  `img/(@data-src|@src)` (MHScans, SubManhwa, NewToki) now return
+  attributes in source order, as FMD2 does, instead of sorted by name
+  (oracle batch `attr-order-0036`). The corpus gate stays at 915/915.
+  Still different from FMD2: `node-name()`, and `name()` over JSON
+  values.
 
 ## [0.6.0] — 2026-12-29
 
