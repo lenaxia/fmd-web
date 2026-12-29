@@ -101,11 +101,6 @@ export function toSheetRows(results: readonly FavoriteCheckBatchItemT[]): NewCha
     }));
 }
 
-/** L-10: the toast of a check that found nothing. */
-export function noNewChaptersText(checked: number): string {
-  return checked === 1 ? 'No new chapters (1 favorite checked).' : `No new chapters (${String(checked)} favorites checked).`;
-}
-
 interface RowDialogsState {
   readonly saveTo: FavoriteT | null;
   readonly transfer: FavoriteT | null;
@@ -405,11 +400,6 @@ export function FavoritesPage(): ReactElement {
         refreshFavorites();
         const sheet = toSheetRows(result.results);
         setSheetRows(sheet.length > 0 ? sheet : null);
-        // L-10: a check that found nothing says so (failures are
-        // reported by their own path, never as "no new chapters")
-        if (sheet.length === 0 && result.failed === 0 && !result.cancelled) {
-          toast.message(noNewChaptersText(result.checked));
-        }
       },
       onError: (): void => {
         toast.error('Checking favorites for new chapters failed; try again in a moment.');
@@ -456,8 +446,6 @@ export function FavoritesPage(): ReactElement {
             },
           ]);
           setSheetRows(sheet.length > 0 ? sheet : null);
-        } else {
-          toast.message(`${result.favorite.title ?? result.favorite.url}: no new chapters.`);
         }
       },
       onError: (): void => {

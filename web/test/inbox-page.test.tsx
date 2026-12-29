@@ -21,6 +21,14 @@ import userEvent from '@testing-library/user-event';
 import { renderWithProviders, autoCleanup, mockFetch, type MockRoute } from './helpers';
 import { InboxPage } from '../src/pages/InboxPage';
 import { parseHash } from '../src/router';
+import snapshot from '../../server/src/api/openapi.snapshot.json';
+
+/** The REAL wire limit: POST /api/inbox/ack chapterKeys maxItems from the committed OpenAPI snapshot. */
+const ACK_MAX_ITEMS: number = (
+  snapshot as unknown as {
+    paths: Record<string, { post: { requestBody: { content: Record<string, { schema: { properties: { chapterKeys: { maxItems: number } } } }> } } }>;
+  }
+).paths['/api/inbox/ack']!.post.requestBody.content['application/json']!.schema.properties.chapterKeys.maxItems;
 
 autoCleanup();
 
@@ -296,5 +304,36 @@ describe('InboxPage — L-07: a big batch is grouped by series, newest first, an
       expect(mock.requests.some((c) => c.path === '/api/inbox/ack')).toBe(true);
     });
     expect(mock.requests.find((c) => c.path === '/api/inbox/ack')!.body).toEqual({ chapterKeys: ['other-1'] });
+  });
+
+  it('Seen all on a series larger than the wire limit (999 > maxItems) acks every chapter, in chunks the server accepts', async () => {
+    expect(ACK_MAX_ITEMS).toBe(500);
+    const bodies: string[][] = [];
+    const routes: MockRoute[] = [
+      feedRoute('new', bigFeed()),
+      modulesRoute(),
+      {
+        method: 'POST',
+        match: (url): boolean => url.pathname === '/api/inbox/ack',
+        respond: (_url, body): { status?: number; body: object } => {
+          const keys = (body as { chapterKeys: string[] }).chapterKeys;
+          if (keys.length > ACK_MAX_ITEMS) {
+            return { status: 400, body: { error: { code: 'bad_request', message: `chapterKeys: at most ${String(ACK_MAX_ITEMS)}` } } };
+          }
+          bodies.push(keys);
+          return { body: { acknowledged: keys.length } };
+        },
+      },
+    ];
+    const mock = mockFetch(routes);
+    renderPage('#/inbox', mock.fetch);
+    await screen.findByTestId('inbox-feed');
+    await userEvent.click(screen.getByTestId('inbox-group-ack-one-piece'));
+    await waitFor((): void => {
+      expect(bodies.flat()).toHaveLength(BIG);
+    });
+    expect(bodies.every((keys) => keys.length <= ACK_MAX_ITEMS)).toBe(true);
+    expect(new Set(bodies.flat()).size).toBe(BIG);
+    expect(mock.requests.filter((c) => c.path === '/api/inbox/ack')).toHaveLength(2);
   });
 });

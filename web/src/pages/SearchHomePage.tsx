@@ -55,7 +55,7 @@ import {
   subscribeSearchFocus,
 } from '../state/search-focus';
 import { categoryFacets } from './SitePickerPage';
-import { categoryLabel } from '../state/module-facets';
+import { categoryLabel, isAdultCategory } from '../state/module-facets';
 import { EmptyState } from '@/components/patterns/EmptyState';
 import { ErrorBanner } from '@/components/patterns/ErrorBanner';
 import { AwaySummaryCard } from '@/components/patterns/AwaySummaryCard';
@@ -396,7 +396,10 @@ export function SearchHomePage(props: { route: Route }): ReactElement {
   // (stable registry facets — never per-query).
   const quickCategories = useMemo(
     (): readonly { readonly category: string; readonly count: number }[] =>
+      // L-09 (SFW first): the first-run chips never suggest the Adult
+      // group — adult is opt-in (story 29), reachable from Browse sites
       [...categoryFacets(modules.data?.modules ?? [])]
+        .filter((facet): boolean => !isAdultCategory(facet.category))
         .sort((a, b): number => b.count - a.count)
         .slice(0, QUICK_CHIP_COUNT),
     [modules.data],

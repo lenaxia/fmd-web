@@ -2,8 +2,7 @@
 /**
  * L-10 (desktop dry-run): actions that used to finish silently.
  *
- * - Favorites "Check for new chapters" that finds nothing says "no new
- *   chapters" (row Check now and the toolbar batch check);
+ * - (the Favorites check-result toasts belong to story 53 / PR #38, L-02);
  * - Attention "Retry all" confirms even when the retried group leaves
  *   the snapshot before the POST answers (the group unmounted and its
  *   mutate() callbacks never ran);
@@ -16,7 +15,6 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { AttentionPage } from '../src/pages/AttentionPage';
-import { FavoritesPage } from '../src/pages/FavoritesPage';
 import { MangaPage } from '../src/pages/MangaPage';
 import { parseHash } from '../src/router';
 import type { FavoriteT } from '../src/api/hooks';
@@ -44,64 +42,6 @@ function favoritesList(rows: FavoriteT[]): MockRoute {
     respond: (): { body: object } => ({ body: { favorites: rows } }),
   };
 }
-
-describe('L-10: a check that finds nothing says so', (): void => {
-  it('row Check now with 0 new → "no new chapters"', async (): Promise<void> => {
-    const fav = favoriteFixture({ newChapterCount: 0, unseenCount: 0 });
-    const { fetch } = mockFetch([
-      favoritesList([fav]),
-      {
-        method: 'POST',
-        match: (url): boolean => url.pathname === `/api/favorites/${encodeURIComponent(fav.id)}/check`,
-        respond: (): { body: object } => ({ body: { favorite: fav, queuedDownloads: 0, newChapters: [] } }),
-      },
-    ]);
-    renderWithProviders(<FavoritesPage />, { fetch });
-    await screen.findByText('Fixture Favorite');
-    await userEvent.click(screen.getByTestId(`favorite-menu-${fav.id}`));
-    await userEvent.click(await screen.findByTestId(`favorite-menu-check-${fav.id}`));
-    await waitFor((): void => {
-      expect(toast.message).toHaveBeenCalledWith('Fixture Favorite: no new chapters.');
-    });
-  });
-
-  it('toolbar check with 0 new across the list → "No new chapters (N favorites checked)"; a failure is never "no new"', async (): Promise<void> => {
-    const fav = favoriteFixture({ newChapterCount: 0, unseenCount: 0 });
-    let failed = 0;
-    const { fetch } = mockFetch([
-      favoritesList([fav]),
-      {
-        method: 'POST',
-        match: (url): boolean => url.pathname === '/api/favorites/check',
-        respond: (): { body: object } => ({
-          body: {
-            scope: 'enabled',
-            cancelled: false,
-            checked: failed === 0 ? 2 : 0,
-            failed,
-            queuedDownloads: 0,
-            results: [{ favorite: fav, status: failed === 0 ? 'checked' : 'failed', newChapters: [], queuedDownloads: 0 }],
-          },
-        }),
-      },
-    ]);
-    renderWithProviders(<FavoritesPage />, { fetch });
-    await screen.findByText('Fixture Favorite');
-    await userEvent.click(screen.getByTestId('check-scope-trigger'));
-    await userEvent.click(screen.getByTestId('check-scope-enabled'));
-    await waitFor((): void => {
-      expect(toast.message).toHaveBeenCalledWith('No new chapters (2 favorites checked).');
-    });
-    vi.mocked(toast.message).mockClear();
-    failed = 1;
-    await userEvent.click(screen.getByTestId('check-scope-trigger'));
-    await userEvent.click(screen.getByTestId('check-scope-enabled'));
-    await new Promise((resolve): void => {
-      setTimeout(resolve, 50);
-    });
-    expect(toast.message).not.toHaveBeenCalledWith(expect.stringMatching(/No new chapters/));
-  });
-});
 
 describe('L-10: Attention Retry all confirms even when the group is gone first', (): void => {
   it('the retried group leaves the snapshot before the POST answers → the toast still shows', async (): Promise<void> => {
@@ -202,7 +142,7 @@ describe('L-10 / D-21: Follow and Unfollow on the manga page', (): void => {
     renderWithProviders(<MangaPage route={parseHash(HASH)} />, { fetch });
     await userEvent.click(await screen.findByRole('button', { name: 'Follow + auto-download' }));
     await waitFor((): void => {
-      expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/^Following Fixture Manga with auto-download/));
+      expect(toast.success).toHaveBeenCalledWith('Followed with auto-download. New chapters download by themselves.');
     });
     expect(posted[0]).toMatchObject({ autoDownload: true, title: 'Fixture Manga' });
     expect(await screen.findByRole('button', { name: /^Following$/ })).toBeInTheDocument();
@@ -214,7 +154,7 @@ describe('L-10 / D-21: Follow and Unfollow on the manga page', (): void => {
     renderWithProviders(<MangaPage route={parseHash(HASH)} />, { fetch });
     await userEvent.click(await screen.findByRole('button', { name: /^Follow$/ }));
     await waitFor((): void => {
-      expect(toast.success).toHaveBeenCalledWith('Following Fixture Manga — new chapters land in your Inbox.');
+      expect(toast.success).toHaveBeenCalledWith('Followed. New chapters land in your Inbox.');
     });
     await userEvent.click(await screen.findByRole('button', { name: /^Following$/ }));
     expect(await screen.findByTestId('delete-favorite-dialog')).toBeInTheDocument();

@@ -1294,12 +1294,25 @@ export function useInbox(view: InboxViewT): UseQueryResult<InboxListT, ApiError>
  * no-ops). Invalidates every inbox view (the row leaves the feed and
  * joins the archive) and the favorites list (its `unseenCount` badge).
  */
+/** POST /api/inbox/ack `chapterKeys` maxItems (InboxAckRequestSchema). */
+export const INBOX_ACK_MAX = 500;
+
 export function useAckInboxChapters(): UseMutationResult<InboxAckResponseT, ApiError, readonly string[]> {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation<InboxAckResponseT, ApiError, readonly string[]>({
-    mutationFn: async (chapterKeys): Promise<InboxAckResponseT> =>
-      unwrap(client.POST('/api/inbox/ack', { body: { chapterKeys: [...chapterKeys] } })),
+    // The wire takes at most INBOX_ACK_MAX keys per request (schema
+    // maxItems); a series' Seen all can carry 1,000 (L-07), so the keys
+    // go in sequential chunks and the counts add up.
+    mutationFn: async (chapterKeys): Promise<InboxAckResponseT> => {
+      let acknowledged = 0;
+      for (let start = 0; start < chapterKeys.length; start += INBOX_ACK_MAX) {
+        const chunk = chapterKeys.slice(start, start + INBOX_ACK_MAX);
+        const result = await unwrap(client.POST('/api/inbox/ack', { body: { chapterKeys: [...chunk] } }));
+        acknowledged += result.acknowledged;
+      }
+      return { acknowledged };
+    },
     onSuccess: (): void => {
       void queryClient.invalidateQueries({ queryKey: ['inbox'] });
       void queryClient.invalidateQueries({ queryKey: ['favorites'] });

@@ -22,7 +22,9 @@ import { TransferDialog } from '../src/components/favorites/TransferDialog';
 import { rankTransferTargets } from '../src/components/favorites/TargetSitePicker';
 import type { FavoriteT, ModuleSummaryT } from '../src/api/hooks';
 import { moduleFixture } from './fixtures';
-import { autoCleanup, mockFetch, renderWithProviders } from './helpers';
+import { autoCleanup, FULL_SETTINGS, mockFetch, renderWithProviders, type MockRoute } from './helpers';
+import { SettingsPage } from '../src/pages/SettingsPage';
+import { SearchHomePage } from '../src/pages/SearchHomePage';
 
 autoCleanup();
 
@@ -115,5 +117,41 @@ describe('L-09: Transfer site picks from a searchable, ranked list', (): void =>
     expect(await within(dialog).findByTestId('transfer-preview-valid')).toBeInTheDocument();
     expect(within(dialog).getByTestId('transfer-target-selected')).toHaveTextContent('MangaKatana');
     expect(requests.find((r) => r.path.endsWith('/transfer/preview'))?.body).toEqual({ targetModuleId: REGISTRY[2]!.id });
+  });
+});
+
+describe('L-09: the rendered lists lead with SFW sites (review round 1)', (): void => {
+  // Production-shaped counts: Adult is the 2nd-largest category (63 of 454).
+  const BIG_REGISTRY: ModuleSummaryT[] = [];
+  for (let i = 0; i < 40; i += 1) BIG_REGISTRY.push(site(`e${String(i)}`, `English ${String(i)}`, 'English'));
+  for (let i = 0; i < 20; i += 1) BIG_REGISTRY.push(site(`a${String(i)}`, `Adult ${String(i)}`, i % 2 === 0 ? 'H-Sites' : 'Adult'));
+  for (let i = 0; i < 5; i += 1) BIG_REGISTRY.push(site(`r${String(i)}`, `Raw ${String(i)}`, 'Raw'));
+  for (let i = 0; i < 3; i += 1) BIG_REGISTRY.push(site(`s${String(i)}`, `Spanish ${String(i)}`, 'Spanish'));
+  const routes: MockRoute[] = [
+    { method: 'GET', match: (url): boolean => url.pathname === '/api/modules', respond: (): { body: object } => ({ body: { modules: BIG_REGISTRY, count: BIG_REGISTRY.length } }) },
+    { method: 'GET', match: (url): boolean => url.pathname === '/api/settings', respond: (): { body: object } => ({ body: FULL_SETTINGS }) },
+    { method: 'GET', match: (url): boolean => url.pathname === '/api/preferred-sites', respond: (): { body: object } => ({ body: { sites: [] } }) },
+  ];
+
+  it('Settings → Sites "H status" renders Standard before Adult', async (): Promise<void> => {
+    const { fetch } = mockFetch(routes);
+    renderWithProviders(<SettingsPage />, { fetch });
+    const facets = await screen.findByTestId('module-facets');
+    const group = within(facets).getByRole('group', { name: 'H status' });
+    await waitFor((): void => {
+      expect(within(group).getAllByRole('button').map((b) => b.textContent ?? '').filter((t) => /Standard|Adult/.test(t))[0]).toMatch(/^Standard/);
+    });
+  });
+
+  it('Browse home "Start from a category" chips never suggest Adult (opt-in, story 29)', async (): Promise<void> => {
+    const { fetch } = mockFetch(routes);
+    renderWithProviders(<SearchHomePage route={{ name: 'browse', query: {} }} />, { fetch });
+    const chips = await screen.findByTestId('category-quick-chips');
+    await waitFor((): void => {
+      expect(within(chips).getAllByRole('button').length).toBeGreaterThan(0);
+    });
+    const labels = within(chips).getAllByRole('button').map((b) => b.textContent);
+    expect(labels[0]).toBe('English');
+    expect(labels).not.toContain('Adult');
   });
 });

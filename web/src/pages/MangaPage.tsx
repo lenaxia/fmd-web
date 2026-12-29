@@ -235,13 +235,13 @@ export function MangaPage(props: { route: Route }): ReactElement {
   // preview, and Unfollow asks first (FMD2 confirms a favorite delete;
   // the same dialog as the Favorites page).
   const follow = async (autoDownload: boolean): Promise<void> => {
-    const name = knownTitle(info.data?.title, title) || 'this manga';
     try {
       await favorite.add({ title: knownTitle(info.data?.title, title), ...(autoDownload ? { autoDownload: true } : {}) });
+      // The page heading already names the series; the toast says what changed.
       toast.success(
         autoDownload
-          ? `Following ${name} with auto-download — new chapters download by themselves.`
-          : `Following ${name} — new chapters land in your Inbox.`,
+          ? 'Followed with auto-download. New chapters download by themselves.'
+          : 'Followed. New chapters land in your Inbox.',
       );
     } catch {
       // the error banner under the buttons names the cause
