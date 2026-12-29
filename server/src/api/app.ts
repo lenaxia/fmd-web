@@ -204,7 +204,7 @@ import {
 import { UnionSearchService, type UnionSearchInput } from './search-service.js';
 import { SearchResponseCache } from './search-cache.js';
 import { downloadedChaptersKey } from '../jobs/library/merge.js';
-import { storedChapterLink } from '../jobs/download/chapter-link.js';
+import { absoluteMangaUrl, storedChapterLink } from '../jobs/links.js';
 
 /** Aggregate of the §10 domain seams (all required; tests pass fakes). */
 export interface ApiServices {
@@ -1371,7 +1371,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
       infoCache.set(key, info, Date.now());
     }
     const index = info.chapterLinks.findIndex(
-      (link): boolean => storedChapterLink(link, mangaUrl) === chapterLink,
+      (link): boolean => storedChapterLink(link) === chapterLink,
     );
     const title = info.title.trim();
     const chapterName = index === -1 ? '' : (info.chapterNames[index] ?? '').trim();
@@ -1387,7 +1387,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
     const mangaUrl = canonicalMangaUrl(body.moduleId, body.mangaUrl);
     // A-P1-2: the stored (host-relative) link form, so the list lookup
     // below and the lane's finished-chapter guard see one key.
-    const chapterLink = storedChapterLink(body.chapterLink, mangaUrl);
+    const chapterLink = storedChapterLink(body.chapterLink);
     const facts =
       body.chapterPosition === undefined || body.mangaTitle === undefined || body.chapterName === undefined
         ? await resolveChapterFacts(body.moduleId, mangaUrl, chapterLink)
@@ -1432,7 +1432,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
     let chapterNames: ReadonlyMap<string, string>;
     if (Array.isArray(body.chapters)) {
       // A-P1-2: a script's explicit list in the stored (host-relative) form
-      chapterLinks = body.chapters.map((link): string => storedChapterLink(link, mangaUrl));
+      chapterLinks = body.chapters.map((link): string => storedChapterLink(link));
       chapterNames = new Map();
     } else {
       const key = infoCache.key(body.moduleId, mangaUrl);

@@ -342,7 +342,9 @@ describe('job lifecycle (HTTP): Enqueue twice, Retry all, download-all, key on r
     await site.stop();
   });
 
-  const link = (n: number): string => `${base}/manga/chapter-${String(n)}`;
+  // The stored (host-relative) form the UI sends from /api/info; the
+  // scripted page hooks serve the fixture site whatever the chapter host.
+  const link = (n: number): string => `/manga/chapter-${String(n)}`;
 
   async function post(n: number, extra: Record<string, unknown> = {}): Promise<{ status: number; job: { id: string; state: string; idempotencyKey?: string } }> {
     const res = await boot!.runtime.app.inject({
@@ -466,14 +468,32 @@ describe('job lifecycle (HTTP): Enqueue twice, Retry all, download-all, key on r
     expect((await jobs()).length).toBe(2);
   });
 
-  it('A-P1-2: a chapter link on ANOTHER origin than the manga URL stays absolute (stripping it would change where it downloads from)', async (): Promise<void> => {
-    const res = await boot!.runtime.app.inject({
-      method: 'POST',
-      url: '/api/jobs/download',
-      payload: { moduleId: SCRIPTED_MODULE_ID, mangaUrl: MANGA_URL, chapterLink: link(5), paused: true },
-    });
-    expect(res.statusCode).toBe(201);
-    expect((res.json() as { job: { payload: { chapterLink: string } } }).job.payload.chapterLink).toBe(link(5));
+  it('A-P1-2: scheme, www, host case and port variants of a finished chapter are ONE chapter (FMD2 RemoveHostFromURL)', async (): Promise<void> => {
+    const mangaUrl = `${base}/manga/dup`;
+    const create = (chapterLink: string) =>
+      boot!.runtime.app.inject({
+        method: 'POST',
+        url: '/api/jobs/download',
+        payload: { moduleId: SCRIPTED_MODULE_ID, mangaUrl, chapterLink },
+      });
+    const first = await create('/manga/chapter-3');
+    expect(first.statusCode).toBe(201);
+    await until(async () => (await jobs()).every((job) => job.state === 'done'), 8000);
+    const runs = hookRuns;
+    for (const variant of [
+      'http://scripted.example/manga/chapter-3',
+      'https://www.scripted.example/manga/chapter-3',
+      'https://SCRIPTED.Example/manga/chapter-3',
+      'https://scripted.example:443/manga/chapter-3',
+      'https://mirror.example:8443/manga/chapter-3',
+      `${base}/manga/chapter-3`,
+    ]) {
+      const res = await create(variant);
+      expect(res.statusCode, variant).toBe(200);
+      expect(res.json().job.id, variant).toBe(first.json().job.id);
+    }
+    expect(hookRuns).toBe(runs);
+    expect((await jobs()).length).toBe(1);
   });
 
   it('L2 Retry all twice over 3 failed chapters → 3 live jobs (not 6); second press affected 0', async (): Promise<void> => {
