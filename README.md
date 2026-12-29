@@ -180,16 +180,18 @@ known-broken modules, hardening verification) → `docs/RELEASE-NOTES.md`.
 
 ### Screenshots
 
-<!-- PLACEHOLDER — capture at 0.1.x: Browse (latest), Manga detail with
-     live info, Downloads with WS progress, Settings with capability
-     badges. Drop PNGs into docs/screenshots/ and reference here. -->
+Taken from the e2e fixture app (fixture data only, no live site) on
+amd64 CI: `web/e2e/docs-screenshots.spec.ts`, run by the `screenshots`
+workflow (Actions → screenshots → Run workflow), whose
+`readme-screenshots` artifact is committed to `docs/screenshots/`.
 
 | Screen | Screenshot |
 |---|---|
-| Browse / Latest | _pending_ |
-| Manga detail (live info) | _pending_ |
-| Downloads (WS progress) | _pending_ |
-| Settings (capability badges, bootstrap) | _pending_ |
+| Inbox — what arrived since you last looked | ![Inbox](docs/screenshots/inbox.png) |
+| Browse — a site catalog | ![Browse](docs/screenshots/browse.png) |
+| Manga — info and chapter list | ![Manga detail](docs/screenshots/manga.png) |
+| Downloads — the queue with live progress | ![Downloads](docs/screenshots/downloads.png) |
+| Settings → Sites — the module registry | ![Settings, Sites](docs/screenshots/settings-sites.png) |
 
 ## Repository layout (DESIGN.md §11)
 
