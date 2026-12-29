@@ -41,8 +41,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: npm ci
-        run: npm ci
+      - name: npm ci + build
+        # The SPA imports @fmd/contract through its package exports
+        # (dist/), so the workspaces must be built before vite serves it.
+        run: |
+          npm ci
+          npm run build
 
       - name: Install Playwright chromium + the capture font set (as gates.yml)
         run: |
