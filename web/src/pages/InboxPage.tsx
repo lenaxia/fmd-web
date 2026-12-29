@@ -123,13 +123,21 @@ function useInboxDownload(): {
         onSuccess: (result): void => {
           if (result.job.state === 'done') {
             toast.message(`${label} is already downloaded.`);
+          } else if (result.job.paused === true) {
+            // the server replayed a HELD job: nothing downloads until it is resumed
+            toast.message(`${label} is already in the queue, paused — resume it on Downloads.`);
           } else {
             toast.success(`Downloading ${label}${title !== undefined ? ` of ${title}` : ''} — follow it on Downloads.`);
           }
         },
         onError: (err): void => {
-          if (err instanceof ApiError && err.code === 'conflict') {
+          if (err instanceof ApiError && err.code === 'conflict' && err.reason === 'already_downloaded') {
             toast.message(`${label} is already downloaded.`);
+            return;
+          }
+          if (err instanceof ApiError && err.code === 'conflict') {
+            // any other 409 (e.g. an idempotency-key clash) is a real refusal
+            toast.error(`Couldn’t start the download of ${label}: ${err.message}`);
             return;
           }
           toast.error(`Couldn’t start the download of ${label}; try again in a moment.`);

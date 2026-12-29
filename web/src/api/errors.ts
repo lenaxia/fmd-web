@@ -23,12 +23,22 @@ export type ApiTransportErrorCode = 'network_error' | 'server_unreachable';
 export class ApiError extends Error {
   readonly code: ApiErrorEnvelopeT['error']['code'] | ApiTransportErrorCode;
   readonly status: number;
+  /** The envelope's `details` (e.g. `{ reason: 'already_downloaded' }`), when the server sent one. */
+  readonly details: unknown;
 
-  constructor(message: string, code: ApiError['code'], status: number) {
+  constructor(message: string, code: ApiError['code'], status: number, details?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
     this.status = status;
+    this.details = details;
+  }
+
+  /** The envelope's `details.reason`, when it is a string. */
+  get reason(): string | undefined {
+    const reason: unknown =
+      typeof this.details === 'object' && this.details !== null ? (this.details as { reason?: unknown }).reason : undefined;
+    return typeof reason === 'string' ? reason : undefined;
   }
 }
 
@@ -136,7 +146,7 @@ function envelopeMessage(envelope: ApiErrorEnvelopeT): string {
  */
 export function throwEnvelope(error: unknown, status: number): never {
   if (isApiErrorEnvelope(error) && (!isServerUnreachableStatus(status) || isAppErrorCode(error.error.code))) {
-    throw new ApiError(envelopeMessage(error), error.error.code, status);
+    throw new ApiError(envelopeMessage(error), error.error.code, status, error.error.details);
   }
   throw unreachableResponseError(status);
 }
