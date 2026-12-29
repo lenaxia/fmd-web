@@ -29,7 +29,7 @@ import type { AddressInfo } from 'node:net';
 import Database from 'better-sqlite3';
 import type { NormalizedInfo } from '@fmd/contract';
 import { buildRuntime } from '../../src/runtime/assembly.js';
-import { FavoritesEngine, KNOWN_SEED_AGREEING_STREAK } from '../../src/jobs/favorites/engine.js';
+import { FavoritesEngine, KNOWN_SEED_MAX_CHECKS } from '../../src/jobs/favorites/engine.js';
 import { SqliteLibraryStore } from '../../src/jobs/library/store.js';
 import type { EngineInfoOptions, ModuleInfoPort } from '../../src/engine/facade.js';
 import { mkTmpDir, rmDir } from '../jobs/helpers.js';
@@ -403,10 +403,6 @@ describe('[upgrade-seed] marker scope (store + engine over the fixture and a fre
     const seeded = await h.engine.checkFavorite(moved.mangaKey);
     expect(seeded.newChapters).toEqual([]);
     expect(h.queued).toEqual([]);
-    // F18: the first seed added links, so a second listing confirms it
-    expect(h.store.getFavorite(moved.mangaKey)?.knownSeedPending).toBe(true);
-    await h.engine.checkFavorite(moved.mangaKey);
-    expect(h.queued).toEqual([]);
     expect(h.store.getFavorite(moved.mangaKey)?.knownSeedPending).toBeUndefined();
     h.info.links = chapters(target, 6);
     const next = await h.engine.checkFavorite(moved.mangaKey);
@@ -415,7 +411,7 @@ describe('[upgrade-seed] marker scope (store + engine over the fixture and a fre
     h.db.close();
   });
 
-  it('F17: a truncated first listing (shorter than the 0.4.x count) seeds what it has and KEEPS the marker; the full list then seeds the rest silently and an agreeing listing clears it', async (): Promise<void> => {
+  it('F17: a truncated first listing (shorter than the 0.4.x count) seeds what it has and KEEPS the marker; the full list then seeds the rest silently and clears it', async (): Promise<void> => {
     const h = openEngine();
     // BADGE was checked on 0.4.4 (3 chapters stored), its list is empty.
     expect(h.store.getFavorite(keyOf(BADGE))).toMatchObject({ knownSeedPending: true, currentChapter: 3 });
@@ -429,9 +425,6 @@ describe('[upgrade-seed] marker scope (store + engine over the fixture and a fre
     h.info.links = chapters(BADGE, 3);
     const full = await h.engine.checkFavorite(keyOf(BADGE));
     expect(full.newChapters.map((c) => c.link)).toEqual([]);
-    expect(h.store.getFavorite(keyOf(BADGE))?.knownSeedPending).toBe(true);
-    // F18: the full list added links; the next identical listing confirms
-    await h.engine.checkFavorite(keyOf(BADGE));
     expect(h.store.getFavorite(keyOf(BADGE))?.knownSeedPending).toBeUndefined();
     expect(storedList(BADGE)).toEqual(chapters(BADGE, 3));
     expect(h.store.getFavorite(keyOf(BADGE))?.newChapterCount).toBe(0);
@@ -442,7 +435,7 @@ describe('[upgrade-seed] marker scope (store + engine over the fixture and a fre
     h.db.close();
   });
 
-  it('F17/F18: the marker survives a short or empty listing, and a series that really shrank clears it after KNOWN_SEED_AGREEING_STREAK agreeing listings (never pinned)', async (): Promise<void> => {
+  it('F17/F18: the marker survives a short or empty listing, and a series that really shrank clears it after KNOWN_SEED_MAX_CHECKS checks (never pinned)', async (): Promise<void> => {
     const h = openEngine();
     h.info.links = chapters(BADGE, 2);
     await h.engine.checkFavorite(keyOf(BADGE));
@@ -451,11 +444,11 @@ describe('[upgrade-seed] marker scope (store + engine over the fixture and a fre
     // an empty scrape in between neither clears the marker nor lowers the bar
     h.info.links = [];
     await h.engine.checkFavorite(keyOf(BADGE));
-    expect(h.store.getFavorite(keyOf(BADGE))).toMatchObject({ knownSeedPending: true, currentChapter: 3 });
+    expect(h.store.getFavorite(keyOf(BADGE))).toMatchObject({ knownSeedPending: true, currentChapter: 3, knownSeedChecks: 1 });
     h.info.links = chapters(BADGE, 2);
-    for (let i = 1; i < KNOWN_SEED_AGREEING_STREAK; i += 1) {
+    for (let i = 2; i < KNOWN_SEED_MAX_CHECKS; i += 1) {
       await h.engine.checkFavorite(keyOf(BADGE));
-      expect(h.store.getFavorite(keyOf(BADGE))).toMatchObject({ knownSeedPending: true, knownSeedStreak: i });
+      expect(h.store.getFavorite(keyOf(BADGE))).toMatchObject({ knownSeedPending: true, knownSeedChecks: i });
     }
     await h.engine.checkFavorite(keyOf(BADGE));
     expect(h.store.getFavorite(keyOf(BADGE))?.knownSeedPending).toBeUndefined();
@@ -526,59 +519,81 @@ describe('[upgrade-seed] F18: the seed is applied by chapter identity, not a cou
     h.db.close();
   });
 
-  it('F18b: a listing that drops an old chapter while a new one appeared (same length) does not clear the marker (model upgrade_seed_partial_newch)', async (): Promise<void> => {
+  it('F18b (order-free residual): a first listing that drops an old chapter while a new one appeared has the full count and clears; the dropped chapter is reported once, the backlog never', async (): Promise<void> => {
     const h = openEngine();
-    // chapter 4 appeared upstream, the page lost chapter 1: 3 links, the 0.4.x count
     expect(await flooded(h, chapters(BADGE, 4).slice(1))).toEqual([]);
-    expect(h.store.getFavorite(keyOf(BADGE))?.knownSeedPending).toBe(true);
-    expect(await flooded(h, chapters(BADGE, 4))).toEqual([]);
+    expect(h.store.getFavorite(keyOf(BADGE))?.knownSeedPending).toBeUndefined();
+    // a set cannot tell the returning ch1 from a new chapter (FMD2's own test is a set difference)
+    expect(await flooded(h, chapters(BADGE, 4))).toEqual([chapter(BADGE, 1)]);
     expect(h.queued).toEqual([]);
     h.db.close();
   });
 
-  it('B1: a series that gains a chapter at EVERY check (daily series, daily check): each new chapter is reported from the check it appears in and downloaded exactly once', async (): Promise<void> => {
-    const h = openEngine();
-    // BADGE: the first post-upgrade check seeds the 3 chapters 0.4.x knew
-    expect(await flooded(h, chapters(BADGE, 3))).toEqual([]);
-    for (let n = 4; n <= 13; n += 1) {
-      // not auto-download: the unread ones stay new (badge), the newest is always among them
-      expect(await flooded(h, chapters(BADGE, n))).toEqual(chapters(BADGE, n).slice(3));
-    }
-    expect(h.store.getFavorite(keyOf(BADGE))?.knownSeedPending).toBeUndefined();
+  // growth over 10 checks after the seed, in every list order: each new
+  // chapter is new from the check it appears in (BADGE: the unread ones
+  // stay new, FMD2 badge semantics) and NEVER (auto-download) queues each
+  // exactly once
+  const orders: ReadonlyArray<readonly [string, (links: string[]) => string[]]> = [
+    ['oldest-first', (links) => links],
+    ['newest-first', (links) => [...links].reverse()],
+    ['reordered at every check', (links) => {
+      // deterministic shuffle that differs per length
+      return [...links].sort((a, b) => ((a.length * 7 + links.length + a.charCodeAt(a.length - 1)) % 5) - ((b.length * 7 + links.length + b.charCodeAt(b.length - 1)) % 5) || a.localeCompare(b));
+    }],
+  ];
+  for (const [label, order] of orders) {
+    it(`B1: ${label} listing that gains chapters at every check (1 or 2 per check, 10 checks): each new chapter announced from its first check, downloaded exactly once`, async (): Promise<void> => {
+      const h = openEngine();
+      expect(await flooded(h, order(chapters(BADGE, 3)))).toEqual([]);
+      const check = async (url: string, n: number): Promise<string[]> => {
+        h.info.links = order(chapters(url, n));
+        return (await h.engine.checkFavorite(keyOf(url))).newChapters.map((c) => c.link).sort();
+      };
+      let n = 3;
+      for (let i = 0; i < 10; i += 1) {
+        n += i % 3 === 2 ? 2 : 1;
+        expect(await check(BADGE, n)).toEqual(chapters(BADGE, n).slice(3).sort());
+      }
+      expect(h.store.getFavorite(keyOf(BADGE))?.knownSeedPending).toBeUndefined();
+      expect(await check(NEVER, 3)).toEqual([]);
+      let m = 3;
+      const expected: string[] = [];
+      for (let i = 0; i < 10; i += 1) {
+        const before = m;
+        m += i % 3 === 2 ? 2 : 1;
+        const fresh = chapters(NEVER, m).slice(before);
+        expected.push(...fresh);
+        expect(await check(NEVER, m)).toEqual([...fresh].sort());
+      }
+      expect([...h.queued].sort()).toEqual([...expected].sort());
+      expect(h.queued).toHaveLength(new Set(h.queued).size);
+      h.db.close();
+    });
+  }
 
-    // NEVER (auto-download, never checked by 0.4.x): every new chapter queues once
-    const check = async (n: number): Promise<string[]> => {
-      h.info.links = chapters(NEVER, n);
-      return (await h.engine.checkFavorite(keyOf(NEVER))).newChapters.map((c) => c.link);
-    };
-    expect(await check(3)).toEqual([]);
-    for (let n = 4; n <= 13; n += 1) {
-      expect(await check(n)).toEqual([chapter(NEVER, n)]);
-    }
-    expect(h.queued).toEqual(chapters(NEVER, 13).slice(3));
-    expect(h.store.getFavorite(keyOf(NEVER))?.knownSeedPending).toBeUndefined();
+  it('a truncated first listing, newest-first: the full list then floods nothing', async (): Promise<void> => {
+    const h = openEngine();
+    expect(await flooded(h, [chapter(BADGE, 3)])).toEqual([]);
+    expect(h.store.getFavorite(keyOf(BADGE))?.knownSeedPending).toBe(true);
+    expect(await flooded(h, [...chapters(BADGE, 3)].reverse())).toEqual([]);
+    expect(h.store.getFavorite(keyOf(BADGE))?.knownSeedPending).toBeUndefined();
+    expect(await flooded(h, [...chapters(BADGE, 4)].reverse())).toEqual([chapter(BADGE, 4)]);
     h.db.close();
   });
 
-  it('B1: growth during a truncated first listing: the dropped old chapters are seeded, the chapter published after the first check is new', async (): Promise<void> => {
+  it('a series that shrank and keeps growing still clears within KNOWN_SEED_MAX_CHECKS checks; chapters after that are new', async (): Promise<void> => {
     const h = openEngine();
-    // 0.4.x stored 3; the first check pages out chapter 1 while chapter 4 appeared
-    expect(await flooded(h, chapters(BADGE, 4).slice(1))).toEqual([]);
-    // next check: the full list plus chapter 5, published since
-    expect(await flooded(h, chapters(BADGE, 5))).toEqual([chapter(BADGE, 5)]);
-    // BADGE is not auto-download: an unread new chapter stays in the diff (FMD2 badge semantics)
-    expect(await flooded(h, chapters(BADGE, 6))).toEqual([chapter(BADGE, 5), chapter(BADGE, 6)]);
+    // 0.4.x counted 3; the site now lists 1 chapter (others taken down) and grows by one per check
+    const listing = (n: number): string[] => [chapter(BADGE, 1), ...chapters(BADGE, n).slice(3)];
+    expect(await flooded(h, listing(3))).toEqual([]);
+    let n = 3;
+    for (let i = 1; i < KNOWN_SEED_MAX_CHECKS; i += 1) {
+      n += 1;
+      await flooded(h, listing(n));
+    }
     expect(h.store.getFavorite(keyOf(BADGE))?.knownSeedPending).toBeUndefined();
-    h.db.close();
-  });
-
-  it('B1: a listing that shares no chapter with the seed (only the newest page) seeds nothing; that chapter is new on the next placeable listing', async (): Promise<void> => {
-    const h = openEngine();
-    expect(await flooded(h, chapters(BADGE, 2))).toEqual([]); // short first listing: stays pending
-    expect(await flooded(h, [chapter(BADGE, 4)])).toEqual([]); // unplaceable: nothing seeded
-    expect(storedList(BADGE)).toEqual(chapters(BADGE, 2));
-    // ch3 fills the 0.4.x count (3); ch4 appeared after the first check: new
-    expect(await flooded(h, chapters(BADGE, 4))).toEqual([chapter(BADGE, 4)]);
+    n += 1;
+    expect(await flooded(h, listing(n))).toEqual([chapter(BADGE, n)]);
     h.db.close();
   });
 

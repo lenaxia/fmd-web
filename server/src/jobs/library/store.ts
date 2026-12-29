@@ -102,11 +102,11 @@ export interface FavoriteRow {
    */
   readonly knownSeedPending?: boolean;
   /**
-   * [upgrade-seed] TLA+ FavoritesPipe F18: how many seed checks in a row
-   * returned a listing that added no link to the merged seed. Only set
-   * while {@link knownSeedPending} holds (column `known_seed_streak`).
+   * [upgrade-seed] TLA+ FavoritesPipe F18: how many seed checks (with a
+   * non-empty listing) this pending seed has had. Only set while
+   * {@link knownSeedPending} holds (column `known_seed_checks`).
    */
-  readonly knownSeedStreak?: number;
+  readonly knownSeedChecks?: number;
 }
 
 /**
@@ -127,11 +127,11 @@ export interface FavoriteCheckUpdate {
   /** [upgrade-seed] Set (transfer carry-over) or clear (seeded) the marker. */
   readonly knownSeedPending?: boolean;
   /**
-   * [upgrade-seed] The agreeing-listing streak of a pending seed (F18).
+   * [upgrade-seed] The seed-check count of a pending seed (F18).
    * Only written together with `knownSeedPending: true` (absent = 0);
    * ignored otherwise.
    */
-  readonly knownSeedStreak?: number;
+  readonly knownSeedChecks?: number;
 }
 
 export interface ChapterCompletionRequest {
@@ -427,10 +427,10 @@ export function ensureLibrarySchema(db: Database.Database): void {
       );
     })();
   }
-  // [upgrade-seed] TLA+ FavoritesPipe F18: the agreeing-listing streak of
-  // a pending seed (additive; only read while known_seed_pending = 1).
-  if (!favoriteColumns.has('known_seed_streak')) {
-    db.exec('ALTER TABLE favorite ADD COLUMN known_seed_streak INTEGER NOT NULL DEFAULT 0');
+  // [upgrade-seed] TLA+ FavoritesPipe F18: the seed-check count of a
+  // pending seed (additive; only read while known_seed_pending = 1).
+  if (!favoriteColumns.has('known_seed_checks')) {
+    db.exec('ALTER TABLE favorite ADD COLUMN known_seed_checks INTEGER NOT NULL DEFAULT 0');
   }
   // Library file-state story (additive, same guarded-ALTER pattern):
   // verified_at = the stat-verified truth stamp (lazy verify); manga_url
@@ -627,7 +627,7 @@ export class SqliteLibraryStore implements LibraryStore {
         `SELECT manga_key, module_id, url, title, status, current_chapter, last_check,
                 last_updated, auto_download, new_chapter_count, downloaded_chapter_list,
                 save_to, enabled, date_added, cover_link, library_folder, known_seed_pending,
-                known_seed_streak
+                known_seed_checks
            FROM favorite WHERE manga_key = ?`,
       )
       .get(mangaKey) as FavoriteDbRow | undefined;
@@ -640,7 +640,7 @@ export class SqliteLibraryStore implements LibraryStore {
         `SELECT manga_key, module_id, url, title, status, current_chapter, last_check,
                 last_updated, auto_download, new_chapter_count, downloaded_chapter_list,
                 save_to, enabled, date_added, cover_link, library_folder, known_seed_pending,
-                known_seed_streak
+                known_seed_checks
            FROM favorite ORDER BY rowid`,
       )
       .all() as FavoriteDbRow[];
@@ -665,8 +665,8 @@ export class SqliteLibraryStore implements LibraryStore {
     if (update.knownSeedPending !== undefined) {
       columns.push(['known_seed_pending', update.knownSeedPending ? 1 : 0]);
       columns.push([
-        'known_seed_streak',
-        update.knownSeedPending ? Math.max(0, Math.trunc(update.knownSeedStreak ?? 0)) : 0,
+        'known_seed_checks',
+        update.knownSeedPending ? Math.max(0, Math.trunc(update.knownSeedChecks ?? 0)) : 0,
       ]);
     }
     if (columns.length === 0) {
@@ -1437,7 +1437,7 @@ interface FavoriteDbRow {
   readonly cover_link: string | null;
   readonly library_folder: string | null;
   readonly known_seed_pending: number | null;
-  readonly known_seed_streak: number | null;
+  readonly known_seed_checks: number | null;
 }
 
 function toFavoriteRow(row: FavoriteDbRow): FavoriteRow {
@@ -1463,8 +1463,8 @@ function toFavoriteRow(row: FavoriteDbRow): FavoriteRow {
     ...(row.known_seed_pending === 1
       ? {
           knownSeedPending: true,
-          ...(row.known_seed_streak !== null && row.known_seed_streak > 0
-            ? { knownSeedStreak: row.known_seed_streak }
+          ...(row.known_seed_checks !== null && row.known_seed_checks > 0
+            ? { knownSeedChecks: row.known_seed_checks }
             : {}),
         }
       : {}),
