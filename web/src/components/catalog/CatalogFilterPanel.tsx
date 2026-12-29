@@ -159,8 +159,8 @@ export function CatalogFilterPanel(props: FilterPanelProps): ReactElement {
         >
           <option value="">Any status</option>
           {FILTER_STATUSES.map((status): ReactElement => (
-            <option key={status} value={status}>
-              {status}
+            <option key={status.code} value={status.code}>
+              {status.label}
             </option>
           ))}
         </NativeSelect>

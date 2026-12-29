@@ -22,7 +22,7 @@
  * page for the three-step flow (?step= URL truth). The API token and
  * the check cadence are deliberately NOT part of it.
  */
-import { useMemo, type ReactElement } from 'react';
+import { useMemo, useState, type ReactElement } from 'react';
 import { Archive, Check, CheckCheck, Coffee, Download, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { PageHeader } from '../components/patterns/PageHeader';
@@ -36,6 +36,7 @@ import { coverSrc } from '../api/cover';
 import { ApiError } from '../api/errors';
 import {
   useAckInboxChapters,
+  useCreateDownloadBatch,
   useCreateDownloadJob,
   useInbox,
   useInboxCaughtUp,
@@ -45,6 +46,15 @@ import {
   type InboxViewT,
 } from '../api/hooks';
 import { routeToHash, type Route } from '../router';
+import {
+  groupInboxEntries,
+  inboxBatchKey,
+  inboxFeedItemKey,
+  inboxFeedItems,
+  type InboxFeedItem,
+  type InboxGroup,
+} from '../state/inbox-groups';
+import { ListPanel, VIRTUALIZE_THRESHOLD } from '@/components/patterns/ListPanel';
 import { Button } from '@/components/ui/button';
 import { cn } from 'cn';
 
@@ -148,14 +158,149 @@ function useInboxDownload(): {
   return { download, pendingKey };
 }
 
-/** One arrival row: cover thumb (the coverSrc proxy), title, chapter
- * label, site badge, arrival time — the row's actions (Download the
- * chapter, open the manga page via the title/cover) and, in the new
- * view, the per-chapter acknowledge button. Mobile-first: the row is a
- * full-width flex, every control on the touch token. */
+/**
+ * The series' "Download all" (L-07): ONE batch request for every
+ * arrival of the series in the view, oldest first (the order the
+ * chapters were published), keyed by the exact selection. The server
+ * skips finished chapters and replays live jobs.
+ */
+function useInboxDownloadGroup(): {
+  readonly downloadGroup: (group: InboxGroup) => void;
+  readonly pendingKey: string | undefined;
+} {
+  const batch = useCreateDownloadBatch();
+  const pendingKey = batch.isPending ? batch.variables?.mangaUrl : undefined;
+  const downloadGroup = (group: InboxGroup): void => {
+    const links = [...group.entries].reverse().map((entry): string => entry.chapterLink);
+    const title = group.mangaTitle ?? undefined;
+    const name = title ?? 'the series';
+    batch.mutate(
+      {
+        moduleId: group.moduleId,
+        mangaUrl: group.mangaUrl,
+        chapters: links,
+        idempotencyKey: inboxBatchKey(group.moduleId, group.mangaUrl, links),
+        ...(title !== undefined ? { mangaTitle: title } : {}),
+      },
+      {
+        onSuccess: (result): void => {
+          const queued = result.jobs.filter((job): boolean => job.state !== 'done').length;
+          const finished = links.length - queued;
+          if (queued === 0) {
+            toast.message(`Every chapter of ${name} here is already downloaded.`);
+            return;
+          }
+          toast.success(
+            `Downloading ${chapterCount(queued)} of ${name}${finished > 0 ? ` (${String(finished)} already downloaded)` : ''} — follow them on Downloads.`,
+          );
+        },
+        onError: (err): void => {
+          toast.error(`Couldn’t start the downloads of ${name}: ${err.message}`);
+        },
+      },
+    );
+  };
+  return { downloadGroup, pendingKey };
+}
+
+function chapterCount(n: number): string {
+  return `${String(n)} ${n === 1 ? 'chapter' : 'chapters'}`;
+}
+
+function mangaHrefOf(item: { readonly moduleId: string; readonly mangaUrl: string; readonly mangaTitle: string | null }): string {
+  // the title rides the link (D-05): the manga page names the series
+  // even when the site's GetInfo title is a placeholder
+  return routeToHash('manga', {
+    module: item.moduleId,
+    url: item.mangaUrl,
+    ...(item.mangaTitle !== null ? { title: item.mangaTitle } : {}),
+  });
+}
+
+/** A series header (L-07): cover, title, site, how many arrived, and the
+ * series-wide actions (Download all; in the new view, Seen all). */
+function InboxGroupHeader(props: {
+  readonly group: InboxGroup;
+  readonly siteName: string;
+  readonly view: InboxViewT;
+  readonly onSeenAll: (group: InboxGroup) => void;
+  readonly ackPending: boolean;
+  readonly onDownloadAll: (group: InboxGroup) => void;
+  readonly downloadPending: boolean;
+}): ReactElement {
+  const group = props.group;
+  const title = group.mangaTitle ?? 'Unknown title';
+  const count = group.entries.length;
+  const href = mangaHrefOf(group);
+  return (
+    <div className="flex items-center gap-3 py-3" data-testid={`inbox-group-${group.mangaKey}`}>
+      {/* The cover repeats the title link (same href): a tap target, not
+       * a second tab stop or announcement (story 28). */}
+      <a href={href} className="flex min-h-touch-target shrink-0 items-center" tabIndex={-1} aria-hidden="true">
+        <CoverImage
+          src={coverSrc(group.moduleId, group.coverLink ?? undefined) ?? ''}
+          alt={`${title} cover`}
+          testId={`inbox-group-cover-${group.mangaKey}`}
+          className="size-12 rounded-md sm:size-14"
+        />
+      </a>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <h3 className="m-0 min-w-0 truncate text-sm font-semibold">
+          <a href={href} className="underline-offset-2 hover:underline" data-testid={`inbox-group-title-${group.mangaKey}`}>
+            {title}
+          </a>
+        </h3>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <WebsiteBadge siteName={props.siteName} siteId={group.moduleId} />
+          <span className="text-xs text-muted-foreground" data-testid={`inbox-group-count-${group.mangaKey}`}>
+            {props.view === 'new' ? `${String(count)} new` : `${String(count)} seen`}
+          </span>
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="max-md:min-h-touch-target max-md:min-w-touch-target"
+          aria-label={`Download all ${chapterCount(count)} of ${title}`}
+          disabled={props.downloadPending}
+          onClick={(): void => {
+            props.onDownloadAll(group);
+          }}
+          data-testid={`inbox-group-download-${group.mangaKey}`}
+        >
+          <Download aria-hidden="true" />
+          <span className="max-md:hidden">Download all</span>
+        </Button>
+        {props.view === 'new' ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="max-md:min-h-touch-target max-md:min-w-touch-target"
+            aria-label={`Seen all: ${title} — ${chapterCount(count)}`}
+            disabled={props.ackPending}
+            onClick={(): void => {
+              props.onSeenAll(group);
+            }}
+            data-testid={`inbox-group-ack-${group.mangaKey}`}
+          >
+            <CheckCheck aria-hidden="true" />
+            <span className="max-md:hidden">Seen all</span>
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** One arrival row inside its series: the chapter label (opens the
+ * manga page), arrival time, Download, and in the new view the
+ * per-chapter acknowledge button. Mobile-first: every control on the
+ * touch token. */
 function InboxRow(props: {
   readonly entry: InboxEntryT;
-  readonly siteName: string;
   readonly view: InboxViewT;
   readonly onAcknowledge: (chapterKey: string, label: string) => void;
   readonly ackPending: boolean;
@@ -163,56 +308,23 @@ function InboxRow(props: {
   readonly downloadPending: boolean;
 }): ReactElement {
   const entry = props.entry;
-  // the title rides the link (D-05): the manga page names the series
-  // even when the site's GetInfo title is a placeholder
-  const mangaHref = routeToHash('manga', {
-    module: entry.moduleId,
-    url: entry.mangaUrl,
-    ...(entry.mangaTitle !== null ? { title: entry.mangaTitle } : {}),
-  });
   const title = entry.mangaTitle ?? 'Unknown title';
   const chapter = entry.chapterLabel !== '' ? entry.chapterLabel : 'chapter';
   return (
-    <li
-      className="flex items-stretch gap-3 border-b border-border/60 px-3 py-3 last:border-b-0"
-      data-testid={`inbox-entry-${entry.chapterKey}`}
-    >
-      {/* The cover repeats the title link below (same href): a tap
-       * target, but not a second tab stop or a second announcement. Its
-       * old aria-label ("Open …") dropped the visible placeholder text
-       * (axe label-content-name-mismatch, story 28). */}
-      <a
-        href={mangaHref}
-        className="flex min-h-touch-target shrink-0 items-center"
-        tabIndex={-1}
-        aria-hidden="true"
-      >
-        <CoverImage
-          src={coverSrc(entry.moduleId, entry.coverLink ?? undefined) ?? ''}
-          alt={`${title} cover`}
-          testId={`inbox-cover-${entry.chapterKey}`}
-          className="size-16 rounded-md sm:size-20"
-        />
-      </a>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+    <div className="flex items-center gap-3 py-2 pl-4 sm:pl-[4.25rem]">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <a
-          href={mangaHref}
-          className="min-w-0 truncate text-sm font-semibold underline-offset-2 hover:underline"
-          data-testid={`inbox-title-${entry.chapterKey}`}
+          href={mangaHrefOf(entry)}
+          className="min-w-0 truncate text-sm underline-offset-2 hover:underline"
+          data-testid={`inbox-chapter-${entry.chapterKey}`}
         >
-          {title}
-        </a>
-        <span className="min-w-0 truncate text-sm text-muted-foreground" data-testid={`inbox-chapter-${entry.chapterKey}`}>
           {entry.chapterLabel !== '' ? entry.chapterLabel : entry.chapterLink}
+        </a>
+        <span className="text-xs text-muted-foreground">
+          {props.view === 'archive' && entry.seenAt !== null
+            ? `seen ${formatAgo(entry.seenAt)}`
+            : formatAgo(entry.detectedAt)}
         </span>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <WebsiteBadge siteName={props.siteName} siteId={entry.moduleId} />
-          <span className="text-xs text-muted-foreground">
-            {props.view === 'archive' && entry.seenAt !== null
-              ? `seen ${formatAgo(entry.seenAt)}`
-              : formatAgo(entry.detectedAt)}
-          </span>
-        </div>
       </div>
       <div className="flex shrink-0 items-start gap-1.5">
         <Button
@@ -249,7 +361,7 @@ function InboxRow(props: {
           </Button>
         ) : null}
       </div>
-    </li>
+    </div>
   );
 }
 
@@ -292,6 +404,8 @@ export function InboxPage(props: { readonly route: Route }): ReactElement {
   const caughtUp = useInboxCaughtUp();
   const settings = useSettings();
   const inboxDownload = useInboxDownload();
+  const groupDownload = useInboxDownloadGroup();
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
 
   // The welcome flow ([salted-pintail-shines]) is URL truth: ?welcome=1
   // takes the page (steps ride ?step=); closing it returns the feed.
@@ -328,6 +442,24 @@ export function InboxPage(props: { readonly route: Route }): ReactElement {
     });
   };
 
+  const onSeenAll = (group: InboxGroup): void => {
+    const name = group.mangaTitle ?? 'the series';
+    ack.mutate(
+      group.entries.map((entry): string => entry.chapterKey),
+      {
+        onSuccess: (result): void => {
+          if (result.acknowledged === 0) {
+            return;
+          }
+          toast.success(`Marked ${chapterCount(result.acknowledged)} of ${name} as seen.`);
+        },
+        onError: (): void => {
+          toast.error('Acknowledging the chapters failed; try again in a moment.');
+        },
+      },
+    );
+  };
+
   const onCaughtUp = (): void => {
     caughtUp.mutate(undefined, {
       onSuccess: (result): void => {
@@ -344,7 +476,55 @@ export function InboxPage(props: { readonly route: Route }): ReactElement {
   };
 
   const newCount = inbox.data?.newCount ?? 0;
-  const entries = inbox.data?.entries ?? [];
+  const entries = useMemo((): readonly InboxEntryT[] => inbox.data?.entries ?? [], [inbox.data]);
+  const groups = useMemo((): InboxGroup[] => groupInboxEntries(entries), [entries]);
+  const feedItems = useMemo((): InboxFeedItem[] => inboxFeedItems(groups, expanded), [groups, expanded]);
+  const siteNameOf = (moduleId: string): string => moduleNames.get(moduleId) ?? moduleId;
+
+  const renderFeedItem = (item: InboxFeedItem): ReactElement => {
+    switch (item.kind) {
+      case 'group':
+        return (
+          <InboxGroupHeader
+            group={item.group}
+            siteName={siteNameOf(item.group.moduleId)}
+            view={view}
+            onSeenAll={onSeenAll}
+            ackPending={ack.isPending}
+            onDownloadAll={groupDownload.downloadGroup}
+            downloadPending={groupDownload.pendingKey === item.group.mangaUrl}
+          />
+        );
+      case 'entry':
+        return (
+          <InboxRow
+            entry={item.entry}
+            view={view}
+            onAcknowledge={onAcknowledge}
+            ackPending={ack.isPending}
+            onDownload={inboxDownload.download}
+            downloadPending={inboxDownload.pendingKey === item.entry.chapterLink}
+          />
+        );
+      case 'more':
+        return (
+          <div className="py-2 pl-4 sm:pl-[4.25rem]">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="max-md:min-h-touch-target"
+              data-testid={`inbox-group-more-${item.group.mangaKey}`}
+              onClick={(): void => {
+                setExpanded((prev): ReadonlySet<string> => new Set([...prev, item.group.mangaKey]));
+              }}
+            >
+              Show all {String(item.group.entries.length)} ({String(item.hidden)} more)
+            </Button>
+          </div>
+        );
+    }
+  };
 
   // The welcome flow owns the page while open (the tabs/feed resume
   // the moment it closes — the feed data stays cached underneath).
@@ -353,7 +533,7 @@ export function InboxPage(props: { readonly route: Route }): ReactElement {
       <>
         <PageHeader
           title="Inbox"
-          description="What arrived — new chapters the pipe found, one row per chapter. Caught up here is caught up on every device."
+          description="What arrived — new chapters the pipe found, grouped by series, newest first. Caught up here is caught up on every device."
         />
         <OnboardingFlow route={props.route} />
       </>
@@ -364,7 +544,7 @@ export function InboxPage(props: { readonly route: Route }): ReactElement {
     <>
       <PageHeader
         title="Inbox"
-        description="What arrived — new chapters the pipe found, one row per chapter. Caught up here is caught up on every device."
+        description="What arrived — new chapters the pipe found, grouped by series, newest first. Caught up here is caught up on every device."
         actions={
           view === 'new' ? (
             <Button
@@ -410,24 +590,28 @@ export function InboxPage(props: { readonly route: Route }): ReactElement {
           </p>
         </EmptyState>
       ) : (
-        <ul
-          className="list-none m-0 p-0 rounded-lg border border-border bg-surface"
-          aria-label={view === 'new' ? 'New arrivals' : 'Acknowledged arrivals'}
-          data-testid="inbox-feed"
-        >
-          {entries.map((entry): ReactElement => (
-            <InboxRow
-              key={entry.chapterKey}
-              entry={entry}
-              siteName={moduleNames.get(entry.moduleId) ?? entry.moduleId}
-              view={view}
-              onAcknowledge={onAcknowledge}
-              ackPending={ack.isPending}
-              onDownload={inboxDownload.download}
-              downloadPending={inboxDownload.pendingKey === entry.chapterLink}
-            />
-          ))}
-        </ul>
+        <ListPanel
+          items={feedItems}
+          itemKey={inboxFeedItemKey}
+          renderItem={renderFeedItem}
+          ariaLabel={view === 'new' ? 'New arrivals' : 'Acknowledged arrivals'}
+          testId="inbox-feed"
+          // the virtualized branch draws its own bordered scroll box
+          className={
+            feedItems.length > VIRTUALIZE_THRESHOLD ? 'm-0 bg-surface p-0' : 'm-0 rounded-lg border border-border bg-surface p-0'
+          }
+          rowClassName="px-3"
+          viewportHeight="max-h-[75vh]"
+          estimateSize={(index): number => (feedItems[index]?.kind === 'group' ? 80 : 60)}
+          liProps={(item): { readonly 'data-testid': string } => ({
+            'data-testid':
+              item.kind === 'entry'
+                ? `inbox-entry-${item.entry.chapterKey}`
+                : item.kind === 'group'
+                  ? `inbox-group-row-${item.group.mangaKey}`
+                  : `inbox-group-more-row-${item.group.mangaKey}`,
+          })}
+        />
       )}
       {view === 'new' && entries.length > 0 ? (
         <p className="mt-3 text-xs text-muted-foreground">

@@ -238,7 +238,7 @@ describe('FavoritesEngine — [inbox] the feed derives from the one detection pa
 
     const feed = service.list('new', 2_000_000);
     expect(feed.newCount).toBe(2);
-    expect(feed.entries.map((entry) => entry.chapterLabel)).toEqual(['Ch. 1', 'Ch. 2']);
+    expect(feed.entries.map((entry) => entry.chapterLabel)).toEqual(['Ch. 2', 'Ch. 1']);
     expect(feed.entries[0]?.mangaTitle).toBe('Fixture Manga');
     expect(feed.entries[0]?.coverLink).toBe('https://cdn.example/cover.jpg');
   });

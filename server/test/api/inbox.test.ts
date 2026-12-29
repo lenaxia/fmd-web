@@ -81,9 +81,9 @@ describe('Inbox API — the Home feed routes', () => {
     expect(body.newCount).toBe(4);
     expect(body.entries.map((e) => e.chapterLink)).toEqual([
       'https://other.example/ch/9',
-      'https://site.example/ch/1',
-      'https://site.example/ch/2',
       'https://site.example/ch/3',
+      'https://site.example/ch/2',
+      'https://site.example/ch/1',
     ]);
     expect(body.entries.every((e) => e.seenAt === null)).toBe(true);
     expect(body.entries[1]?.mangaTitle).toBe('Fixture Manga');
@@ -129,8 +129,8 @@ describe('Inbox API — the Home feed routes', () => {
     expect(body.view).toBe('archive');
     expect(body.newCount).toBe(2);
     expect(body.entries.map((e) => e.chapterLink)).toEqual([
-      'https://site.example/ch/1',
       'https://site.example/ch/2',
+      'https://site.example/ch/1',
     ]);
     expect(body.entries.every((e) => e.seenAt !== null)).toBe(true);
   });
@@ -209,7 +209,7 @@ describe('Inbox API — the Home feed routes', () => {
   describe('pagination (story 23: a stable keyset cursor)', () => {
     type Page = { entries: Array<{ chapterKey: string; chapterLink: string }>; nextCursor?: string; newCount: number };
 
-    /** 7 arrivals; two share a detection stamp (tie broken by chapterKey). */
+    /** 7 arrivals; two share a detection stamp (tie broken by arrival sequence, newest first). */
     function seedMany(service: SqliteInboxService): void {
       for (const [n, at] of [[1, 1_000], [2, 2_000], [3, 3_000], [4, 3_000], [5, 4_000], [6, 5_000], [7, 6_000]] as const) {
         service.record({
@@ -277,7 +277,7 @@ describe('Inbox API — the Home feed routes', () => {
         rest.push(...p.entries.map((e) => e.chapterLink));
         cursor = p.nextCursor;
       }
-      expect(rest).toEqual(['https://site.example/ch/3', 'https://site.example/ch/4', 'https://site.example/ch/1']);
+      expect(rest).toEqual(['https://site.example/ch/4', 'https://site.example/ch/3', 'https://site.example/ch/1']);
     });
 
     it('archive pages too; a cursor is bound to its view and garbage is a typed 400', async () => {

@@ -107,7 +107,8 @@ describe('Inbox row actions (D-16: more than Seen)', (): void => {
     const key = `${SITE}|https://ex.org/ch/1`;
     const download = await screen.findByTestId(`inbox-download-${key}`);
     expect(download).toHaveAccessibleName('Download One Piece — Chapter 1');
-    expect(screen.getByTestId(`inbox-title-${key}`).getAttribute('href')).toContain('title=One+Piece');
+    // the row's chapter link and the series header both carry the title (L-07 grouping)
+    expect(screen.getByTestId(`inbox-chapter-${key}`).getAttribute('href')).toContain('title=One+Piece');
 
     await userEvent.click(download);
     await waitFor((): void => {

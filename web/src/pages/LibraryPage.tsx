@@ -147,12 +147,20 @@ function FileRow(props: { file: LibraryFileT }): ReactElement {
       trailing={
         <span className="flex items-center gap-1">
           {file.absolutePath !== undefined ? <CopyPathAction path={file.absolutePath} /> : null}
-          <Button type="button" variant="outline" size="sm" className="library-download h-7" asChild>
-            <a href={`/api/library/${file.id}/file`} download>
-              <Download aria-hidden="true" />
-              <span className="max-md:sr-only">Download</span>
-            </a>
-          </Button>
+          {/* D-26: a missing file has nothing to download — say where the
+           * re-download lives instead of a link that can only 404 */}
+          {file.state === 'missing' ? (
+            <span className="text-xs text-muted-foreground" data-testid={`library-missing-hint-${file.id}`}>
+              Re-download it from the series’ manga page
+            </span>
+          ) : (
+            <Button type="button" variant="outline" size="sm" className="library-download h-7" asChild>
+              <a href={`/api/library/${file.id}/file`} download>
+                <Download aria-hidden="true" />
+                <span className="max-md:sr-only">Download</span>
+              </a>
+            </Button>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -447,8 +455,9 @@ export function LibraryPage(): ReactElement {
         <RescanReportView report={lastRescan.data} />
       ) : null}
 
-      {!library.isPending && rows.length === 0 && !library.isError ? (
-        filter === 'orphans' && orphans.length === 0 ? (
+      {/* D-26: the Orphans view with orphans listed is not "empty" */}
+      {!library.isPending && rows.length === 0 && !library.isError && !(filter === 'orphans' && orphans.length > 0) ? (
+        filter === 'orphans' ? (
           <EmptyState title="No orphans recorded">
             <p>
               Orphan detection runs at <strong>Rescan library</strong>

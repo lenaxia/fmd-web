@@ -33,6 +33,7 @@ import { categoryLabel } from '../state/module-facets';
 import { InstallCatalogButton, InstallCatalogCore } from './settings/InstallCatalogButton';
 import { cn } from 'cn';
 import { DIMMED } from '@/components/patterns/dim';
+import { useNoCatalogSites } from '../state/no-catalog-sites';
 
 export function siteRowDisabledReason(module: ModuleSummaryT): string | undefined {
   if (module.capabilities.known_broken_flags.length === 0) return undefined;
@@ -94,6 +95,7 @@ export function SiteRow(props: {
   const unavailableTitle = unavailable ? availabilityTitle(module.availability) : undefined;
   const host = safeHost(module.rootURL);
   const installable: boolean = !module.catalogInstalled && !disabled;
+  const noCatalog: boolean = useNoCatalogSites().has(module.id);
   const onClick: MouseEventHandler<HTMLButtonElement> | undefined =
     props.onPick !== undefined
       ? (): void => {
@@ -181,7 +183,14 @@ export function SiteRow(props: {
           {identity}
         </div>
       )}
-      {installable ? (
+      {installable && noCatalog ? (
+        <span
+          className="flex shrink-0 items-center py-2 pr-2 text-xs text-muted-foreground"
+          data-testid={`no-catalog-hint-${module.id}`}
+        >
+          No published list — open titles by URL
+        </span>
+      ) : installable ? (
         <span className="flex shrink-0 items-center py-2 pr-1">
           {props.installProvision !== undefined ? (
             <InstallCatalogCore

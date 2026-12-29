@@ -34,7 +34,7 @@ import { Input } from '@/components/ui/input';
 import { navigate, type Route } from '../router';
 import { useRoute } from '../state/use-route';
 import { dedupeModulesByName, siteManagementQuery, type SiteNameGroup } from '../state/site-management';
-import { categoryLabel } from '../state/module-facets';
+import { categoryLabel, compareCategoryLabels } from '../state/module-facets';
 
 /** One flattened list item: a category group header or a site row. */
 type PickerItem =
@@ -87,7 +87,7 @@ export function serializeCats(cats: readonly string[]): Record<string, string> {
  * ENABLED modules, search+category-filtered, NAME-DEDUPED (R3 — mirror
  * ids sharing a name collapse to one row with a ×N annotation; a
  * preferred member wins the representative slot), grouped by category
- * (A→Z, sites A→Z) — with the PREFERRED sites floated into a pinned
+ * (A→Z with Adult last — L-09, SFW first; sites A→Z) — with the PREFERRED sites floated into a pinned
  * first group in CANONICAL allowlist order ([fuzzy-javelin-pearls],
  * D1 §3: the list order is the presentation order; a dead preferred
  * site stays visible — dimmed by SiteRow's availability hint, never
@@ -128,7 +128,7 @@ export function buildPickerItems(
     bucket.push(group);
     byCategory.set(label, bucket);
   }
-  const categories = [...byCategory.keys()].sort((a, b): number => (a < b ? -1 : a > b ? 1 : 0));
+  const categories = [...byCategory.keys()].sort(compareCategoryLabels);
   for (const category of categories) {
     const sites = (byCategory.get(category) ?? []).sort((a, b): number =>
       a.module.name < b.module.name ? -1 : a.module.name > b.module.name ? 1 : 0,
@@ -151,7 +151,7 @@ export function categoryFacets(modules: readonly ModuleSummaryT[]): readonly Cat
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   return [...counts.entries()]
-    .sort((a, b): number => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .sort((a, b): number => compareCategoryLabels(a[0], b[0]))
     .map(([category, count]): CategoryFacet => ({ category, count }));
 }
 

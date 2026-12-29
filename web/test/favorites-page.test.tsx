@@ -527,7 +527,7 @@ describe('FavoritesPage row menu (pmFavorites parity)', (): void => {
     await openRowMenu();
     await userEvent.click(screen.getByTestId(`favorite-menu-transfer-${FAV_ID}`));
     const dialog = await screen.findByTestId('transfer-dialog');
-    await userEvent.selectOptions(within(dialog).getByTestId('transfer-target-select'), TARGET);
+    await userEvent.click(within(dialog).getByRole('option', { name: 'BetaSite' }));
     expect(await within(dialog).findByTestId('transfer-preview-valid')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByTestId('transfer-apply'));
 

@@ -71,6 +71,7 @@ import { SaveToDialog } from '../components/favorites/SaveToDialog';
 import { DeleteFavoriteDialog } from '../components/favorites/DeleteFavoriteDialog';
 import { routeToHash } from '../router';
 import { userGuideHref } from '../docs-links';
+import { mangaStatusLabel } from '../state/manga-status';
 
 function NewChapterBadge(props: { count: number }): ReactElement | null {
   if (props.count <= 0) {
@@ -98,6 +99,11 @@ export function toSheetRows(results: readonly FavoriteCheckBatchItemT[]): NewCha
         ...chapter,
       })),
     }));
+}
+
+/** L-10: the toast of a check that found nothing. */
+export function noNewChaptersText(checked: number): string {
+  return checked === 1 ? 'No new chapters (1 favorite checked).' : `No new chapters (${String(checked)} favorites checked).`;
 }
 
 interface RowDialogsState {
@@ -215,7 +221,7 @@ function FavoriteListRow(props: {
         </span>
         <NewChapterBadge count={props.newCount} />
         {favorite.status !== null && favorite.status !== '' ? (
-          <Badge variant="outline" className="favorite-status">{favorite.status}</Badge>
+          <Badge variant="outline" className="favorite-status">{mangaStatusLabel(favorite.status)}</Badge>
         ) : null}
         {favorite.enabled ? null : (
           <Badge variant="secondary" data-testid={`favorite-disabled-${favorite.id}`}>
@@ -399,6 +405,11 @@ export function FavoritesPage(): ReactElement {
         refreshFavorites();
         const sheet = toSheetRows(result.results);
         setSheetRows(sheet.length > 0 ? sheet : null);
+        // L-10: a check that found nothing says so (failures are
+        // reported by their own path, never as "no new chapters")
+        if (sheet.length === 0 && result.failed === 0 && !result.cancelled) {
+          toast.message(noNewChaptersText(result.checked));
+        }
       },
       onError: (): void => {
         toast.error('Checking favorites for new chapters failed; try again in a moment.');
@@ -445,6 +456,8 @@ export function FavoritesPage(): ReactElement {
             },
           ]);
           setSheetRows(sheet.length > 0 ? sheet : null);
+        } else {
+          toast.message(`${result.favorite.title ?? result.favorite.url}: no new chapters.`);
         }
       },
       onError: (): void => {

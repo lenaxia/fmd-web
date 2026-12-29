@@ -267,6 +267,12 @@ export function WebhookNotifyForm(props: {
           <SendHorizonal aria-hidden="true" />
           {test.isPending ? 'Sending…' : 'Send test'}
         </Button>
+        {/* D-27: a disabled Send test says why, visibly (not only on hover) */}
+        {savedUrl === '' || dirty ? (
+          <span className="text-xs text-muted-foreground" data-testid={id('test-reason')}>
+            {dirty ? 'Save first — the test sends the saved config.' : 'Save a webhook URL to send a test.'}
+          </span>
+        ) : null}
       </div>
     </form>
   );

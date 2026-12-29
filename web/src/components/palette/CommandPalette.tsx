@@ -36,6 +36,8 @@ import {
   Heart,
   Inbox,
   Link2,
+  Pause,
+  Play,
   RefreshCw,
   Search,
   Settings,
@@ -43,7 +45,15 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { navigate, navigateToManga, type RouteName } from '../../router';
-import { syncAllFailureSummary, useFavoritesCheckBatch, useModules, useSyncAllCatalogs } from '../../api/hooks';
+import {
+  syncAllFailureSummary,
+  useFavorites,
+  useFavoritesCheckBatch,
+  useJobBulkAction,
+  useModules,
+  useSyncAllCatalogs,
+  type FavoriteT,
+} from '../../api/hooks';
 import { promptInstall, useInstallAvailability } from '../../state/pwa-install';
 import { useRecentManga, type RecentManga } from '../../state/recents';
 import { useTheme } from '../../state/theme';
@@ -130,6 +140,10 @@ export function CommandPalette(props: {
   // R5 arrival: the install action exists ONLY when the browser fired
   // beforeinstallprompt (hidden on iOS Safari/Firefox by design).
   const install = useInstallAvailability();
+  // D-29: the palette also finds followed series and runs the queue
+  // (fetched only while the palette is open)
+  const favorites = useFavorites(props.open);
+  const bulk = useJobBulkAction();
 
   const close = (): void => {
     props.onOpenChange(false);
@@ -172,6 +186,36 @@ export function CommandPalette(props: {
         })),
     [modules.data, needle],
   );
+
+  const favoriteHits = useMemo(
+    (): readonly FavoriteT[] =>
+      needle === ''
+        ? []
+        : (favorites.data?.favorites ?? [])
+            .filter((favorite): boolean => (favorite.title ?? favorite.url).toLowerCase().includes(needle))
+            .slice(0, SITE_RESULTS_CAP),
+    [favorites.data, needle],
+  );
+
+  const onBulk = (action: 'pause' | 'resume'): void => {
+    bulk.mutate(
+      { action, scope: 'all' },
+      {
+        onSuccess: (result): void => {
+          void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+          const n = result.affected;
+          toast.success(
+            action === 'pause'
+              ? `Paused ${String(n)} ${n === 1 ? 'download' : 'downloads'}.`
+              : `Resumed ${String(n)} ${n === 1 ? 'download' : 'downloads'}.`,
+          );
+        },
+        onError: (error): void => {
+          toast.error(`${action === 'pause' ? 'Pause' : 'Resume'} all failed: ${error.message}`);
+        },
+      },
+    );
+  };
 
   const onSyncAll = (): void => {
     toast.message('Syncing all catalogs…');
@@ -322,6 +366,51 @@ export function CommandPalette(props: {
           </>
         ) : null}
 
+        {needle !== '' && !urlShaped ? (
+          <>
+            {favoriteHits.length > 0 ? (
+              <CommandGroup heading="Favorites" className={GROUP_RULE}>
+                {favoriteHits.map((favorite): ReactElement => (
+                  <CommandItem
+                    key={favorite.id}
+                    value={`Open followed ${favorite.title ?? favorite.url}`}
+                    onSelect={(): void => {
+                      runAndClose((): void => {
+                        navigateToManga({
+                          module: favorite.moduleId,
+                          url: favorite.url,
+                          ...(favorite.title !== null ? { title: favorite.title } : {}),
+                        });
+                      });
+                    }}
+                    data-testid="palette-favorite"
+                  >
+                    <Heart aria-hidden="true" />
+                    <span className="max-w-80 truncate">{favorite.title ?? favorite.url}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            ) : null}
+            {/* D-29: never a dead end — the query searches every site. The
+             * value carries the query so cmdk's filter always keeps it. */}
+            <CommandGroup heading="Search" className={GROUP_RULE}>
+              <CommandItem
+                value={`Search all sites for ${query.trim()}`}
+                keywords={[query.trim()]}
+                onSelect={(): void => {
+                  runAndClose((): void => {
+                    navigate('browse', { q: query.trim() });
+                  });
+                }}
+                data-testid="palette-search-all"
+              >
+                <Search aria-hidden="true" />
+                Search all sites for “{query.trim()}”
+              </CommandItem>
+            </CommandGroup>
+          </>
+        ) : null}
+
         <CommandGroup heading="Actions" className={GROUP_RULE}>
           {/* [crystal-nectar-pricks] the universal front door from the
            * palette: a URL-shaped query folds INTO the item's value —
@@ -385,6 +474,32 @@ export function CommandPalette(props: {
           >
             <Heart aria-hidden="true" />
             Check favorites for new chapters
+          </CommandItem>
+          <CommandItem
+            value="Pause all downloads"
+            keywords={['stop', 'queue']}
+            onSelect={(): void => {
+              runAndClose((): void => {
+                onBulk('pause');
+              });
+            }}
+            data-testid="palette-action-pause-all"
+          >
+            <Pause aria-hidden="true" />
+            Pause all downloads
+          </CommandItem>
+          <CommandItem
+            value="Resume all downloads"
+            keywords={['start', 'queue']}
+            onSelect={(): void => {
+              runAndClose((): void => {
+                onBulk('resume');
+              });
+            }}
+            data-testid="palette-action-resume-all"
+          >
+            <Play aria-hidden="true" />
+            Resume all downloads
           </CommandItem>
           <CommandItem
             value="Toggle theme"

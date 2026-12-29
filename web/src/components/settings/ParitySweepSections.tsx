@@ -278,7 +278,8 @@ export function DiagnosticsSection(): ReactElement {
         Diagnostics
       </h2>
       <p className="mb-2 text-xs text-muted-foreground">
-        Structured logging (applies live). The live log viewer is planned for v0.4.
+        Structured logging to the server’s standard output (applies live). There is no in-app log
+        viewer: read it with <code>docker logs</code> or your service manager.
       </p>
       <form
         className="flex flex-wrap items-end gap-4 rounded-lg border bg-surface/40 p-4"

@@ -218,11 +218,21 @@ export function useSettings(): UseQueryResult<SettingsT, ApiError> {
   });
 }
 
+/**
+ * PUT /api/settings/proxy. The response IS the new settings snapshot:
+ * it replaces the cached one so the editor (which falls back to the
+ * cached proxy once its draft clears) shows what was saved, not the
+ * pre-save value (L-04: the form read "none" until a reload).
+ */
 export function useUpdateProxy(): UseMutationResult<SettingsT, ApiError, ProxySettingsUpdateT> {
   const client = useApiClient();
+  const queryClient = useQueryClient();
   return useMutation<SettingsT, ApiError, ProxySettingsUpdateT>({
     mutationFn: (proxy): Promise<SettingsT> =>
       unwrap(client.PUT('/api/settings/proxy', { body: proxy })),
+    onSuccess: (next): void => {
+      queryClient.setQueryData(['settings'], next);
+    },
   });
 }
 
@@ -1326,11 +1336,18 @@ export interface DownloadBatchInput {
   readonly chapters: 'all' | readonly string[];
   readonly paused?: boolean;
   readonly saveTo?: string;
+  /** Override the per-(module, manga) download-all key — a caller whose
+   * explicit selection differs between clicks (the Inbox "Download all"
+   * of a series) keys by the selection, so it never collides (409) with
+   * an earlier, different batch of the same series. */
+  readonly idempotencyKey?: string;
 }
 
 export interface DownloadBatchResult {
   readonly jobs: readonly JobT[];
   readonly replayed: boolean;
+  /** Finished chapters the server did not enqueue (absent = none). */
+  readonly skipped: readonly string[];
 }
 
 /**
@@ -1368,7 +1385,7 @@ export function useCreateDownloadBatch(): UseMutationResult<
             moduleId: input.moduleId,
             mangaUrl: input.mangaUrl,
             chapters: input.chapters === 'all' ? 'all' : [...input.chapters],
-            idempotencyKey: downloadAllBatchKey(input.moduleId, input.mangaUrl),
+            idempotencyKey: input.idempotencyKey ?? downloadAllBatchKey(input.moduleId, input.mangaUrl),
             ...(input.mangaTitle !== undefined && input.mangaTitle !== '' ? { mangaTitle: input.mangaTitle } : {}),
             ...(input.paused !== undefined ? { paused: input.paused } : {}),
             ...(input.saveTo !== undefined && input.saveTo !== '' ? { saveTo: input.saveTo } : {}),
@@ -1378,6 +1395,7 @@ export function useCreateDownloadBatch(): UseMutationResult<
       return {
         jobs: result.jobs,
         replayed: result.replayed,
+        skipped: result.skipped ?? [],
       };
     },
   });
@@ -1828,6 +1846,8 @@ export function useUpdateFavoritesSchedulerSettings(): UseMutationResult<
 export interface FavoriteState {
   /** The matching favorite row id (LowerCase(ModuleID+Link)), undefined when absent. */
   readonly favoriteId: string | undefined;
+  /** The matching favorite row (undefined when absent). */
+  readonly favorite: FavoriteT | undefined;
   readonly isFavorited: boolean;
   readonly isMutating: boolean;
   readonly error: ApiError | null;
@@ -1856,6 +1876,7 @@ export function useFavoriteState(moduleId: string, url: string): FavoriteState {
   );
   return {
     favoriteId: match?.id,
+    favorite: match,
     isFavorited: match !== undefined,
     isMutating: createFavorite.isPending || deleteFavorite.isPending,
     error: createFavorite.error ?? deleteFavorite.error ?? null,

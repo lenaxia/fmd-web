@@ -140,7 +140,7 @@ describe('install-progress — the ONE copy table (R6)', (): void => {
     expect(installTerminalMessage('MangaDex', 'unchanged')).toBe('MangaDex catalog ready');
     expect(installTerminalMessage('MangaDex', 'failed')).toBe('MangaDex catalog install FAILED');
     expect(installTerminalMessage('MangaDex', 'no-catalog')).toBe(
-      'MangaDex: no list is available for this site yet.',
+      'MangaDex: no list is available for this site yet. Paste a title’s URL to open it.',
     );
   });
 

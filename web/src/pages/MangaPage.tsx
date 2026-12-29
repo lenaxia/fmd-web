@@ -11,8 +11,9 @@
  * invert/select-new/tinting) and the enqueue extras row
  * (cbAddAsStopped :1110 + edSaveTo, pas:5613).
  */
-import { useEffect, useMemo, useState, type ChangeEvent, type ReactElement } from 'react';
-import { ArrowLeft, ExternalLink, Heart, HeartOff, ListPlus } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactElement } from 'react';
+import { ArrowLeft, Download, ExternalLink, Heart, HeartOff, ListPlus } from 'lucide-react';
+import { toast } from 'sonner';
 import { useCreateDownloadJob, useDownloadedSet, useFavoriteState, useLiveInfo, useTitleFiles } from '../api/hooks';
 import { dryRunJson } from '../api/dry-run';
 import {
@@ -25,6 +26,7 @@ import {
 } from '../state/chapter-view-state';
 import { coverSrc } from '../api/cover';
 import { FilesSection } from '@/components/library/FilesSection';
+import { DeleteFavoriteDialog } from '@/components/favorites/DeleteFavoriteDialog';
 import { CoverImage } from '@/components/manga/CoverImage';
 import { ChapterToolbar } from '@/components/manga/ChapterToolbar';
 import { EnqueueOptions, loadSaveTo, type EnqueueExtras } from '@/components/manga/EnqueueOptions';
@@ -37,9 +39,28 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from 'cn';
-import { hasInAppHistory, navigate, type Route } from '../router';
+import { hasInAppHistory, navigate, routeToHash, type Route } from '../router';
 import { pushRecentManga } from '../state/recents';
 import { MANGAINFO_TITLE_PLACEHOLDER } from '@fmd/contract';
+import { mangaStatusLabel } from '../state/manga-status';
+
+const CHAPTER_ASCENDING_KEY = 'fmd.chapter-list-ascending';
+
+function loadChapterAscending(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(CHAPTER_ASCENDING_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function saveChapterAscending(ascending: boolean): void {
+  try {
+    globalThis.localStorage?.setItem(CHAPTER_ASCENDING_KEY, ascending ? 'true' : 'false');
+  } catch {
+    // storage unavailable (private mode): the choice lasts this page only
+  }
+}
 
 /**
  * The title a follow stores: the site's, unless GetInfo only produced its
@@ -78,8 +99,20 @@ export function MangaPage(props: { route: Route }): ReactElement {
     return map;
   }, [titleFiles.data]);
   const favorite = useFavoriteState(moduleId, url);
+  const [unfollowOpen, setUnfollowOpen] = useState(false);
   const [selected, setSelected] = useState<readonly number[]>([]);
-  const [view, setView] = useState<ChapterViewOptions>(DEFAULT_CHAPTER_VIEW_OPTIONS);
+  // D-24: the sort order is remembered like FMD2's
+  // general/SortChapterListAscending (frmMain.pas:1562 write, :5822 read,
+  // default True — Ascending stays the first-run default).
+  const [view, setViewState] = useState<ChapterViewOptions>(
+    (): ChapterViewOptions => ({ ...DEFAULT_CHAPTER_VIEW_OPTIONS, ascending: loadChapterAscending() }),
+  );
+  const setView = (next: ChapterViewOptions): void => {
+    setViewState(next);
+    saveChapterAscending(next.ascending);
+  };
+  // D-24: the last checkbox clicked — the anchor of a Shift-click range
+  const rangeAnchor = useRef<number | null>(null);
   const [extras, setExtras] = useState<EnqueueExtras>({ paused: false, saveTo: '' });
   const createJob = useCreateDownloadJob();
 
@@ -160,8 +193,20 @@ export function MangaPage(props: { route: Route }): ReactElement {
       }),
     );
 
-  const onCheck = (index: number, checked: boolean): void => {
-    setSelected((prev) => (checked ? [...prev, index] : prev.filter((i): boolean => i !== index)));
+  // D-24: Shift-click checks (or unchecks) every VISIBLE chapter between
+  // the last click and this one — FMD2's chapter tree multi-select.
+  const onCheck = (index: number, checked: boolean, shift: boolean): void => {
+    const anchor = rangeAnchor.current;
+    rangeAnchor.current = index;
+    setSelected((prev): readonly number[] => {
+      const from = shift && anchor !== null ? visible.indexOf(anchor) : -1;
+      const to = visible.indexOf(index);
+      const range =
+        from >= 0 && to >= 0 ? visible.slice(Math.min(from, to), Math.max(from, to) + 1) : [index];
+      return checked
+        ? [...new Set([...prev, ...range])]
+        : prev.filter((i): boolean => !range.includes(i));
+    });
   };
 
   const enqueue = async (): Promise<void> => {
@@ -186,10 +231,21 @@ export function MangaPage(props: { route: Route }): ReactElement {
     setSelected([]);
   };
 
-  const toggleFavorite = (): void => {
-    void (favorite.isFavorited
-      ? favorite.remove()
-      : favorite.add({ title: knownTitle(info.data?.title, title) }));
+  // L-10 / D-21: Follow says so, offers auto-download like the paste
+  // preview, and Unfollow asks first (FMD2 confirms a favorite delete;
+  // the same dialog as the Favorites page).
+  const follow = async (autoDownload: boolean): Promise<void> => {
+    const name = knownTitle(info.data?.title, title) || 'this manga';
+    try {
+      await favorite.add({ title: knownTitle(info.data?.title, title), ...(autoDownload ? { autoDownload: true } : {}) });
+      toast.success(
+        autoDownload
+          ? `Following ${name} with auto-download — new chapters download by themselves.`
+          : `Following ${name} — new chapters land in your Inbox.`,
+      );
+    } catch {
+      // the error banner under the buttons names the cause
+    }
   };
 
   return (
@@ -219,7 +275,7 @@ export function MangaPage(props: { route: Route }): ReactElement {
         }}
       >
         <ArrowLeft aria-hidden="true" />
-        ← Back to browse
+        Back to browse
       </Button>
 
       {info.isPending ? (
@@ -248,7 +304,8 @@ export function MangaPage(props: { route: Route }): ReactElement {
 
       {info.data !== undefined ? (
         <article className="manga-info">
-          <PageHeader title={shownTitle} description={info.data.summary || undefined} />
+          {/* D-23: the summary reads once, in the details card */}
+          <PageHeader title={shownTitle} />
 
           <Card className="mb-6">
             {/* [UX-AUDIT M-4] on phones the cover stacks ABOVE the
@@ -277,7 +334,7 @@ export function MangaPage(props: { route: Route }): ReactElement {
                   <dt className="font-medium text-muted-foreground">Genres</dt>
                   <dd>{info.data.genres !== '' ? info.data.genres : <span className="text-muted-foreground">Unknown</span>}</dd>
                   <dt className="font-medium text-muted-foreground">Status</dt>
-                  <dd>{info.data.status !== '' ? info.data.status : <span className="text-muted-foreground">Unknown</span>}</dd>
+                  <dd>{info.data.status !== '' ? mangaStatusLabel(info.data.status) : <span className="text-muted-foreground">Unknown</span>}</dd>
                   <dt className="font-medium text-muted-foreground">Chapters</dt>
                   <dd>{info.data.numChapter}</dd>
                   {info.data.summary !== '' ? (
@@ -299,17 +356,51 @@ export function MangaPage(props: { route: Route }): ReactElement {
                       Read online
                     </a>
                   ) : null}
-                  <Button
-                    type="button"
-                    variant={favorite.isFavorited ? 'secondary' : 'default'}
-                    size="sm"
-                    aria-pressed={favorite.isFavorited}
-                    onClick={toggleFavorite}
-                    disabled={favorite.isMutating}
-                  >
-                    {favorite.isFavorited ? <HeartOff aria-hidden="true" /> : <Heart aria-hidden="true" />}
-                    {favorite.isFavorited ? 'Following' : 'Follow'}
-                  </Button>
+                  {favorite.isFavorited ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      aria-pressed={true}
+                      onClick={(): void => {
+                        setUnfollowOpen(true);
+                      }}
+                      disabled={favorite.isMutating}
+                      data-testid="manga-following"
+                    >
+                      <HeartOff aria-hidden="true" />
+                      Following
+                    </Button>
+                  ) : (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        aria-pressed={false}
+                        onClick={(): void => {
+                          void follow(false);
+                        }}
+                        disabled={favorite.isMutating}
+                        data-testid="manga-follow"
+                      >
+                        <Heart aria-hidden="true" />
+                        Follow
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={(): void => {
+                          void follow(true);
+                        }}
+                        disabled={favorite.isMutating}
+                        data-testid="manga-follow-auto"
+                      >
+                        <Download aria-hidden="true" />
+                        Follow + auto-download
+                      </Button>
+                    </>
+                  )}
                 </div>
                 {favorite.error !== null ? <div className="mt-2"><ErrorBanner error={favorite.error} /></div> : null}
               </div>
@@ -374,7 +465,15 @@ export function MangaPage(props: { route: Route }): ReactElement {
             <p role="status" aria-live="polite" className="mb-3 text-sm">
               Job <code className="rounded bg-surface px-1 py-0.5 font-mono text-xs">{createJob.data.job.id}</code> queued
               {createJob.data.job.paused === true ? ' (paused; resume it from Downloads)' : ''}
-              {createJob.data.job.idempotencyKey !== undefined ? ' (idempotency key recorded)' : ''}.
+              {createJob.data.job.idempotencyKey !== undefined ? ' (idempotency key recorded)' : ''}.{' '}
+              {/* L-10: the enqueue names where to follow it */}
+              <a
+                href={routeToHash('downloads')}
+                className="font-medium text-(--primary) underline-offset-2 hover:underline"
+                data-testid="manga-enqueue-downloads-link"
+              >
+                View in Downloads
+              </a>
             </p>
           ) : null}
 
@@ -418,7 +517,9 @@ export function MangaPage(props: { route: Route }): ReactElement {
                       className="size-4 accent-(--primary)"
                       checked={selected.includes(i)}
                       onChange={(e: ChangeEvent<HTMLInputElement>): void => {
-                        onCheck(i, e.target.checked);
+                        // a checkbox's change rides the click: its shiftKey is the range modifier
+                        const native = e.nativeEvent as Partial<MouseEvent>;
+                        onCheck(i, e.target.checked, native.shiftKey === true);
                       }}
                     />{' '}
                     <span className={cn('min-w-0 flex-1 truncate', isDownloaded && 'text-muted-foreground')}>
@@ -454,20 +555,32 @@ export function MangaPage(props: { route: Route }): ReactElement {
           />
 
           <Separator className="my-6" />
-          <h2 className="text-lg font-semibold">Download request preview</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {selected.length === 0
-              ? 'Select chapters to preview the exact request bodies (nothing is sent).'
-              : `${selected.length} request body(s) that Download would POST to /api/jobs/download:`}
-          </p>
-          <pre
-            aria-label="Download request preview"
-            className="mt-2 overflow-x-auto rounded-lg border bg-surface p-3 font-mono text-xs whitespace-pre-wrap"
-          >
-            {selected.length === 0 ? '(no chapters selected)' : dryRuns.join('\n\n')}
-          </pre>
+          {/* D-23: a developer aid, collapsed by default (API users
+           * read it; nobody else needs it in the page flow). */}
+          <details data-testid="download-request-preview">
+            <summary className="cursor-pointer text-sm font-medium text-muted-foreground max-md:min-h-touch-target">
+              Developer: download request preview
+            </summary>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {selected.length === 0
+                ? 'Select chapters to preview the exact request bodies (nothing is sent).'
+                : `${selected.length} request body(s) that Download would POST to /api/jobs/download:`}
+            </p>
+            <pre
+              aria-label="Download request preview"
+              className="mt-2 overflow-x-auto rounded-lg border bg-surface p-3 font-mono text-xs whitespace-pre-wrap"
+            >
+              {selected.length === 0 ? '(no chapters selected)' : dryRuns.join('\n\n')}
+            </pre>
+          </details>
         </article>
       ) : null}
+      <DeleteFavoriteDialog
+        favorite={unfollowOpen ? (favorite.favorite ?? null) : null}
+        onClose={(): void => {
+          setUnfollowOpen(false);
+        }}
+      />
     </section>
   );
 }

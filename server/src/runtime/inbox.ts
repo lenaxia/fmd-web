@@ -31,9 +31,20 @@
  * housekeeping (`purge`, hourly from the runtime assembly), never a
  * read side effect.
  *
+ * ORDER WITHIN A DETECTION (L-07): one check stamps all its chapters
+ * with the same `detected_at`, so the tiebreak decides the feed order.
+ * It is `seq` (the arrival sequence, assigned in the order the check
+ * engine hands the chapters over — the site's chapter-list order,
+ * which FMD2 modules normalize oldest-first, e.g. MangaKatana.lua:87
+ * `ChapterLinks.Reverse()`), DESCENDING: the newest chapter leads. The
+ * old tiebreak was `chapter_key` ASC — the link as TEXT, which put
+ * "…/chapter-1203" between "…/chapter-1000" and "…/chapter-991". An
+ * explicit column, not the implicit rowid: VACUUM (the settings scrub)
+ * may renumber rowids.
+ *
  * §9 table `inbox_event(chapter_key PK, module_id, manga_key,
  * manga_url, manga_title, cover_link, chapter_link, chapter_label,
- * detected_at, seen_at)` in app.db — same better-sqlite3 sync
+ * detected_at, seen_at, seq)` in app.db — same better-sqlite3 sync
  * discipline as the library/favorites stores (single-statement
  * writes, safe to call fire-and-forget from the check path).
  */
@@ -111,7 +122,7 @@ export interface InboxPage {
 
 /**
  * Keyset cursor over a view's sort order — (`detected_at` DESC,
- * `chapter_key` ASC) for `new`, (`seen_at` DESC, `chapter_key` ASC) for
+ * `seq` DESC) for `new`, (`seen_at` DESC, `seq` DESC) for
  * `archive`: the next page starts strictly AFTER the last row served.
  * Stable under concurrent writes: newly detected (or newly acknowledged)
  * rows sort ahead of the cursor and never shift or repeat later pages;
@@ -121,17 +132,23 @@ export interface InboxPage {
 interface InboxCursor {
   readonly view: 'new' | 'archive';
   readonly at: number;
-  readonly key: string;
+  readonly seq: number;
 }
 
 function parseInboxCursor(raw: string, view: 'new' | 'archive'): InboxCursor {
   const record = decodeCursor(raw);
   const at = record['at'];
-  const key = record['key'];
-  if (record['view'] !== view || typeof at !== 'number' || !Number.isSafeInteger(at) || typeof key !== 'string' || key === '') {
+  const seq = record['seq'];
+  if (
+    record['view'] !== view ||
+    typeof at !== 'number' ||
+    !Number.isSafeInteger(at) ||
+    typeof seq !== 'number' ||
+    !Number.isSafeInteger(seq)
+  ) {
     throw new ApiError(400, 'bad_request', `invalid cursor for the ${view} view`);
   }
-  return { view, at, key };
+  return { view, at, seq };
 }
 
 /** The app-level seam the API layer consumes (tests inject fakes). */
@@ -176,6 +193,16 @@ export function ensureInboxSchema(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS inbox_event_manga_seen_idx
       ON inbox_event (manga_key, seen_at);
   `);
+  // [L-07] additive `seq` (the arrival sequence). Rows from before it
+  // take their rowid: insertion order, which is what it encodes.
+  const columns = db.prepare('PRAGMA table_info(inbox_event)').all() as { name: string }[];
+  if (!columns.some((column): boolean => column.name === 'seq')) {
+    db.transaction((): void => {
+      db.exec('ALTER TABLE inbox_event ADD COLUMN seq INTEGER');
+      db.exec('UPDATE inbox_event SET seq = rowid');
+    })();
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS inbox_event_seq_idx ON inbox_event (seq)');
 }
 
 interface RowShape {
@@ -189,6 +216,7 @@ interface RowShape {
   readonly chapter_label: string;
   readonly detected_at: number;
   readonly seen_at: number | null;
+  readonly seq: number;
 }
 
 function toEntry(row: RowShape): InboxEntry {
@@ -226,19 +254,20 @@ export class SqliteInboxService implements InboxService {
     this.insertIgnore = db.prepare(
       `INSERT INTO inbox_event (
          chapter_key, module_id, manga_key, manga_url, manga_title,
-         cover_link, chapter_link, chapter_label, detected_at, seen_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+         cover_link, chapter_link, chapter_label, detected_at, seen_at, seq
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL,
+         (SELECT COALESCE(MAX(seq), 0) + 1 FROM inbox_event))
        ON CONFLICT(chapter_key) DO NOTHING`,
     );
     this.listNewRows = db.prepare(
       `SELECT * FROM inbox_event WHERE seen_at IS NULL
-       ORDER BY detected_at DESC, chapter_key ASC
+       ORDER BY detected_at DESC, seq DESC
        LIMIT @limit`,
     );
     this.listNewRowsAfter = db.prepare(
       `SELECT * FROM inbox_event WHERE seen_at IS NULL
-         AND (detected_at < @at OR (detected_at = @at AND chapter_key > @key))
-       ORDER BY detected_at DESC, chapter_key ASC
+         AND (detected_at < @at OR (detected_at = @at AND seq < @seq))
+       ORDER BY detected_at DESC, seq DESC
        LIMIT @limit`,
     );
     this.ackOneRow = db.prepare(
@@ -248,14 +277,14 @@ export class SqliteInboxService implements InboxService {
     this.listArchiveRows = db.prepare(
       `SELECT * FROM inbox_event
        WHERE seen_at IS NOT NULL AND seen_at >= @floor
-       ORDER BY seen_at DESC, chapter_key ASC
+       ORDER BY seen_at DESC, seq DESC
        LIMIT @limit`,
     );
     this.listArchiveRowsAfter = db.prepare(
       `SELECT * FROM inbox_event
        WHERE seen_at IS NOT NULL AND seen_at >= @floor
-         AND (seen_at < @at OR (seen_at = @at AND chapter_key > @key))
-       ORDER BY seen_at DESC, chapter_key ASC
+         AND (seen_at < @at OR (seen_at = @at AND seq < @seq))
+       ORDER BY seen_at DESC, seq DESC
        LIMIT @limit`,
     );
     this.countNewRows = db.prepare(
@@ -302,7 +331,7 @@ export class SqliteInboxService implements InboxService {
     const params: Record<string, number | string> = { limit };
     if (after !== undefined) {
       params['at'] = after.at;
-      params['key'] = after.key;
+      params['seq'] = after.seq;
     }
     if (view === 'archive') {
       params['floor'] = now - INBOX_ARCHIVE_WINDOW_MS;
@@ -327,7 +356,7 @@ export class SqliteInboxService implements InboxService {
             nextCursor: encodeCursor({
               view,
               at: view === 'archive' ? (last.seen_at ?? 0) : last.detected_at,
-              key: last.chapter_key,
+              seq: last.seq,
             }),
           }
         : {}),

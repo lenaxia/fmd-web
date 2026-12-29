@@ -30,6 +30,8 @@ export interface ListPanelProps<T> {
   readonly className?: string;
   readonly rowClassName?: string;
   readonly ariaLabel?: string;
+  /** `data-testid` on the list element (both branches). */
+  readonly testId?: string;
   /** Virtualized-branch scroll container height (CSS length). */
   readonly viewportHeight?: string;
   readonly estimateSize?: (index: number) => number;
@@ -67,6 +69,7 @@ export function ListPanel<T>(props: ListPanelProps<T>): ReactElement {
           <ul
             className={listClasses}
             aria-label={props.ariaLabel}
+            data-testid={props.testId}
             style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}
           >
             {virtualizer.getVirtualItems().map((virtualRow): ReactElement => {
@@ -95,7 +98,7 @@ export function ListPanel<T>(props: ListPanelProps<T>): ReactElement {
           </ul>
         </div>
       ) : (
-        <ul className={cn(listClasses, 'divide-y divide-border/60')} aria-label={props.ariaLabel}>
+        <ul className={cn(listClasses, 'divide-y divide-border/60')} aria-label={props.ariaLabel} data-testid={props.testId}>
           {props.items.map((item, index): ReactElement => {
             const liProps = props.liProps?.(item, index);
             return (

@@ -30,7 +30,9 @@ import type { ModuleSummaryT, CatalogSyncOneT } from '../../api/hooks';
 import { useProvisionCatalog, type ProvisionCatalogInput } from '../../api/hooks';
 import type { ApiError } from '../../api/errors';
 import { type ProgressToastHandle } from '@/components/patterns/ProgressToast';
+import { markNoCatalog } from '../../state/no-catalog-sites';
 import {
+  catalogSyncOneTerminal,
   InstallProgressWatch,
   settleInstallToast,
   failInstallToast,
@@ -90,6 +92,9 @@ export function InstallCatalogCore(props: {
                 void queryClient.invalidateQueries({ queryKey: ['modules'] });
                 void queryClient.invalidateQueries({ queryKey: ['search-all'] });
                 void queryClient.invalidateQueries({ queryKey: ['catalog'] });
+                if (catalogSyncOneTerminal(data.result) === 'no-catalog') {
+                  markNoCatalog(props.module.id);
+                }
                 const outcome = settleInstallToast(toast.current, props.module.name, data.result);
                 toast.current = null;
                 setWatching(null);

@@ -92,6 +92,23 @@ export function categoryLabel(category: string): string {
   return isAdultCategory(trimmed) ? 'Adult' : trimmed;
 }
 
+/**
+ * L-09 (SFW first): adult content is opt-in (story 29 — no adult
+ * starter), so no site list LEADS with it. A→Z put 'Adult' right below
+ * Preferred. This rank sorts the Adult group after every other
+ * category; callers break ties with their own A→Z compare.
+ */
+export function adultLastRank(category: string): number {
+  return isAdultCategory(category) ? 1 : 0;
+}
+
+/** Category display labels A→Z (code-unit order) with Adult last. */
+export function compareCategoryLabels(a: string, b: string): number {
+  const byRank = adultLastRank(a) - adultLastRank(b);
+  if (byRank !== 0) return byRank;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export function hFacetOf(module: ModuleSummaryT): HFacetValue {
   return isAdultCategory(module.category) ? 'h' : 'safe';
 }
@@ -214,7 +231,11 @@ export function facetCounts(modules: readonly ModuleSummaryT[], filter: ModuleFi
     a.value < b.value ? -1 : a.value > b.value ? 1 : 0;
   const entries = (map: Map<string, number>): readonly FacetValueCount[] =>
     [...map.entries()].map(([value, count]): FacetValueCount => ({ value, count })).sort(byValue);
-  return { lang: entries(lang), h: entries(h), setup: entries(setup), catalog: entries(catalog), avail: entries(avail) };
+  // SFW first (L-09): 'safe' (Standard) before 'h' (Adult), and the
+  // Adult language chip after every real language
+  const hEntries = [...entries(h)].sort((a, b): number => Number(a.value === 'h') - Number(b.value === 'h'));
+  const langEntries = [...entries(lang)].sort((a, b): number => adultLastRank(a.value) - adultLastRank(b.value));
+  return { lang: langEntries, h: hEntries, setup: entries(setup), catalog: entries(catalog), avail: entries(avail) };
 }
 
 export const H_FACET_LABELS: Readonly<Record<HFacetValue, string>> = {

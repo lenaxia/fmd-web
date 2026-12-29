@@ -85,6 +85,7 @@ import { mirrorCountsByName, originLabel } from '../state/site-management';
 import {
   facetCounts,
   filterModules,
+  adultLastRank,
   categoryLabel,
   languageOf,
   parseModuleFilter,
@@ -760,7 +761,10 @@ export function SettingsPage(): ReactElement {
   // row carries the site's TRUE mirror count (×N) under any facet —
   // registry truth, not view truth; unique names carry no signal.
   const mirrorCounts = mirrorCountsByName(list);
+  // L-09 (SFW first): the Adult group sorts after every other category.
   const sorted = [...filtered].sort((a, b): number => {
+    const byAdult: number = adultLastRank(a.category) - adultLastRank(b.category);
+    if (byAdult !== 0) return byAdult;
     const byCategory: number = categoryLabel(a.category).localeCompare(categoryLabel(b.category));
     return byCategory !== 0 ? byCategory : a.name.localeCompare(b.name);
   });

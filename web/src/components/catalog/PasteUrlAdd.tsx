@@ -30,6 +30,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { motionSafeScrollBehavior } from '@/state/use-media-query';
+import { mangaStatusLabel } from '../../state/manga-status';
 
 /** The typed failures that get HUMAN guidance (never a bare 500 page). */
 interface ResolveError {
@@ -283,7 +284,7 @@ export function PasteUrlAdd(): ReactElement {
                 {siteName !== undefined ? <WebsiteBadge siteName={siteName} siteId={preview.moduleId} /> : null}
                 <span className="text-xs text-muted-foreground">
                   {String(preview.numChapter)} chapter{preview.numChapter === 1 ? '' : 's'}
-                  {preview.status !== '' ? ` · ${preview.status}` : ''}
+                  {preview.status !== '' ? ` · ${mangaStatusLabel(preview.status)}` : ''}
                 </span>
               </div>
               {preview.altTitles !== '' ? (

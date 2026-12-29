@@ -18,6 +18,7 @@
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { navigateToManga } from '../../router';
 import { isNewEntry } from '../../state/highlight-new';
+import { mangaStatusLabel } from '../../state/manga-status';
 import { useMediaQuery } from '../../state/use-media-query';
 import { coverSrc } from '../../api/cover';
 import { CoverImage } from '@/components/manga/CoverImage';
@@ -87,7 +88,7 @@ export function entryAccent(
   opts: { highlightNew: boolean; newDays?: number | undefined },
 ): { readonly accent: 'new' | 'completed' | undefined; readonly showNewBadge: boolean } {
   const withinWindow: boolean = isNewEntry(entry.jdn, opts.newDays);
-  if (entry.status === 'Completed') {
+  if (mangaStatusLabel(entry.status) === 'Completed') {
     return { accent: 'completed', showNewBadge: false };
   }
   if (opts.highlightNew && withinWindow) {
@@ -187,7 +188,7 @@ export function CatalogEntryRow(props: CatalogEntryRowProps): ReactElement {
         }
         meta={
           <span className="entry-meta">
-            {entry.authors !== '' ? entry.authors : 'unknown author'} · {entry.status} · {entry.numChapter} chapters
+            {entry.authors !== '' ? entry.authors : 'unknown author'} · {mangaStatusLabel(entry.status)} · {entry.numChapter} chapters
           </span>
         }
         trailing={

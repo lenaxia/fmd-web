@@ -15,7 +15,7 @@ Verdicts are measured against the invariants (§C). **keep** = serves its workfl
 | **App shell** — header + tab row + bottom nav | global | one persistent identity: brand, 6 destinations, theme toggle | all | **resolved (I4)** — Library folded under Downloads as a segmented view (`tsk-surging-deckhand-recants`); nav = Inbox · Browse · Favorites · Downloads · Attention · Settings |
 | **App shell** — command palette | ⌘K / `/` | jump to any page, search, site, or action | all | keep |
 | **App shell** — first-run bootstrap banner | global | D20 module/catalog sync progress on a virgin data dir | W1 | keep |
-| **Inbox** — the new-chapters feed | `#/inbox` (default route) | what arrived since you last looked, one row per chapter, per-row Seen + Caught-up | W4 | keep |
+| **Inbox** — the new-chapters feed | `#/inbox` (default route) | what arrived since you last looked, grouped by series (newest chapter first), per-row Seen, per-series Download all / Seen all + Caught-up | W4 | keep |
 | **Inbox** — archive view | `#/inbox?view=archive` | the 30-day seen history | W4 | keep |
 | **Inbox** — caught-up empty state | `#/inbox` (empty) | celebrate being caught up | W4 | keep — **R7 landed (`tsk-remote-papaya-folds`)**: the card names W4's exit as an action ('Browse for something new' → `#/browse`), pinned by unit + e2e + the empty-state-action gate |
 | **Browse — search home** | `#/browse` | the front door: search every installed catalog at once, recents + category chips idle | W2 | keep |
