@@ -55,4 +55,9 @@ describe('JobRow title fallback', (): void => {
     expect(container.querySelector('.job-title')).toHaveTextContent('Uninstalled site · Chapter 1');
     expect(container.textContent).not.toContain(HEX_ID);
   });
+
+  it('a job with no names at all (the API cookbook shape) shows its chapter link', (): void => {
+    const { container } = row({ siteName: 'MangaKakalot', payload: { chapterLink: '/manga/x/chapter-1' } });
+    expect(container.querySelector('.job-title')).toHaveTextContent('MangaKakalot · /manga/x/chapter-1');
+  });
 });

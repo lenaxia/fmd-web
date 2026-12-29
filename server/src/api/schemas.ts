@@ -1043,10 +1043,11 @@ export const AllSitesSearchQuerySchema = z
      */
     sites: z.array(SiteIdSchema).max(64).optional(),
     /**
-     * Opaque union walk cursor. v2 (ranked walk): carries per-site
-     * scan starts plus the emitted-family digest ledger, so its bytes
-     * scale with the window width (2 × limit per site) — capped at
-     * 16 KiB, still a bounded request surface.
+     * Opaque union walk cursor. v3 (exact walk): carries per-site
+     * scan starts, the served positions ahead of them and a bounded
+     * sibling-family digest ledger, so its bytes scale with the window
+     * width (2 × limit per site) — capped at 16 KiB, still a bounded
+     * request surface.
      */
     cursor: z.string().max(16384).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(20),

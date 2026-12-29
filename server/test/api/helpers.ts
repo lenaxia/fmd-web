@@ -152,6 +152,11 @@ export class InMemoryCatalogStore implements CatalogStore {
     return hasMore ? { ...page, nextCursor: encodeCursor({ o: offset + limit }) } : page;
   }
 
+  titleForLink(catalogId: ModuleId, link: string): string | undefined {
+    const title = this.entries.get(catalogId)?.find((entry) => entry.link === link)?.title;
+    return title !== undefined && title !== '' ? title : undefined;
+  }
+
   latest(catalogId: ModuleId, query: CatalogBrowseQuery = {}): CatalogPage {
     const entries = this.entries.get(catalogId) ?? [];
     const ordered = [...entries].sort((a, b): number => b.jdn - a.jdn || (a.link < b.link ? -1 : 1));

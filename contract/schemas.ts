@@ -556,3 +556,122 @@ export type WsServerMessageT = z.infer<typeof WsServerMessageSchema>;
 /** Every client → hub frame (currently only the D19 hello). */
 export const WsClientMessageSchema = z.discriminatedUnion('type', [WsHelloMessageSchema]);
 export type WsClientMessageT = z.infer<typeof WsClientMessageSchema>;
+
+// ── outbound webhook payloads (the JSON a receiver is POSTed) ──────────
+//
+// The zod source for every webhook `data` shape and the envelope around
+// it, so the OpenAPI `webhooks` section is generated, never hand-written
+// (types.ts aliases its payload types to these).
+
+/** The event-class discriminator riding every envelope's `event` field. */
+export const WebhookEventClassSchema = z.enum([
+  'chapter.downloaded',
+  'chapter.new',
+  'favorites.digest',
+  'failure.digest',
+  'job.failed',
+  'webhook.test',
+]);
+export type WebhookEventClassT = z.infer<typeof WebhookEventClassSchema>;
+
+/**
+ * `chapter.downloaded` payload — fires INDIVIDUALLY per finalized
+ * chapter (scheduler → download → library → webhook, D1 §1): the
+ * arrival feed's push half. The inbox remains the source of truth.
+ */
+export const ChapterDownloadedDataSchema = z.object({
+  moduleId: z.string().min(1),
+  /** Series title (or the derived segment when the job carried none). */
+  mangaTitle: z.string(),
+  /** The favorite-identity canonical URL of the series. */
+  mangaUrl: z.string(),
+  /** The chapter link — identity per D1 §3 (a chapter IS its link). */
+  chapterLink: z.string(),
+  /** Chapter label when the job carried one (never a parsed number). */
+  chapterName: z.string().optional(),
+  /** 1-based list-ordinal position when the job carried one (D1 §7). */
+  chapterPosition: z.number().int().positive().optional(),
+  /** Finalized artifact file name (basename at the final path). */
+  fileName: z.string(),
+  /** Absolute library path of the finalized artifact. */
+  path: z.string(),
+  /** Artifact size in bytes. */
+  bytes: z.number().int().nonnegative(),
+  /** Archive format extension (zip/cbz/pdf/epub). */
+  format: z.string(),
+  /** The download job that produced the artifact. */
+  jobId: z.string().min(1),
+});
+export type ChapterDownloadedDataT = z.infer<typeof ChapterDownloadedDataSchema>;
+
+/**
+ * `favorites.digest` payload — ONE per completed check sweep (the
+ * scheduler's contiguous busy period; a sweep ends when no favorite is
+ * due at the current clock time and none is in flight).
+ */
+export const FavoritesDigestDataSchema = z.object({
+  /** RFC 3339 stamp of the sweep's first completed check. */
+  startedAt: TimestampSchema,
+  /** RFC 3339 stamp of the sweep's last completed check. */
+  endedAt: TimestampSchema,
+  /** Favorites the sweep checked (skips excluded). */
+  favoritesChecked: z.number().int().nonnegative(),
+  /** New chapters the sweep found across all favorites. */
+  newChaptersFound: z.number().int().nonnegative(),
+  /** Chapters the sweep enqueued for auto-download. */
+  downloadsQueued: z.number().int().nonnegative(),
+  /** Checks that failed in this sweep (count only — the per-site
+   * coalesced detail rides `failure.digest`). */
+  checkFailures: z.number().int().nonnegative(),
+});
+export type FavoritesDigestDataT = z.infer<typeof FavoritesDigestDataSchema>;
+
+/**
+ * `failure.digest` payload — per-SITE coalesced check failures: a dead
+ * site with 50 favorites produces ONE entry per digest window, never
+ * 50. The digest window is 15 minutes per site, keyed on the FIRST
+ * failure; the entry is emitted when the window closes.
+ */
+export const FailureDigestDataSchema = z.object({
+  moduleId: z.string().min(1),
+  /** RFC 3339 stamp of the window's first failure. */
+  windowStartedAt: TimestampSchema,
+  /** RFC 3339 stamp of the window close (digest emission). */
+  windowEndedAt: TimestampSchema,
+  /** Total coalesced check failures in the window. */
+  failureCount: z.number().int().positive(),
+  /** Distinct favorites that failed in the window. */
+  affectedFavoritesCount: z.number().int().positive(),
+  /** Capped sample of affected favorite keys (identity aid, ≤ 5). */
+  affectedFavoritesSample: z.array(z.string()).max(5),
+  /** The window's first failure message. */
+  firstError: z.string(),
+  /** The window's most recent failure message. */
+  lastError: z.string(),
+});
+export type FailureDigestDataT = z.infer<typeof FailureDigestDataSchema>;
+
+/** `webhook.test` payload — the sample event the test-send action ships. */
+export const WebhookTestDataSchema = z.object({ note: z.string() });
+export type WebhookTestDataT = z.infer<typeof WebhookTestDataSchema>;
+
+function webhookEnvelopeSchema<E extends WebhookEventClassT, D extends z.ZodType>(event: E, data: D) {
+  return z.object({
+    /** The event-class discriminator (consumers switch on this). */
+    event: z.literal(event),
+    /** RFC 3339 UTC stamp of when the envelope was built. */
+    sentAt: TimestampSchema,
+    /** The event-class-specific payload. */
+    data,
+  });
+}
+
+/** Every webhook delivery body, one envelope schema per event class. */
+export const WEBHOOK_ENVELOPE_SCHEMAS = {
+  'chapter.downloaded': webhookEnvelopeSchema('chapter.downloaded', ChapterDownloadedDataSchema),
+  'chapter.new': webhookEnvelopeSchema('chapter.new', ChapterNewDataSchema),
+  'favorites.digest': webhookEnvelopeSchema('favorites.digest', FavoritesDigestDataSchema),
+  'failure.digest': webhookEnvelopeSchema('failure.digest', FailureDigestDataSchema),
+  'job.failed': webhookEnvelopeSchema('job.failed', JobFailedDataSchema),
+  'webhook.test': webhookEnvelopeSchema('webhook.test', WebhookTestDataSchema),
+} as const satisfies Record<WebhookEventClassT, z.ZodType>;

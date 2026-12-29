@@ -585,7 +585,23 @@ export function SettingsPage(): ReactElement {
   const activeSection: string = SETTINGS_SECTION_IDS.includes(route.query.section ?? '')
     ? (route.query.section ?? '')
     : '';
+  // M-P1-1: a hand-off visit (`from`) lands on its banner, not on the
+  // section below it — scrolling the section to the top put the banner
+  // (which sits above the section nav) off-screen on phones. The banner
+  // is scrolled to and focused once per visit, so its "install, then
+  // return" job is the first thing seen and announced.
+  const handoffBannerRef = useRef<HTMLDivElement>(null);
+  const handoffFocused = useRef<string | undefined>(undefined);
   useEffect((): void => {
+    if (routeFrom !== undefined) {
+      const banner = handoffBannerRef.current;
+      banner?.scrollIntoView?.({ behavior: motionSafeScrollBehavior(), block: 'start' });
+      if (banner !== null && handoffFocused.current !== routeFrom) {
+        handoffFocused.current = routeFrom;
+        banner.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (activeSection === '') {
       return;
     }
@@ -598,7 +614,7 @@ export function SettingsPage(): ReactElement {
     // re-firing on the pending→ready flip is what performs the scroll
     // once the real sections render. Without it the deep link lands
     // at scroll-0 (review-blocker reproduction).
-  }, [activeSection, modules.isPending]);
+  }, [activeSection, modules.isPending, routeFrom]);
 
   const list = modules.data?.modules ?? [];
   const bootstrapRunning = syncModules.isPending || syncCatalogs.isPending;
@@ -849,9 +865,12 @@ export function SettingsPage(): ReactElement {
        * when every started install settled ok. */}
       {routeFrom !== undefined ? (
         <div
+          ref={handoffBannerRef}
           data-testid="install-handoff-banner"
           role="note"
-          className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border bg-surface px-3 py-2 text-sm"
+          tabIndex={-1}
+          aria-label={`${(route.query['catalog'] ?? '').includes('missing') ? 'Install site catalogs' : 'Manage sites'}, then return to ${originLabel(routeFrom)}`}
+          className="mb-3 scroll-mt-28 outline-none focus-visible:ring-2 focus-visible:ring-ring flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border bg-surface px-3 py-2 text-sm"
         >
           <span className="min-w-0 flex-1">
             <span className="font-medium">

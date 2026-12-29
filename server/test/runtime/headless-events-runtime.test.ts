@@ -144,7 +144,8 @@ describe('headless events on the real runtime', (): void => {
       failureKind: 'net',
       failureCause: recorded,
       cause: 'module session failed: HTTP 503',
-      chapterLink: stubChapter(1),
+      // stored host-relative (same site as the manga URL — A-P1-2)
+      chapterLink: new URL(stubChapter(1)).pathname,
     });
   });
 });

@@ -140,7 +140,12 @@ export function JobRow(props: {
         title={job.payload['mangaTitle'] !== undefined ? `${String(job.payload['mangaTitle'])} (job ${job.id})` : `job ${job.id}`}
       >
         {job.payload['mangaTitle'] !== undefined ? String(job.payload['mangaTitle']) : (job.siteName ?? UNKNOWN_SITE_LABEL)}
-        {job.payload['chapterName'] !== undefined ? ` · ${String(job.payload['chapterName'])}` : ''}
+        {job.payload['chapterName'] !== undefined
+          ? ` · ${String(job.payload['chapterName'])}`
+          : typeof job.payload['chapterLink'] === 'string' && job.payload['chapterLink'] !== ''
+            ? // P2-8: a job created without names still says WHICH chapter
+              ` · ${job.payload['chapterLink']}`
+            : ''}
       </span>
 
       {progress !== undefined && progress.total > 0 ? (

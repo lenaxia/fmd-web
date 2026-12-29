@@ -42,6 +42,10 @@
     {
       "name": "spec",
       "description": "The served OpenAPI document (GET /api/openapi.json)"
+    },
+    {
+      "name": "webhooks",
+      "description": "The outbound webhook deliveries (the `webhooks` section)"
     }
   ],
   "paths": {
@@ -2293,7 +2297,7 @@
       "get": {
         "operationId": "allSitesSearch",
         "summary": "Scoped union search over installed catalogs (FMD2 cbSearchFromAllSites parity + D1 §2 scope)",
-        "description": "FMD2 parity (frmMain.pas:3411-3416): the union runs simultaneously over every INSTALLED catalog of every enabled site — a LOCAL catalog union, never live scraping. RANKED (server-side, catalog-only): per-site FTS windows (width 2×limit) are merged by the deterministic relevance ladder — exact title match (case/punctuation-normalized) > prefix > word-boundary > substring > filter-only (summary/genres/alttitles) matches; within a tier chapter count DESC (the \"the real series\" proxy) then site name; zero-chapter and \"Updating\" rows are DE-PRIORITIZED (sunk within their tier, never hidden). Every row carries `relevance` (tier + de-prioritized) and its source `site` + `siteName` (FMD2 shows the Website on union rows, frmMain.pas:5170); `cover` carries a thumbnail url when the serving source has one (FMD2-parity catalogs do not — the masterlist schema has no cover column) — covers render through the same-origin cover proxy. DEDUP at the union boundary, keyed (siteId, canonical title): one row per family (the ladder-best occurrence) — duplicate catalog rows under different links collapse; the union walk NEVER re-serves an emitted row (the v2 cursor carries monotone per-site scan starts + the emitted-family digest ledger, bounded by the window width; page-size independent; bound to the issued filter state INCLUDING the scope). Cross-page global order is documented best-effort (per-site store order need not agree with the ladder; each page is fully ladder-ordered). Partial failure is TYPED, never silent: a broken catalog yields the rest of the union plus a `warnings[]` entry naming it; enabled sites without an installed catalog are excluded and surfaced in `excluded[]` (reason `no-catalog`) so the UI chip can explain why. `facets[]` carries per-site totals for the count chips. [fuzzy-javelin-pearls] SCOPE (D1 §2 ENTER): `scope=all` (the default — every enabled site with an installed catalog, answered from the local index with ZERO network) or `scope=preferred` (the persisted user-ordered allowlist filters the participation set; the allowlist order orders `facets[]`). An explicit `sites` list (the specific multi-select, comma-separated or repeated param) WINS over the named scope — the tightest scope; unknown registry ids are a typed 400 naming them, known-but-disabled sites drop out (invisible, union parity). The response echoes the effective `scope`. Repeated identical pages are served from a SHORT-TTL cache (30 s, bounded, generation-bumped by preferred-sites writes).",
+        "description": "FMD2 parity (frmMain.pas:3411-3416): the union runs simultaneously over every INSTALLED catalog of every enabled site — a LOCAL catalog union, never live scraping. RANKED (server-side, catalog-only): per-site FTS windows (width 2×limit) are merged by the deterministic relevance ladder — exact title match (case/punctuation-normalized) > prefix > word-boundary > substring > filter-only (summary/genres/alttitles) matches; within a tier chapter count DESC (the \"the real series\" proxy) then site name; zero-chapter and \"Updating\" rows are DE-PRIORITIZED (sunk within their tier, never hidden). Every row carries `relevance` (tier + de-prioritized) and its source `site` + `siteName` (FMD2 shows the Website on union rows, frmMain.pas:5170); `cover` carries a thumbnail url when the serving source has one (FMD2-parity catalogs do not — the masterlist schema has no cover column) — covers render through the same-origin cover proxy. DEDUP at the union boundary, keyed (siteId, canonical title): one row per family (the ladder-best occurrence) — duplicate catalog rows under different links collapse; the union walk NEVER re-serves an emitted row and always TERMINATES (the v3 cursor carries, per site, the first stream position not yet served plus the exact positions already served ahead of it — bounded by the window width — and a bounded sibling-family ledger; every page that returns a `nextCursor` served `limit` new rows, so following `nextCursor` ends after at most ⌈matches / limit⌉ + 1 pages; page-size independent; bound to the issued filter state INCLUDING the scope; older v1/v2 cursors are a typed 400 — start the search again). Cross-page global order is documented best-effort (per-site store order need not agree with the ladder; each page is fully ladder-ordered). Partial failure is TYPED, never silent: a broken catalog yields the rest of the union plus a `warnings[]` entry naming it; enabled sites without an installed catalog are excluded and surfaced in `excluded[]` (reason `no-catalog`) so the UI chip can explain why. `facets[]` carries per-site totals for the count chips. [fuzzy-javelin-pearls] SCOPE (D1 §2 ENTER): `scope=all` (the default — every enabled site with an installed catalog, answered from the local index with ZERO network) or `scope=preferred` (the persisted user-ordered allowlist filters the participation set; the allowlist order orders `facets[]`). An explicit `sites` list (the specific multi-select, comma-separated or repeated param) WINS over the named scope — the tightest scope; unknown registry ids are a typed 400 naming them, known-but-disabled sites drop out (invisible, union parity). The response echoes the effective `scope`. Repeated identical pages are served from a SHORT-TTL cache (30 s, bounded, generation-bumped by preferred-sites writes).",
         "tags": [
           "catalog"
         ],
@@ -2859,11 +2863,9 @@
           "200": {
             "description": "The cover image bytes (upstream image/* content-type)",
             "content": {
-              "application/json": {
+              "image/*": {
                 "schema": {
-                  "type": "object",
-                  "properties": {},
-                  "additionalProperties": false
+                  "type": "string"
                 }
               }
             }
@@ -4796,11 +4798,9 @@
           "200": {
             "description": "The artifact bytes",
             "content": {
-              "application/json": {
+              "application/octet-stream": {
                 "schema": {
-                  "type": "object",
-                  "properties": {},
-                  "additionalProperties": false
+                  "type": "string"
                 }
               }
             }
@@ -6933,6 +6933,240 @@
       }
     }
   },
+  "webhooks": {
+    "chapter.downloaded": {
+      "post": {
+        "operationId": "webhookChapterDownloaded",
+        "summary": "A chapter finished downloading",
+        "description": "One delivery per finalized chapter artifact (scheduler → download → library → webhook): the series, the chapter link, the library path, bytes, archive format and the job id. Delivered as a JSON POST to the URL set in PUT /api/settings/webhook; fire-and-forget with up to 3 attempts (any non-2xx answer or a timeout is a failed attempt), then dropped — the inbox stays the source of truth.",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "X-FMD-Signature",
+            "in": "header",
+            "required": false,
+            "description": "`sha256=<hex>`: HMAC-SHA256 of the raw body bytes under the configured webhook secret; absent when no secret is set.",
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256=[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookChapterDownloaded"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Accepted by the receiver (the body is ignored)"
+          }
+        }
+      }
+    },
+    "chapter.new": {
+      "post": {
+        "operationId": "webhookChapterNew",
+        "summary": "A favorites check found new chapters",
+        "description": "One delivery per favorites check that found new chapters, listing them (capped; `chapterCount` is exact). The WS `notice` frame carries the same payload. Delivered as a JSON POST to the URL set in PUT /api/settings/webhook; fire-and-forget with up to 3 attempts (any non-2xx answer or a timeout is a failed attempt), then dropped — the inbox stays the source of truth.",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "X-FMD-Signature",
+            "in": "header",
+            "required": false,
+            "description": "`sha256=<hex>`: HMAC-SHA256 of the raw body bytes under the configured webhook secret; absent when no secret is set.",
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256=[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookChapterNew"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Accepted by the receiver (the body is ignored)"
+          }
+        }
+      }
+    },
+    "favorites.digest": {
+      "post": {
+        "operationId": "webhookFavoritesDigest",
+        "summary": "A favorites check sweep finished",
+        "description": "One delivery per completed check sweep: favorites checked, new chapters, downloads queued, failed checks. Delivered as a JSON POST to the URL set in PUT /api/settings/webhook; fire-and-forget with up to 3 attempts (any non-2xx answer or a timeout is a failed attempt), then dropped — the inbox stays the source of truth.",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "X-FMD-Signature",
+            "in": "header",
+            "required": false,
+            "description": "`sha256=<hex>`: HMAC-SHA256 of the raw body bytes under the configured webhook secret; absent when no secret is set.",
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256=[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookFavoritesDigest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Accepted by the receiver (the body is ignored)"
+          }
+        }
+      }
+    },
+    "failure.digest": {
+      "post": {
+        "operationId": "webhookFailureDigest",
+        "summary": "Favorites checks failed on one site (coalesced)",
+        "description": "Per-site coalesced check failures: one delivery per site per 15-minute window, never one per favorite. Delivered as a JSON POST to the URL set in PUT /api/settings/webhook; fire-and-forget with up to 3 attempts (any non-2xx answer or a timeout is a failed attempt), then dropped — the inbox stays the source of truth.",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "X-FMD-Signature",
+            "in": "header",
+            "required": false,
+            "description": "`sha256=<hex>`: HMAC-SHA256 of the raw body bytes under the configured webhook secret; absent when no secret is set.",
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256=[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookFailureDigest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Accepted by the receiver (the body is ignored)"
+          }
+        }
+      }
+    },
+    "job.failed": {
+      "post": {
+        "operationId": "webhookJobFailed",
+        "summary": "Downloads failed on one site (coalesced)",
+        "description": "Terminal download failures coalesced per site per window: counts per kind and cause and a capped sample of the failed jobs. The WS `notice` frame carries the same payload. Delivered as a JSON POST to the URL set in PUT /api/settings/webhook; fire-and-forget with up to 3 attempts (any non-2xx answer or a timeout is a failed attempt), then dropped — the inbox stays the source of truth.",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "X-FMD-Signature",
+            "in": "header",
+            "required": false,
+            "description": "`sha256=<hex>`: HMAC-SHA256 of the raw body bytes under the configured webhook secret; absent when no secret is set.",
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256=[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookJobFailed"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Accepted by the receiver (the body is ignored)"
+          }
+        }
+      }
+    },
+    "webhook.test": {
+      "post": {
+        "operationId": "webhookTest",
+        "summary": "The test delivery",
+        "description": "Sent by POST /api/settings/webhook/test; ignores the event toggles. Delivered as a JSON POST to the URL set in PUT /api/settings/webhook; fire-and-forget with up to 3 attempts (any non-2xx answer or a timeout is a failed attempt), then dropped — the inbox stays the source of truth.",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "X-FMD-Signature",
+            "in": "header",
+            "required": false,
+            "description": "`sha256=<hex>`: HMAC-SHA256 of the raw body bytes under the configured webhook secret; absent when no secret is set.",
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256=[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookTest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Accepted by the receiver (the body is ignored)"
+          }
+        }
+      }
+    }
+  },
+  "x-websocket": {
+    "path": "/ws",
+    "description": "The live event stream (docs/API.md \"Polling vs WS subscribe\"). Open `/ws` (token as `?token=` or `Authorization: Bearer`; a foreign Origin is 403) and send a `WsClientMessage` hello on every open — with `lastEventId` + `epoch` from the last frame seen to backfill what was missed. The server sends `WsServerMessage` frames: `event` (a Job snapshot), `sync` (catalog install progress), `notice` (the `chapter.new` / `job.failed` webhook payloads), `gap` and `resync` (refetch REST state). Every frame is one JSON text message.",
+    "clientMessage": {
+      "$ref": "#/components/schemas/WsClientMessage"
+    },
+    "serverMessage": {
+      "$ref": "#/components/schemas/WsServerMessage"
+    }
+  },
   "components": {
     "schemas": {
       "ApiErrorEnvelope": {
@@ -8451,6 +8685,886 @@
       "RescanReport0": {
         "type": "string",
         "pattern": "^\\d+$"
+      },
+      "WsClientMessage": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "hello"
+              },
+              "lastEventId": {
+                "type": "string",
+                "pattern": "^\\d+$"
+              },
+              "epoch": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          }
+        ]
+      },
+      "WsServerMessage": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "event"
+              },
+              "id": {
+                "$ref": "#/components/schemas/WsServerMessage0"
+              },
+              "job": {
+                "$ref": "#/components/schemas/Job"
+              },
+              "epoch": {
+                "$ref": "#/components/schemas/WsServerMessage3"
+              },
+              "replay": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "job"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "sync"
+              },
+              "id": {
+                "$ref": "#/components/schemas/WsServerMessage0"
+              },
+              "sync": {
+                "type": "object",
+                "properties": {
+                  "jobId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "moduleId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "phase": {
+                    "type": "string",
+                    "enum": [
+                      "checking",
+                      "downloading",
+                      "extracting",
+                      "installing",
+                      "done",
+                      "failed"
+                    ]
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "updated",
+                      "unchanged",
+                      "failed",
+                      "no-catalog"
+                    ]
+                  },
+                  "detail": {
+                    "type": "string"
+                  },
+                  "percent": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "jobId",
+                  "moduleId",
+                  "phase"
+                ]
+              },
+              "epoch": {
+                "$ref": "#/components/schemas/WsServerMessage3"
+              },
+              "replay": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "sync"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "notice"
+              },
+              "id": {
+                "$ref": "#/components/schemas/WsServerMessage0"
+              },
+              "notice": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "event": {
+                        "type": "string",
+                        "const": "chapter.new"
+                      },
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "moduleId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "siteName": {
+                            "type": "string"
+                          },
+                          "mangaKey": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "mangaUrl": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "mangaTitle": {
+                            "type": "string"
+                          },
+                          "detectedAt": {
+                            "$ref": "#/components/schemas/Timestamp"
+                          },
+                          "chapterCount": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "chapters": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/WsServerMessage4"
+                            }
+                          }
+                        },
+                        "required": [
+                          "moduleId",
+                          "mangaKey",
+                          "mangaUrl",
+                          "detectedAt",
+                          "chapterCount",
+                          "chapters"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "event",
+                      "data"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "event": {
+                        "type": "string",
+                        "const": "job.failed"
+                      },
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "moduleId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "siteName": {
+                            "type": "string"
+                          },
+                          "windowStartedAt": {
+                            "$ref": "#/components/schemas/Timestamp"
+                          },
+                          "windowEndedAt": {
+                            "$ref": "#/components/schemas/Timestamp"
+                          },
+                          "failureCount": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "failureKinds": {
+                            "type": "object",
+                            "propertyNames": {
+                              "$ref": "#/components/schemas/WsServerMessage1"
+                            },
+                            "additionalProperties": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "failureCauses": {
+                            "type": "object",
+                            "propertyNames": {
+                              "$ref": "#/components/schemas/WsServerMessage2"
+                            },
+                            "additionalProperties": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "affectedSeriesCount": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "sample": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/WsServerMessage5"
+                            }
+                          },
+                          "firstError": {
+                            "type": "string"
+                          },
+                          "lastError": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "moduleId",
+                          "windowStartedAt",
+                          "windowEndedAt",
+                          "failureCount",
+                          "failureKinds",
+                          "failureCauses",
+                          "affectedSeriesCount",
+                          "sample",
+                          "firstError",
+                          "lastError"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "event",
+                      "data"
+                    ]
+                  }
+                ]
+              },
+              "epoch": {
+                "$ref": "#/components/schemas/WsServerMessage3"
+              },
+              "replay": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "notice"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "gap"
+              },
+              "fromId": {
+                "$ref": "#/components/schemas/WsServerMessage0"
+              },
+              "toId": {
+                "$ref": "#/components/schemas/WsServerMessage0"
+              }
+            },
+            "required": [
+              "type",
+              "fromId",
+              "toId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "resync"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          }
+        ]
+      },
+      "WsServerMessage0": {
+        "type": "string",
+        "pattern": "^\\d+$"
+      },
+      "WsServerMessage1": {
+        "type": "string",
+        "enum": [
+          "worker_stalled",
+          "engine_oom",
+          "net",
+          "pack"
+        ]
+      },
+      "WsServerMessage2": {
+        "type": "string",
+        "enum": [
+          "module_error",
+          "network",
+          "antibot",
+          "engine",
+          "storage",
+          "policy"
+        ]
+      },
+      "WsServerMessage3": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,64}$"
+      },
+      "WsServerMessage4": {
+        "type": "object",
+        "properties": {
+          "chapterKey": {
+            "type": "string",
+            "minLength": 1
+          },
+          "link": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "chapterKey",
+          "link",
+          "name"
+        ]
+      },
+      "WsServerMessage5": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mangaUrl": {
+            "type": "string"
+          },
+          "mangaTitle": {
+            "type": "string"
+          },
+          "chapterLink": {
+            "type": "string"
+          },
+          "chapterName": {
+            "type": "string"
+          },
+          "failureKind": {
+            "$ref": "#/components/schemas/WsServerMessage1"
+          },
+          "failureCause": {
+            "$ref": "#/components/schemas/WsServerMessage2"
+          },
+          "error": {
+            "type": "string"
+          },
+          "failedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "jobId",
+          "mangaUrl",
+          "chapterLink",
+          "failureKind",
+          "error",
+          "failedAt"
+        ]
+      },
+      "WebhookChapterDownloaded": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "string",
+            "const": "chapter.downloaded"
+          },
+          "sentAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "moduleId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "mangaTitle": {
+                "type": "string"
+              },
+              "mangaUrl": {
+                "type": "string"
+              },
+              "chapterLink": {
+                "type": "string"
+              },
+              "chapterName": {
+                "type": "string"
+              },
+              "chapterPosition": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "fileName": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "format": {
+                "type": "string"
+              },
+              "jobId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "moduleId",
+              "mangaTitle",
+              "mangaUrl",
+              "chapterLink",
+              "fileName",
+              "path",
+              "bytes",
+              "format",
+              "jobId"
+            ]
+          }
+        },
+        "required": [
+          "event",
+          "sentAt",
+          "data"
+        ]
+      },
+      "WebhookChapterNew": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "string",
+            "const": "chapter.new"
+          },
+          "sentAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "moduleId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "siteName": {
+                "type": "string"
+              },
+              "mangaKey": {
+                "type": "string",
+                "minLength": 1
+              },
+              "mangaUrl": {
+                "type": "string",
+                "minLength": 1
+              },
+              "mangaTitle": {
+                "type": "string"
+              },
+              "detectedAt": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "chapterCount": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "chapters": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WebhookChapterNew0"
+                }
+              }
+            },
+            "required": [
+              "moduleId",
+              "mangaKey",
+              "mangaUrl",
+              "detectedAt",
+              "chapterCount",
+              "chapters"
+            ]
+          }
+        },
+        "required": [
+          "event",
+          "sentAt",
+          "data"
+        ]
+      },
+      "WebhookChapterNew0": {
+        "type": "object",
+        "properties": {
+          "chapterKey": {
+            "type": "string",
+            "minLength": 1
+          },
+          "link": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "chapterKey",
+          "link",
+          "name"
+        ]
+      },
+      "WebhookFavoritesDigest": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "string",
+            "const": "favorites.digest"
+          },
+          "sentAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "startedAt": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "endedAt": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "favoritesChecked": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "newChaptersFound": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "downloadsQueued": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "checkFailures": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "startedAt",
+              "endedAt",
+              "favoritesChecked",
+              "newChaptersFound",
+              "downloadsQueued",
+              "checkFailures"
+            ]
+          }
+        },
+        "required": [
+          "event",
+          "sentAt",
+          "data"
+        ]
+      },
+      "WebhookFailureDigest": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "string",
+            "const": "failure.digest"
+          },
+          "sentAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "moduleId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "windowStartedAt": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "windowEndedAt": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "failureCount": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "affectedFavoritesCount": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "affectedFavoritesSample": {
+                "maxItems": 5,
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WebhookFailureDigest0"
+                }
+              },
+              "firstError": {
+                "type": "string"
+              },
+              "lastError": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "moduleId",
+              "windowStartedAt",
+              "windowEndedAt",
+              "failureCount",
+              "affectedFavoritesCount",
+              "affectedFavoritesSample",
+              "firstError",
+              "lastError"
+            ]
+          }
+        },
+        "required": [
+          "event",
+          "sentAt",
+          "data"
+        ]
+      },
+      "WebhookFailureDigest0": {
+        "type": "string"
+      },
+      "WebhookJobFailed": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "string",
+            "const": "job.failed"
+          },
+          "sentAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "moduleId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "siteName": {
+                "type": "string"
+              },
+              "windowStartedAt": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "windowEndedAt": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "failureCount": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "failureKinds": {
+                "type": "object",
+                "propertyNames": {
+                  "$ref": "#/components/schemas/WebhookJobFailed0"
+                },
+                "additionalProperties": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "failureCauses": {
+                "type": "object",
+                "propertyNames": {
+                  "$ref": "#/components/schemas/WebhookJobFailed1"
+                },
+                "additionalProperties": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "affectedSeriesCount": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "sample": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WebhookJobFailed2"
+                }
+              },
+              "firstError": {
+                "type": "string"
+              },
+              "lastError": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "moduleId",
+              "windowStartedAt",
+              "windowEndedAt",
+              "failureCount",
+              "failureKinds",
+              "failureCauses",
+              "affectedSeriesCount",
+              "sample",
+              "firstError",
+              "lastError"
+            ]
+          }
+        },
+        "required": [
+          "event",
+          "sentAt",
+          "data"
+        ]
+      },
+      "WebhookJobFailed0": {
+        "type": "string",
+        "enum": [
+          "worker_stalled",
+          "engine_oom",
+          "net",
+          "pack"
+        ]
+      },
+      "WebhookJobFailed1": {
+        "type": "string",
+        "enum": [
+          "module_error",
+          "network",
+          "antibot",
+          "engine",
+          "storage",
+          "policy"
+        ]
+      },
+      "WebhookJobFailed2": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mangaUrl": {
+            "type": "string"
+          },
+          "mangaTitle": {
+            "type": "string"
+          },
+          "chapterLink": {
+            "type": "string"
+          },
+          "chapterName": {
+            "type": "string"
+          },
+          "failureKind": {
+            "$ref": "#/components/schemas/WebhookJobFailed0"
+          },
+          "failureCause": {
+            "$ref": "#/components/schemas/WebhookJobFailed1"
+          },
+          "error": {
+            "type": "string"
+          },
+          "failedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "jobId",
+          "mangaUrl",
+          "chapterLink",
+          "failureKind",
+          "error",
+          "failedAt"
+        ]
+      },
+      "WebhookTest": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "string",
+            "const": "webhook.test"
+          },
+          "sentAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "note"
+            ]
+          }
+        },
+        "required": [
+          "event",
+          "sentAt",
+          "data"
+        ]
       },
       "UpdateModuleBody0": {
         "type": "string",

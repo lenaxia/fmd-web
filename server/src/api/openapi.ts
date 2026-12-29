@@ -10,6 +10,12 @@
  */
 import { z } from 'zod';
 import {
+  WEBHOOK_ENVELOPE_SCHEMAS,
+  WsClientMessageSchema,
+  WsServerMessageSchema,
+  type WebhookEventClassT,
+} from '@fmd/contract';
+import {
   FavoriteIdSchema,
   JobIdSchema,
   ModuleIdSchema,
@@ -117,6 +123,61 @@ import {
   AccountViewSchema,
 } from './schemas.js';
 
+/** One webhook event class as the spec's `webhooks` section names it. */
+interface WebhookDoc {
+  readonly event: WebhookEventClassT;
+  readonly component: string;
+  readonly summary: string;
+  readonly description: string;
+}
+
+/** The documented webhook deliveries (docs/API.md "Webhooks"), stable order. */
+const WEBHOOKS: readonly WebhookDoc[] = [
+  {
+    event: 'chapter.downloaded',
+    component: 'WebhookChapterDownloaded',
+    summary: 'A chapter finished downloading',
+    description:
+      'One delivery per finalized chapter artifact (scheduler → download → library → webhook): the ' +
+      'series, the chapter link, the library path, bytes, archive format and the job id.',
+  },
+  {
+    event: 'chapter.new',
+    component: 'WebhookChapterNew',
+    summary: 'A favorites check found new chapters',
+    description:
+      'One delivery per favorites check that found new chapters, listing them (capped; `chapterCount` ' +
+      'is exact). The WS `notice` frame carries the same payload.',
+  },
+  {
+    event: 'favorites.digest',
+    component: 'WebhookFavoritesDigest',
+    summary: 'A favorites check sweep finished',
+    description: 'One delivery per completed check sweep: favorites checked, new chapters, downloads queued, failed checks.',
+  },
+  {
+    event: 'failure.digest',
+    component: 'WebhookFailureDigest',
+    summary: 'Favorites checks failed on one site (coalesced)',
+    description:
+      'Per-site coalesced check failures: one delivery per site per 15-minute window, never one per favorite.',
+  },
+  {
+    event: 'job.failed',
+    component: 'WebhookJobFailed',
+    summary: 'Downloads failed on one site (coalesced)',
+    description:
+      'Terminal download failures coalesced per site per window: counts per kind and cause and a capped ' +
+      'sample of the failed jobs. The WS `notice` frame carries the same payload.',
+  },
+  {
+    event: 'webhook.test',
+    component: 'WebhookTest',
+    summary: 'The test delivery',
+    description: 'Sent by POST /api/settings/webhook/test; ignores the event toggles.',
+  },
+];
+
 /**
  * Shared schemas, registered so cross-route references render as
  * `#/components/schemas/<name>` instead of duplicated subtrees.
@@ -151,6 +212,11 @@ const REGISTRY: readonly [z.ZodType, string][] = [
   // zod's internal datetime dedup from leaking a version-specific
   // anonymous name (`__schema0`) into the snapshot.
   [TimestampSchema, 'Timestamp'],
+  // P2-10: the live surfaces scripts depend on — the `/ws` frames and
+  // every webhook delivery body (see `x-websocket` and `webhooks`).
+  [WsClientMessageSchema, 'WsClientMessage'],
+  [WsServerMessageSchema, 'WsServerMessage'],
+  ...WEBHOOKS.map((hook): [z.ZodType, string] => [WEBHOOK_ENVELOPE_SCHEMAS[hook.event], hook.component]),
 ];
 for (const [schema, id] of REGISTRY) {
   z.globalRegistry.add(schema, { id });
@@ -725,9 +791,13 @@ const OPERATIONS: readonly RouteOperation[] = [
       'covers render through the same-origin cover proxy. DEDUP at the union boundary, ' +
       'keyed (siteId, canonical title): one row per family (the ladder-best occurrence) — ' +
       'duplicate catalog rows under different links collapse; the union walk NEVER ' +
-      're-serves an emitted row (the v2 cursor carries monotone per-site scan starts + ' +
-      'the emitted-family digest ledger, bounded by the window width; page-size ' +
-      'independent; bound to the issued filter state INCLUDING the scope). Cross-page ' +
+      're-serves an emitted row and always TERMINATES (the v3 cursor carries, per site, ' +
+      'the first stream position not yet served plus the exact positions already served ' +
+      'ahead of it — bounded by the window width — and a bounded sibling-family ledger; ' +
+      'every page that returns a `nextCursor` served `limit` new rows, so following ' +
+      '`nextCursor` ends after at most ⌈matches / limit⌉ + 1 pages; page-size ' +
+      'independent; bound to the issued filter state INCLUDING the scope; older v1/v2 ' +
+      'cursors are a typed 400 — start the search again). Cross-page ' +
       'global order is documented best-effort (per-site store order need not agree with ' +
       'the ladder; each page is fully ladder-ordered). Partial failure is TYPED, never ' +
       'silent: a broken catalog yields the rest of the union plus a `warnings[]` entry ' +
@@ -837,7 +907,11 @@ const OPERATIONS: readonly RouteOperation[] = [
     tags: ['info'],
     query: CoverQuerySchema,
     responses: {
-      200: { description: 'The cover image bytes (upstream image/* content-type)', schema: z.object({}) },
+      200: {
+        description: 'The cover image bytes (upstream image/* content-type)',
+        schema: z.string(),
+        contentType: 'image/*',
+      },
       ...errors(validation(), notFound('Module'), upstream('Cover origin failed or returned a non-image'), internal()),
     },
   },
@@ -1284,7 +1358,7 @@ const OPERATIONS: readonly RouteOperation[] = [
       'symlink) is a typed 403 `path_outside_library_root`, dotfiles are never served; missing files stay the 404.',
     tags: ['library'],
     responses: {
-      200: { description: 'The artifact bytes', schema: z.object({}) },
+      200: { description: 'The artifact bytes', schema: z.string(), contentType: 'application/octet-stream' },
       ...errors(validation(), notFound('Library file'), errorResponse(410, 'Artifact file missing on disk'), internal()),
     },
   },
@@ -1858,10 +1932,53 @@ export interface OpenApiDocument {
   readonly servers: readonly { readonly url: string }[];
   readonly tags: readonly { readonly name: string; readonly description: string }[];
   readonly paths: Record<string, Record<string, unknown>>;
+  readonly webhooks: Record<string, Record<string, unknown>>;
+  /** The `/ws` event stream (OpenAPI has no WebSocket object). */
+  readonly 'x-websocket': Record<string, unknown>;
   readonly components: {
     readonly schemas: Record<string, unknown>;
     readonly securitySchemes: Record<string, unknown>;
   };
+}
+
+/**
+ * The OpenAPI 3.1 `webhooks` section: one POST per event class the ONE
+ * configured webhook receives, its body the generated envelope component.
+ */
+function webhookDocs(): Record<string, Record<string, unknown>> {
+  const docs: Record<string, Record<string, unknown>> = {};
+  for (const hook of WEBHOOKS) {
+    docs[hook.event] = {
+      post: {
+        operationId: `webhook${hook.component.slice('Webhook'.length)}`,
+        summary: hook.summary,
+        description:
+          `${hook.description} Delivered as a JSON POST to the URL set in PUT /api/settings/webhook; ` +
+          'fire-and-forget with up to 3 attempts (any non-2xx answer or a timeout is a failed attempt), ' +
+          'then dropped — the inbox stays the source of truth.',
+        tags: ['webhooks'],
+        parameters: [
+          {
+            name: 'X-FMD-Signature',
+            in: 'header',
+            required: false,
+            description:
+              '`sha256=<hex>`: HMAC-SHA256 of the raw body bytes under the configured webhook secret; ' +
+              'absent when no secret is set.',
+            schema: { type: 'string', pattern: '^sha256=[0-9a-f]{64}$' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { $ref: `#/components/schemas/${hook.component}` } } },
+        },
+        responses: {
+          '2XX': { description: 'Accepted by the receiver (the body is ignored)' },
+        },
+      },
+    };
+  }
+  return docs;
 }
 
 /**
@@ -2003,8 +2120,22 @@ export function generateOpenApiDocument(version: string): OpenApiDocument {
       { name: 'auth', description: 'The R4 single app-wide API token — the app\'s only credential (no user auth: front with Authelia/Authentik/PocketID via reverse proxy)' },
       { name: 'health', description: 'Liveness/readiness probes' },
       { name: 'spec', description: 'The served OpenAPI document (GET /api/openapi.json)' },
+      { name: 'webhooks', description: 'The outbound webhook deliveries (the `webhooks` section)' },
     ],
     paths,
+    webhooks: webhookDocs(),
+    'x-websocket': {
+      path: '/ws',
+      description:
+        'The live event stream (docs/API.md "Polling vs WS subscribe"). Open `/ws` (token as `?token=` ' +
+        'or `Authorization: Bearer`; a foreign Origin is 403) and send a `WsClientMessage` hello on every ' +
+        'open — with `lastEventId` + `epoch` from the last frame seen to backfill what was missed. The ' +
+        'server sends `WsServerMessage` frames: `event` (a Job snapshot), `sync` (catalog install ' +
+        'progress), `notice` (the `chapter.new` / `job.failed` webhook payloads), `gap` and `resync` ' +
+        '(refetch REST state). Every frame is one JSON text message.',
+      clientMessage: { $ref: '#/components/schemas/WsClientMessage' },
+      serverMessage: { $ref: '#/components/schemas/WsServerMessage' },
+    },
     components: {
       schemas: components,
       securitySchemes: {

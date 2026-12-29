@@ -497,7 +497,7 @@ export interface paths {
         };
         /**
          * Scoped union search over installed catalogs (FMD2 cbSearchFromAllSites parity + D1 §2 scope)
-         * @description FMD2 parity (frmMain.pas:3411-3416): the union runs simultaneously over every INSTALLED catalog of every enabled site — a LOCAL catalog union, never live scraping. RANKED (server-side, catalog-only): per-site FTS windows (width 2×limit) are merged by the deterministic relevance ladder — exact title match (case/punctuation-normalized) > prefix > word-boundary > substring > filter-only (summary/genres/alttitles) matches; within a tier chapter count DESC (the "the real series" proxy) then site name; zero-chapter and "Updating" rows are DE-PRIORITIZED (sunk within their tier, never hidden). Every row carries `relevance` (tier + de-prioritized) and its source `site` + `siteName` (FMD2 shows the Website on union rows, frmMain.pas:5170); `cover` carries a thumbnail url when the serving source has one (FMD2-parity catalogs do not — the masterlist schema has no cover column) — covers render through the same-origin cover proxy. DEDUP at the union boundary, keyed (siteId, canonical title): one row per family (the ladder-best occurrence) — duplicate catalog rows under different links collapse; the union walk NEVER re-serves an emitted row (the v2 cursor carries monotone per-site scan starts + the emitted-family digest ledger, bounded by the window width; page-size independent; bound to the issued filter state INCLUDING the scope). Cross-page global order is documented best-effort (per-site store order need not agree with the ladder; each page is fully ladder-ordered). Partial failure is TYPED, never silent: a broken catalog yields the rest of the union plus a `warnings[]` entry naming it; enabled sites without an installed catalog are excluded and surfaced in `excluded[]` (reason `no-catalog`) so the UI chip can explain why. `facets[]` carries per-site totals for the count chips. [fuzzy-javelin-pearls] SCOPE (D1 §2 ENTER): `scope=all` (the default — every enabled site with an installed catalog, answered from the local index with ZERO network) or `scope=preferred` (the persisted user-ordered allowlist filters the participation set; the allowlist order orders `facets[]`). An explicit `sites` list (the specific multi-select, comma-separated or repeated param) WINS over the named scope — the tightest scope; unknown registry ids are a typed 400 naming them, known-but-disabled sites drop out (invisible, union parity). The response echoes the effective `scope`. Repeated identical pages are served from a SHORT-TTL cache (30 s, bounded, generation-bumped by preferred-sites writes).
+         * @description FMD2 parity (frmMain.pas:3411-3416): the union runs simultaneously over every INSTALLED catalog of every enabled site — a LOCAL catalog union, never live scraping. RANKED (server-side, catalog-only): per-site FTS windows (width 2×limit) are merged by the deterministic relevance ladder — exact title match (case/punctuation-normalized) > prefix > word-boundary > substring > filter-only (summary/genres/alttitles) matches; within a tier chapter count DESC (the "the real series" proxy) then site name; zero-chapter and "Updating" rows are DE-PRIORITIZED (sunk within their tier, never hidden). Every row carries `relevance` (tier + de-prioritized) and its source `site` + `siteName` (FMD2 shows the Website on union rows, frmMain.pas:5170); `cover` carries a thumbnail url when the serving source has one (FMD2-parity catalogs do not — the masterlist schema has no cover column) — covers render through the same-origin cover proxy. DEDUP at the union boundary, keyed (siteId, canonical title): one row per family (the ladder-best occurrence) — duplicate catalog rows under different links collapse; the union walk NEVER re-serves an emitted row and always TERMINATES (the v3 cursor carries, per site, the first stream position not yet served plus the exact positions already served ahead of it — bounded by the window width — and a bounded sibling-family ledger; every page that returns a `nextCursor` served `limit` new rows, so following `nextCursor` ends after at most ⌈matches / limit⌉ + 1 pages; page-size independent; bound to the issued filter state INCLUDING the scope; older v1/v2 cursors are a typed 400 — start the search again). Cross-page global order is documented best-effort (per-site store order need not agree with the ladder; each page is fully ladder-ordered). Partial failure is TYPED, never silent: a broken catalog yields the rest of the union plus a `warnings[]` entry naming it; enabled sites without an installed catalog are excluded and surfaced in `excluded[]` (reason `no-catalog`) so the UI chip can explain why. `facets[]` carries per-site totals for the count chips. [fuzzy-javelin-pearls] SCOPE (D1 §2 ENTER): `scope=all` (the default — every enabled site with an installed catalog, answered from the local index with ZERO network) or `scope=preferred` (the persisted user-ordered allowlist filters the participation set; the allowlist order orders `facets[]`). An explicit `sites` list (the specific multi-select, comma-separated or repeated param) WINS over the named scope — the tightest scope; unknown registry ids are a typed 400 naming them, known-but-disabled sites drop out (invisible, union parity). The response echoes the effective `scope`. Repeated identical pages are served from a SHORT-TTL cache (30 s, bounded, generation-bumped by preferred-sites writes).
          */
         get: operations["allSitesSearch"];
         put?: never;
@@ -1293,7 +1293,128 @@ export interface paths {
         trace?: never;
     };
 }
-export type webhooks = Record<string, never>;
+export interface webhooks {
+    "chapter.downloaded": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A chapter finished downloading
+         * @description One delivery per finalized chapter artifact (scheduler → download → library → webhook): the series, the chapter link, the library path, bytes, archive format and the job id. Delivered as a JSON POST to the URL set in PUT /api/settings/webhook; fire-and-forget with up to 3 attempts (any non-2xx answer or a timeout is a failed attempt), then dropped — the inbox stays the source of truth.
+         */
+        post: operations["webhookChapterDownloaded"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "chapter.new": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A favorites check found new chapters
+         * @description One delivery per favorites check that found new chapters, listing them (capped; `chapterCount` is exact). The WS `notice` frame carries the same payload. Delivered as a JSON POST to the URL set in PUT /api/settings/webhook; fire-and-forget with up to 3 attempts (any non-2xx answer or a timeout is a failed attempt), then dropped — the inbox stays the source of truth.
+         */
+        post: operations["webhookChapterNew"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "favorites.digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A favorites check sweep finished
+         * @description One delivery per completed check sweep: favorites checked, new chapters, downloads queued, failed checks. Delivered as a JSON POST to the URL set in PUT /api/settings/webhook; fire-and-forget with up to 3 attempts (any non-2xx answer or a timeout is a failed attempt), then dropped — the inbox stays the source of truth.
+         */
+        post: operations["webhookFavoritesDigest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "failure.digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Favorites checks failed on one site (coalesced)
+         * @description Per-site coalesced check failures: one delivery per site per 15-minute window, never one per favorite. Delivered as a JSON POST to the URL set in PUT /api/settings/webhook; fire-and-forget with up to 3 attempts (any non-2xx answer or a timeout is a failed attempt), then dropped — the inbox stays the source of truth.
+         */
+        post: operations["webhookFailureDigest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "job.failed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Downloads failed on one site (coalesced)
+         * @description Terminal download failures coalesced per site per window: counts per kind and cause and a capped sample of the failed jobs. The WS `notice` frame carries the same payload. Delivered as a JSON POST to the URL set in PUT /api/settings/webhook; fire-and-forget with up to 3 attempts (any non-2xx answer or a timeout is a failed attempt), then dropped — the inbox stays the source of truth.
+         */
+        post: operations["webhookJobFailed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "webhook.test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The test delivery
+         * @description Sent by POST /api/settings/webhook/test; ignores the event toggles. Delivered as a JSON POST to the URL set in PUT /api/settings/webhook; fire-and-forget with up to 3 attempts (any non-2xx answer or a timeout is a failed attempt), then dropped — the inbox stays the source of truth.
+         */
+        post: operations["webhookTest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+}
 export interface components {
     schemas: {
         ApiErrorEnvelope: {
@@ -1635,6 +1756,218 @@ export interface components {
             orphans: components["schemas"]["LibraryOrphanFile"][];
         };
         RescanReport0: string;
+        WsClientMessage: {
+            /** @constant */
+            type: "hello";
+            lastEventId?: string;
+            epoch?: string;
+        };
+        WsServerMessage: {
+            /** @constant */
+            type: "event";
+            id: components["schemas"]["WsServerMessage0"];
+            job: components["schemas"]["Job"];
+            epoch?: components["schemas"]["WsServerMessage3"];
+            replay?: boolean;
+        } | {
+            /** @constant */
+            type: "sync";
+            id: components["schemas"]["WsServerMessage0"];
+            sync: {
+                jobId: string;
+                moduleId: string;
+                /** @enum {string} */
+                phase: "checking" | "downloading" | "extracting" | "installing" | "done" | "failed";
+                /** @enum {string} */
+                outcome?: "updated" | "unchanged" | "failed" | "no-catalog";
+                detail?: string;
+                percent?: number;
+            };
+            epoch?: components["schemas"]["WsServerMessage3"];
+            replay?: boolean;
+        } | {
+            /** @constant */
+            type: "notice";
+            id: components["schemas"]["WsServerMessage0"];
+            notice: {
+                /** @constant */
+                event: "chapter.new";
+                data: {
+                    moduleId: string;
+                    siteName?: string;
+                    mangaKey: string;
+                    mangaUrl: string;
+                    mangaTitle?: string;
+                    detectedAt: components["schemas"]["Timestamp"];
+                    chapterCount: number;
+                    chapters: components["schemas"]["WsServerMessage4"][];
+                };
+            } | {
+                /** @constant */
+                event: "job.failed";
+                data: {
+                    moduleId: string;
+                    siteName?: string;
+                    windowStartedAt: components["schemas"]["Timestamp"];
+                    windowEndedAt: components["schemas"]["Timestamp"];
+                    failureCount: number;
+                    failureKinds: {
+                        [key: string]: number;
+                    };
+                    failureCauses: {
+                        [key: string]: number;
+                    };
+                    affectedSeriesCount: number;
+                    sample: components["schemas"]["WsServerMessage5"][];
+                    firstError: string;
+                    lastError: string;
+                };
+            };
+            epoch?: components["schemas"]["WsServerMessage3"];
+            replay?: boolean;
+        } | {
+            /** @constant */
+            type: "gap";
+            fromId: components["schemas"]["WsServerMessage0"];
+            toId: components["schemas"]["WsServerMessage0"];
+        } | {
+            /** @constant */
+            type: "resync";
+        };
+        WsServerMessage0: string;
+        /** @enum {string} */
+        WsServerMessage1: "worker_stalled" | "engine_oom" | "net" | "pack";
+        /** @enum {string} */
+        WsServerMessage2: "module_error" | "network" | "antibot" | "engine" | "storage" | "policy";
+        WsServerMessage3: string;
+        WsServerMessage4: {
+            chapterKey: string;
+            link: string;
+            name: string;
+        };
+        WsServerMessage5: {
+            jobId: string;
+            mangaUrl: string;
+            mangaTitle?: string;
+            chapterLink: string;
+            chapterName?: string;
+            failureKind: components["schemas"]["WsServerMessage1"];
+            failureCause?: components["schemas"]["WsServerMessage2"];
+            error: string;
+            failedAt: components["schemas"]["Timestamp"];
+        };
+        WebhookChapterDownloaded: {
+            /** @constant */
+            event: "chapter.downloaded";
+            sentAt: components["schemas"]["Timestamp"];
+            data: {
+                moduleId: string;
+                mangaTitle: string;
+                mangaUrl: string;
+                chapterLink: string;
+                chapterName?: string;
+                chapterPosition?: number;
+                fileName: string;
+                path: string;
+                bytes: number;
+                format: string;
+                jobId: string;
+            };
+        };
+        WebhookChapterNew: {
+            /** @constant */
+            event: "chapter.new";
+            sentAt: components["schemas"]["Timestamp"];
+            data: {
+                moduleId: string;
+                siteName?: string;
+                mangaKey: string;
+                mangaUrl: string;
+                mangaTitle?: string;
+                detectedAt: components["schemas"]["Timestamp"];
+                chapterCount: number;
+                chapters: components["schemas"]["WebhookChapterNew0"][];
+            };
+        };
+        WebhookChapterNew0: {
+            chapterKey: string;
+            link: string;
+            name: string;
+        };
+        WebhookFavoritesDigest: {
+            /** @constant */
+            event: "favorites.digest";
+            sentAt: components["schemas"]["Timestamp"];
+            data: {
+                startedAt: components["schemas"]["Timestamp"];
+                endedAt: components["schemas"]["Timestamp"];
+                favoritesChecked: number;
+                newChaptersFound: number;
+                downloadsQueued: number;
+                checkFailures: number;
+            };
+        };
+        WebhookFailureDigest: {
+            /** @constant */
+            event: "failure.digest";
+            sentAt: components["schemas"]["Timestamp"];
+            data: {
+                moduleId: string;
+                windowStartedAt: components["schemas"]["Timestamp"];
+                windowEndedAt: components["schemas"]["Timestamp"];
+                failureCount: number;
+                affectedFavoritesCount: number;
+                affectedFavoritesSample: components["schemas"]["WebhookFailureDigest0"][];
+                firstError: string;
+                lastError: string;
+            };
+        };
+        WebhookFailureDigest0: string;
+        WebhookJobFailed: {
+            /** @constant */
+            event: "job.failed";
+            sentAt: components["schemas"]["Timestamp"];
+            data: {
+                moduleId: string;
+                siteName?: string;
+                windowStartedAt: components["schemas"]["Timestamp"];
+                windowEndedAt: components["schemas"]["Timestamp"];
+                failureCount: number;
+                failureKinds: {
+                    [key: string]: number;
+                };
+                failureCauses: {
+                    [key: string]: number;
+                };
+                affectedSeriesCount: number;
+                sample: components["schemas"]["WebhookJobFailed2"][];
+                firstError: string;
+                lastError: string;
+            };
+        };
+        /** @enum {string} */
+        WebhookJobFailed0: "worker_stalled" | "engine_oom" | "net" | "pack";
+        /** @enum {string} */
+        WebhookJobFailed1: "module_error" | "network" | "antibot" | "engine" | "storage" | "policy";
+        WebhookJobFailed2: {
+            jobId: string;
+            mangaUrl: string;
+            mangaTitle?: string;
+            chapterLink: string;
+            chapterName?: string;
+            failureKind: components["schemas"]["WebhookJobFailed0"];
+            failureCause?: components["schemas"]["WebhookJobFailed1"];
+            error: string;
+            failedAt: components["schemas"]["Timestamp"];
+        };
+        WebhookTest: {
+            /** @constant */
+            event: "webhook.test";
+            sentAt: components["schemas"]["Timestamp"];
+            data: {
+                note: string;
+            };
+        };
         /** @enum {string} */
         UpdateModuleBody0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
         UpdateModuleBody1: string;
@@ -3375,7 +3708,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": Record<string, never>;
+                    "image/*": string;
                 };
             };
             /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
@@ -4416,7 +4749,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": Record<string, never>;
+                    "application/octet-stream": string;
                 };
             };
             /** @description Request failed schema validation, or the body was malformed JSON, empty under `Content-Type: application/json`, sent with an unsupported Content-Type, or over the 1 MiB body limit (framework refusals: 400 `bad_request`, `details.reason` = the FST_* code) */
@@ -5635,6 +5968,156 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApiErrorEnvelope"];
                 };
+            };
+        };
+    };
+    webhookChapterDownloaded: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `sha256=<hex>`: HMAC-SHA256 of the raw body bytes under the configured webhook secret; absent when no secret is set. */
+                "X-FMD-Signature"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookChapterDownloaded"];
+            };
+        };
+        responses: {
+            /** @description Accepted by the receiver (the body is ignored) */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    webhookChapterNew: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `sha256=<hex>`: HMAC-SHA256 of the raw body bytes under the configured webhook secret; absent when no secret is set. */
+                "X-FMD-Signature"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookChapterNew"];
+            };
+        };
+        responses: {
+            /** @description Accepted by the receiver (the body is ignored) */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    webhookFavoritesDigest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `sha256=<hex>`: HMAC-SHA256 of the raw body bytes under the configured webhook secret; absent when no secret is set. */
+                "X-FMD-Signature"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookFavoritesDigest"];
+            };
+        };
+        responses: {
+            /** @description Accepted by the receiver (the body is ignored) */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    webhookFailureDigest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `sha256=<hex>`: HMAC-SHA256 of the raw body bytes under the configured webhook secret; absent when no secret is set. */
+                "X-FMD-Signature"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookFailureDigest"];
+            };
+        };
+        responses: {
+            /** @description Accepted by the receiver (the body is ignored) */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    webhookJobFailed: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `sha256=<hex>`: HMAC-SHA256 of the raw body bytes under the configured webhook secret; absent when no secret is set. */
+                "X-FMD-Signature"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookJobFailed"];
+            };
+        };
+        responses: {
+            /** @description Accepted by the receiver (the body is ignored) */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    webhookTest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `sha256=<hex>`: HMAC-SHA256 of the raw body bytes under the configured webhook secret; absent when no secret is set. */
+                "X-FMD-Signature"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookTest"];
+            };
+        };
+        responses: {
+            /** @description Accepted by the receiver (the body is ignored) */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

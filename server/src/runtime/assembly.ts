@@ -23,6 +23,7 @@ import {
 } from '../api/services.js';
 import { ApiError, isAlreadyDownloaded } from '../api/errors.js';
 import { CoverProxyService } from '../api/cover-proxy.js';
+import { withCatalogTitleFallback } from '../api/info-title.js';
 import { AuthService, resolveApiTokenBootstrap } from '../api/auth.js';
 import { WsHub } from '../api/ws/hub.js';
 import { SqliteAccountService } from '../accounts/account-service.js';
@@ -848,7 +849,10 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     availabilitySink: (moduleId, outcome): void => recordAvailability(moduleId, outcome),
     ...(bypass !== undefined ? { bypass } : {}),
   });
-  const infoService: InfoService = {
+  // P2-2: a placeholder 'N/A' title falls back to the installed
+  // catalog's row for the link (FMD2 seeds the title from the list row,
+  // uGetMangaInfosThread.pas:71-77) — /api/info, Follow and job titles.
+  const infoService: InfoService = withCatalogTitleFallback({
     getInfo: async (moduleId: string, url: string): Promise<NormalizedInfo> => {
       if (!booted) {
         throw new ApiError(
@@ -861,7 +865,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       }
       return info.getInfo(moduleId, url);
     },
-  };
+  }, catalogSync.store);
 
   // ── §6.8 live-scrape fallback (browse without an FMD2-DB catalog) ──
   // The walker drives the real module directory events (§5.2) through
