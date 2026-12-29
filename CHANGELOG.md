@@ -81,7 +81,7 @@ semver (0.x = pre-1.0 development line).
   `headless.jobFailedWindows`): a restart, upgrade or crash inside the
   15-minute window no longer loses the alert. The next boot re-arms it
   for its remaining time (or sends it right away if it closed while the
-  app was down), exactly once. The untrusted-HTML parser chain is lifted
+  app was down), at most once. The untrusted-HTML parser chain is lifted
   to `htmlparser2` 12 / `domutils` 4.1.2 (root `overrides`), clearing the
   high-severity deep-nesting DoS advisories; the corpus stays 915/915
   byte-identical, and the text-node merge after parsing is iterative, so

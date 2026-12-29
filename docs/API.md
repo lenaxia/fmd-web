@@ -495,7 +495,8 @@ Event classes (the `event` field every envelope carries):
   40. Toggle: `jobFailed`. An open window is persisted (app_settings
   `headless.jobFailedWindows`) and survives a restart, upgrade or crash:
   the next boot re-arms it for its remaining time, or delivers it right
-  away if it closed while the app was down — exactly once.
+  away if it closed while the app was down — at most once (the stored
+  window is cleared before the send).
   (`failure.digest` windows are still dropped at shutdown; the next
   scheduled sweep re-detects a dead site.)
 

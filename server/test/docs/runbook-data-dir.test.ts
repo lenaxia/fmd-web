@@ -27,6 +27,9 @@ describe('runbook § What is in the data dir', () => {
     expect(row).toContain(`\`${JOB_FAILED_WINDOWS_SETTING}\``);
     expect(row).toContain('job.failed');
     expect(row).toMatch(/re-arms/);
+    // The code clears the stored window before it emits: at most once, never "exactly once".
+    expect(row).toContain('at most once');
+    expect(row).not.toContain('exactly once');
   });
 
   it('the catalogs row quotes the bootstrap "not installed" line as the code writes it', () => {
