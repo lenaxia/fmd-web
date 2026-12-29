@@ -129,7 +129,8 @@ test('create favorite from the manga page, batch-check, decide in the sheet, dow
 
   // 2 — the listing shows the parity columns (website join + dates).
   await page.goto('/#favorites');
-  await expect(page.getByText('Alpha Quest')).toBeVisible();
+  // exact: the Follow toast (L-10) also names the title
+  await expect(page.getByText('Alpha Quest', { exact: true })).toBeVisible();
   // exact: the Site COLUMN cell (the <xl meta line also carries the
   // name but is display:none at this width).
   await expect(page.getByText('FixtureSite', { exact: true })).toBeVisible();
