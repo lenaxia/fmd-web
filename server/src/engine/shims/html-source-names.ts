@@ -102,12 +102,21 @@ interface ElementLike {
   readonly childNodes?: ArrayLike<unknown>;
 }
 
-function elementsInOrder(root: ElementLike, out: ElementLike[] = []): ElementLike[] {
-  const kids = root.childNodes === undefined ? [] : Array.from(root.childNodes) as ElementLike[];
-  for (const kid of kids) {
-    if (kid.nodeType === 1) {
-      out.push(kid);
-      elementsInOrder(kid, out);
+// Pre-order (document order), with an explicit stack: a hostile page nested
+// tens of thousands deep must not overflow the call stack. Children are
+// pushed in reverse so the first child is visited first.
+function elementsInOrder(root: ElementLike): ElementLike[] {
+  const out: ElementLike[] = [];
+  const childElements = (node: ElementLike): ElementLike[] =>
+    (node.childNodes === undefined ? [] : (Array.from(node.childNodes) as ElementLike[])).filter(
+      (kid) => kid.nodeType === 1,
+    );
+  const pending = childElements(root).reverse();
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    out.push(node);
+    const kids = childElements(node);
+    for (let i = kids.length - 1; i >= 0; i -= 1) {
+      pending.push(kids[i] as ElementLike);
     }
   }
   return out;
