@@ -75,6 +75,28 @@ semver (0.x = pre-1.0 development line).
   to `newChapterCount` (new in the last check), and the Favorites badge
   uses it, so after Caught up the API and the badge agree.
 
+- **Operator dry-run fixes: durable `job.failed`, patched HTML parser,
+  doc drift (story 50, `tsk-marshy-chalk-indicates`)** — an open
+  `job.failed` window is now stored in `app.db` (app_settings
+  `headless.jobFailedWindows`): a restart, upgrade or crash inside the
+  15-minute window no longer loses the alert. The next boot re-arms it
+  for its remaining time (or sends it right away if it closed while the
+  app was down), exactly once. The untrusted-HTML parser chain is lifted
+  to `htmlparser2` 12 / `domutils` 4.1.2 (root `overrides`), clearing the
+  high-severity deep-nesting DoS advisories; the corpus stays 915/915
+  byte-identical, and the text-node merge after parsing is iterative, so
+  a page nested 20 000 deep no longer overflows the stack. CI gains an
+  `npm audit --omit=dev --audit-level=high` gate. `favorites.digest`
+  `startedAt` is when the sweep's first check began (a one-favorite
+  sweep reported `startedAt == endedAt`). Re-saving the favorites
+  settings with an unchanged interval no longer starts a sweep. The boot
+  line for an upgraded data dir's missing starter catalogs says it is
+  not an error. Docs: the README compose sets `stop_grace_period: 30s`
+  and gains a loopback-only Caddy recipe for the process twin; the API
+  docs show site-relative chapter links and say how to resolve them,
+  and explain why a job's `failureCause` and its triage group can
+  differ; the OpenAPI Diagnostics text names `/api/metrics`.
+
 - **P3 sweep: logged review/audit follow-ups (story 46,
   `tsk-azure-rudder-generates`)** — the bootstrap banner no longer doubles
   its label on a failure or cancel (`Startup failed: …`, not `Starting up:

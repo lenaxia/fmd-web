@@ -825,8 +825,10 @@ inbox and triage routes).
   `favorites.digest` (one summary per sweep) and `failure.digest` (check
   failures per site per 15-minute window) — a manual Check now / batch
   check reports in its response and `chapter.new`, not in a digest.
-  Delivery is at-least-once with 2 retries, then dropped (logged); a
-  window still open at shutdown is dropped. With a secret every attempt
+  Delivery is at-least-once with 2 retries, then dropped (logged). An
+  open `job.failed` window survives a restart (it is stored in app.db
+  and delivered after boot); an open `failure.digest` window is dropped
+  at shutdown. With a secret every attempt
   carries `X-FMD-Signature: sha256=<hex>`. Deliveries ride the global
   proxy. The inbox and triage below stay the source of truth.
 - **Inbox**: `GET /api/inbox` (`newCount`, unacknowledged chapters

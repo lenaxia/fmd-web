@@ -161,6 +161,9 @@ describe('story 43: starter catalogs install on the first run only', (): void =>
     expect(beforeReason).toMatch(/^startup: /);
     expect(logs).toContainEqual(expect.stringContaining('existing data dir (bootstrapped before this version)'));
     expect(logs).toContainEqual(expect.stringContaining(`not installed on this data dir (${NEW_ID})`));
+    // Operator dry run P3-10: an adopted dir's missing starters are informational, not a fault.
+    expect(logs).toContainEqual(expect.stringContaining('optional starter catalog(s) not installed'));
+    expect(logs).toContainEqual(expect.stringContaining('— not an error:'));
     expect(marker(dataDir)).toMatchObject({ state: 'complete', adopted: true });
     await runtime.dispose();
   }, 120_000);

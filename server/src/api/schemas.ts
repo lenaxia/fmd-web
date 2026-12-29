@@ -325,7 +325,7 @@ export type FilenamePolicySettingsT = z.infer<typeof FilenamePolicySettingsSchem
 
 /**
  * Diagnostics (FMD2 M13 log settings parity): structured-log enable +
- * minimum level. The live log VIEWER is v0.4; /metrics + the runbook
+ * minimum level. The live log VIEWER is v0.4; /api/metrics + the runbook
  * are linked from the UI.
  */
 export const DiagnosticsSettingsSchema = z.object({

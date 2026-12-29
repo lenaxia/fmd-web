@@ -186,6 +186,7 @@ function openPipe(webhook: WebhookSettingsT, favorites: { dead: number; live: nu
     list: (): readonly { mangaKey: string }[] =>
       engine.listFavorites().map((row): { mangaKey: string } => ({ mangaKey: row.mangaKey })),
     check: async (favorite): Promise<void> => {
+      tally.begin(clock.now());
       const result = await engine.checkFavorite(favorite.mangaKey);
       tally.recordCheck(result, clock.now());
     },

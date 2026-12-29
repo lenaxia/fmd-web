@@ -102,6 +102,7 @@ services:
   app:
     image: ghcr.io/lenaxia/fmd-web:latest   # pin releases: v0.6.0
     init: true
+    stop_grace_period: 30s   # the SIGTERM drain is bounded at 25 s (compose's default is 10 s)
     # no `ports:` — reachable only through `proxy`
     environment:
       PORT: "3000"
@@ -167,6 +168,23 @@ PORT=3000 FMD_STATIC_DIR=web/dist-web FMD_WEB_DATA_DIR=./data \
 # type> (the app refuses to start with the first but not the second —
 # DNS-rebinding guard); exposing it beyond this machine also needs SSO
 # (docs/REVERSE-PROXY.md)
+```
+
+The process twin's equivalent of the bundled proxy — Caddy on the same
+machine, listening on loopback only (`bind`; a site address alone does
+not restrict who connects) → http://localhost:8080:
+
+```sh
+cat > Caddyfile.local <<'EOF'
+http://localhost:8080 {
+	bind 127.0.0.1 ::1
+	reverse_proxy 127.0.0.1:3000
+}
+EOF
+caddy run --config Caddyfile.local --adapter caddyfile &
+PORT=3000 FMD_STATIC_DIR=web/dist-web FMD_WEB_DATA_DIR=./data \
+  FMD_HTTP_ALLOW_HOSTS='*' FMD_TRUSTED_PROXIES=127.0.0.1 \
+  FMD_PUBLIC_ORIGIN=http://localhost:8080 node server/dist/src/runtime-entry.js
 ```
 
 Docs: using the app → [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md);

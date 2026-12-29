@@ -13,7 +13,14 @@
  *   window (DESIGN-NORTHSTAR §2 TRIAGE: grouped, never one notification
  *   per chapter). The window opens on the site's first terminal failure
  *   and closes `windowMs` (default 15 min, the failure.digest window)
- *   later; later failures never extend it.
+ *   later; later failures never extend it. An open window is DURABLE
+ *   when a `persist` port is bound (the assembly binds app_settings
+ *   `headless.jobFailedWindows`): every change rewrites the snapshot,
+ *   and a restart re-arms each window for its remaining time (an
+ *   expired one is delivered on the next tick) — a restart, upgrade or
+ *   crash inside the window never loses the alert (operator dry run
+ *   P2-1). The snapshot is cleared BEFORE the notice is emitted, so a
+ *   restored window is delivered at most once.
  *
  * Every terminal failure also writes ONE structured log line with its
  * cause immediately (not coalesced): the log is the per-job record, the
@@ -23,9 +30,13 @@
  * check or the lane.
  */
 
+import { z } from 'zod';
 import {
   CHAPTER_NEW_LIST_CAP,
   JOB_FAILED_SAMPLE_CAP,
+  JobFailedSampleSchema,
+  JobFailureCauseSchema,
+  JobFailureKindSchema,
   type ChapterNewData,
   type JobFailedData,
   type JobFailedSampleT,
@@ -41,6 +52,9 @@ import { FAILURE_DIGEST_WINDOW_MS, setTimeoutFlush, type FailureWindowTimer, typ
 /** The structured `event` field of the per-failure log line. */
 export const JOB_FAILED_LOG_EVENT = 'job_failed';
 
+/** app_settings key of the durable open job.failed windows. */
+export const JOB_FAILED_WINDOWS_SETTING = 'headless.jobFailedWindows';
+
 /** The inbox recording input the `chapter.new` notice is built from. */
 export interface NewChaptersInput {
   readonly moduleId: string;
@@ -50,6 +64,50 @@ export interface NewChaptersInput {
   readonly chapters: ReadonlyArray<{ readonly link: string; readonly name: string }>;
   /** Detection time (epoch ms). */
   readonly at: number;
+}
+
+/** One open job.failed window as persisted across restarts. */
+export const PersistedJobFailedWindowSchema = z.object({
+  moduleId: z.string().min(1),
+  startedAt: z.number().int().nonnegative(),
+  kinds: z.array(z.tuple([JobFailureKindSchema, z.number().int().positive()])),
+  causes: z.array(z.tuple([JobFailureCauseSchema, z.number().int().positive()])),
+  series: z.array(z.string()),
+  sample: z.array(JobFailedSampleSchema).min(1),
+  failureCount: z.number().int().positive(),
+  firstError: z.string(),
+  lastError: z.string(),
+});
+export type PersistedJobFailedWindowT = z.infer<typeof PersistedJobFailedWindowSchema>;
+
+/** Durable store for the open windows (absent = in-memory only). */
+export interface JobFailedWindowStore {
+  /** The last saved snapshot (undefined / unparseable = none). */
+  load(): unknown;
+  save(windows: readonly PersistedJobFailedWindowT[]): void;
+}
+
+/** The app_settings binding the assembly uses (one JSON row). */
+export function settingsWindowStore(store: {
+  getSetting(key: string): string | undefined;
+  setSetting(key: string, value: string): void;
+}): JobFailedWindowStore {
+  return {
+    load: (): unknown => {
+      const raw = store.getSetting(JOB_FAILED_WINDOWS_SETTING);
+      if (raw === undefined) {
+        return undefined;
+      }
+      try {
+        return JSON.parse(raw) as unknown;
+      } catch {
+        return undefined;
+      }
+    },
+    save: (windows): void => {
+      store.setSetting(JOB_FAILED_WINDOWS_SETTING, JSON.stringify(windows));
+    },
+  };
 }
 
 export interface HeadlessNoticesDeps {
@@ -65,6 +123,8 @@ export interface HeadlessNoticesDeps {
   readonly windowMs?: number;
   readonly now?: () => number;
   readonly schedule?: ScheduleFlush;
+  /** Durable open windows (restored + re-armed at construction). */
+  readonly persist?: JobFailedWindowStore;
 }
 
 interface OpenFailureWindow {
@@ -90,6 +150,7 @@ export class HeadlessNotices {
     this.windowMs = deps.windowMs ?? FAILURE_DIGEST_WINDOW_MS;
     this.now = deps.now ?? ((): number => Date.now());
     this.schedule = deps.schedule ?? setTimeoutFlush;
+    this.restore();
   }
 
   /** One favorites check found new chapters: ONE `chapter.new` notice. */
@@ -166,6 +227,7 @@ export class HeadlessNotices {
           open.sample.push(sample);
         }
         open.lastError = error;
+        this.save();
         return;
       }
       const timer = this.schedule((): void => this.flush(moduleId), this.windowMs);
@@ -181,6 +243,7 @@ export class HeadlessNotices {
         lastError: error,
         timer,
       });
+      this.save();
     } catch {
       // never the lane's problem
     }
@@ -194,6 +257,7 @@ export class HeadlessNotices {
     }
     open.timer.cancel();
     this.windows.delete(moduleId);
+    this.save();
     try {
       const siteName = this.deps.siteName?.(moduleId);
       const data: JobFailedData = {
@@ -220,12 +284,78 @@ export class HeadlessNotices {
     return [...this.windows.keys()].sort();
   }
 
-  /** Drop every open window WITHOUT emitting (shutdown path). */
+  /**
+   * Shutdown path: cancel every timer WITHOUT emitting. The persisted
+   * snapshot is left in place, so the next boot re-arms (and delivers)
+   * every window that was still open.
+   */
   public dispose(): void {
     for (const open of this.windows.values()) {
       open.timer.cancel();
     }
     this.windows.clear();
+  }
+
+  private restore(): void {
+    if (this.deps.persist === undefined) {
+      return;
+    }
+    let raw: unknown;
+    try {
+      raw = this.deps.persist.load();
+    } catch {
+      return;
+    }
+    const parsed = z.array(PersistedJobFailedWindowSchema).safeParse(raw);
+    if (!parsed.success) {
+      return;
+    }
+    const now = this.now();
+    for (const row of parsed.data) {
+      if (this.windows.has(row.moduleId)) {
+        continue;
+      }
+      const remaining = Math.max(0, row.startedAt + this.windowMs - now);
+      const moduleId = row.moduleId;
+      const timer = this.schedule((): void => this.flush(moduleId), remaining);
+      this.windows.set(moduleId, {
+        moduleId,
+        startedAt: row.startedAt,
+        kinds: new Map(row.kinds),
+        causes: new Map(row.causes),
+        series: new Set(row.series),
+        sample: row.sample.slice(0, JOB_FAILED_SAMPLE_CAP),
+        failureCount: row.failureCount,
+        firstError: row.firstError,
+        lastError: row.lastError,
+        timer,
+      });
+    }
+  }
+
+  private save(): void {
+    if (this.deps.persist === undefined) {
+      return;
+    }
+    try {
+      this.deps.persist.save(
+        [...this.windows.values()].map(
+          (open): PersistedJobFailedWindowT => ({
+            moduleId: open.moduleId,
+            startedAt: open.startedAt,
+            kinds: [...open.kinds],
+            causes: [...open.causes],
+            series: [...open.series],
+            sample: open.sample,
+            failureCount: open.failureCount,
+            firstError: open.firstError,
+            lastError: open.lastError,
+          }),
+        ),
+      );
+    } catch {
+      // a store error never reaches the lane; the window stays in memory
+    }
   }
 
   private notify(notice: OperatorNoticeT): void {

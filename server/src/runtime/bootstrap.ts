@@ -334,9 +334,9 @@ export class BootstrapRunner {
       }
       if (notInstalled.length > 0) {
         this.deps.log(
-          `bootstrap: ${String(notInstalled.length)} configured catalog(s) not installed on this data dir ` +
-            `(${notInstalled.join(', ')}) — starter catalogs install on the first run only; ` +
-            'install them from Settings → Sites',
+          `bootstrap: ${String(notInstalled.length)} optional starter catalog(s) not installed on this data dir ` +
+            `(${notInstalled.join(', ')}) — not an error: starter catalogs install on the first run only, ` +
+            'this data dir keeps the catalogs it has; add these from Settings → Sites if you want them',
         );
       }
       if (toSync.length > 0) {

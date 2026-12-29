@@ -397,7 +397,19 @@ export function fmdItemString(item: unknown): string {
 // html/head/body by the repairing parser, while linkedom drops them.
 // ---------------------------------------------------------------------------
 
-function mergeAdjacentTextNodes(parent: DuckNode): void {
+// Iterative (an explicit stack, not recursion): a hostile page nested
+// tens of thousands deep must not overflow the call stack here. Each
+// element's own children are still merged in one pass; only the order
+// in which sibling subtrees are visited differs, and subtrees are
+// disjoint, so the resulting tree is the same.
+function mergeAdjacentTextNodes(root: DuckNode): void {
+  const pending: DuckNode[] = [root];
+  for (let parent = pending.pop(); parent !== undefined; parent = pending.pop()) {
+    mergeChildTextNodes(parent, pending);
+  }
+}
+
+function mergeChildTextNodes(parent: DuckNode, pending: DuckNode[]): void {
   const holder = parent as unknown as {
     childNodes?: readonly DuckNode[];
     removeChild?(child: DuckNode): unknown;
@@ -428,7 +440,7 @@ function mergeAdjacentTextNodes(parent: DuckNode): void {
       continue;
     }
     if (kid.nodeType === 1) {
-      mergeAdjacentTextNodes(kid);
+      pending.push(kid);
     }
     prevText = kid.nodeType === 3 ? kid : null;
   }

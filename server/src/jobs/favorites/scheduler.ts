@@ -181,9 +181,15 @@ export class FavoriteScheduler {
    * Replace the default interval at runtime (PUT /api/settings/favorites):
    * every idle next-due stamp is invalidated so the new cadence applies
    * from now (in-flight checks complete normally and re-arm under the
-   * new default). `<= 0` disables future scheduling entirely.
+   * new default). `<= 0` disables future scheduling entirely. An
+   * UNCHANGED interval is a no-op: re-saving the settings (or changing
+   * only checkAtStartup) must not trigger a sweep of live site traffic
+   * (operator dry run P3-9).
    */
   public setDefaultIntervalMs(ms: number): void {
+    if (ms === this.defaultIntervalMsField) {
+      return;
+    }
     this.defaultIntervalMsField = ms;
     if (ms <= 0) {
       this.nextDue.clear();

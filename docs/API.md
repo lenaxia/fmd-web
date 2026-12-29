@@ -492,9 +492,12 @@ Event classes (the `event` field every envelope carries):
   window opens on the site's first terminal failure and closes 15
   minutes later with ONE notice (count per kind and per typed
   `failureCause`, a 5-job sample, first/last error). A dead site failing 40 chapters is one notice, not
-  40. Toggle: `jobFailed`. A window still open at shutdown is dropped
-  unsent (the same accepted loss as `failure.digest`); the failed jobs
-  and their log lines remain.
+  40. Toggle: `jobFailed`. An open window is persisted (app_settings
+  `headless.jobFailedWindows`) and survives a restart, upgrade or crash:
+  the next boot re-arms it for its remaining time, or delivers it right
+  away if it closed while the app was down — exactly once.
+  (`failure.digest` windows are still dropped at shutdown; the next
+  scheduled sweep re-detects a dead site.)
 
 `chapter.new` example:
 
@@ -511,8 +514,8 @@ Event classes (the `event` field every envelope carries):
     "detectedAt": "2026-12-28T09:00:04.501Z",
     "chapterCount": 2,
     "chapters": [
-      { "chapterKey": "a1b2…|https://example.org/manga/alpha-quest/ch-41", "link": "https://example.org/manga/alpha-quest/ch-41", "name": "Chapter 41" },
-      { "chapterKey": "a1b2…|https://example.org/manga/alpha-quest/ch-42", "link": "https://example.org/manga/alpha-quest/ch-42", "name": "Chapter 42" }
+      { "chapterKey": "a1b2…|/manga/alpha-quest/ch-41", "link": "/manga/alpha-quest/ch-41", "name": "Chapter 41" },
+      { "chapterKey": "a1b2…|/manga/alpha-quest/ch-42", "link": "/manga/alpha-quest/ch-42", "name": "Chapter 42" }
     ]
   }
 }
@@ -521,6 +524,14 @@ Event classes (the `event` field every envelope carries):
 `chapters` is capped at 100 entries; `chapterCount` is always exact.
 `chapterKey` is the inbox identity — pass it to `POST /api/inbox/ack`
 to mark the chapter seen from your receiver.
+
+Chapter links (`link` here, `chapterLink` in `chapter.downloaded` and
+`job.failed`, and the link part of `chapterKey`) are exactly what the
+site module returned — FMD2 modules usually return them
+**site-relative** (`/manga/alpha-quest/ch-41`), sometimes absolute. For
+a clickable URL, resolve the link against `mangaUrl`
+(`new URL(link, mangaUrl).href`). Never rebuild `chapterKey` from a
+resolved URL: it is the moduleId and the link as given, both lowercased.
 
 `job.failed` example:
 
@@ -542,7 +553,7 @@ to mark the chapter seen from your receiver.
         "jobId": "311",
         "mangaUrl": "https://example.org/manga/alpha-quest",
         "mangaTitle": "Alpha Quest",
-        "chapterLink": "https://example.org/manga/alpha-quest/ch-41",
+        "chapterLink": "/manga/alpha-quest/ch-41",
         "chapterName": "Chapter 41",
         "failureKind": "net",
         "failureCause": "network",
@@ -573,7 +584,7 @@ Every terminal download failure ALSO writes one structured log line
 immediately (not coalesced, not toggle-gated), e.g.:
 
 ```json
-{"ts":"2026-12-28T09:00:00.000Z","level":"warn","msg":"download failed (net) for job 311: module session failed: HTTP 503","event":"job_failed","jobId":"311","failureKind":"net","failureCause":"network","cause":"module session failed: HTTP 503","attempts":1,"chapterLink":"https://example.org/manga/alpha-quest/ch-41","mangaUrl":"https://example.org/manga/alpha-quest","mangaTitle":"Alpha Quest","module":"a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8"}
+{"ts":"2026-12-28T09:00:00.000Z","level":"warn","msg":"download failed (net) for job 311: module session failed: HTTP 503","event":"job_failed","jobId":"311","failureKind":"net","failureCause":"network","cause":"module session failed: HTTP 503","attempts":1,"chapterLink":"/manga/alpha-quest/ch-41","mangaUrl":"https://example.org/manga/alpha-quest","mangaTitle":"Alpha Quest","module":"a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8"}
 ```
 
 Alert on `event == "job_failed"` in your log pipeline if you prefer
@@ -693,6 +704,14 @@ environment:
     proxy host not on the list) refused the request before anything was
     sent: fix the configuration, not the site. Triage files it under
     `engine_fault`.
+  - `failureCause` is WHERE the failure happened; the triage `cause`
+    group is what to DO about it, read from the error text as well, so
+    the two can differ for one job. A `network` failure whose error is an
+    HTTP 403 (or names a challenge / Cloudflare / DDoS-Guard) is grouped
+    under `antibot`; an HTTP 429 under `throttled`. Neither surface can
+    tell a removed or mistyped chapter from a block: a site answering 403
+    for a chapter that does not exist shows as `network` on the job row
+    and `antibot` in triage — open the chapter link to check.
 
 ```bash
 # failed jobs by cause

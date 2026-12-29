@@ -105,6 +105,7 @@ function runCi(args: string[], env: Record<string, string> = {}): Run {
 const ALL_CALLS = [
   'npm:run contract:check',
   'npm:run lint',
+  'npm:audit --omit=dev --audit-level=high',
   'npm:run typecheck',
   'script:engine-boundary-gate.sh',
   'script:engine-boundary-mutate.sh',
@@ -154,7 +155,7 @@ describe('scripts/ci.sh gate runner', () => {
     expect(r.stdout).not.toContain('CI gate passed');
     expect(r.summary).toContain('| FAIL | web e2e: visual regression');
     expect(r.summary).toContain('| PASS | lint |');
-    expect(r.summary.match(/^\| (PASS|FAIL) \|/gm)?.length).toBe(14);
+    expect(r.summary.match(/^\| (PASS|FAIL) \|/gm)?.length).toBe(15);
   });
 
   it('--keep-going: multi-step gates keep errexit (a failing first step is a FAIL, not a silent pass)', () => {
@@ -179,7 +180,7 @@ describe('scripts/ci.sh gate runner', () => {
     const r = runCi(['--keep-going']);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain('==> CI gate passed');
-    expect(r.summary.match(/\| PASS \|/g)?.length).toBe(14);
+    expect(r.summary.match(/\| PASS \|/g)?.length).toBe(15);
   });
 
   it('rejects unknown args', () => {
