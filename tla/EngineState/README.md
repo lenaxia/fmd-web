@@ -452,3 +452,14 @@ effect of the walker's reuse is not modelled, so `FixSolveLease` configs check P
 | `MC_fix_solver_live` (OpSettles, ChallengeResolves, WaiterResolves, WalkWaiterResolves) | hold | No error (10,597) |
 | `MC_witness_solve_reused` (a waiter replies ok with the reused solve) | reachable | reached (trace 9) |
 | `MC_offload_only` (regression, flag off) | hold | No error (9,838) |
+
+**Revision 2 (PR #32 review B2).** A published solve is reused only by a waiter whose request has
+the SAME host (`bypass-lease.ts` `hostOf`; the result carries it). A waiter for another host of the
+module takes the lease after the holder and solves itself, still one solve at a time. FMD2 scopes a
+solve by the module it locates from the REQUEST host (`LuaWebsiteBypass.pas:171-173`), and
+cloudflare.lua `applyCookies` (`:240-266`) sends the whole cookie map as a raw `Cookie` header, so
+reusing host A's solve for host B would leak A's cookies to B. The model abstracts one host per
+module, so `P5 SingleSolver` (per module) is unchanged; the host scope is covered by
+`engine-solve-lease.test.ts` (two hosts of one module: two solves, never concurrent, each request
+gets its own host's clearance). Review S3: `publish` now invalidates the result generation before
+writing, so an overlapping read is always dropped.

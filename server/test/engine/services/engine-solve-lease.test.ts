@@ -34,6 +34,8 @@ const MODULE_NAME = 'SolveLeaseProbe';
 const SOLVE_MS = 800;
 // a private literal, explicitly allow-listed (loopback targets are always refused)
 const TARGET = 'http://10.255.255.1/manga/challenged';
+/** A second host of the SAME module (a mirror, an API host). */
+const OTHER_HOST_TARGET = 'http://10.255.255.2/manga/challenged';
 
 interface SidecarStats {
   readonly v1Calls: number;
@@ -61,7 +63,7 @@ const SIDECAR_SCRIPT = `
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ status: 'ok', solution: {
           url: String(body.url || ''), status: 200, headers: {}, response: '<html>cleared</html>',
-          cookies: [{ name: 'cf_clearance', value: 'solve-' + v1Calls, domain: '127.0.0.1', path: '/', expires: 1800000000, httpOnly: true, secure: false, sameSite: 'Lax' }],
+          cookies: [{ name: 'cf_clearance', value: 'solve-' + v1Calls + '-for-' + new URL(String(body.url)).hostname, domain: new URL(String(body.url)).hostname, path: '/', expires: 1800000000, httpOnly: true, secure: false, sameSite: 'Lax' }],
           userAgent: 'MockBrowser/1.0',
         } }));
       }, ${String(SOLVE_MS)});
@@ -88,8 +90,9 @@ function GetInfo()
   local subprocess = require 'fmd.subprocess'
   local ok, out, err = subprocess.RunCommandHide('python', 'cloudflare.py', URL)
   if ok and string.find(out, 'cf_clearance', 1, true) then
-    local s = string.match(out, 'solve%-(%d+)')
+    local s, h = string.match(out, 'solve%-(%d+)%-for%-([%d%.]+)')
     MANGAINFO.Title = 'solved by ' .. tostring(s)
+    MANGAINFO.Authors = tostring(h)
     return no_error
   end
   MANGAINFO.Title = 'unsolved: ' .. tostring(err)
@@ -148,7 +151,7 @@ beforeAll(async (): Promise<void> => {
   mkdirSync(join(luaRoot, 'modules'), { recursive: true });
   writeFileSync(join(luaRoot, 'modules', `${MODULE_NAME}.lua`), MODULE_LUA);
   const ledger = new EngineJarLedger();
-  const options = { allowedHosts: ['127.0.0.1', '10.255.255.1'], egressAllow: ['127.0.0.1'], bypassUrl: sidecarBase, jarLedger: ledger };
+  const options = { allowedHosts: ['127.0.0.1', '10.255.255.1', '10.255.255.2'], egressAllow: ['127.0.0.1'], bypassUrl: sidecarBase, jarLedger: ledger };
   // the production topology: an interactive thread and a walk thread
   threads = [
     new EngineThread({ ...options, name: 'test-engine' }),
@@ -182,6 +185,30 @@ describe('story 48: one anti-bot solve per module across the engine threads (Eng
     // both threads got THE solve's clearance
     expect(results.map((r) => r.title)).toEqual(['solved by 1', 'solved by 1']);
     expect(bypassLeaseHolder(moduleBypassLeases.cellsFor(MODULE_ID))).toBe(0);
+  }, 30_000);
+
+  it('review B2: a solve for host A is never reused for host B of the same module — B solves itself, still one solve at a time', async (): Promise<void> => {
+    const states = new ModuleStateService();
+    const opts = {
+      luaRoot,
+      hostFactory: createLuaHostFactory(),
+      modules: (): readonly RegistrationRecord[] => [registration],
+      transport: { send: (): never => { throw new Error('main-thread transport must not be used'); } },
+      egress: new EgressPolicy({ allow: ['127.0.0.1'] }),
+      moduleState: (id: string): Promise<ModuleSharedState> => states.forModule(id),
+    };
+    const before = await stats();
+    const infos = threads.map((t) => offloadEngineSubstrate(createModuleRuntime(), t).createInfoService(opts));
+    const results = await Promise.all([
+      (infos[0] as (typeof infos)[number]).getInfo(MODULE_ID, TARGET),
+      (infos[1] as (typeof infos)[number]).getInfo(MODULE_ID, OTHER_HOST_TARGET),
+    ]);
+    const after = await stats();
+    expect(after.v1Calls - before.v1Calls).toBe(2); // each host got its own solve
+    expect(after.maxInFlight).toBe(1); // ...one at a time
+    // each request carries the clearance solved for ITS host
+    expect(results.map((r) => r.authors)).toEqual(['10.255.255.1', '10.255.255.2']);
+    expect(new Set(results.map((r) => r.title)).size).toBe(2);
   }, 30_000);
 
   it('after the solve ends the lease is free again: a later challenge solves anew', async (): Promise<void> => {

@@ -85,9 +85,28 @@ export function bypassLeaseHolder(cells: BypassLeaseCells): number {
 
 type ErrorKind = 'timeout' | 'unavailable' | 'refused' | 'upstream';
 
-type PublishedResult =
+type PublishedResult = { readonly host: string } & (
   | { readonly ok: true; readonly solution: BypassSolution }
-  | { readonly ok: false; readonly kind: ErrorKind; readonly message: string };
+  | { readonly ok: false; readonly kind: ErrorKind; readonly message: string }
+);
+
+/**
+ * The cookie scope a solve's result may be reused in: the request's
+ * host (review B2). A clearance (`cf_clearance` & co.) is set for the
+ * solved host; cloudflare.lua `applyCookies` (:240-266) writes the
+ * solution's whole cookie map as a raw `Cookie` header on the caller's
+ * own HTTP object, so a solve for host A reused by a request to host B
+ * would send A's cookies to B. FMD2 stores a solve on the module it
+ * locates BY THE REQUEST HOST (`Modules.LocateModuleByHost(host)`,
+ * LuaWebsiteBypass.pas:171-173). '' = unparseable: never reused.
+ */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
 
 function kindOf(error: unknown): ErrorKind {
   if (error instanceof BypassTimeoutError) return 'timeout';
@@ -111,6 +130,9 @@ function errorOf(kind: ErrorKind, message: string): Error {
 
 function publish(cells: BypassLeaseCells, generation: number, result: PublishedResult): void {
   const bytes = Buffer.from(JSON.stringify(result), 'utf8');
+  // invalidate first: a reader that overlaps this write sees the result
+  // generation change and drops what it read (seqlock, review S3)
+  Atomics.store(cells.control, CELL_RESULT_GEN, -1);
   if (bytes.length <= RESULT_BYTES) {
     new Uint8Array(cells.result).set(bytes);
     Atomics.store(cells.control, CELL_RESULT_LEN, bytes.length);
@@ -132,7 +154,10 @@ function readResult(cells: BypassLeaseCells, generation: number): PublishedResul
   }
   const text = Buffer.from(new Uint8Array(cells.result, 0, len)).toString('utf8');
   // seqlock: a newer solve may have overwritten the buffer while we read
-  if (Atomics.load(cells.control, CELL_GEN) !== generation) {
+  if (
+    Atomics.load(cells.control, CELL_GEN) !== generation ||
+    Atomics.load(cells.control, CELL_RESULT_GEN) !== generation
+  ) {
     return undefined;
   }
   try {
@@ -189,18 +214,24 @@ export function withSolveLease(
     const deadline = now() + options.waitMs;
     for (;;) {
       const seen = Atomics.load(cells.control, CELL_GEN);
+      const host = hostOf(request.url);
       if (Atomics.compareExchange(cells.control, CELL_HOLDER, 0, options.owner) === 0) {
         let outcome: PublishedResult | undefined;
         try {
           const solution = bypass.solveSync(request);
-          outcome = { ok: true, solution: { ...solution, body: '' } };
+          outcome = { host, ok: true, solution: { ...solution, body: '' } };
           return solution;
         } catch (error: unknown) {
-          outcome = { ok: false, kind: kindOf(error), message: error instanceof Error ? error.message : String(error) };
+          outcome = {
+            host,
+            ok: false,
+            kind: kindOf(error),
+            message: error instanceof Error ? error.message : String(error),
+          };
           throw error;
         } finally {
           // only the holder bumps the generation, so the next one is ours
-          publish(cells, Atomics.load(cells.control, CELL_GEN) + 1, outcome ?? { ok: false, kind: 'unavailable', message: 'solve aborted' });
+          publish(cells, Atomics.load(cells.control, CELL_GEN) + 1, outcome ?? { host, ok: false, kind: 'unavailable', message: 'solve aborted' });
           endSolve(cells, options.owner);
         }
       }
@@ -215,6 +246,11 @@ export function withSolveLease(
         Atomics.wait(cells.control, CELL_GEN, seen, Math.min(WAIT_CHUNK_MS, remaining));
       }
       const result = readResult(cells, Atomics.load(cells.control, CELL_GEN));
+      if (result !== undefined && (host === '' || result.host !== host)) {
+        // another host of this module: never reuse its cookies (review
+        // B2) — solve for our own host, still one solve at a time
+        continue;
+      }
       if (result !== undefined) {
         if (result.ok) {
           options.onReuse?.(request);
