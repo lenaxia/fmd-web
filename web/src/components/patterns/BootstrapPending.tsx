@@ -20,17 +20,35 @@ export interface BootstrapPending {
   readonly pending: boolean;
   /** The server's stage, in user words ('' when unknown). */
   readonly stage: string;
+  /**
+   * A restart or upgrade, not the data dir's first run: the server's
+   * /readyz reason starts with `startup` (story 43; only a first run's
+   * reasons start with `bootstrap`) — the same signal the banner uses.
+   */
+  readonly restart: boolean;
 }
 
-/** The readyz stage (`bootstrap: catalogs…`) in user words. */
+/** Is this /readyz reason a restart's (`startup…`), not a first run's? */
+export function isRestartReason(reason: string | undefined): boolean {
+  return (reason ?? '').startsWith('startup');
+}
+
+/**
+ * The readyz stage (`bootstrap: catalogs…`) in user words. Only the
+ * stage word right after the prefix counts, so a retry's "last failure:
+ * catalog …" tail never renames the module stage; a failure or cancel
+ * reason has no stage word and reads as ''.
+ */
 export function bootstrapStageText(reason: string | undefined): string {
-  const stage: string = reason ?? '';
-  if (/catalog/i.test(stage)) {
-    // A restart (`startup: catalogs…`) installs no starter (story 43).
-    return stage.startsWith('startup') ? 'checking the installed catalogs' : 'setting up the starter catalogs';
+  const match = /^(bootstrap|startup): (\w+)/.exec(reason ?? '');
+  const restart = match?.[1] === 'startup';
+  const word: string = match?.[2] ?? '';
+  if (/^catalog/i.test(word)) {
+    // A restart installs no starter catalog (story 43).
+    return restart ? 'checking the installed catalogs' : 'setting up the starter catalogs';
   }
-  if (/module/i.test(stage)) {
-    return 'fetching the list of sites';
+  if (/^module/i.test(word)) {
+    return restart ? 'checking the installed sites' : 'fetching the list of sites';
   }
   return '';
 }
@@ -54,11 +72,16 @@ export function useBootstrapPending(): BootstrapPending {
       });
     }
   }, [pending, status.data?.ready, queryClient]);
-  return { pending, stage: bootstrapStageText(status.data?.reason) };
+  return {
+    pending,
+    stage: bootstrapStageText(status.data?.reason),
+    restart: isRestartReason(status.data?.reason),
+  };
 }
 
-/** The empty state a search shows while the first-run setup runs. */
-export function BootstrapPendingEmpty(props: { readonly stage: string }): ReactElement {
+/** The empty state a search shows while the server is not ready yet
+ * (the first-run setup, or a restart's startup). */
+export function BootstrapPendingEmpty(props: { readonly stage: string; readonly restart: boolean }): ReactElement {
   return (
     <div
       role="status"
@@ -68,10 +91,17 @@ export function BootstrapPendingEmpty(props: { readonly stage: string }): ReactE
     >
       <Hourglass aria-hidden="true" className="size-8 text-muted-foreground" />
       <h3 className="text-base font-semibold">Still setting up</h3>
-      <p className="max-w-md text-sm text-muted-foreground">
-        First-run setup is {props.stage !== '' ? props.stage : 'still running'}, so there is nothing to
-        search yet. Results appear here on their own as soon as it finishes.
-      </p>
+      {props.restart ? (
+        <p className="max-w-md text-sm text-muted-foreground">
+          The server is starting up{props.stage !== '' ? ` (${props.stage})` : ''}, so there is nothing to
+          search yet. Results appear here on their own as soon as it is ready.
+        </p>
+      ) : (
+        <p className="max-w-md text-sm text-muted-foreground">
+          First-run setup is {props.stage !== '' ? props.stage : 'still running'}, so there is nothing to
+          search yet. Results appear here on their own as soon as it finishes.
+        </p>
+      )}
     </div>
   );
 }

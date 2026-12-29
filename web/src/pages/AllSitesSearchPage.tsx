@@ -205,7 +205,7 @@ export function AllSitesSearchPage(props: { route: Route }): ReactElement {
       ) : null}
 
       {!awaitingEntries(pages, entries.length) && entries.length === 0 && !pages.isError && q !== '' && bootstrap.pending ? (
-        <BootstrapPendingEmpty stage={bootstrap.stage} />
+        <BootstrapPendingEmpty stage={bootstrap.stage} restart={bootstrap.restart} />
       ) : null}
       {!awaitingEntries(pages, entries.length) && entries.length === 0 && !pages.isError && q !== '' && !bootstrap.pending ? (
         <EmptyState title="No entries">
