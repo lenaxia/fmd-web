@@ -238,6 +238,21 @@ audit follow-ups) and story 38 (v0.5.0 audit follow-ups, P3).
   outbound policy now says so in its error, not just "GetPageNumber
   failed".
 
+- **Docs/UI follow-up to story 43 (PR #25 review notes)** — the runbook
+  lists `bootstrap-state.json` (and the transient `.sync-*` /
+  `.lua.previous-*` dirs) in "What is in the data dir" and the live-backup
+  loop, and says a restore without it is fail-safe (re-adopted); the
+  `FMD_BOOTSTRAP_DISABLE` procedure notes that unprovisioned catalogs are
+  no longer installed after the first run; a new RELEASE-NOTES known
+  issue covers an interrupted 0.5.0 first run being adopted. The banner
+  no longer repeats "bootstrap:" ("First-run bootstrap running:
+  modules…"), and a search made during a restart says "The server is
+  starting up (checking the installed catalogs)" instead of "First-run
+  setup is setting up the starter catalogs". The runbook also says that a
+  lost catalog is reinstalled from Settings → Sites or
+  `POST /api/sync/catalog/<ID>`: only an empty data dir's first run
+  installs catalogs by itself.
+
 - **Fixed: cross-PR integration follow-ups — outbound refusals typed
   as `policy`, `failureCause` on `job.failed` (story 41,
   `tsk-basic-garden-rambles`)** — a module request refused because its

@@ -631,7 +631,7 @@ export function SearchHomePage(props: { route: Route }): ReactElement {
           {live.perSite.length > 0 ? <LiveResultsSection live={live} /> : null}
 
           {!awaitingEntries(pages, entries.length) && entries.length === 0 && !pages.isError && bootstrap.pending ? (
-            <BootstrapPendingEmpty stage={bootstrap.stage} />
+            <BootstrapPendingEmpty stage={bootstrap.stage} restart={bootstrap.restart} />
           ) : null}
           {!awaitingEntries(pages, entries.length) && entries.length === 0 && !pages.isError && !bootstrap.pending ? (
             <EmptyState title="No entries">

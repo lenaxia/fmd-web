@@ -233,6 +233,13 @@ PR #18, story 38).**
 Each item was re-checked on `aef737b` (code read or live check on a
 process twin; the evidence lists how).
 
+- **An interrupted 0.5.0 first run is adopted as bootstrapped (low).**
+  If a 0.5.0 data dir's very first bootstrap stopped part-way (some
+  starter catalogs not yet installed) and the dir is then upgraded, 0.6.0
+  cannot tell it from a finished one (0.5.0 wrote no first-run marker): it
+  records it as bootstrapped and does not install the missing catalogs.
+  Install them from Settings → Sites (**Install catalog**). A data dir
+  whose first run happens on 0.6.0 retries until every starter is in.
 - **The app cannot be embedded in an iframe (by design, since 0.5.0).**
   Every response carries `X-Frame-Options: DENY` and
   `Content-Security-Policy: frame-ancestors 'none'`, so dashboard iframe
