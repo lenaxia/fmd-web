@@ -25,7 +25,8 @@ for cfg in ${1:-MC_*.cfg}; do
     mb=$(du -sm "$meta" 2>/dev/null | cut -f1)
     if [ "${mb:-0}" -gt "${TLC_MAX_STATE_MB:-1024}" ]; then
       capped=" (stopped: state store > ${TLC_MAX_STATE_MB:-1024} MB)"
-      kill "$tlc_pid"; pkill -P "$tlc_pid" 2>/dev/null
+      # `timeout` forwards the TERM to TLC; never kill by parent/pattern
+      kill "$tlc_pid"
       break
     fi
   done

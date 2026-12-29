@@ -384,3 +384,40 @@ finding above is reproduced under FIFO merges.
 | R6 | host pacing (`ModuleHostPacer`, once per job attempt) | not modelled: an async token bucket that never touches the jar or the main loop | — | N/A for these properties (a cancel while waiting for a token still proceeds to `createHooks`; noted only) |
 | M1 | offload disabled (injected in-process substrate) | `Offload=FALSE` | P6 | mutant violates; production offloads |
 
+
+## Status of F6 on main `6c16cb9` (story 31 phase 2)
+
+The model was not changed or re-run. This is a code check of the one open finding.
+Citations are at `6c16cb9`.
+
+**F6 (no anti-bot single-flight per module): OPEN.**
+* **The gate still has no production caller.** Every module state still gets a `BypassGate`
+  (`engine/state/module-state.ts:335`, built at `:562`). Its `tryEnter` is called only by
+  `AntiBotInterceptor` (`engine/state/antibot.ts:185`), and nothing outside the tests ever
+  creates an `AntiBotInterceptor` (`:123`).
+* **Two executors.** Production runs two engine worker threads per process
+  (`assembly.ts:587-597`):
+  - `fmd-engine`: info, download hooks and login;
+  - `fmd-engine-walk`: directory walks (`engine-thread.ts:941-975`).
+
+  Each thread builds its own `FlareSolverrBypassExecutor` from the module-level `bypasses`
+  cache (`engine-thread-worker.ts:249`, `:284-292`). The `syncBusy` guard that refuses a
+  second `solveSync` (`bypass-adapter.ts:442`, `:505-510`) is a field of that instance. The
+  main-thread executor (`assembly.ts:779-781`) is passed to the substrate factories, but the
+  offload substrate runs every info, hooks and walk op in a worker, so it does not solve in
+  production.
+* **Gap:** for one module, up to **two** FlareSolverr solves can run at once: one on each
+  thread, for example a favorites check or download and a browse walk that both hit the
+  challenge. They do not share the `bypasses` cache, so each sends its own solve to the
+  sidecar.
+  - The work is duplicated, and a concurrent solve can rotate the clearance the other one is
+    about to use.
+  - It is bounded: `solveSync` blocks its thread, so there is at most one solve per thread
+    and at most two per process, and each has the 60 s + 5 s budget.
+  - Impact: low. It is the cost of story 18's walk thread, and `L2 ChallengeResolves` still
+    holds.
+* **Fix shape:** a per-module solve lease owned by the main thread, for example a `BypassGate`
+  per module in `ModuleStateService` asked over RPC before a worker solves. The loser waits
+  for the winner's jar merge and retries with the merged clearance, which also closes F7.
+  `MC_P5_solver` is the config that has to pass, and `MC_mutant_parallel` stays the negative
+  control.
