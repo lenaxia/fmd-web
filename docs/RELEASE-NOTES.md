@@ -1,5 +1,321 @@
 # Release notes — fmd-web
 
+## 0.6.0 — 2026-12-29
+
+**Released:** 2026-12-29 · **Tag:** `v0.6.0` (annotated, created after
+the pre-tag audit) · **Commits:** `v0.5.0..` → main `aef737b` (the v0.6
+merge train: PR #10 story 25, #5 story 22, #7 story 23, #8 story 24,
+#21 story 40, #11 story 27, #20 story 39, #14 story 29, #15 story 36,
+#13 story 35, #16 story 31, #22 story 41, #18 story 38) → the release-prep
+commit (story 42)
+
+The "set and forget" release. 0.5.0 made the pipe correct when nobody
+was watching; 0.6.0 makes it last and tell you when it does not. The data
+dir can be copied to a new path and keeps working (a real backup and
+restore). New chapters and failed downloads reach you by webhook without
+opening the UI. Every outbound connection now goes through the proxy and
+the allow-list: module and catalog sync, the FlareSolverr sidecar and
+webhook deliveries included, and DNS answers that point at a private
+address are refused. A shutdown fits Docker's stop grace, and a V8 crash
+that could restart a busy x64 server mid-download is mitigated. Two
+stories planned for 0.7 also shipped here: API correctness (story 27)
+and workflow polish (story 29). Per-fix detail is in `CHANGELOG.md`
+`[0.6.0]`.
+
+### Highlights
+
+- **Portable data dir.** Library rows store paths relative to
+  `<dataDir>/library`, so a cold copy booted at another path serves every
+  file, rescans clean and keeps new chapters in the existing series
+  folder.
+- **Headless observability.** Two new webhook events, `chapter.new` and
+  `job.failed` (grouped per site in a 15-minute window), with a switch
+  each in Settings → Webhook. Every terminal download failure writes one
+  structured `job_failed` log line with its typed cause.
+- **Outbound hardening II.** DNS-resolved private addresses are refused
+  under `FMD_HTTP_ALLOW_HOSTS=*`, private IP literals in every spelling
+  too. Module and catalog sync, FlareSolverr and webhooks use the global
+  proxy and fail closed. FlareSolverr's port is no longer published. A
+  module request redirected to another site drops its cookies and
+  credentials.
+- **Engine fidelity.** A module's `MaxConnectionLimit` is honored like
+  FMD2 does, failed jobs carry a typed `failureCause`, an anti-bot page
+  marks a site `blocked` instead of `unreachable`, and cancelling a
+  chapter reaches the engine worker.
+- **Favorites.** No re-download after a crash between finalize and
+  `done` (F9), the digest is sent even when a sweep outlasts the check
+  interval (F13), and a truncated first check after a 0.4.x upgrade no
+  longer floods the inbox (F17).
+- **API correctness.** The app serves its OpenAPI document at
+  `GET /api/openapi.json`; ids, pagination, client errors and sync results
+  are truthful (details below).
+- **Workflow polish.** One vocabulary (Follow, Download, Adult), an
+  actionable Inbox and Attention, an honest first run, SFW starter
+  catalogs, and MangaKatana chapters download their pages again.
+- **Operability.** `stop_grace_period: 30s` in compose, a SIGTERM drain
+  that closes connections before it flushes, a boot sweep that no longer
+  blocks `/healthz`, and PR CI that builds the image and runs the compose
+  stack.
+
+### Upgrading from 0.5.0
+
+**Take a cold copy of the data dir first. The 0.6.0 upgrade is one-way.**
+Stop 0.5.0, wait for it to exit, then copy the whole dir (`cp -a`, the
+`-wal` file included). That copy is your rollback.
+
+**1. Data-dir portability migration (PR #5, story 22).** The first 0.6.0
+boot converts the absolute library paths 0.5.0 recorded into paths
+relative to `<dataDir>/library`, in one transaction. Nothing on disk is
+moved or renamed. **0.5.0 cannot read a converted data dir**: booted on
+one, it answers 404 for every library file and its rescan reports every
+file as an orphan. To roll back, stop 0.6.0 and put the cold copy back at
+the path 0.5.0 ran at.
+- A row under the current library root always converts. A row from a
+  previous location converts only when the disk proves the move for that
+  row (the recorded path is gone, and a file with the same size and mtime
+  sits at the same place under the new root). Everything else keeps its
+  absolute path and shows up in the rescan as `outsideRoot`; deletes
+  never follow such a row.
+- The boot log line `library_path_migration` reports `converted=…`,
+  `unconfirmed=…` and, after a move, `relocatedFrom=…`.
+- Restoring a copy on the **same host at a new path**: move the original
+  data dir away before the copy's first boot, or its rows keep pointing
+  at the original.
+- Procedure, recovery and what is and is not in the data dir:
+  `docs/runbook.md`, "Upgrading a v0.5 data dir — ONE-WAY" and
+  "Restore".
+
+**2. Stop grace: 30 s (PR #18, story 38).** The SIGTERM drain is bounded
+at 25 s, and Docker's default stop timeout is 10 s, so a long drain was
+SIGKILLed. `docker/compose.yml` now sets `stop_grace_period: 30s` on
+`app`. If you run your own compose file, add the same line. With plain
+`docker run`, pass `--stop-timeout 30` (README quickstart). Kubernetes:
+set `terminationGracePeriodSeconds` to at least 30.
+
+**3. Process mode: `web/dist-web` is no longer committed (PR #13, story
+35).** The SPA bundle is a build output now. The image, compose and
+`scripts/e2e.sh` build it themselves. If you run the process twin from a
+checkout, run both builds after every pull:
+`npm run build && npm run build -w @fmd/web`. Without the second one the
+boot log warns `WARNING: no SPA bundle at …` and only the API works.
+
+**4. V8 flag (PR #21, story 40).** The server now sets
+`--wasm-wrapper-tiering-budget=2147483647` itself at startup and logs
+`fmd: v8: wasm-wrapper-tiering-budget=2147483647 (nodejs/node#67556
+mitigation)`. Nothing to configure. Do not try to pass it through
+`NODE_OPTIONS`: Node rejects it there (exit 9). Cost: about 10% on wasm↔JS
+calls only; pure Lua is unaffected. A custom launcher that does not run
+`server/dist/src/runtime-entry.js` does not get the flag
+(`docs/runbook.md`, "V8 wasm flag — production setting").
+
+**5. API changes for scripts (PR #11, story 27; PR #10, story 25).**
+Response bodies and 200 shapes are unchanged. These changed:
+- Path ids follow what each route parses: job and library ids are
+  decimal strings, a favorite id is any non-empty
+  `LowerCase(ModuleID+Link)`. The spec used to claim 32-hex for every
+  `{id}`. Regenerate any client built from the old spec. The app now
+  serves its spec at `GET /api/openapi.json`.
+- Pagination runs to the end. `GET /api/library` returns `nextCursor` on
+  every page but the last (it stopped after 50 files before), and the
+  `filter=missing` cursor no longer skips a row. `GET
+  /api/catalog/:id/latest` and `/title` accept the `?cursor=` they hand
+  out (it wins over `page`). `GET /api/inbox` pages with `limit` +
+  `cursor` (no `limit` = the whole view, as before). Every listing leaves
+  `nextCursor` **out** on its last page instead of sending `null`: test
+  for a missing field.
+- Client errors are 400, not 500: malformed JSON, an empty JSON body, an
+  unsupported `Content-Type` or a JSON body over 1 MiB is
+  `400 bad_request` with `details.reason` set to the parser's `FST_*`
+  code. The API never answers 413.
+- A failed sync is no longer `200 {"ok":true}`. `POST
+  /api/sync/catalog/:id` answers `404 not_found` (`details.reason:
+  "no_catalog"`) when FMD2-DB has no catalog for the site and `502
+  upstream_error` for any other failure (outcome in `details.result`).
+  `POST /api/sync/catalog/all` answers 502 when any catalog failed (every
+  outcome in `details.results`). A module sync whose fetch throws is 502
+  (was 500).
+- Jobs gain `failureCause` (`module_error`, `network`, `antibot`,
+  `engine`, `storage`, `policy`), and `availability.status` gains
+  `blocked`. Both are additive, but a client that switches exhaustively
+  on `availability.status` must handle the new value (docs/API.md,
+  "Additive enum values").
+
+**6. Webhook: new events and fields (PR #7, story 23; PR #22, story 41;
+PR #18, story 38).**
+- **A configured webhook starts receiving `chapter.new` and `job.failed`
+  right after the upgrade**: a stored config without these toggles reads
+  them as on. To turn them off, untick "New chapters found by a check"
+  and/or "Download failures, grouped per site" in Settings → Webhook, or
+  send `PUT /api/settings/webhook` with `"events": {"chapterNew": false,
+  "jobFailed": false, …}`. Both events are also published on `/ws` as
+  `notice` frames. Payloads and a signature-verification snippet:
+  `docs/API.md`.
+- `job.failed` samples carry `failureCause`, and the window counts them
+  in `failureCauses` (beside `failureKinds`). Rows without a recorded
+  cause omit the field. Receivers should ignore keys they do not know.
+- **Webhook deliveries now use the global proxy** and fail closed: a dead
+  proxy fails the delivery (`proxy request failed via …`) and nothing
+  goes direct. With a global proxy set, a LAN webhook receiver must now
+  be reachable from that proxy. The module allow-list does not apply to
+  the webhook URL.
+
+**7. Outbound policy (PR #8, story 24).**
+- Module and catalog sync now use the global proxy and fail closed. With
+  a dead proxy, a module or catalog sync fails instead of going direct.
+- Under `FMD_HTTP_ALLOW_HOSTS=*`, a hostname whose DNS answer is
+  private (127.0.0.1, 10.x, 169.254.169.254, ::1, fc00::, CGNAT and the
+  like; one private address refuses the whole name) is refused, for
+  module requests, page images and covers. A site on your
+  LAN must now be named exactly in the allow-list (host or CIDR). A name
+  that only starts with `127.` (`127.0.0.1.nip.io`) is not loopback.
+- Every URL handed to the FlareSolverr sidecar passes the same policy.
+  There, `localhost` names and loopback answers are always refused, and
+  single-label (compose service) names need an exact allow-list entry.
+  Solves with proxy credentials are refused, because FlareSolverr cannot
+  authenticate to a proxy.
+- `docker/compose.yml` no longer publishes FlareSolverr's port 8191 on
+  the host. The app reaches it on the compose network. If something
+  outside compose used `host:8191`, that stops working (by design: it is
+  an unauthenticated fetch-anything API).
+
+**8. Smaller changes you may notice.**
+- The UI says **Follow / Following / Unfollow** (was *Add to favorites*
+  …), **Download** (was *Enqueue*) and **Adult** (was *H-Sites*). The
+  page is still called Favorites.
+- A fresh data dir's first-run starter catalogs are MangaKatana,
+  MangaKakalot and MangaNato (no adult catalog by default). Installed
+  catalogs on an existing data dir are not touched.
+- A module that declares `MaxConnectionLimit` (17 FMD2 modules declare one)
+  now never has more requests open than that, page images included, so
+  those sites download more slowly, as they do in FMD2.
+- A favorite's **N new** badge counts its unseen Inbox arrivals, so it
+  can drop after the upgrade (it used to keep showing e.g. "1219 new").
+
+### What changed
+
+- **Durability** — portable data dir with a one-way migration (story 22);
+  no re-download after a crash (F9) and no partial-seed flood after a
+  0.4.x upgrade (F17) (story 39).
+- **Observability** — `chapter.new` and `job.failed` webhooks and `/ws`
+  notices, `job_failed` log lines, typed failure causes on jobs and
+  webhooks, the favorites digest no longer starves (stories 23, 25, 39,
+  41).
+- **Outbound** — DNS-resolved private addresses refused; sync,
+  FlareSolverr and webhooks through the proxy and the policy; module
+  redirects keep credentials on-site; refusals filed as `policy`
+  (stories 24, 35, 38, 41).
+- **Engine** — `MaxConnectionLimit`, `blocked` availability, chapter
+  cancel and per-op deadlines (story 25); liberal `json()` like FMD2, so
+  MangaKatana downloads (story 36); V8 wasm crash mitigation (story 40).
+- **API** — served OpenAPI, truthful ids, pagination to the end, 4xx for
+  client errors, truthful sync status (story 27).
+- **UI** — one vocabulary, Attention badge, Inbox Download action,
+  honest first-run search, SFW starters, no "No entries" flash during a
+  re-run (stories 29, 38).
+- **Operations** — 30 s stop grace, drain closes connections first, the
+  boot sweep yields, the restart log no longer says "first-run", docs
+  quote Caddy's real `FMD_AUTH` errors, release images can never be
+  labelled `local` (story 38).
+- **CI** — PR CI builds the image and runs the compose stack through
+  Caddy (story 35); `web/dist-web` is a build output.
+- **TLA+** — FavoritesPipe and SyncInstall re-verified on the 0.5.0 code
+  (story 31); TLC run scripts guard the disk.
+
+### Known issues
+
+Each item was re-checked on `aef737b` (code read or live check on a
+process twin; the evidence lists how).
+
+- **The app cannot be embedded in an iframe (by design, since 0.5.0).**
+  Every response carries `X-Frame-Options: DENY` and
+  `Content-Security-Policy: frame-ancestors 'none'`, so dashboard iframe
+  tiles (Homarr, Organizr, Heimdall, Home Assistant `panel_iframe`) show
+  a blank panel. No setting relaxes this; use a link tile. Stripping the
+  headers at your proxy is not supported.
+- **Secrets are stored in the clear in `app.db`.** The API never returns
+  them (write-only since 0.5.0), but the webhook signing secret and the
+  global proxy password sit as plain JSON in the `app_settings` table
+  (`webhook.config`, `proxy.global`). Protect the data dir and its
+  backups like a credentials file.
+- **MangaPill covers do not load.** MangaPill serves covers from
+  `cdn.readdetectiveconan.com`, another domain than the module's, and
+  `/api/cover` only fetches covers from the module's own site or a short
+  built-in list of image CDNs (400 `cover url host … is not permitted for module …`). The preview and manga page
+  show "No cover". Downloads are not affected.
+- **Bracketed IPv6 URLs in module requests fail.** The request-URL
+  massaging percent-encodes the brackets (`http://[::1]/` becomes
+  `http://%5B::1%5D/`), and the transport then rejects it as a bad URL,
+  so the request fails as `network`. Nothing is sent. With an empty
+  allow-list, the `[::1]` literal is also refused although loopback is
+  otherwise always allowed. No module in the pinned FMD2 Lua tree uses
+  an IPv6 literal URL.
+- **The first-run module validation does not yield.** On an empty data
+  dir, the staged validation of a freshly synced module tree runs the
+  454 modules in one go, so `/healthz` can stall for ~2.6–3.4 s during
+  the first boot and a SIGTERM in that window waits for it. Restarts are
+  not affected: the boot registry sweep yields since story 38. Well
+  inside the 30 s stop grace.
+- **No Public Suffix List.** The registrable-domain check behind
+  redirect credential scoping and the cover proxy uses the last two
+  labels, or three under a short list of multi-part suffixes (`co.uk`,
+  `com.cn`, …). Private PSL suffixes such as `github.io` or
+  `blogspot.com` collapse to one site, so a redirect from
+  `alice.github.io` to `bob.github.io` keeps the module's cookies, and
+  an unlisted public multi-part suffix behaves the same (`docs/COMPAT.md`).
+- **x64 V8 crash (nodejs/node#67556, open upstream, mitigated).** Since
+  story 40 the server and the test gate run with
+  `--wasm-wrapper-tiering-budget=2147483647`, which took the crash from
+  8 in 600 runs to 0 in 600. If a process still dies with `Check failed:
+  jit_page.has_value()` or `Mutex corrupt`, re-run (CI) or let the
+  container restart, and report it (`docs/runbook.md`).
+- **Known-broken modules: the same set as 0.1.0.** 83 of 454 modules
+  carry a known-broken flag (`madara.run_html_load` 76, `fmd.subprocess`
+  3, `webdriver.bypass` 4), shown in-app (`known_broken_flags` on
+  `/api/modules`, Settings badges). 5 of 417 Lua files fail to register
+  (98.8%); the first-run log names them.
+- Modules do not yet receive saved option values at run time: Lua's
+  `GetOption` gets the declared default. The values are stored and shown.
+- The SSO snippets in `docker/caddy-auth/` are untested against a live
+  identity provider.
+- Three TLA+ findings stay open (`tla/README.md`):
+  - JobLifecycle F6: a hung download stays `running` until a restart.
+    There is no watchdog by design, until claim-epoch fencing exists.
+  - EngineState F6: the walk thread and the engine thread can run an
+    anti-bot solve for the same site at the same time.
+  - FavoritesPipe F14 (benign): a manual missing-chapter check is not
+    single-flighted with a scheduled check of the same favorite.
+- **A 0.4.x favorite whose series had no chapters at upgrade** keeps its
+  one-time seed marker until a check sees a non-empty chapter list. That
+  check marks those first real chapters as known: they are not announced
+  in the inbox and not auto-downloaded. More generally, a chapter
+  released while a seed is still pending is absorbed into the seed
+  (story 39). Download those chapters from the series page.
+- **`job.failed` at shutdown.** A `job.failed` window that is still open
+  when the app stops is dropped without being sent (the same accepted
+  loss as `failure.digest`). The failed jobs stay in Downloads and
+  `GET /api/jobs?state=failed`, and each wrote its `job_failed` log line.
+- **A connection wait holds an engine thread.** With a low
+  `MaxConnectionLimit`, a module request waiting for a free connection
+  holds the engine thread it runs on, so other sites' info and search
+  requests can wait behind it.
+- Deleting a running download leaves its work folder under
+  `staging/work/` until the next restart, which removes it.
+- The release workflow does not run the compose stack itself: the
+  `docker` job (image build + compose e2e through Caddy) runs on every PR
+  and main push in `ci.yml`, and the release `image` job builds the
+  tagged image.
+
+### Version string
+
+`package.json` (root and the four workspaces), `/healthz`, the boot log
+and the OpenAPI `info.version` read **0.6.0**. The image's
+`org.opencontainers.image.version` label comes from the tag
+(`FMD_WEB_VERSION`); a release candidate `v0.6.0-rcN` is labelled
+`0.6.0-rcN` while `/healthz` reads `0.6.0`. The image job fails if
+`FMD_WEB_VERSION` or `FMD_WEB_REVISION` is empty.
+
+---
+
 ## 0.5.0 — 2026-12-28
 
 **Released:** 2026-12-28 · **Tag:** `v0.5.0` (annotated, created after
