@@ -379,7 +379,7 @@ everything runs on the built-in `GITHUB_TOKEN`. The weekly
 | `FMD2_REPO` / `FMD2_LUA_SHA` / `FMD2_CODELOAD_URL` | pinned defaults (D9) | Module-tree sync pin; bumping is a deployment act (see runbook) |
 | `FMD_LUA_DIR` | unset | Dev-only: stage+install this local lua tree, skipping the fetch |
 | `FMD_DB_URL` / `FMD_DB_API_BASE` | pinned repo | FMD2-DB catalog upstream override (§6) |
-| `FMD_BOOTSTRAP_CATALOGS` | empty | D20 first-run bootstrap: csv of catalog ids to install on an empty data dir |
+| `FMD_BOOTSTRAP_CATALOGS` | the three starter catalogs (MangaKatana, MangaKakalot, MangaNato) | D20 first-run bootstrap: csv of catalog ids to install on a **fresh** data dir (no modules or catalogs yet). A data dir past its first run (recorded in `bootstrap-state.json`; every 0.5.0 dir counts) never auto-installs from this list, even when it changes; install more in Settings → Sites |
 | `FMD_BOOTSTRAP_DELAY_MS` | `0` | D20 minimum stage wall time (demo/e2e observability; leave 0 in production) |
 | `FMD_BOOTSTRAP_DISABLE` | unset | D20 disable switch: `1` skips the first-run module+catalog sync ENTIRELY (bootstrap short-circuits to done, `/readyz` stays green, the lua-tree readiness check is dropped — the operator owns provisioning) |
 | `FMD_NORMALIZE_PATHS` | unset | D5 opt-out: `1` (or the `--normalize-paths` CLI alias) switches filename resolution from the default Windows-desktop parity (tail truncation over `CurrentMaxFileNameLength`) to sanitized Linux-normalized paths — same sanitization, control units deleted, NO tail truncation |

@@ -183,8 +183,15 @@ PR #18, story 38).**
   …), **Download** (was *Enqueue*) and **Adult** (was *H-Sites*). The
   page is still called Favorites.
 - A fresh data dir's first-run starter catalogs are MangaKatana,
-  MangaKakalot and MangaNato (no adult catalog by default). Installed
-  catalogs on an existing data dir are not touched.
+  MangaKakalot and MangaNato (no adult catalog by default). **An upgraded
+  data dir gets none of them automatically**: the first 0.6.0 boot
+  records it as bootstrapped (`bootstrap-state.json`), keeps its installed
+  catalogs as they are, downloads nothing from FMD2-DB and is ready
+  without it. To add the new starters, open Settings → Sites and click
+  **Install catalog** on each. Changing `FMD_BOOTSTRAP_CATALOGS` later
+  never installs anything on an existing data dir either. On a restart
+  the banner reads "Starting up" and `/readyz` says `startup: …`; only a
+  fresh data dir's first bootstrap says "First-run bootstrap running".
 - A module that declares `MaxConnectionLimit` (17 FMD2 modules declare one)
   now never has more requests open than that, page images included, so
   those sites download more slowly, as they do in FMD2.

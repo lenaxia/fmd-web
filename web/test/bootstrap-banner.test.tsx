@@ -30,11 +30,10 @@ describe('App bootstrap banner (D20 progress)', (): void => {
     const { fetch } = mockFetch(routes);
     renderWithProviders(<App />, { fetch });
 
-    const banner = await screen.findByTestId('bootstrap-status');
-    expect(banner).toHaveTextContent('First-run bootstrap running');
     // The stage (server `reason`) replaces the connecting state once the
     // first /readyz poll answers 503.
     await screen.findByText(/bootstrap: modules…/);
+    expect(screen.getByTestId('bootstrap-status')).toHaveTextContent('First-run bootstrap running');
 
     // Next poll reports ready → the banner disappears.
     expect(await screen.findByText('FMD Web')).toBeInTheDocument();
@@ -75,5 +74,24 @@ describe('App bootstrap banner (D20 progress)', (): void => {
 
     const banner = await screen.findByTestId('bootstrap-status');
     expect(banner).toHaveTextContent('connecting to the server…');
+  });
+
+  it('a restart or upgrade (`startup: …` reason) never says "First-run" (story 43)', async (): Promise<void> => {
+    const { fetch } = mockFetch([
+      {
+        method: 'GET',
+        match: (url): boolean => url.pathname === '/readyz',
+        respond: (): { status: number; body: object } => ({
+          status: 503,
+          body: { ready: false, reason: 'startup: registry…' },
+        }),
+      },
+    ]);
+    renderWithProviders(<App />, { fetch });
+
+    await screen.findByText(/Starting up: registry…/);
+    const banner = screen.getByTestId('bootstrap-status');
+    expect(banner).toHaveTextContent('Starting up: registry…');
+    expect(banner).not.toHaveTextContent('First-run');
   });
 });

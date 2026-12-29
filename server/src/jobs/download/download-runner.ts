@@ -179,6 +179,15 @@ export class DownloadChapterRunner {
     return this.deps.module.lastFailureCause?.() ?? 'module_error';
   }
 
+  /** A false hook's error text: a `policy` refusal says so, rather than
+   * leaving the reason in the server log only (v0.6.0 audit P3). */
+  private hookFalseError(base: string): string {
+    return this.hookFalseCause() === 'policy'
+      ? `${base}: a request was refused by this server's outbound policy ` +
+          '(FMD_HTTP_ALLOW_HOSTS / private-address guard / proxy) — the server log names the host'
+      : base;
+  }
+
   async run(): Promise<DownloadChapterResult> {
     const pipeline = new ChapterPipeline();
     const failures: DownloadChapterFailure[] = [];
@@ -202,7 +211,7 @@ export class DownloadChapterRunner {
     if (this.deps.module.taskStart !== undefined) {
       const started = await this.deps.module.taskStart(writer);
       if (!started) {
-        return this.result(pipeline, savedFiles, failures, 'failed', 'TaskStart returned false', this.hookFalseCause());
+        return this.result(pipeline, savedFiles, failures, 'failed', this.hookFalseError('TaskStart returned false'), this.hookFalseCause());
       }
       if (this.cancelToken.cancelled) {
         return cancelledResult(this.cancelToken.reason ?? 'cancelled');
@@ -213,7 +222,7 @@ export class DownloadChapterRunner {
     const chapterUrl = resolveUrl(this.options.chapterLink, this.options.mangaUrl);
     const gotPages = await this.deps.module.getPageNumber(writer, chapterUrl);
     if (!gotPages) {
-      return this.result(pipeline, savedFiles, failures, 'failed', 'GetPageNumber failed', this.hookFalseCause());
+      return this.result(pipeline, savedFiles, failures, 'failed', this.hookFalseError('GetPageNumber failed'), this.hookFalseCause());
     }
     if (!pipeline.prepareFromPageNumber(writer.pageLinks, writer.pageNumber)) {
       // GetPageNumber returned true over a clean hop and listed nothing:

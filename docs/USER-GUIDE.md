@@ -55,16 +55,22 @@ The starter catalogs it installs are three mainstream English sites
 (MangaKatana, MangaKakalot, MangaNato); **no adult catalog is installed by
 default** — adult sites (category *Adult*) stay one **Install catalog** click
 away in Settings → Sites. `FMD_BOOTSTRAP_CATALOGS` overrides the set.
+The starters are installed on that first run only: a data dir that already
+bootstrapped (including one upgraded from 0.5.0) never installs catalogs
+by itself, even when the starter list changes — install new ones from
+Settings → Sites.
 
 - While that runs, a **progress banner** sits under the header:
-  `First-run bootstrap running (D20) — <stage>`, updating as stages complete.
+  `First-run bootstrap running: <stage>`, updating as stages complete. On a
+  restart or upgrade the same banner reads `Starting up: <stage>` while the
+  installed modules load.
 - **`/readyz`** is the readiness endpoint: it returns `503` until bootstrap
   finishes, then `200`. The banner polls it and disappears when ready.
   (`/healthz` is the separate "process is up" check — it answers from boot.)
 - A search made while it runs says **Still setting up** instead of "No
   entries", and runs again by itself the moment the bootstrap finishes.
 - If the module registry is still empty afterwards, **Settings** shows a
-  first-run panel with a **Run module sync now** button and live progress —
+  first-run panel with a **Run site sync now** button and live progress —
   same sync, triggered manually.
 
 The first time you *open* a site that has no catalog yet, the app prepares it
@@ -633,7 +639,7 @@ manager.
   the browser profile (`docker compose --profile browser up`); the Settings
   → Proxy badge flips to *browser sidecar: enabled* when it answers.
 - **Bootstrap did not finish / the registry is empty** — Settings shows the
-  first-run panel: **Run module sync now**, with per-file failure reports
+  first-run panel: **Run site sync now**, with per-file failure reports
   for tolerated upstream breakage. The banner's stage and `/readyz` tell
   you where a stuck bootstrap is.
 - **"Couldn't open this site" while browsing** — a transient sync error;
