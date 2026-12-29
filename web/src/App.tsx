@@ -194,8 +194,15 @@ function BootstrapBanner(): ReactElement | null {
   // A restart or upgrade reports `startup…` (story 43); only a fresh data
   // dir's first bootstrap reports `bootstrap…`. Until the server answers
   // (connecting) the label stays as it was.
-  const label = stage.startsWith('startup') ? 'Starting up' : 'First-run bootstrap running';
-  const shown = stage.replace(/^(?:startup|bootstrap): /, '');
+  // `<kind>: <stage>…` is progress; `<kind> failed …` / `<kind> cancelled …`
+  // is a terminal or retrying state and already says what happened, so
+  // it reads "Startup failed …" rather than "Starting up: startup failed …".
+  const parsed = /^(startup|bootstrap)(: | )(.*)$/s.exec(stage);
+  const restart = parsed?.[1] === 'startup';
+  const text =
+    parsed !== null && parsed[2] === ' '
+      ? `${restart ? 'Startup' : 'First-run bootstrap'} ${parsed[3] ?? ''}`
+      : `${restart ? 'Starting up' : 'First-run bootstrap running'}: ${parsed?.[3] ?? stage}`;
   return (
     <div
       role="status"
@@ -203,7 +210,7 @@ function BootstrapBanner(): ReactElement | null {
       data-testid="bootstrap-status"
       className="border-b border-primary/50 bg-surface px-4 py-2 text-sm text-foreground"
     >
-      {label}: {shown}
+      {text}
     </div>
   );
 }

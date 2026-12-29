@@ -6,6 +6,14 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **P3 sweep: logged review/audit follow-ups (story 46,
+  `tsk-azure-rudder-generates`)** — the bootstrap banner no longer doubles
+  its label on a failure or cancel (`Startup failed: …`, not `Starting up:
+  startup failed: …`); the API docs and OpenAPI say `POST
+  /api/sync/catalog/all` re-syncs the installed catalogs only; the runbook
+  lists the `startup:` readiness reasons; the webhook docs say payloads may
+  gain fields.
+
 - **Mobile + accessibility: no sideways scroll, readable contrast, one
   h1 per page, skip link, reduced motion, one-tap rows (story 28,
   `tsk-upland-pamphlet-restricts`)** — long titles and unbroken file

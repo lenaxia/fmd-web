@@ -26,7 +26,13 @@ surface first, then the procedures.
      scrape);
   3. the lua tree exists with ≥1 `.lua`/`.luac`.
   503 + a human `reason` otherwise: the D20 first-run bootstrap stage
-  while booting (`bootstrap: modules…`), bootstrap failure detail
+  while booting a fresh data dir (`bootstrap: modules…`); on a restart
+  or upgrade of an existing data dir the same stages say `startup:`
+  instead (`startup: starting…`, `startup: modules…`,
+  `startup: registry…`, `startup: catalogs…`,
+  `startup failed (attempt N): …`, `startup cancelled (shutdown)`) —
+  a restart only re-checks the
+  installed catalogs, it is not a first run; bootstrap failure detail
   while it backs off (`bootstrap failed (attempt 3): fetch failed —
   retrying in 6s …`) and on the next attempt (`bootstrap: modules…
   (attempt 4; last failure: fetch failed)`), or
