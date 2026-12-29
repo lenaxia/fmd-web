@@ -53,6 +53,21 @@ function make(entries: ConstructorParameters<typeof RecordedResponseResolver>[0]
   return { pipeline, resolver, abort };
 }
 
+  describe('IPv6 literal hosts reach the outbound policy (story 46; PR #22 review N2)', () => {
+    it('a bracketed loopback literal is refused by the egress policy, never sent as a mangled URL', () => {
+      const { pipeline, resolver } = make([{ url: 'http://[::1]/x', status: 200, body: 'x' }]);
+      expect(pipeline.get('http://[::1]/x')).toBe(false);
+      expect(pipeline.refused).toBe(true);
+      expect(resolver.requests).toHaveLength(0);
+    });
+
+    it('a bracketed public literal is sent with its brackets intact', () => {
+      const { pipeline, resolver } = make([{ url: 'http://[2001:db8::1]/x', status: 200, body: 'x' }]);
+      expect(pipeline.get('http://[2001:db8::1]/x')).toBe(true);
+      expect(resolver.requests[0]?.url).toBe('http://[2001:db8::1]/x');
+    });
+  });
+
   describe('request dispatch (R-REQ1)', () => {
     it('Request() uppercases the method and dispatches', () => {
       const { pipeline } = make([
