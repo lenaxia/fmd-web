@@ -98,7 +98,7 @@ rehearsed path: `server/test/runtime/portable-data-dir.test.ts`).
 | Path | What | Lose it and… |
 |---|---|---|
 | `app.db` (+ `-wal`/`-shm` while running) | job queue, library ledger, downloaded-chapters ledger, favorites, inbox, module accounts (sealed), every setting saved from the UI (API token, proxy, webhook, module settings, retention, output defaults). The proxy passwords (global and per site), the per-site cookie strings and the webhook signing secret are sealed (AES-256-GCM `enc1.` values) with `FMD_WEB_SECRET`, or with `secret.key` when it is unset | everything above is gone — this is the file that matters |
-| `secret.key` (0600) | only when `FMD_WEB_SECRET` is unset: the random key that seals the settings secrets above. Created the first time a secret is saved (or a pre-0.7 plaintext one is sealed at boot) | the sealed settings secrets are unreadable: the boot logs `settings_secret_unreadable` per row, the app runs with them unset (`passSet` / `secretSet` false), and you re-enter them in Settings. Back it up WITH `app.db`. It protects a leaked `app.db` alone, not a leaked data dir — set `FMD_WEB_SECRET` to keep the key out of the data dir |
+| `secret.key` (0600) | only when `FMD_WEB_SECRET` is unset: the random key that seals the settings secrets above. Created the first time a secret is saved (or a pre-0.7 plaintext one is sealed at boot) | the sealed settings secrets are unreadable: the boot logs `settings_secret_unreadable` per row, the app runs without them (`passState` / `secretState` = `sealed-unreadable`, Settings says so). Saves that keep the stored secret keep the sealed value, so putting the key back brings them back; a new value or an explicit clear replaces it. Back it up WITH `app.db`. It protects a leaked `app.db` alone, not a leaked data dir — set `FMD_WEB_SECRET` to keep the key out of the data dir |
 | `library/` | the packed chapters (what Komga/Kavita scan) | the files themselves |
 | `lua/` + `sync-state.json` | the synced module tree and the pin it came from | the next boot re-syncs modules (network only); without `sync-state.json` it re-syncs even if `lua/` is there |
 | `bootstrap-state.json` | the D20 first-run marker: `pending` while the first bootstrap of an empty data dir runs, `complete` once it finished (`"adopted": true` when a pre-0.6.0 dir was recorded as bootstrapped) | fail-safe: a dir without the marker but WITH modules, `sync-state.json` or catalogs counts as bootstrapped and is re-adopted on the next boot (nothing is installed). Only an interrupted first run loses its retry of the starter catalogs — install those from Settings → Sites |
@@ -119,8 +119,18 @@ webhook secret) and OVERRIDES `secret.key`; values that a `secret.key`
 sealed before the variable was set are re-sealed under it at the next boot
 (keep the key file until then). Restore without the key that sealed them
 (a different `FMD_WEB_SECRET`, or no `secret.key` when the variable is
-unset) and those settings secrets are lost: the app boots, logs
-`settings_secret_unreadable`, treats them as unset, and you re-enter them.
+unset) and the app boots without those settings secrets: it logs
+`settings_secret_unreadable`, reports them as `sealed-unreadable`, and keeps
+the sealed values through ordinary saves — restore the right key to get
+them back, or enter new values (a new value or a clear replaces them; a
+new webhook URL or proxy host/user drops them, as it always has).
+
+**Backups taken BEFORE the upgrade to 0.7 still hold these secrets in
+plaintext** (inside `app.db`, and in freed pages or the WAL of a live
+copy). The first 0.7 boot seals them and scrubs the old bytes from the
+live `app.db` (secure_delete, `VACUUM`, WAL truncate — one extra boot step
+on a large db), but it cannot reach copies you already made: delete or
+re-encrypt those, or rotate the proxy password and webhook secret.
 
 ### Cold copy (recommended)
 

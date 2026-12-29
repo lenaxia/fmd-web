@@ -88,8 +88,12 @@ Facts that matter to scripts:
 - **Secrets are sealed at rest** (v0.7): the proxy passwords, the per-site
   cookie strings and the webhook signing secret are stored in `app.db` as
   AES-256-GCM `enc1.` values, keyed by `FMD_WEB_SECRET` when it is set, else
-  by a generated `<dataDir>/secret.key` (0600). Older plaintext values are
-  sealed at the first boot. See the runbook's Backup / restore table.
+  by a generated `<dataDir>/secret.key` (0600), with their own HKDF purpose
+  (never the account-field key) and bound to their field. Older plaintext
+  values are sealed at the first boot. Additive `proxy.passState` /
+  `webhook.secretState`: `set`, `unset` or `sealed-unreadable` (stored, but
+  no key opens it — saves that omit the field keep it; restoring the key
+  brings it back). See the runbook's Backup / restore table.
 - `fmd_http_requests_total{auth="none|token",…}` in `/api/metrics`
   counts every request by how it authenticated.
 
