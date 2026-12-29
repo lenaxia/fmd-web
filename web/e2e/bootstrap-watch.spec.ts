@@ -29,7 +29,7 @@ test('site picker → bootstrap progress → ready', async ({ page, request }): 
 
   // The app shell is up; #/browse?sites=1 is the site picker (sites
   // by NAME — the D20 first-run note explains an empty registry).
-  await expect(page.getByRole('heading', { name: 'FMD Web' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'FMD Web home' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Browse sites' })).toBeVisible();
   await expect(page.getByLabel('Search sites')).toBeVisible();
   await expect(page.getByText(/first-run site sync/)).toBeVisible();

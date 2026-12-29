@@ -4,11 +4,19 @@ import * as React from "react"
 import { cn } from "cn"
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react"
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
+import { useMediaQuery } from "@/state/use-media-query"
 
+// VENDORED PATCH (story 28): menus are NON-modal by default. A modal
+// Radix menu aria-hides the rest of the page (header, main, nav, skip
+// link) while their links and buttons stay focusable — axe
+// aria-hidden-focus (serious) on every open menu. A menu needs no focus
+// trap: arrow keys move inside it, Tab and Escape close it, and an
+// outside press still dismisses it.
 function DropdownMenu({
+  modal = false,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" modal={modal} {...props} />
 }
 
 function DropdownMenuPortal({
@@ -30,16 +38,44 @@ function DropdownMenuTrigger({
   )
 }
 
+// VENDORED PATCH (story 28, R3 mobile): below md the sticky header
+// (3.5rem) and the fixed bottom tab bar (3.5rem) are collision
+// boundaries, so a long row menu flips or scrolls inside the free band
+// instead of running under the nav (validator F07: "Delete" sat at
+// y=803 behind the bar at 360x740).
+const MOBILE_COLLISION_PADDING = { top: 64, bottom: 64 }
+
 function DropdownMenuContent({
   className,
   sideOffset = 4,
+  collisionPadding,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
+  const contentRef = React.useRef<HTMLDivElement>(null)
+  const mobile = useMediaQuery("(max-width: 767.98px)")
+  const padding = collisionPadding ?? (mobile ? MOBILE_COLLISION_PADDING : undefined)
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
+        {...(padding !== undefined ? { collisionPadding: padding } : {})}
+        ref={contentRef}
+        onInteractOutside={(event) => {
+          onInteractOutside?.(event)
+          // Non-modal (see DropdownMenu): a press on THIS menu's own trigger
+          // is the trigger's toggle, not an outside interaction. Without
+          // this, reopening a menu while it was still animating out opened
+          // it and dismissed it in the same press (a fast second open did
+          // nothing).
+          const target = event.target
+          const id = contentRef.current?.id
+          if (target instanceof Element && id !== undefined && id !== '' &&
+              target.closest(`[data-slot="dropdown-menu-trigger"][aria-controls="${id}"]`) !== null) {
+            event.preventDefault()
+          }
+        }}
         className={cn(
           "z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
           className

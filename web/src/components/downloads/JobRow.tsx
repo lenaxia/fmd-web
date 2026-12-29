@@ -180,13 +180,13 @@ export function JobRow(props: {
               size="sm"
               className="ml-1 h-4 px-1 text-xs max-md:min-h-touch-target max-md:min-w-touch-target max-md:align-baseline"
               aria-expanded={errorExpanded}
-              aria-label={errorExpanded ? 'Collapse error detail' : 'Expand error detail'}
               data-testid="job-error-toggle"
               onClick={(): void => {
                 setErrorExpanded((expanded): boolean => !expanded);
               }}
             >
               {errorExpanded ? 'less' : 'more'}
+              <span className="sr-only"> error detail</span>
             </Button>
           ) : null}
         </span>

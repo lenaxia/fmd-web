@@ -169,10 +169,15 @@ function InboxRow(props: {
       className="flex items-stretch gap-3 border-b border-border/60 px-3 py-3 last:border-b-0"
       data-testid={`inbox-entry-${entry.chapterKey}`}
     >
+      {/* The cover repeats the title link below (same href): a tap
+       * target, but not a second tab stop or a second announcement. Its
+       * old aria-label ("Open …") dropped the visible placeholder text
+       * (axe label-content-name-mismatch, story 28). */}
       <a
         href={mangaHref}
         className="flex min-h-touch-target shrink-0 items-center"
-        aria-label={`Open ${title}`}
+        tabIndex={-1}
+        aria-hidden="true"
       >
         <CoverImage
           src={coverSrc(entry.moduleId, entry.coverLink ?? undefined) ?? ''}
@@ -223,7 +228,8 @@ function InboxRow(props: {
             variant="outline"
             size="sm"
             className="max-md:min-h-touch-target max-md:min-w-touch-target"
-            aria-label={`Acknowledge ${title} — ${entry.chapterLabel}`}
+            // Label-in-name (WCAG 2.5.3): the name starts with the visible "Seen".
+            aria-label={`Seen: ${title} — ${chapter}`}
             disabled={props.ackPending}
             onClick={(): void => {
               props.onAcknowledge(entry.chapterKey, entry.chapterLabel);

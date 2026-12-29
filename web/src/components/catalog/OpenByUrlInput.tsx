@@ -87,7 +87,7 @@ export function OpenByUrlInput(): ReactElement {
         id="open-by-url-input"
         name="url"
         type="url"
-        className="w-72"
+        className="min-w-0 flex-1 sm:w-72 sm:flex-none"
         placeholder="Paste a manga URL… (Ctrl+Shift+V)"
         value={url}
         onChange={(e): void => {

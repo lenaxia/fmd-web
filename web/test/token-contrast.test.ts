@@ -1,0 +1,289 @@
+/**
+ * Token-level contrast gate (story 28 round 2, WCAG 1.4.3): every
+ * text/background token pair the UI renders, computed from
+ * web/src/styles/tokens.css in BOTH themes, must reach 4.5:1. Three
+ * parts:
+ *
+ *  1. plain pairs: text tokens on the surfaces they sit on, the
+ *     `*-foreground` on its fill, and the hover fills (`/90`);
+ *  2. tinted pairs: accent text on its own `/5`–`/15` tint, composited
+ *     over the surface below (Tailwind's `/NN` is alpha, painted over the
+ *     backdrop);
+ *  3. the DIM state: the shared DIMMED class (patterns/dim.ts) and every
+ *     opacity-dimmed text container in web/src. Opacity multiplies EVERY
+ *     color in the subtree against the backdrop, so each pair above is
+ *     re-checked composited at that opacity. This is what the axe gate
+ *     missed with a sanitized fixture: known-broken Settings rows
+ *     (`opacity-60`) measured 2.21:1–3.38:1 on real data.
+ *
+ * Colors are converted from oklch to sRGB with the CSS Color 4
+ * matrices, then composited in sRGB, the way the browser paints.
+ */
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { DIMMED } from '../src/components/patterns/dim';
+
+const webRoot: string = fileURLToPath(new URL('..', import.meta.url));
+const css: string = readFileSync(join(webRoot, 'src', 'styles', 'tokens.css'), 'utf8');
+
+type Rgb = readonly [number, number, number];
+type Theme = 'dark' | 'light';
+
+function block(selector: RegExp): string {
+  const match = selector.exec(css);
+  if (match === null) {
+    throw new Error(`tokens.css: no block for ${String(selector)}`);
+  }
+  return match[1] ?? '';
+}
+
+function tokens(body: string): Map<string, Rgb> {
+  const out = new Map<string, Rgb>();
+  for (const m of body.matchAll(/--([a-z-]+):\s*oklch\(([\d.]+)\s+([\d.]+)\s+([\d.]+)\)/g)) {
+    out.set(m[1] ?? '', oklchToLinearSrgb(Number(m[2]), Number(m[3]), Number(m[4])));
+  }
+  return out;
+}
+
+/** oklch → LINEAR sRGB, gamut-clipped (CSS Color 4 OKLab matrices). */
+function oklchToLinearSrgb(l: number, c: number, h: number): Rgb {
+  const a = c * Math.cos((h * Math.PI) / 180);
+  const b = c * Math.sin((h * Math.PI) / 180);
+  const l1 = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m1 = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s1 = (l - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const clip = (v: number): number => Math.min(1, Math.max(0, v));
+  return [
+    clip(4.0767416621 * l1 - 3.3077115913 * m1 + 0.2309699292 * s1),
+    clip(-1.2684380046 * l1 + 2.6097574011 * m1 - 0.3413193965 * s1),
+    clip(-0.0041960863 * l1 - 0.7034186147 * m1 + 1.707614701 * s1),
+  ];
+}
+
+const encode = (v: number): number => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
+const decode = (v: number): number => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+
+/** `top` at `alpha` painted over `under`, blended in gamma-encoded sRGB like the browser. */
+function over(top: Rgb, alpha: number, under: Rgb): Rgb {
+  return [0, 1, 2].map((i): number => decode(encode(top[i] ?? 0) * alpha + encode(under[i] ?? 0) * (1 - alpha))) as unknown as Rgb;
+}
+
+function luminance(rgb: Rgb): number {
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+
+function ratio(a: Rgb, b: Rgb): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y): number => y - x);
+  return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
+}
+
+const THEMES: Record<Theme, Map<string, Rgb>> = {
+  dark: tokens(block(/:root,\s*\.dark\s*\{([^}]*)\}/)),
+  light: tokens(block(/\n\.light\s*\{([^}]*)\}/)),
+};
+
+/** The surfaces text sits on (page, panels, menus, chips, hover rows). */
+const SURFACES = ['background', 'surface', 'card', 'popover', 'muted', 'secondary', 'accent', 'surface-hover'] as const;
+
+/** A text token on a fill; the fill is `alpha` of `bg` over `under` (alpha 1 = solid). */
+interface Pair {
+  readonly fg: string;
+  readonly bg: string;
+  readonly alpha?: number;
+  readonly under?: string;
+}
+
+function pairs(): Pair[] {
+  const out: Pair[] = [];
+  for (const s of SURFACES) {
+    out.push({ fg: 'foreground', bg: s }, { fg: 'muted-foreground', bg: s });
+  }
+  for (const s of ['background', 'surface', 'card', 'popover']) {
+    out.push({ fg: 'primary', bg: s }, { fg: 'destructive', bg: s }, { fg: 'success', bg: s });
+  }
+  for (const fill of ['primary', 'secondary', 'accent', 'destructive', 'card', 'popover']) {
+    out.push({ fg: `${fill}-foreground`, bg: fill });
+  }
+  for (const state of ['queued', 'running', 'retry', 'done', 'failed', 'cancelled']) {
+    out.push({ fg: `state-${state}-foreground`, bg: `state-${state}` });
+  }
+  // Hover fills (`hover:bg-primary/90`, `hover:bg-destructive/90`).
+  for (const fill of ['primary', 'destructive']) {
+    for (const under of ['background', 'card']) {
+      out.push({ fg: `${fill}-foreground`, bg: fill, alpha: 0.9, under });
+    }
+  }
+  // Accent text on its own tint (badges, chips, the downloaded pill).
+  for (const [fg, alphas] of [
+    ['primary', [0.05, 0.1, 0.15]],
+    ['destructive', [0.05, 0.1, 0.15]],
+    ['success', [0.05, 0.1]],
+  ] as const) {
+    for (const alpha of alphas) {
+      for (const under of ['background', 'card']) {
+        out.push({ fg, bg: fg, alpha, under });
+      }
+    }
+  }
+  return out;
+}
+
+function measure(theme: Theme, pair: Pair, dimAlpha = 1, dimUnder = 'background'): number {
+  const t = THEMES[theme];
+  const get = (name: string): Rgb => {
+    const value = t.get(name);
+    if (value === undefined) {
+      throw new Error(`${theme}: token --${name} missing`);
+    }
+    return value;
+  };
+  const backdrop = get(dimUnder);
+  let bg = get(pair.bg);
+  if (pair.alpha !== undefined) {
+    bg = over(bg, pair.alpha, get(pair.under ?? 'background'));
+  }
+  // An opacity-dimmed subtree is painted opaque, then composited onto the
+  // backdrop at dimAlpha: text and fill each blend with the backdrop.
+  const fg = over(get(pair.fg), dimAlpha, backdrop);
+  const fill = over(bg, dimAlpha, backdrop);
+  return ratio(fg, fill);
+}
+
+function label(p: Pair): string {
+  return `${p.fg} on ${p.bg}${p.alpha !== undefined ? `/${String(Math.round(p.alpha * 100))} over ${p.under ?? 'background'}` : ''}`;
+}
+
+const AA = 4.5;
+
+describe('token contrast (WCAG AA 4.5:1) — every text/background pair, both themes', (): void => {
+  for (const theme of ['dark', 'light'] as const) {
+    it(`${theme}: plain, hover and tinted pairs`, (): void => {
+      const failing = pairs()
+        .map((p): string => `${label(p)} = ${measure(theme, p).toFixed(2)}`)
+        .filter((line): boolean => Number(line.split(' = ')[1]) < AA);
+      expect(failing).toEqual([]);
+    });
+  }
+
+  it('the measurement reproduces the validator: old dark violet-500 under white = 4.22:1', (): void => {
+    const white = oklchToLinearSrgb(0.985, 0, 0);
+    const violet500 = oklchToLinearSrgb(0.606, 0.25, 292.717);
+    expect(ratio(white, violet500)).toBeCloseTo(4.22, 2);
+  });
+});
+
+/** opacity-NN utilities on text-bearing elements in web/src (vendored ui/ excluded). */
+function opacityDims(): { file: string; line: number; alpha: number }[] {
+  const srcRoot = join(webRoot, 'src');
+  const out: { file: string; line: number; alpha: number }[] = [];
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) {
+        if (name !== 'ui') {
+          walk(path);
+        }
+        continue;
+      }
+      if (!name.endsWith('.tsx')) {
+        continue;
+      }
+      readFileSync(path, 'utf8')
+        .split('\n')
+        .forEach((text, index): void => {
+          // A disabled control is exempt from 1.4.3 and from axe: its
+          // inactive style is `pointer-events-none` or `cursor-not-allowed`
+          // (the element carries disabled / aria-disabled). The variants
+          // `disabled:` / `data-[disabled]:` never match the lookbehind
+          // below. Fades (opacity-0/100) are transitions, not a resting state.
+          if (/pointer-events-none|cursor-not-allowed/.test(text)) {
+            return;
+          }
+          for (const m of text.matchAll(/(?<![\w:-])opacity-(\d+)\b/g)) {
+            const alpha = Number(m[1]) / 100;
+            if (alpha > 0 && alpha < 1) {
+              out.push({ file: path.slice(srcRoot.length + 1), line: index + 1, alpha });
+            }
+          }
+        });
+    }
+  };
+  walk(srcRoot);
+  return out;
+}
+
+describe('the dim state keeps AA (composited, both themes)', (): void => {
+  it('the shared DIMMED class is a text token, not an opacity, and that token passes on every surface', (): void => {
+    expect(DIMMED).not.toMatch(/opacity-/);
+    const token = /text-([a-z-]+)/.exec(DIMMED)?.[1] ?? '';
+    for (const theme of ['dark', 'light'] as const) {
+      for (const s of SURFACES) {
+        expect(measure(theme, { fg: token, bg: s }), `${theme}: ${token} on ${s}`).toBeGreaterThanOrEqual(AA);
+      }
+    }
+  });
+
+  it('no text container in web/src dims by opacity below AA (every pair re-composited at that opacity)', (): void => {
+    const failing: string[] = [];
+    for (const dim of opacityDims()) {
+      for (const theme of ['dark', 'light'] as const) {
+        for (const under of ['background', 'card']) {
+          for (const p of pairs()) {
+            const value = measure(theme, p, dim.alpha, under);
+            if (value < AA) {
+              failing.push(`${dim.file}:${String(dim.line)} opacity-${String(dim.alpha * 100)} ${theme}: ${label(p)} over ${under} = ${value.toFixed(2)}`);
+              break;
+            }
+          }
+        }
+      }
+    }
+    expect(failing).toEqual([]);
+  });
+});
+
+/**
+ * FORBIDDEN fills: token pairs that are below AA by design and must never
+ * be rendered as text-on-fill. `--success` and `--warning` are tint and
+ * text colors only (bg-success/5, text-success). Their *-foreground on
+ * the solid fill measures 2.36:1 (dark success) and lower for warning.
+ * Pinned here so nobody reaches for `bg-success text-success-foreground`
+ * later (PR #23 review, round 2).
+ */
+const FORBIDDEN_FILLS = ['success', 'warning'] as const;
+
+function tsxSources(): { file: string; text: string }[] {
+  const srcRoot = join(webRoot, 'src');
+  const out: { file: string; text: string }[] = [];
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) {
+        walk(path);
+      } else if (name.endsWith('.tsx') || name.endsWith('.ts')) {
+        out.push({ file: path.slice(srcRoot.length + 1), text: readFileSync(path, 'utf8') });
+      }
+    }
+  };
+  walk(srcRoot);
+  return out;
+}
+
+describe('forbidden fills stay unused', (): void => {
+  for (const fill of FORBIDDEN_FILLS) {
+    it(`${fill}-foreground on solid ${fill} is below AA (why it is forbidden), and web/src never paints it`, (): void => {
+      const worst = Math.min(
+        measure('dark', { fg: `${fill}-foreground`, bg: fill }),
+        measure('light', { fg: `${fill}-foreground`, bg: fill }),
+      );
+      expect(worst).toBeLessThan(AA);
+      const solid = new RegExp(`(?<![\\w-])bg-${fill}(?![\\w/-])|text-${fill}-foreground`);
+      const hits = tsxSources()
+        .filter((f): boolean => solid.test(f.text))
+        .map((f): string => f.file);
+      expect(hits).toEqual([]);
+    });
+  }
+});

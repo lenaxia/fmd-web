@@ -32,7 +32,9 @@ function FacetChip(props: {
   readonly count: number;
   readonly pressed: boolean;
   readonly disabled?: boolean;
-  readonly ariaLabel?: string;
+  /** Hidden context read AFTER the visible label and count (an
+   * aria-label replacing them failed WCAG 2.5.3 label-in-name). */
+  readonly srHint?: string;
   readonly onClick: () => void;
 }): ReactElement {
   return (
@@ -47,13 +49,13 @@ function FacetChip(props: {
       )}
       aria-pressed={props.pressed}
       disabled={props.disabled === true}
-      aria-label={props.ariaLabel}
       onClick={props.onClick}
     >
       {props.label}
       <Badge variant="secondary" className="ml-1.5 px-1.5 py-0 text-[10px] font-normal">
         {String(props.count)}
       </Badge>
+      {props.srHint !== undefined ? <span className="sr-only">{props.srHint}</span> : null}
     </button>
   );
 }
@@ -244,7 +246,7 @@ export function ModuleFacets(props: {
               label={CATALOG_FACET_LABELS[value]}
               count={props.counts.catalog.find((f): boolean => f.value === value)?.count ?? 0}
               pressed={props.filter.catalog.includes(value)}
-              ariaLabel={`Catalog state: ${CATALOG_FACET_LABELS[value]}${value === 'missing' ? ' — the sites whose catalogs can be installed' : ''}`}
+              {...(value === 'missing' ? { srHint: ' — the sites whose catalogs can be installed' } : {})}
               disabled={
                 (props.counts.catalog.find((f): boolean => f.value === value)?.count ?? 0) === 0 &&
                 !props.filter.catalog.includes(value)

@@ -280,7 +280,7 @@ describe("story 25: 'blocked' (anti-bot) — dimmed, explained, never hidden or 
     expect(row.dataset['unavailable']).toBe('true');
     expect(row.className).toContain('site-row-unavailable');
     const button = screen.getByRole('button', { name: /ShieldedSite/ });
-    expect(button).toHaveAttribute('aria-label', expect.stringContaining('blocked by an anti-bot challenge'));
+    expect(button).toHaveAccessibleName(expect.stringContaining('blocked by an anti-bot challenge'));
     expect(button).toHaveAttribute('title', expect.stringContaining('needs a bypass'));
     expect(button).toBeEnabled();
     await userEvent.click(button);

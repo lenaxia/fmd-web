@@ -14,7 +14,7 @@ test.beforeEach(async ({ page }: { page: Page }): Promise<void> => {
 test('Browse: catalog latest list with cursor pagination + search', async ({ page }: { page: Page }): Promise<void> => {
   await page.goto(`/#/browse?catalog=${CATALOG_ID}`);
 
-  await expect(page.getByRole('heading', { name: 'FMD Web' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'FMD Web home' })).toBeVisible();
   const firstEntry = page.getByRole('button', { name: /^Alpha Quest/ });
   await expect(firstEntry).toBeVisible();
 
@@ -25,7 +25,7 @@ test('Browse: catalog latest list with cursor pagination + search', async ({ pag
 
   // live search (250ms debounce): typing flows to /search; the
   // debounced result renders without any submit action
-  await page.getByLabel('Search').fill('alpha');
+  await page.getByLabel('Search', { exact: true }).fill('alpha');
   await expect(page.getByRole('button', { name: /^Alpha Quest/ })).toBeVisible();
 });
 

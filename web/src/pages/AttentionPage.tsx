@@ -25,6 +25,7 @@ import { cn } from 'cn';
 import { useTriage, useTriageRetry, type TriageCauseT, type TriageSnapshotT } from '../api/hooks';
 import { routeToHash } from '../router';
 import { UNKNOWN_SITE_LABEL } from '../state/site-management';
+import { DIMMED } from '@/components/patterns/dim';
 
 /** The Settings Websites section anchor — the availability column home. */
 const REGISTRY_LINK: string = routeToHash('settings', { section: 'websites' });
@@ -83,13 +84,13 @@ function FailureJobRow(props: { readonly jobId: string; readonly row: TriageSnap
   const chapter = props.row.chapterName ?? props.row.id;
   return (
     <li
-      className={cn('flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 py-1.5 text-sm', props.dimmed && 'opacity-60')}
+      className={cn('flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 py-1.5 text-sm', props.dimmed && DIMMED)}
       data-testid={`attention-job-${props.jobId}`}
     >
       <span className="min-w-0 truncate font-medium">{title}</span>
       <span className="text-muted-foreground">·</span>
       <span className="min-w-0 truncate text-muted-foreground">{chapter}</span>
-      <span className="ml-auto shrink-0 text-xs text-muted-foreground" title={props.row.error ?? undefined}>
+      <span className="ml-auto min-w-0 max-w-full text-xs text-muted-foreground [overflow-wrap:anywhere]" title={props.row.error ?? undefined}>
         {props.row.error === null ? formatAgo(props.row.updatedAt) : `${props.row.error.slice(0, 120)} · ${formatAgo(props.row.updatedAt)}`}
       </span>
     </li>
@@ -126,7 +127,7 @@ function CauseGroup(props: { readonly group: TriageSnapshotT['groups'][number] }
         <h3 id={`attention-heading-${props.group.cause}`} className="text-base font-semibold">
           {shape.label}
         </h3>
-        <span className="rounded-full bg-surface-hover px-2 py-0.5 text-xs font-medium text-muted-foreground">
+        <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground">
           {String(props.group.count)} {props.group.count === 1 ? 'chapter' : 'chapters'}
         </span>
         {/* The paced retry-all: enabled ALWAYS — availability dims and
@@ -149,7 +150,7 @@ function CauseGroup(props: { readonly group: TriageSnapshotT['groups'][number] }
       {props.group.sites.map((site): ReactElement => (
         <div
           key={site.moduleId}
-          className={cn('mt-3 rounded-md border border-border/60 p-3', dimmed && 'opacity-80')}
+          className={cn('mt-3 rounded-md border border-border/60 p-3', dimmed && cn(DIMMED, 'border-dashed'))}
           data-testid={`attention-site-${site.moduleId}`}
         >
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">

@@ -8,6 +8,7 @@ import type { ReactElement } from 'react';
 import { X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { liveFilterState, type BrowseFilterState } from '@/state/browse-filter-state';
+import { DIMMED } from '@/components/patterns/dim';
 
 export function AppliedFilterChips(props: {
   readonly state: BrowseFilterState;
@@ -99,7 +100,7 @@ export function AppliedFilterChips(props: {
         <Badge
           key={chip.key}
           variant="secondary"
-          className={`gap-1 pr-1${chip.excluded === true ? ' line-through opacity-60' : ''}`}
+          className={`gap-1 pr-1${chip.excluded === true ? ` line-through ${DIMMED}` : ''}`}
           data-excluded={chip.excluded === true ? 'true' : undefined}
         >
           <span className="max-w-64 truncate">{chip.label}</span>

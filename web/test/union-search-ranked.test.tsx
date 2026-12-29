@@ -145,13 +145,13 @@ describe('all-sites union row rendering — visual disambiguation', () => {
       },
     ]);
     // The exact tier badge renders ONLY on the exact row.
-    const exactRow = screen.getByText('Tower Dungeon').closest('li');
+    const exactRow = screen.getByText('Tower Dungeon').closest('[data-entry-link]');
     expect(exactRow).not.toBeNull();
     expect(exactRow?.getAttribute('data-match-tier')).toBe('exact');
     expect(within(exactRow as HTMLElement).getByText('exact match')).toBeInTheDocument();
     // The de-prioritized row is STILL rendered (never hidden), muted,
     // with its data hook for the e2e contract.
-    const mirror = screen.getByText('Tower Dungeon Mirror').closest('li');
+    const mirror = screen.getByText('Tower Dungeon Mirror').closest('[data-entry-link]');
     expect(mirror).not.toBeNull();
     expect(mirror?.getAttribute('data-deprioritized')).toBe('true');
     expect(mirror?.getAttribute('data-match-tier')).toBe('prefix');
@@ -187,7 +187,7 @@ describe('all-sites union row rendering — visual disambiguation', () => {
     // to the first; the SiteB family is distinct (different site).
     const towerRows = await screen.findAllByText(/^Tower\s+Dungeon$/);
     expect(towerRows.length).toBe(2);
-    const rowSites = towerRows.map((el) => el.closest('li')?.getAttribute('data-entry-link'));
+    const rowSites = towerRows.map((el) => el.closest('[data-entry-link]')?.getAttribute('data-entry-link'));
     expect(new Set(rowSites).size).toBe(2);
     // The collapsed far-sibling never renders.
     expect(screen.queryByTestId('search-cover--dex-tower-far-mirror')).toBeNull();

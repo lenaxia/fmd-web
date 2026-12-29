@@ -129,13 +129,14 @@ const TRIGGER_CASES: readonly TriggerCase[] = [
   },
   {
     route: `/#/browse?site=${MODULE_ID}`,
-    surface: 'entry metadata popover (row TAP — R3a core)',
+    surface: 'entry metadata popover (row menu → Details — R3a core)',
     activation: 'tap',
     setup: async (page): Promise<void> => {
       await installCleanModules(page);
     },
     open: async (page): Promise<void> => {
-      await page.getByRole('button', { name: /^Alpha Quest/ }).tap();
+      await page.getByRole('button', { name: 'Actions for Alpha Quest' }).tap();
+      await page.getByTestId('menu-show-details').tap();
     },
     content: (page): Locator => page.getByTestId('entry-metadata'),
   },

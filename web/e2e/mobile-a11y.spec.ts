@@ -1,0 +1,773 @@
+/**
+ * MOBILE + ACCESSIBILITY AUDIT (story 28, tsk-upland-pamphlet-restricts):
+ * every primary page and every Browse state, in BOTH themes, at the
+ * phone widths 390 and 360 (mobile project) and at 1280 (desktop
+ * project), must hold five facts:
+ *
+ *  1. no horizontal overflow (WCAG 1.4.10 reflow) — with LONG,
+ *     unbroken titles in every list, because short fixture titles hid
+ *     the +130 px search-row overflow the validator measured;
+ *  2. axe-core (default rule set) reports zero serious/critical
+ *     violations — contrast, names, landmarks, list structure…;
+ *  3. exactly one <h1>, and it is the page's own title (not the brand);
+ *  4. a page-specific document.title ("<page> · FMD Web");
+ *  5. a skip link is the first tab stop and moves focus into <main>.
+ *
+ * A separate case pins prefers-reduced-motion: with the preference
+ * set, an animated overlay (the command palette dialog, on every
+ * viewport) runs no animation or transition.
+ *
+ * Fully offline: the fixture mock API plus the long-title overrides
+ * below.
+ */
+import AxeBuilder from '@axe-core/playwright';
+import { test, expect, type Page, type Route } from '@playwright/test';
+import {
+  MODULE_ID,
+  entries,
+  info as infoFixture,
+  installMockApi,
+  job as jobFixture,
+  module as moduleFixture,
+} from './fixtures';
+import type { FavoriteT } from '../src/api/hooks';
+
+/** The validator's real overflow culprit, plus one unbroken token
+ * (a URL-ish slug) that only wraps with overflow-wrap:anywhere. */
+const LONG_TITLE =
+  'One Piece - Johnny & Yosaku Become Pirate Hunters Again (Doujinshi) Extended Edition Volume Collection';
+const LONG_TOKEN = 'Supercalifragilisticexpialidocious_Unbroken_Title_Without_Any_Spaces_At_All';
+
+function json(body: unknown, status = 200): { status: number; contentType: string; body: string } {
+  return { status, contentType: 'application/json', body: JSON.stringify(body) };
+}
+
+const NOW = '2026-11-13T00:00:00Z';
+
+/*
+ * REALISTIC data (round 2, PR #23 review): never sanitized to make axe
+ * pass. The registry carries every row state the UI renders — known
+ * broken (dimmed, with the destructive badge), unreachable and blocked
+ * (dimmed), catalog missing (Install), disabled, a same-name mirror
+ * pair, and every capability badge. Lists carry long titles, unbroken
+ * tokens and every status/state/chip variant.
+ */
+const CAPS = moduleFixture.capabilities;
+/** The browsable site the entries / manga routes open (the fixture site itself is known broken). */
+const SITE_ID = 'c'.repeat(32);
+const MODULES = [
+  // FixtureSite: known broken (cloudflare-loop) + needs browser + account.
+  { ...moduleFixture },
+  {
+    ...moduleFixture,
+    id: SITE_ID,
+    name: 'CleanReader',
+    category: 'English',
+    preferred: true,
+    availability: { status: 'reachable', checkedAt: NOW, reason: null },
+    capabilities: { ...CAPS, known_broken_flags: [], requires_browser: false, requires_subprocess: true, bypass_python_gated: true, live_scrape_fallback: true },
+  },
+  { ...moduleFixture, id: 'd'.repeat(32), name: 'MissingCatalog', category: 'English', catalogInstalled: false, capabilities: { ...CAPS, known_broken_flags: [] } },
+  {
+    ...moduleFixture,
+    id: 'e'.repeat(32),
+    name: 'DeadSite',
+    category: 'Raw',
+    availability: { status: 'unreachable', checkedAt: NOW, reason: 'connect ECONNREFUSED 203.0.113.9:443' },
+    capabilities: { ...CAPS, known_broken_flags: [] },
+  },
+  {
+    ...moduleFixture,
+    id: 'b'.repeat(32),
+    name: 'ShieldedSite',
+    category: 'Spanish',
+    availability: { status: 'blocked', checkedAt: NOW, reason: 'HTTP 403 cf-mitigated: challenge' },
+    capabilities: { ...CAPS, known_broken_flags: [] },
+  },
+  { ...moduleFixture, id: '9'.repeat(32), name: 'SwitchedOff', category: 'English', enabled: false, capabilities: { ...CAPS, known_broken_flags: [] } },
+  { ...moduleFixture, id: 'a'.repeat(32), name: 'MangaPark', category: 'English', capabilities: { ...CAPS, known_broken_flags: [] } },
+  { ...moduleFixture, id: '8'.repeat(32), name: 'MangaPark', category: 'English', rootURL: 'https://mangapark-mirror.example', catalogInstalled: false, capabilities: { ...CAPS, known_broken_flags: ['madara.run_html_load'] } },
+];
+
+const ENTRIES = [
+  { ...entries[0], title: LONG_TITLE, authors: 'An Author With A Very Long Pen Name Indeed', status: 'Ongoing', jdn: 99_999_999 },
+  { ...entries[1], title: LONG_TOKEN, status: 'Completed' },
+  { ...entries[0], link: '/manga/empty', title: 'Zero Chapter Placeholder', numChapter: 0, status: 'Updating', authors: '' },
+];
+
+const UNION = [
+  { ...ENTRIES[0], site: SITE_ID, siteName: 'CleanReader', relevance: { tier: 'exact', deprioritized: false } },
+  { ...ENTRIES[1], site: MODULE_ID, siteName: 'FixtureSite', relevance: { tier: 'prefix', deprioritized: false }, cover: 'https://cdn.example/c.jpg' },
+  { ...ENTRIES[2], site: 'e'.repeat(32), siteName: 'DeadSite', relevance: { tier: 'substring', deprioritized: true } },
+];
+
+const FAVORITE: FavoriteT = {
+  id: `${MODULE_ID}/manga/alpha`,
+  moduleId: MODULE_ID,
+  url: '/manga/alpha',
+  title: LONG_TITLE,
+  status: 'Ongoing',
+  enabled: true,
+  autoDownload: true,
+  currentChapter: 12,
+  saveTo: `custom/${LONG_TOKEN}`,
+  dateAdded: '2026-11-12T00:00:00Z',
+  coverLink: null,
+  lastCheck: NOW,
+  lastUpdated: NOW,
+  newChapterCount: 3,
+};
+const FAVORITES: FavoriteT[] = [
+  FAVORITE,
+  { ...FAVORITE, id: `${SITE_ID}/manga/b`, moduleId: SITE_ID, url: '/manga/b', title: LONG_TOKEN, enabled: false, autoDownload: false, status: 'Completed', newChapterCount: 0 },
+  { ...FAVORITE, id: `${SITE_ID}/manga/c`, moduleId: SITE_ID, url: '/manga/c', title: null, status: null, currentChapter: null, lastCheck: null, saveTo: null, newChapterCount: 0 },
+];
+
+const JOBS = [
+  { ...jobFixture, state: 'running', progress: { stage: 'download', done: 3, total: 40 }, payload: { mangaTitle: LONG_TITLE, chapterName: `Chapter 1: ${LONG_TOKEN}` } },
+  { ...jobFixture, id: 'f'.repeat(32), state: 'failed', failureKind: 'net', error: `GetPageNumber produced no pages for https://fixtures.example/${LONG_TOKEN}`, payload: { mangaTitle: LONG_TOKEN, chapterName: 'Chapter 2' } },
+  { ...jobFixture, id: '1'.repeat(32), state: 'queued', paused: true, payload: { mangaTitle: 'Held Series', chapterName: 'Chapter 3' } },
+  { ...jobFixture, id: '2'.repeat(32), state: 'retry', payload: { mangaTitle: 'Retrying Series', chapterName: 'Chapter 4' } },
+  { ...jobFixture, id: '3'.repeat(32), state: 'done', progress: { stage: 'finalize', done: 2, total: 2, libraryPath: '/library/x/0001.cbz' }, payload: { mangaTitle: 'Done Series', chapterName: 'Chapter 5' } },
+  { ...jobFixture, id: '4'.repeat(32), state: 'cancelled', payload: { mangaTitle: 'Stopped Series', chapterName: 'Chapter 6' } },
+  { ...jobFixture, id: '5'.repeat(32), state: 'queued', payload: { mangaTitle: 'Waiting Series', chapterName: 'Chapter 7' } },
+];
+
+const INBOX = [
+  { chapterKey: 'k1', moduleId: MODULE_ID, mangaKey: FAVORITE.id, mangaUrl: '/manga/alpha', mangaTitle: LONG_TITLE, coverLink: null, chapterLink: '/manga/alpha/ch-9', chapterLabel: `Ch. 9 ${LONG_TOKEN}`, detectedAt: NOW, seenAt: null },
+  { chapterKey: 'k2', moduleId: SITE_ID, mangaKey: 'm2', mangaUrl: '/manga/b', mangaTitle: null, coverLink: null, chapterLink: '/manga/b/ch-1', chapterLabel: '', detectedAt: NOW, seenAt: null },
+];
+
+function triage(): unknown {
+  const job = (id: string, error: string, kind: string): unknown => ({ id, mangaTitle: LONG_TITLE, chapterName: LONG_TOKEN, error, failureKind: kind, updatedAt: NOW });
+  return {
+    failedTotal: 4,
+    generatedAt: NOW,
+    groups: [
+      { cause: 'site_dead', count: 1, sites: [{ moduleId: 'e'.repeat(32), siteName: 'DeadSite', availability: MODULES[3]?.availability, jobs: [job('11', 'connect ECONNREFUSED', 'net')] }] },
+      { cause: 'antibot', count: 1, sites: [{ moduleId: 'b'.repeat(32), siteName: 'ShieldedSite', availability: MODULES[4]?.availability, jobs: [job('12', 'HTTP 403 challenge', 'net')] }] },
+      { cause: 'throttled', count: 0, sites: [] },
+      { cause: 'module_broken', count: 1, sites: [{ moduleId: MODULE_ID, siteName: 'FixtureSite', availability: { status: 'unknown', checkedAt: null, reason: null }, jobs: [job('13', `GetPageNumber produced no pages for https://fixtures.example/${LONG_TOKEN}`, 'net')] }] },
+      { cause: 'engine_fault', count: 0, sites: [] },
+      { cause: 'other', count: 1, sites: [{ moduleId: SITE_ID, siteName: null, availability: { status: 'unknown', checkedAt: null, reason: null }, jobs: [job('14', 'unknown failure', 'net')] }] },
+    ],
+  };
+}
+
+async function installRealisticApi(page: Page): Promise<void> {
+  await page.route(/^https?:\/\/[^/]+\/api\/readyz$/, (route: Route): void => {
+    void route.fulfill(json({ ready: true, reason: 'ready' }));
+  });
+  await page.routeWebSocket(/^ws:\/\/[^/]+\/ws$/, (ws): void => {
+    ws.onMessage((): void => {});
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/modules$/, (route: Route): void => {
+    void route.fulfill(json({ modules: MODULES, count: MODULES.length }));
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/preferred-sites$/, (route: Route): void => {
+    void route.fulfill(json({ sites: [SITE_ID, 'e'.repeat(32)] }));
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/search/, (route: Route): void => {
+    void route.fulfill(
+      json({
+        entries: UNION,
+        facets: [
+          { siteId: SITE_ID, siteName: 'CleanReader', count: 1 },
+          { siteId: MODULE_ID, siteName: 'FixtureSite', count: 1 },
+          { siteId: 'e'.repeat(32), siteName: 'DeadSite', count: 1 },
+        ],
+        warnings: [{ siteId: 'b'.repeat(32), siteName: 'ShieldedSite', code: 'antibot', message: 'blocked by an anti-bot challenge' }],
+        excluded: [],
+      }),
+    );
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/catalog\/[^/]+\/latest/, (route: Route): void => {
+    void route.fulfill(json({ entries: ENTRIES, total: ENTRIES.length, source: 'catalog' }));
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/info$/, (route: Route): void => {
+    void route.fulfill(
+      json({
+        ...infoFixture,
+        moduleId: SITE_ID,
+        title: LONG_TITLE,
+        chapterNames: [`Chapter 1: ${LONG_TOKEN}`, 'Chapter 2: The Middle', 'Chapter 3'],
+        chapterLinks: ['/manga/alpha/ch-1', '/manga/alpha/ch-2', '/manga/alpha/ch-3'],
+        numChapter: 3,
+        downloaded: ['/manga/alpha/ch-2'],
+      }),
+    );
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/jobs\?/, (route: Route): void => {
+    void route.fulfill(json({ jobs: JOBS }));
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/favorites(\?|$)/, (route: Route): void => {
+    if (route.request().method() === 'GET') {
+      void route.fulfill(json({ favorites: FAVORITES }));
+      return;
+    }
+    void route.fallback();
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/inbox/, (route: Route): void => {
+    const view = new URL(route.request().url()).searchParams.get('view') ?? 'new';
+    void route.fulfill(json({ view, newCount: INBOX.length, entries: INBOX }));
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/library(\?|$)/, (route: Route): void => {
+    void route.fulfill(
+      json({
+        files: [
+          { id: '7', moduleId: MODULE_ID, manga: LONG_TITLE, fileName: `${LONG_TOKEN} Chapter 1 The Beginning.zip`, bytes: 1258291, createdAt: NOW, state: 'downloaded', verifiedAt: NOW, path: `library/${LONG_TOKEN}/0001.zip` },
+          { id: '8', moduleId: SITE_ID, manga: 'Missing File Series', fileName: 'Chapter 2.cbz', bytes: 1024, createdAt: NOW, state: 'missing', verifiedAt: NOW, path: 'library/Missing/0002.cbz' },
+        ],
+      }),
+    );
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/triage$/, (route: Route): void => {
+    void route.fulfill(json(triage()));
+  });
+}
+
+const MANGA_ROUTE = `/#/manga?catalog=${SITE_ID}&module=${SITE_ID}&url=${encodeURIComponent(
+  'https://fixtures.example/manga/alpha',
+)}&title=${encodeURIComponent(LONG_TITLE)}`;
+
+interface PageCase {
+  readonly name: string;
+  readonly route: string;
+  /** The page's own title: the text of its single <h1>. */
+  readonly h1: string;
+  /** The tab title's page part ("<page> · FMD Web"); defaults to `h1`. */
+  readonly tab?: string;
+  readonly ready: (page: Page) => Promise<void>;
+}
+
+const PAGES: readonly PageCase[] = [
+  {
+    name: 'inbox',
+    route: '/#/inbox',
+    h1: 'Inbox',
+    ready: async (page): Promise<void> => {
+      await expect(page.getByRole('heading', { level: 1, name: 'Inbox' })).toBeVisible();
+    },
+  },
+  {
+    name: 'search home (union results)',
+    route: '/#/browse?q=one',
+    h1: 'Browse',
+    ready: async (page): Promise<void> => {
+      await expect(page.getByRole('button', { name: new RegExp(`^${LONG_TITLE.slice(0, 20)}`) }).first()).toBeVisible();
+    },
+  },
+  {
+    name: 'browse home (recents, no query)',
+    route: '/#/browse',
+    h1: 'Browse',
+    ready: async (page): Promise<void> => {
+      await expect(page.getByLabel('Add by URL')).toBeVisible();
+    },
+  },
+  {
+    name: 'all-sites union (covers, exact + de-prioritized rows)',
+    route: '/#/browse?allsites=1&q=one',
+    h1: 'Search',
+    ready: async (page): Promise<void> => {
+      await expect(page.locator('[data-deprioritized="true"]').first()).toBeVisible();
+    },
+  },
+  {
+    name: 'site picker',
+    route: '/#/browse?sites=1',
+    h1: 'Browse sites',
+    ready: async (page): Promise<void> => {
+      await expect(page.getByText('FixtureSite').first()).toBeVisible();
+    },
+  },
+  {
+    name: 'site entries',
+    route: `/#/browse?site=${SITE_ID}`,
+    h1: 'Browse',
+    tab: 'CleanReader · Browse',
+    ready: async (page): Promise<void> => {
+      await expect(page.getByRole('button', { name: new RegExp(`^${LONG_TITLE.slice(0, 20)}`) }).first()).toBeVisible();
+    },
+  },
+  {
+    // Round 3 (PR #23 review): an ACTIVE filter — an excluded genre — so
+    // the Filters toggle carries its count and the chip row its
+    // line-through excluded chip. The toggle's old aria-label ("Filters,
+    // 1 active") failed label-in-name against the visible "Filters 1".
+    name: 'site entries with an active (excluded-genre) filter',
+    route: `/#/browse?site=${SITE_ID}&cgenres=-Action`,
+    h1: 'Browse',
+    tab: 'CleanReader · Browse',
+    ready: async (page): Promise<void> => {
+      await expect(page.locator('[data-excluded="true"]').first()).toBeVisible();
+    },
+  },
+  {
+    name: 'manga',
+    route: MANGA_ROUTE,
+    h1: LONG_TITLE,
+    ready: async (page): Promise<void> => {
+      await expect(page.getByText(/Chapters \(3\)/)).toBeVisible();
+    },
+  },
+  {
+    name: 'favorites',
+    route: '/#/favorites',
+    h1: 'Favorites',
+    ready: async (page): Promise<void> => {
+      await expect(page.getByText(LONG_TITLE).first()).toBeVisible();
+    },
+  },
+  {
+    name: 'downloads',
+    route: '/#/downloads',
+    h1: 'Downloads',
+    ready: async (page): Promise<void> => {
+      await expect(page.getByText(LONG_TOKEN).first()).toBeVisible();
+    },
+  },
+  {
+    name: 'library',
+    route: '/#/library',
+    h1: 'Library',
+    ready: async (page): Promise<void> => {
+      await expect(page.getByText(LONG_TITLE).first()).toBeVisible();
+    },
+  },
+  {
+    name: 'attention',
+    route: '/#/attention',
+    h1: 'Attention',
+    ready: async (page): Promise<void> => {
+      await expect(page.getByText(LONG_TITLE).first()).toBeVisible();
+    },
+  },
+  {
+    name: 'settings',
+    route: '/#/settings',
+    h1: 'Settings',
+    ready: async (page): Promise<void> => {
+      const sites = page.getByRole('list', { name: 'Sites' });
+      await expect(sites.getByText('FixtureSite', { exact: true })).toBeVisible();
+      // The dimmed state is ON the page: the known-broken badge renders.
+      await expect(sites.getByText('known broken: cloudflare-loop')).toBeVisible();
+    },
+  },
+];
+
+test.beforeEach(async ({ page }: { page: Page }): Promise<void> => {
+  await installMockApi(page);
+  await installRealisticApi(page);
+  await page.addInitScript(
+    ([siteId, title]): void => {
+      window.localStorage.setItem('fmd.recent-sites', JSON.stringify([{ id: siteId, name: 'CleanReader' }]));
+      window.localStorage.setItem(
+        'fmd.recent-manga',
+        JSON.stringify([{ moduleId: siteId, url: 'https://fixtures.example/manga/alpha', title }]),
+      );
+    },
+    [SITE_ID, LONG_TITLE] as const,
+  );
+});
+
+/** axe's default rule set (every WCAG 2.0–2.2 A/AA rule plus best
+ * practices; experimental rules off, as axe ships them), reduced to the
+ * serious/critical findings with enough context to act on. */
+async function axeBlocking(page: Page): Promise<string[]> {
+  const results = await new AxeBuilder({ page }).analyze();
+  return results.violations
+    .filter((v): boolean => v.impact === 'serious' || v.impact === 'critical')
+    .map(
+      (v): string =>
+        `${v.id} (${v.impact ?? ''}): ${v.nodes
+          .slice(0, 4)
+          .map((n): string => `${n.target.join(' ')} → ${n.html.slice(0, 160)} [${(n.failureSummary ?? '').replace(/\s+/g, ' ').slice(0, 200)}]`)
+          .join(' ;; ')}`,
+    );
+}
+
+/** Width of the widest element that sticks out past the viewport, for a
+ * readable failure message (the assertion itself is scrollWidth). */
+async function overflowReport(page: Page, viewportWidth: number): Promise<{ scrollWidth: number; innerWidth: number; culprits: string[] }> {
+  // The EMULATED width, not clientWidth: on a mobile (meta-viewport)
+  // page Chromium widens the layout viewport to fit overflowing
+  // content, so clientWidth would grow with the very overflow we hunt.
+  return await page.evaluate((innerWidth: number): { scrollWidth: number; innerWidth: number; culprits: string[] } => {
+    // Content clipped by an in-viewport scroller or overflow:hidden box
+    // (a truncating title, a horizontal chip scroller) is not overflow.
+    const clippedInside = (el: Element, limit: number): boolean => {
+      for (let parent = el.parentElement; parent !== null && parent !== document.body; parent = parent.parentElement) {
+        if (window.getComputedStyle(parent).overflowX !== 'visible' && parent.getBoundingClientRect().right <= limit + 1) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const culprits: string[] = [];
+    for (const el of Array.from(document.body.querySelectorAll<HTMLElement>('*'))) {
+      const rect = el.getBoundingClientRect();
+      if (rect.right > innerWidth + 1 && rect.width > 0 && !clippedInside(el, innerWidth)) {
+        const cls = typeof el.className === 'string' ? el.className.split(' ').slice(0, 4).join('.') : '';
+        culprits.push(`${el.tagName.toLowerCase()}.${cls} right=${Math.round(rect.right)}`);
+      }
+    }
+    return { scrollWidth: document.documentElement.scrollWidth, innerWidth, culprits: culprits.slice(0, 8) };
+  }, viewportWidth);
+}
+
+/** Every page fact is reported, not just the first one that fails. */
+const check = expect.configure({ soft: true, timeout: 3_000 });
+
+function widthsFor(projectName: string): readonly number[] {
+  return projectName === 'mobile' ? [390, 360] : [1280];
+}
+
+for (const theme of ['dark', 'light'] as const) {
+  test.describe(`theme=${theme}`, (): void => {
+    for (const pageCase of PAGES) {
+      test(`${pageCase.name}: no overflow, axe clean, one h1, own title, skip link`, async ({ page }, testInfo): Promise<void> => {
+        await page.addInitScript((t): void => {
+          window.localStorage.setItem('fmd-web-theme', t);
+        }, theme);
+        for (const width of widthsFor(testInfo.project.name)) {
+          await page.setViewportSize({ width, height: 800 });
+          // A fresh document per width: a same-URL goto is a hash-only
+          // navigation that would keep the previous width's focus.
+          await page.goto('about:blank');
+          await page.goto(pageCase.route);
+          await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`));
+          await pageCase.ready(page);
+          // Let fonts, virtual rows and enter transitions settle.
+          await page.waitForTimeout(300);
+          const at = `${pageCase.name} @${String(width)}px ${theme}`;
+
+          const report = await overflowReport(page, width);
+          check(report.scrollWidth, `${at}: horizontal overflow — ${report.culprits.join(' | ')}`).toBeLessThanOrEqual(
+            report.innerWidth,
+          );
+
+          const h1 = page.locator('h1');
+          await check(h1, `${at}: exactly one h1`).toHaveCount(1);
+          await check(h1, `${at}: the h1 is the page title`).toBeVisible();
+          await check(h1).toHaveText(pageCase.h1);
+          await check(page, `${at}: page-specific document title`).toHaveTitle(`${pageCase.tab ?? pageCase.h1} · FMD Web`);
+
+          const blocking = await axeBlocking(page);
+          check(blocking, `${at}: axe serious/critical violations`).toEqual([]);
+
+          // Skip link: the FIRST tab stop, visible when focused, and it
+          // moves focus into <main> without touching the hash route.
+          const hashBefore = await page.evaluate((): string => location.hash);
+          await page.locator('body').focus();
+          await page.keyboard.press('Tab');
+          const skip = page.getByRole('link', { name: 'Skip to content' });
+          await check(skip, `${at}: skip link is the first tab stop`).toBeFocused();
+          await check(skip).toBeInViewport();
+          await page.keyboard.press('Enter');
+          await expect
+            .poll(async (): Promise<boolean> => await page.evaluate((): boolean => document.activeElement?.closest('main') !== null))
+            .toBe(true);
+          check(await page.evaluate((): string => location.hash)).toBe(hashBefore);
+        }
+      });
+    }
+  });
+}
+
+/**
+ * OVERLAYS (round 2, PR #23 review): every dialog, menu, sheet and
+ * popover the app opens, axe-checked WHILE OPEN, in both themes, at the
+ * project's first width (390 touch / 1280 desktop). The live review found
+ * a critical violation in the palette and a label-in-name failure in the
+ * Favorites menu that page-at-rest scans never see.
+ */
+interface OverlayCase {
+  readonly name: string;
+  readonly route: string;
+  /** Touch-only or hover-only surfaces. */
+  readonly only?: 'mobile' | 'desktop';
+  readonly open: (page: Page) => Promise<void>;
+  readonly content: (page: Page) => ReturnType<Page['getByRole']>;
+}
+
+const SITE_ROUTE = `/#/browse?site=${SITE_ID}`;
+const DONE_JOB = JOBS[4]?.id ?? '';
+const FAILED_JOB = JOBS[1]?.id ?? '';
+
+const OVERLAYS: readonly OverlayCase[] = [
+  {
+    name: 'command palette (recents + site hits + actions)',
+    route: '/#/browse',
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: /open command palette/i }).click();
+      await page.getByTestId('palette-input').fill('e');
+    },
+    content: (page) => page.getByRole('dialog'),
+  },
+  {
+    name: 'favorites row menu',
+    route: '/#/favorites',
+    open: async (page): Promise<void> => {
+      await page.getByTestId(`favorite-menu-${FAVORITE.id}`).click();
+    },
+    content: (page) => page.getByTestId(`favorite-menu-content-${FAVORITE.id}`),
+  },
+  {
+    name: 'favorites check-scope menu',
+    route: '/#/favorites',
+    open: async (page): Promise<void> => {
+      await page.getByTestId('check-scope-trigger').click();
+    },
+    content: (page) => page.getByTestId('check-scope-menu'),
+  },
+  {
+    name: 'Transfer site dialog',
+    route: '/#/favorites',
+    open: async (page): Promise<void> => {
+      await page.getByTestId(`favorite-menu-${FAVORITE.id}`).click();
+      await page.getByTestId(`favorite-menu-transfer-${FAVORITE.id}`).click();
+    },
+    content: (page) => page.getByRole('dialog').filter({ hasText: 'Transfer site' }),
+  },
+  {
+    name: 'Change save-to dialog',
+    route: '/#/favorites',
+    open: async (page): Promise<void> => {
+      await page.getByTestId(`favorite-menu-${FAVORITE.id}`).click();
+      await page.getByTestId(`favorite-menu-saveto-${FAVORITE.id}`).click();
+    },
+    content: (page) => page.getByRole('dialog').filter({ hasText: 'Change save-to' }),
+  },
+  {
+    name: 'Unfollow confirm dialog',
+    route: '/#/favorites',
+    open: async (page): Promise<void> => {
+      await page.getByTestId(`favorite-menu-${FAVORITE.id}`).click();
+      await page.getByTestId(`favorite-menu-delete-${FAVORITE.id}`).click();
+    },
+    content: (page) => page.getByRole('alertdialog').or(page.getByRole('dialog')),
+  },
+  {
+    name: 'Import list dialog',
+    route: '/#/favorites',
+    open: async (page): Promise<void> => {
+      await page.getByTestId('import-list-button').click();
+    },
+    content: (page) => page.getByRole('dialog'),
+  },
+  {
+    name: 'catalog row menu',
+    route: SITE_ROUTE,
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: `Actions for ${LONG_TITLE}` }).click();
+    },
+    content: (page) => page.getByTestId('entry-row-menu'),
+  },
+  {
+    name: 'metadata popover (touch: row menu → Details)',
+    route: SITE_ROUTE,
+    only: 'mobile',
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: `Actions for ${LONG_TITLE}` }).tap();
+      await page.getByTestId('menu-show-details').tap();
+    },
+    content: (page) => page.getByTestId('entry-metadata'),
+  },
+  {
+    name: 'metadata hover card (desktop: row hover)',
+    route: SITE_ROUTE,
+    only: 'desktop',
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: new RegExp(`^${LONG_TITLE.slice(0, 20)}`) }).first().hover();
+    },
+    content: (page) => page.getByTestId('entry-metadata'),
+  },
+  {
+    name: 'site picker Filters sheet',
+    route: '/#/browse?sites=1',
+    only: 'mobile',
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: 'Filters' }).tap();
+    },
+    content: (page) => page.getByRole('dialog'),
+  },
+  {
+    name: 'catalog Filters sheet',
+    route: SITE_ROUTE,
+    only: 'mobile',
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: 'Filters' }).tap();
+    },
+    content: (page) => page.getByRole('dialog'),
+  },
+  {
+    name: 'job row menu (done job)',
+    route: '/#/downloads',
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: `Actions for job ${DONE_JOB}` }).click();
+    },
+    content: (page) => page.getByTestId(`job-menu-${DONE_JOB}`),
+  },
+  {
+    name: 'job row menu (failed job)',
+    route: '/#/downloads',
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: `Actions for job ${FAILED_JOB}` }).click();
+    },
+    content: (page) => page.getByTestId(`job-menu-${FAILED_JOB}`),
+  },
+  {
+    name: 'delete-completed confirm dialog',
+    route: '/#/downloads',
+    open: async (page): Promise<void> => {
+      await page.getByTestId('delete-completed').click();
+    },
+    content: (page) => page.getByTestId('delete-completed-dialog'),
+  },
+];
+
+for (const theme of ['dark', 'light'] as const) {
+  test.describe(`overlays theme=${theme}`, (): void => {
+    for (const overlay of OVERLAYS) {
+      test(`${overlay.name}: axe clean while open`, async ({ page, isMobile }): Promise<void> => {
+        test.skip(overlay.only === 'mobile' && !isMobile, 'touch-only surface');
+        test.skip(overlay.only === 'desktop' && isMobile, 'hover-only surface');
+        await page.addInitScript((t): void => {
+          window.localStorage.setItem('fmd-web-theme', t);
+        }, theme);
+        await page.goto(overlay.route);
+        await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`));
+        await expect(page.locator('h1')).toBeVisible();
+        await overlay.open(page);
+        await expect(overlay.content(page).first()).toBeVisible();
+        await page.waitForTimeout(450); // enter animations settle
+        expect(await axeBlocking(page), `${overlay.name} (${theme}): axe serious/critical violations`).toEqual([]);
+      });
+    }
+  });
+}
+
+test('prefers-reduced-motion: overlays open without animation or transition', async ({ page }): Promise<void> => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/#/browse');
+  await page.getByRole('button', { name: /open command palette/i }).click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet).toBeVisible();
+  const timing = await sheet.evaluate((el): { animation: number; transition: number } => {
+    const seconds = (value: string): number =>
+      Math.max(...value.split(',').map((part): number => (part.trim().endsWith('ms') ? parseFloat(part) / 1000 : parseFloat(part))));
+    const style = window.getComputedStyle(el);
+    return { animation: seconds(style.animationDuration), transition: seconds(style.transitionDuration) };
+  });
+  expect(timing.animation).toBeLessThanOrEqual(0.001);
+  expect(timing.transition).toBeLessThanOrEqual(0.001);
+});
+
+test('without the preference the same sheet still animates (the rule is scoped to reduce)', async ({ page }): Promise<void> => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/#/browse');
+  await page.getByRole('button', { name: /open command palette/i }).click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet).toBeVisible();
+  const animation = await sheet.evaluate((el): string => window.getComputedStyle(el).animationDuration);
+  expect(parseFloat(animation)).toBeGreaterThan(0.01);
+});
+
+/**
+ * Touch findings (validated report, re-checked on main): each one is a
+ * phone-only defect, so these run in the mobile project only.
+ */
+test.describe('touch: one tap, reachable actions, full-width fields', (): void => {
+  test.skip(({ isMobile }): boolean => !isMobile, 'touch findings are phone-only');
+
+  test('one tap on a search result opens the manga page (F05: no preview tap first)', async ({ page }): Promise<void> => {
+    await page.goto('/#/browse?q=one');
+    const row = page.getByRole('button', { name: new RegExp(`^${LONG_TITLE.slice(0, 20)}`) }).first();
+    await row.tap();
+    await expect(page).toHaveURL(/#\/manga\?/);
+    await expect(page.getByTestId('entry-metadata')).toHaveCount(0);
+  });
+
+  test('tapping a favorite opens its manga page (F07: the row was dead)', async ({ page }): Promise<void> => {
+    await page.goto('/#/favorites');
+    await page.getByText(LONG_TITLE).first().tap();
+    await expect(page).toHaveURL(/#\/manga\?/);
+    await expect(page).toHaveURL(new RegExp(`title=${encodeURIComponent(LONG_TITLE.slice(0, 9)).replaceAll('%20', '\\+')}`));
+  });
+
+  test('a long row menu stays above the bottom nav at 360x740 (F07)', async ({ page }): Promise<void> => {
+    // Twelve favorites so the list scrolls; the probe row is parked
+    // where its 10-item menu fits the VIEWPORT but not the band above
+    // the fixed nav — the validator's "Delete at y=803" geometry.
+    const rows = Array.from({ length: 12 }, (_, i): FavoriteT => ({
+      ...FAVORITE,
+      id: `${FAVORITE.id}-${String(i)}`,
+      url: `/manga/alpha-${String(i)}`,
+      title: `Favorite ${String(i)}`,
+    }));
+    await page.route(/^https?:\/\/[^/]+\/api\/favorites(\?|$)/, (route: Route): void => {
+      void route.fulfill(json({ favorites: rows }));
+    });
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto('/#/favorites');
+    const probe = rows[5]?.id ?? '';
+    const trigger = page.getByTestId(`favorite-menu-${probe}`);
+    const menu = page.getByTestId(`favorite-menu-content-${probe}`);
+    await trigger.tap();
+    await expect(menu).toBeVisible();
+    await page.waitForTimeout(450); // zoom-in-95 enter animation
+    const menuHeight = (await menu.boundingBox())?.height ?? 0;
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    const navTop = (await page.getByTestId('bottom-nav').boundingBox())?.y ?? 0;
+    const triggerBottom = await trigger.evaluate((el): number => el.getBoundingClientRect().bottom);
+    // Menu bottom lands midway between the nav top and the viewport edge.
+    const wantBottom = (navTop + 740) / 2 - menuHeight - 4;
+    await page.evaluate((dy: number): void => {
+      window.scrollBy(0, dy);
+    }, triggerBottom - wantBottom);
+    await trigger.tap();
+    await expect(menu).toBeVisible();
+    await page.waitForTimeout(450);
+    const box = await menu.boundingBox();
+    expect(box).not.toBeNull();
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(navTop + 0.5);
+  });
+
+  test('the Download button stays on screen over a long chapter list; chapter rows are 44px targets (F06)', async ({ page }): Promise<void> => {
+    const names = Array.from({ length: 40 }, (_, i): string => `Chapter ${String(i + 1)}`);
+    await page.route(/^https?:\/\/[^/]+\/api\/info$/, (route: Route): void => {
+      void route.fulfill(
+        json({
+          ...infoFixture,
+          chapterNames: names,
+          chapterLinks: names.map((_, i): string => `/manga/alpha/ch-${String(i + 1)}`),
+          numChapter: names.length,
+        }),
+      );
+    });
+    await page.goto(MANGA_ROUTE);
+    await expect(page.getByText(/Chapters \(40\)/)).toBeVisible();
+    await page.getByText('Chapter 40', { exact: true }).tap();
+    await page.getByText('Chapter 40', { exact: true }).scrollIntoViewIfNeeded();
+    const download = page.getByRole('button', { name: /Download 1 chapter/ });
+    await expect(download).toBeInViewport();
+    const heights = await page
+      .locator('.chapter-list label')
+      .evaluateAll((labels): number[] => labels.map((label): number => label.getBoundingClientRect().height));
+    expect(heights.length).toBe(40);
+    expect(Math.min(...heights)).toBeGreaterThanOrEqual(43.5);
+  });
+
+  for (const width of [390, 360]) {
+    test(`the Add-by-URL field spans the column at ${String(width)} px (F13: it was 95 px)`, async ({ page }): Promise<void> => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto('/#/browse');
+      const field = page.getByLabel('Add by URL');
+      await expect(field).toBeVisible();
+      const box = await field.boundingBox();
+      expect(box?.width ?? 0).toBeGreaterThanOrEqual(width - 2 * 16 - 1);
+    });
+  }
+});

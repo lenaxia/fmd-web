@@ -70,6 +70,7 @@ import { TransferDialog } from '../components/favorites/TransferDialog';
 import { ImportFavoritesDialog } from '../components/favorites/ImportFavoritesDialog';
 import { SaveToDialog } from '../components/favorites/SaveToDialog';
 import { DeleteFavoriteDialog } from '../components/favorites/DeleteFavoriteDialog';
+import { routeToHash } from '../router';
 
 function NewChapterBadge(props: { count: number }): ReactElement | null {
   if (props.count <= 0) {
@@ -142,6 +143,11 @@ function FavoriteListRow(props: {
 
   const label = favorite.title ?? favorite.url;
   const pending = props.pending || update.isPending;
+  const mangaHref = routeToHash('manga', {
+    module: favorite.moduleId,
+    url: favorite.url,
+    ...(favorite.title !== null && favorite.title !== '' ? { title: favorite.title } : {}),
+  });
 
   // Title = the flexible primary column: the truncating title (the
   // title attr carries the full text on overflow) + the status/new/
@@ -196,7 +202,14 @@ function FavoriteListRow(props: {
       </span>
     </span>
   ) : (
-    <span className="flex min-w-0 flex-1 items-center gap-x-3">
+    // The cover + title block IS the row's tap target (story 28: a
+    // tap on the title did nothing; the manga page sat at item 9 of the
+    // row menu). A real link: long-press / open-in-new-tab work too.
+    <a
+      href={mangaHref}
+      className="group flex min-h-touch-target min-w-0 flex-1 items-center gap-x-3 rounded-md"
+      data-testid={`favorite-open-${favorite.id}`}
+    >
       {/* Covers live-defect: the row cover rides the same-origin proxy
        * off the coverLink the last check persisted (null before the
        * first check — the No-cover placeholder stands, R5 web-native
@@ -210,7 +223,7 @@ function FavoriteListRow(props: {
       />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
       <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5">
-        <span className="favorite-title min-w-0 truncate text-sm font-medium" title={label}>
+        <span className="favorite-title min-w-0 truncate text-sm font-medium underline-offset-2 group-hover:underline" title={label}>
           {label}
         </span>
         <NewChapterBadge count={props.newCount} />
@@ -225,7 +238,7 @@ function FavoriteListRow(props: {
       </span>
       <FavoriteColumnMeta favorite={favorite} website={website} />
       </span>
-    </span>
+    </a>
   );
 
   // ONE narrow right-aligned icon column: every row action (check now,
@@ -250,11 +263,12 @@ function FavoriteListRow(props: {
           <DropdownMenuItem
             data-testid={`favorite-menu-check-${favorite.id}`}
             disabled={pending}
-            aria-label={`Check ${label} for new chapters now`}
             onSelect={(): void => props.onCheckNow(favorite)}
           >
             <RefreshCw aria-hidden="true" />
             Check now
+            {/* The series rides after the visible label (WCAG 2.5.3). */}
+            <span className="sr-only">{`: ${label}`}</span>
           </DropdownMenuItem>
           <DropdownMenuCheckboxItem
             data-testid={`favorite-menu-autodownload-${favorite.id}`}
@@ -280,10 +294,10 @@ function FavoriteListRow(props: {
           <DropdownMenuItem
             data-testid={`favorite-menu-check-missing-${favorite.id}`}
             disabled={pending}
-            aria-label={`Check ${label} for missing chapters`}
             onSelect={(): void => props.onCheckMissing(favorite)}
           >
             Check missing chapters
+            <span className="sr-only">{`: ${label}`}</span>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
@@ -317,7 +331,7 @@ function FavoriteListRow(props: {
           <DropdownMenuItem
             data-testid={`favorite-menu-view-info-${favorite.id}`}
             onSelect={(): void => {
-              globalThis.location.hash = `#/manga?module=${encodeURIComponent(favorite.moduleId)}&url=${encodeURIComponent(favorite.url)}`;
+              globalThis.location.hash = mangaHref;
             }}
           >
             View manga info
@@ -576,7 +590,6 @@ export function FavoritesPage(): ReactElement {
               size="sm"
               className="favorite-check-all h-8 rounded-r-none pr-3"
               disabled={batch.isPending}
-              aria-label={`Check ${checkScope === 'all' ? 'all favorites' : `${checkScope} favorites`} for new chapters`}
               data-testid="check-all-button"
               onClick={(): void => {
                 runBatchCheck(checkScope);
@@ -584,6 +597,8 @@ export function FavoritesPage(): ReactElement {
             >
               <RefreshCw aria-hidden="true" />
               {batch.isPending ? 'Checking…' : 'Check for new chapters'}
+              {/* The scope rides after the visible label (WCAG 2.5.3). */}
+              <span className="sr-only">{` (${checkScope === 'all' ? 'all favorites' : `${checkScope} favorites`})`}</span>
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

@@ -23,7 +23,7 @@ const CATALOG_ID: string = E2E.catalogId;
 test('browse latest → search → live info → dry-run enqueue → Downloads queued', async ({ page }: { page: Page }): Promise<void> => {
   // ── 1. browse latest ──────────────────────────────────────────────
   await page.goto(`/#/browse?catalog=${CATALOG_ID}`);
-  await expect(page.getByRole('heading', { name: 'FMD Web' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'FMD Web home' })).toBeVisible();
   const alphaQuest = page.getByRole('button', { name: /^Alpha Quest/ });
   await expect(alphaQuest).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText('Showing 5 of 5 entries')).toBeVisible();
@@ -32,7 +32,7 @@ test('browse latest → search → live info → dry-run enqueue → Downloads q
   // ── 2. FTS search ─────────────────────────────────────────────────
   // v0.2.0 live-search UX (FMD2 parity): no Search tab/submit — the
   // always-visible SearchBar fires as-you-type (250ms debounce).
-  await page.getByLabel('Search').fill(E2E.searchQuery);
+  await page.getByLabel('Search', { exact: true }).fill(E2E.searchQuery);
   await expect(page.getByRole('button', { name: /^Alpha Quest/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Beta Trails/ })).toHaveCount(0);
   await expect(page.getByText('Showing 1 of 1 entries')).toBeVisible();

@@ -57,8 +57,15 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
-  CommandSeparator,
 } from '@/components/ui/command';
+
+/**
+ * The rule between palette groups is the group's own top border, not a
+ * <CommandSeparator>: cmdk renders that as role="separator" inside
+ * role="listbox", which may own only options and groups (axe
+ * aria-required-children, critical — story 28).
+ */
+const GROUP_RULE = 'border-t border-border';
 
 /** Registry search hits rendered per query (the 454-row list stays fast). */
 const SITE_RESULTS_CAP = 20;
@@ -268,8 +275,7 @@ export function CommandPalette(props: {
 
         {recentManga.length > 0 ? (
           <>
-            <CommandSeparator />
-            <CommandGroup heading="Recent manga">
+            <CommandGroup heading="Recent manga" className={GROUP_RULE}>
               {recentManga.map((manga): ReactElement => (
                 <CommandItem
                   key={`${manga.moduleId}-${manga.url}`}
@@ -291,8 +297,7 @@ export function CommandPalette(props: {
 
         {needle !== '' ? (
           <>
-            <CommandSeparator />
-            <CommandGroup heading="Sites">
+            <CommandGroup heading="Sites" className={GROUP_RULE}>
               {siteHits.map((site): ReactElement => (
                 <CommandItem
                   key={site.id}
@@ -317,8 +322,7 @@ export function CommandPalette(props: {
           </>
         ) : null}
 
-        <CommandSeparator />
-        <CommandGroup heading="Actions">
+        <CommandGroup heading="Actions" className={GROUP_RULE}>
           {/* [crystal-nectar-pricks] the universal front door from the
            * palette: a URL-shaped query folds INTO the item's value —
            * cmdk's fuzzy filter scores the pasted URL against it (a

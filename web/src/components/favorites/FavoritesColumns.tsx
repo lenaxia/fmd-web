@@ -120,7 +120,7 @@ export function FavoriteColumnMeta(props: FavoriteColumnData): ReactElement {
   ].join(' · ');
   const addedOnly = datePart('added', favorite.dateAdded).join('');
   return (
-    <span className="favorite-columns-meta">
+    <span className="favorite-columns-meta [overflow-wrap:anywhere]">
       <span className="xl:hidden">{full}</span>
       <span className="hidden xl:inline">{addedOnly}</span>
     </span>

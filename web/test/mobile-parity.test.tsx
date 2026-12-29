@@ -15,6 +15,7 @@
  */
 import { describe, expect, it, afterEach } from 'vitest';
 import { screen, cleanup, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { BrowsePage } from '../src/pages/BrowsePage';
 import { parseHash } from '../src/router';
 import { BottomTabNav } from '../src/components/patterns/BottomTabNav';
@@ -38,12 +39,11 @@ describe('EntryMetadataPopover activation (R3a)', (): void => {
     globalThis.matchMedia = desktopMatchMedia;
   });
 
-  it('touch surface: row TAP opens the metadata popover; its Open button navigates', async (): Promise<void> => {
+  it('touch surface: ONE row tap opens the manga page (story 28 — no preview tap first)', async (): Promise<void> => {
     stubTouchMedia();
     const fetch = mockFetch(routes).fetch;
     renderWithProviders(<BrowsePage route={parseHash(`#/browse?site=${MODULE_ID}`)} />, { fetch, hash: `#/browse?site=${MODULE_ID}` });
 
-    // Tap = click on the row button (the touch branch's activation).
     // The settle lets the media query flip the row onto the touch
     // branch (one remount after mount — desktop is the stable default).
     await screen.findByText('Alpha Quest');
@@ -52,12 +52,29 @@ describe('EntryMetadataPopover activation (R3a)', (): void => {
     });
     fireEvent.click(screen.getByText('Alpha Quest'));
 
+    expect(globalThis.location.hash).toContain('#/manga?');
+    expect(globalThis.location.hash).toContain(encodeURIComponent('/manga/alpha'));
+    expect(screen.queryByTestId('entry-metadata')).toBeNull();
+  });
+
+  it('touch surface: the row menu\'s Details opens the metadata popover; its Open button navigates', async (): Promise<void> => {
+    stubTouchMedia();
+    const fetch = mockFetch(routes).fetch;
+    renderWithProviders(<BrowsePage route={parseHash(`#/browse?site=${MODULE_ID}`)} />, { fetch, hash: `#/browse?site=${MODULE_ID}` });
+    await screen.findByText('Alpha Quest');
+    await new Promise((resolve): void => {
+      setTimeout(resolve, 20);
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Alpha Quest' }));
+    await userEvent.click(await screen.findByTestId('menu-show-details'));
+
     const popover = await screen.findByTestId('entry-metadata');
     expect(popover).toBeVisible();
     expect(popover).toHaveAttribute('data-entry-link', '/manga/alpha');
     expect(screen.getByText('Author A')).toBeVisible();
+    expect(globalThis.location.hash).toBe(`#/browse?site=${MODULE_ID}`);
 
-    // The navigation affordance lives INSIDE the popover now.
     const open = screen.getByTestId('entry-metadata-open');
     expect(open).toHaveAttribute('aria-label', 'Open manga page for Alpha Quest');
     fireEvent.click(open);
@@ -73,6 +90,10 @@ describe('EntryMetadataPopover activation (R3a)', (): void => {
     fireEvent.click(await screen.findByText('Alpha Quest'));
     expect(globalThis.location.hash).toContain('#/manga?');
     expect(screen.queryByTestId('entry-metadata-open')).toBeNull();
+    // Hover pointers have the hover card: the menu carries no Details item.
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Alpha Quest' }));
+    expect(await screen.findByTestId('entry-row-menu')).toBeInTheDocument();
+    expect(screen.queryByTestId('menu-show-details')).toBeNull();
   });
 });
 

@@ -71,7 +71,10 @@ describe('Attention badge (D-07: the badge-driven hop exists)', (): void => {
     expect(badge).toHaveTextContent('6');
     expect(badge).toHaveAttribute('aria-label', '6 failed downloads need attention');
     expect(screen.getByTestId('bottom-nav-attention-badge')).toHaveTextContent('6');
-    expect(screen.getByTestId('bottom-nav-attention')).toHaveAttribute('aria-label', 'Attention, 6 need attention');
+    // Label-in-name (WCAG 2.5.3): the count is hidden text after the
+    // visible label, so the name still starts with "Attention".
+    expect(screen.getByTestId('bottom-nav-attention')).toHaveAccessibleName('Attention (6 need attention)');
+    expect(screen.getByTestId('bottom-nav-attention')).not.toHaveAttribute('aria-label');
   });
 
   it('no failures → no badge', async (): Promise<void> => {

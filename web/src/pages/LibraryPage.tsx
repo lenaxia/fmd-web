@@ -121,9 +121,9 @@ function FileRow(props: { file: LibraryFileT }): ReactElement {
            * web/test/library-page.test.tsx. */}
           <span title={file.fileName}>
             {formatBytes(file.bytes)} · {formatFavoriteDate(file.createdAt)}
-            <span className="ml-2 text-muted-foreground/70">{file.fileName}</span>
+            <span className="ml-2 text-muted-foreground">{file.fileName}</span>
             {file.path !== undefined ? (
-              <span className="ml-2 text-muted-foreground/70" title={file.path}>
+              <span className="ml-2 text-muted-foreground" title={file.path}>
                 {file.path}
               </span>
             ) : null}

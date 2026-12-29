@@ -28,3 +28,16 @@ export function useMediaQuery(query: string): boolean {
 
   return matches;
 }
+
+/**
+ * Scroll behavior for script-driven scrolls: 'auto' (instant) when the
+ * user asked the OS for reduced motion, else 'smooth'. The CSS
+ * reduced-motion rule (tokens.css) cannot reach scrollIntoView options.
+ */
+export function motionSafeScrollBehavior(): ScrollBehavior {
+  const matchMedia = globalThis.matchMedia;
+  if (typeof matchMedia !== 'function') {
+    return 'smooth';
+  }
+  return matchMedia.call(globalThis, '(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+}

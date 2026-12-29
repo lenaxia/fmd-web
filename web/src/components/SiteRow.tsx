@@ -32,6 +32,7 @@ import { CatalogStateChip } from './CatalogStateChip';
 import { categoryLabel } from '../state/module-facets';
 import { InstallCatalogButton, InstallCatalogCore } from './settings/InstallCatalogButton';
 import { cn } from 'cn';
+import { DIMMED } from '@/components/patterns/dim';
 
 export function siteRowDisabledReason(module: ModuleSummaryT): string | undefined {
   if (module.capabilities.known_broken_flags.length === 0) return undefined;
@@ -142,8 +143,11 @@ export function SiteRow(props: {
         // layout is byte-identical; only overflowing rows wrap the
         // cluster below the identity.
         'site-row flex w-full flex-wrap items-stretch gap-1',
-        disabled ? 'opacity-60' : '',
-        unavailable ? 'site-row-unavailable opacity-70' : '',
+        // Dimmed by COLOR, never opacity (patterns/dim.ts): the name goes
+        // muted, the badges keep full contrast. The dashed rule marks the
+        // row as dimmed beyond color alone.
+        disabled || unavailable ? cn(DIMMED, 'site-row-dimmed rounded-md border border-dashed') : '',
+        unavailable ? 'site-row-unavailable' : '',
       )}
     >
       {props.onPick !== undefined ? (
@@ -152,15 +156,6 @@ export function SiteRow(props: {
           onClick={onClick}
           disabled={disabled}
           title={brokenReason ?? unavailableTitle}
-          aria-label={`${module.name}: browse ${categoryLabel(module.category)}${
-            disabled
-              ? ' (unavailable: known broken upstream)'
-              : unavailable
-                ? module.availability.status === 'blocked'
-                  ? ' (blocked by an anti-bot challenge at last check — picking it still works)'
-                  : ' (last check failed — the site may be back, picking it still works)'
-                : ''
-          }`}
           className={cn(
             'flex min-w-[10rem] flex-1 flex-col items-start gap-1 rounded-md px-3 py-2 text-left',
             'transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
@@ -168,6 +163,18 @@ export function SiteRow(props: {
           )}
         >
           {identity}
+          {/* Name from content (WCAG 2.5.3 label-in-name: an aria-label
+           * that dropped the chips' visible text failed axe). The state
+           * the chips cannot say rides as hidden text after it. */}
+          {disabled || unavailable ? (
+            <span className="sr-only">
+              {disabled
+                ? ' (unavailable: known broken upstream)'
+                : module.availability.status === 'blocked'
+                  ? ' (blocked by an anti-bot challenge at last check — picking it still works)'
+                  : ' (last check failed — the site may be back, picking it still works)'}
+            </span>
+          ) : null}
         </button>
       ) : (
         <div className="flex min-w-[10rem] flex-1 flex-col items-start gap-1 px-3 py-2 text-left">

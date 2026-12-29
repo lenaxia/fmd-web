@@ -105,6 +105,19 @@ describe('BrowsePage live search + URL sync', (): void => {
     expect(searchCalls.some((r): boolean => r.path.includes('q=a') && !r.path.includes('alpha'))).toBe(false);
   });
 
+  it('the Filters toggle is named by its visible text: "Filters 1 active" (WCAG 2.5.3 label-in-name)', async (): Promise<void> => {
+    const filtered = `${SITE_HASH}&cgenres=-Action`;
+    const { fetch } = mockFetch(routes);
+    renderWithProviders(<BrowsePage route={parseHash(filtered)} />, { fetch, hash: filtered });
+    const toggle = await screen.findByTestId('filters-toggle');
+    await waitFor((): void => {
+      expect(screen.getByTestId('filters-count')).toHaveTextContent('1');
+    });
+    // The visible label and count START the name; no aria-label replaces them.
+    expect(toggle).not.toHaveAttribute('aria-label');
+    expect(toggle).toHaveAccessibleName(/^Filters\s*1\s*active$/);
+  });
+
   it('applying a genre filter PUSHES the URL and searches with genres+mode (ALL default)', async (): Promise<void> => {
     const { fetch, requests } = mockFetch(routes);
     renderWithProviders(<BrowsePage route={parseHash(SITE_HASH)} />, { fetch, hash: SITE_HASH });
