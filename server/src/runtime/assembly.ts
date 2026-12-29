@@ -113,6 +113,7 @@ import { migrateLibraryLayout } from '../jobs/library/migrate.js';
 import { finalizeStagingRoot, liveWorkKeys, recoverLibraryStaging } from '../jobs/library/staging.js';
 import {
   ActiveDownloadRegistry,
+  DEFAULT_DOWNLOAD_STALL_TIMEOUT_MS,
   PublishingJobQueue,
   RuntimeJobService,
   startDownloadLane,
@@ -212,6 +213,11 @@ export interface RuntimeConfig {
   readonly liveScrapeConcurrency: number;
   /** §6.8 per-host connection gate limit for scrape page fetches (FMD_CATALOG_LIVE_HOST_LIMIT, default 4). */
   readonly liveScrapeHostLimit: number;
+  /**
+   * TLA+ JobLifecycle F6: the download lane's no-progress bound
+   * (FMD_DOWNLOAD_STALL_TIMEOUT_MS, default 10 min = DEFAULT_DOWNLOAD_STALL_TIMEOUT_MS).
+   */
+  readonly downloadStallTimeoutMs?: number;
   /**
    * R4 single app-wide API token env pin: non-empty FMD_WEB_API_TOKEN
    * OVERRIDES the stored settings value (precedence env > settings,
@@ -367,6 +373,7 @@ export function loadRuntimeConfig(
       positiveIntEnv(env['FMD_CATALOG_LIVE_CONCURRENCY'], 2),
     ),
     liveScrapeHostLimit: positiveIntEnv(env['FMD_CATALOG_LIVE_HOST_LIMIT'], 4),
+    downloadStallTimeoutMs: positiveIntEnv(env['FMD_DOWNLOAD_STALL_TIMEOUT_MS'], DEFAULT_DOWNLOAD_STALL_TIMEOUT_MS),
     // R4 auth env: the token pin applies only when non-empty (compose
     // `env_file` blanks mean unset). The password env var is no longer
     // read — the optional-password mode was removed (owner decision
@@ -1445,6 +1452,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
 
   const lane = startDownloadLane(queue, {
     wsHub,
+    ...(config.downloadStallTimeoutMs !== undefined ? { stallTimeoutMs: config.downloadStallTimeoutMs } : {}),
     library: libraryStore,
     dataDir: config.dataDir,
     // [pipe-health] the download lane consults the shared pacer.
@@ -1578,11 +1586,11 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       );
     },
     // [upgrade-seed] a pre-0.5 favorite's one-time seed is visible in the log.
-    onKnownSeed: (favorite, chapters, pendingBelow): void => {
+    onKnownSeed: (favorite, chapters, pending): void => {
       log(
-        pendingBelow === undefined
+        pending === undefined
           ? `favorites: known-chapter seed for ${favorite.mangaKey} (favorite from before 0.5.0): ${String(chapters)} chapter(s) marked known, none reported as new`
-          : `favorites: known-chapter seed for ${favorite.mangaKey} (favorite from before 0.5.0): ${String(chapters)} chapter(s) marked known, fewer than the ${String(pendingBelow)} stored — the next check seeds again`,
+          : `favorites: known-chapter seed for ${favorite.mangaKey} (favorite from before 0.5.0): ${String(chapters)} chapter(s) marked known (${String(pending.known)} seeded of the ${String(pending.bar)} stored${pending.agrees ? '' : ', the listing added chapters'}) — the next check seeds again`,
       );
     },
     // [pipe-health] every live favorites fetch (scheduler sweep, manual

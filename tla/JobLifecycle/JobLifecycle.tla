@@ -89,7 +89,8 @@ CONSTANTS
   LedgerFirst,     \* MUTANT: ledger write before finalize
   WatchdogWired,   \* HYPOTHETICAL naive stale-claim watchdog (running->retry)
   FixCancel,       \* FIX: re-check row state before finalize/ledger
-  FixMissingRow    \* FIX: applyOutcome swallows "target not found"
+  FixMissingRow,   \* FIX: applyOutcome swallows "target not found"
+  FixLaneDeadline  \* FIX (story 48, F6): LaneRunner stall watchdog with abort + fence
 
 J == 1..MaxJobs
 BASE == << >>
@@ -460,6 +461,31 @@ Wake(w) ==
   /\ UNCHANGED <<db, file, lib, ledger, urm, pc, wj, reg, tok, out, up, draining, crashes, sigterms,
                  netF, stF, apiN, opN, hangN, effCancel, delCrash, everCrash>>
 
+\* FIX (story 48, JobLifecycle F6): the LaneRunner stall watchdog
+\* (queue.ts LaneRunner runSlot, `stallTimeoutMs`). A handler that reports no
+\* progress for the bound is ABORTED (ctx.signal; the download lane treats it
+\* like a cancel: runner.cancel + every side-effecting step re-checks
+\* stillRunning(), which is false from then on) and FENCED (its later outcome
+\* and setProgress calls are dropped). The runner applies its own outcome
+\* (retry while attempts remain, else failed worker_stalled) and frees the
+\* slot. The timer fires at an await only (a sync block cannot be
+\* interrupted), slow-but-alive handlers included. The fenced handler is not
+\* kept in the model: once aborted it reaches no side-effecting step (the
+\* fence), so dropping it loses no behaviour; a hung one never wakes at all.
+LaneDeadline(w) ==
+  /\ FixLaneDeadline /\ up /\ ~Busy
+  /\ pc[w] \in {"pacer", "hooks", "run", "pack", "disp"}
+  /\ LET j == wj[w]
+         tgt == IF db[j].att < MaxAttempts THEN "retry" ELSE "failed" IN
+     db' = IF db[j].st = "running"
+           THEN [db EXCEPT ![j].st = tgt, ![j].due = (tgt # "retry")]
+           ELSE db                                  \* cancelled/deleted meanwhile: lost race
+  /\ pc' = [pc EXCEPT ![w] = "idle"] /\ wj' = [wj EXCEPT ![w] = 0]
+  /\ out' = [out EXCEPT ![w] = "none"] /\ reg' = [reg EXCEPT ![w] = FALSE]
+  /\ tok' = [tok EXCEPT ![w] = FALSE] /\ hung' = [hung EXCEPT ![w] = FALSE]
+  /\ UNCHANGED <<file, lib, ledger, urm, up, draining, crashes, sigterms, netF, stF, apiN, opN,
+                 hangN, effCancel, delCrash, everCrash>>
+
 \* process death at ANY step boundary (kill -9, OOM, power, drain timeout)
 Crash ==
   /\ up /\ crashes < MaxCrash
@@ -500,7 +526,7 @@ Tick ==
                  sigterms, netF, stF, apiN, opN, hangN, effCancel, delCrash, everCrash>>
 
 WorkerStep(w) == Pacer(w) \/ Hooks(w) \/ Run(w) \/ Pack(w) \/ Fin(w) \/ Rec(w) \/ Ledg(w)
-                 \/ Prog(w) \/ Disp(w) \/ Apply(w) \/ ClaimCommit(w)
+                 \/ Prog(w) \/ Disp(w) \/ Apply(w) \/ ClaimCommit(w) \/ LaneDeadline(w)
 
 Init ==
   /\ db = [j \in J |-> EmptyRow]
@@ -522,6 +548,8 @@ Next == Env \/ Restart \/ Tick \/ DrainExit
 Fairness ==
   /\ WF_vars(Restart) /\ WF_vars(Tick) /\ WF_vars(DrainExit)
   /\ \A w \in Workers : WF_vars(Claim(w)) /\ WF_vars(WorkerStep(w))
+  \* the watchdog timer fires once a hung worker has been hung long enough
+  /\ \A w \in Workers : WF_vars(hung[w] /\ LaneDeadline(w))
 
 Spec == Init /\ [][Next]_vars
 FairSpec == Spec /\ Fairness
@@ -605,5 +633,7 @@ NotResumedDone == ~\E i, j \in J : db[i].st = "cancelled" /\ Len(db[j].key) = 1 
 NotPausedThenDone == ~\E j \in J : DoneWithFile(j) /\ db[j].h
 NotRedownloaded == ~\E i, j \in J : i # j /\ DoneWithFile(i) /\ DoneWithFile(j)
 NotFailedExhausted == ~\E j \in J : db[j].st = "failed" /\ db[j].att = MaxAttempts
+\* story 48: the watchdog freed a hung slot and the job still completed
+NotDoneAfterStall == ~\E j \in J : DoneWithFile(j) /\ hangN > 0
 NotParallel == ~\E v, w \in Workers : v # w /\ pc[v] = "run" /\ pc[w] = "run"
 =============================================================================

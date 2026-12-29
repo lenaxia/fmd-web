@@ -24,7 +24,7 @@
  * `downloaded_chapters` ledger row of the same key (see `diff.ts`).
  */
 
-import type { InfoService, JobCreateInput } from '../../api/services.js';
+import type { InfoService, JobCreateInput, NormalizedInfo } from '../../api/services.js';
 import { ApiError } from '../../api/errors.js';
 import {
   asciiLowerCase,
@@ -37,6 +37,21 @@ import type { FavoriteRow, LibraryStore } from '../library/store.js';
 import type { HostPacerPort } from '../host-pacing.js';
 import { doCheck } from './do-check.js';
 import { missingChapters, newChapters } from './diff.js';
+
+/**
+ * [upgrade-seed] F18: the most seed checks (non-empty listings) a pending
+ * seed gets. A seed still short of the 0.4.x count after this many checks
+ * (a series that really lost chapters, or a site that keeps truncating)
+ * clears anyway, so the marker never stays set for good.
+ */
+export const KNOWN_SEED_MAX_CHECKS = 3;
+
+/** [upgrade-seed] Why a seed check kept the marker (see `onKnownSeed`). */
+export interface KnownSeedPending {
+  readonly bar: number;
+  readonly known: number;
+  readonly agrees: boolean;
+}
 
 /** The Phase-3 pipeline port the engine auto-downloads through. */
 export interface FavoriteDownloadQueue {
@@ -97,11 +112,12 @@ export interface FavoritesEngineDeps {
    * [upgrade-seed] A pre-0.5 favorite's first successful check stored
    * the live list as known (`chapters` links) instead of reporting it as
    * new. Absent = silent (hermetic tests); the assembly logs it.
-   * `pendingBelow` is set when the live list was shorter than the
-   * stored 0.4.x count: the links were merged but the marker stays
-   * (TLA+ FavoritesPipe F17).
+   * `pending` is set when the links were merged but the marker stays
+   * (TLA+ FavoritesPipe F17/F18): `bar` = the stored 0.4.x count,
+   * `known` = distinct links seeded so far, `agrees` = this listing
+   * added nothing to the seed.
    */
-  readonly onKnownSeed?: (favorite: FavoriteRow, chapters: number, pendingBelow?: number) => void;
+  readonly onKnownSeed?: (favorite: FavoriteRow, chapters: number, pending?: KnownSeedPending) => void;
   /** Wall/fake clock (epoch ms). */
   readonly now?: () => number;
 }
@@ -191,47 +207,15 @@ export class FavoritesEngine {
     }
     // [upgrade-seed] A favorite carried over from a pre-0.5 data dir with
     // an empty known list (marked once by the schema step) is SEEDED by
-    // this check, not diffed: the live list becomes known, exactly what
-    // FMD2's add stores (uFavoritesManager.pas:1213-1232) and what 0.5's
-    // add path does — no inbox rows, no new chapters, no downloads. The
-    // links already on the list (a completion merged before this check)
-    // stay. An empty live list (a scrape that returned nothing) leaves
-    // the marker in place, so the next real list still seeds.
-    // TLA+ FavoritesPipe F17: a truncated but parseable list (a site
-    // that paged out, a half-rendered page) seeded only part of the
-    // backlog and the rest flooded the inbox at the next check. So the
-    // marker also stays while the live list is SHORTER than the chapter
-    // count the 0.4.x check stored: those links are merged (seeding is
-    // additive and idempotent) and the next check merges again. Each
-    // check writes its count, so the bar is "not shorter than the last
-    // listing": a series that really lost chapters clears on the next
-    // check that agrees, and the marker can never pin a favorite.
+    // its first check, not diffed: the live list becomes known, exactly
+    // what FMD2's add stores (uFavoritesManager.pas:1213-1232) and what
+    // 0.5's add path does — no inbox rows, no downloads. An empty live
+    // list (a scrape that returned nothing) changes nothing.
+    // A truncated first listing keeps the marker for a few checks
+    // (story 48, TLA+ FavoritesPipe F17/F18), see seedPending().
     if (favorite.knownSeedPending === true) {
-      const seeded = live.chapterLinks.length > 0;
-      const storedCount = favorite.currentChapter ?? 0;
-      const complete = seeded && live.chapterLinks.length >= storedCount;
-      this.deps.store.recordFavoriteCheck(mangaKey, {
-        status: live.status,
-        lastCheck: this.now(),
-        newChapterCount: 0,
-        // An empty list keeps the stored count too: it must not lower the bar.
-        ...(seeded
-          ? {
-              currentChapter: live.chapterLinks.length,
-              downloadedChapterList: mergeCaseInsensitive(
-                favorite.downloadedChapterList ?? '',
-                linesToText([...live.chapterLinks]),
-              ),
-              ...(complete ? { knownSeedPending: false } : {}),
-            }
-          : {}),
-        ...(live.coverLink !== '' ? { coverLink: live.coverLink } : {}),
-      });
-      const updated = this.deps.store.getFavorite(mangaKey) ?? favorite;
-      if (seeded) {
-        this.deps.onKnownSeed?.(updated, live.chapterLinks.length, complete ? undefined : storedCount);
-      }
-      return { favorite: updated, outcome: 'checked', newChapters: [], queuedDownloads: 0, transferIngest: false };
+      const row = this.seedPending(mangaKey, favorite, live);
+      return { favorite: row, outcome: 'checked', newChapters: [], queuedDownloads: 0, transferIngest: false };
     }
     // [seed-known] The ledger is read AFTER the live fetch: a concurrent
     // check of the same favorite that enqueued (and dual-wrote) while
@@ -340,6 +324,61 @@ export class FavoritesEngine {
   }
 
   /**
+   * [upgrade-seed] One check of a favorite whose upgrade seed is pending
+   * (story 48, TLA+ FavoritesPipe F17/F18 FixSeedSet). Order-independent,
+   * like FMD2's own new-chapter test (a set difference against the
+   * downloaded list, uFavoritesManager.pas:352-366): chapters are
+   * compared as a set of links, never by position.
+   * A pre-0.5 store knows only the chapter COUNT its last check saw
+   * (`currentChapter`, the bar), not which chapters. Each non-empty
+   * listing is merged into the seed (marked known, not announced). The
+   * marker clears as soon as the merged seed holds the bar — normally on
+   * the first post-upgrade check, after which every chapter that appears
+   * is new, whatever the list order or how many appear per check. A seed
+   * still short of the bar (a truncated first listing, F17) stays
+   * pending for at most KNOWN_SEED_MAX_CHECKS checks. While pending the
+   * bar is never written (not here, not by checkMissing), so two short
+   * listings no longer lower it (F18a).
+   */
+  private seedPending(
+    mangaKey: string,
+    favorite: FavoriteRow,
+    live: NormalizedInfo,
+  ): FavoriteRow {
+    const bar = favorite.currentChapter ?? 0;
+    const links = live.chapterLinks;
+    if (links.length === 0) {
+      // keeps the list, the count, the marker and the check count
+      this.deps.store.recordFavoriteCheck(mangaKey, {
+        status: live.status,
+        lastCheck: this.now(),
+        newChapterCount: 0,
+        ...(live.coverLink !== '' ? { coverLink: live.coverLink } : {}),
+      });
+      return this.deps.store.getFavorite(mangaKey) ?? favorite;
+    }
+    const knownList = favorite.downloadedChapterList ?? '';
+    const merged = mergeCaseInsensitive(knownList, linesToText([...links]));
+    const seeded = new Set(splitTextLines(merged).map(asciiLowerCase)).size;
+    const added = seeded - new Set(splitTextLines(knownList).map(asciiLowerCase)).size;
+    const checks = (favorite.knownSeedChecks ?? 0) + 1;
+    const complete = seeded >= bar || checks >= KNOWN_SEED_MAX_CHECKS;
+    this.deps.store.recordFavoriteCheck(mangaKey, {
+      status: live.status,
+      lastCheck: this.now(),
+      newChapterCount: 0,
+      downloadedChapterList: merged,
+      // the real count once seeded; until then the bar stays as stored
+      ...(complete ? { currentChapter: links.length } : {}),
+      ...(complete ? { knownSeedPending: false } : { knownSeedPending: true, knownSeedChecks: checks }),
+      ...(live.coverLink !== '' ? { coverLink: live.coverLink } : {}),
+    });
+    const row = this.deps.store.getFavorite(mangaKey) ?? favorite;
+    this.deps.onKnownSeed?.(row, added, complete ? undefined : { bar, known: seeded, agrees: added === 0 });
+    return row;
+  }
+
+  /**
    * [pipe-health] Manual missing-chapter check (FMD2 uFavoritesManager
    * `FCheckMissing` parity, web-adapted per the north-star: the manual
    * check MODE is the parity; the MECHANISM is the reverse link-diff —
@@ -385,8 +424,9 @@ export class FavoritesEngine {
     }
     const missing = missingChapters(live.chapterLinks, fresh.downloadedChapterList ?? '');
     this.deps.store.recordFavoriteCheck(mangaKey, {
-      // Immediate count/status update (DoCheckMissing :421-422).
-      currentChapter: live.chapterLinks.length,
+      // Immediate count/status update (DoCheckMissing :421-422). F18: while
+      // the upgrade seed is pending the count is its bar and stays as is.
+      ...(fresh.knownSeedPending === true ? {} : { currentChapter: live.chapterLinks.length }),
       status: live.status,
       // DateLastChecked := now (:509).
       lastCheck: this.now(),

@@ -317,3 +317,30 @@ Citations are at `6c16cb9`.
   handler (through `ActiveDownloadRegistry`) and fences its late outcome with a claim epoch,
   and only then requeues the row. `MC_mutant_watchdog` is the check that a version without
   the fence must fail.
+
+## Story 48: F6 fixed (`FixLaneDeadline`)
+
+The LaneRunner stall watchdog (`server/src/jobs/queue/queue.ts` `runHandler`, lane option
+`stallTimeoutMs`; the download lane sets `DEFAULT_DOWNLOAD_STALL_TIMEOUT_MS` = 10 min,
+`FMD_DOWNLOAD_STALL_TIMEOUT_MS`). A handler that reports no progress for the bound is aborted
+(`ctx.signal`; the download lane treats it like a cancel) and fenced (its later progress and outcome
+are dropped; `ActiveDownloadRegistry.unregister` only removes its own hook). The runner applies
+`retry` (failed `worker_stalled` once attempts are spent, cause `engine`, error "no progress for N s
+(lane watchdog)") and frees the slot after at most `stallGraceMs` (30 s).
+
+Model: action `LaneDeadline(w)`, enabled at any await (`pacer`, `hooks`, `run`, `pack`, `disp`) of a
+hung or slow worker; weakly fair for a hung worker. The fenced handler is dropped from the model: once
+aborted it reaches no side-effecting step (`stillRunning()` is false from then on), and the
+regression test `server/test/runtime/download-lane-stall.test.ts` checks exactly that with the same
+job re-claimed while the stalled run is still alive.
+
+| config | expected | result |
+|---|---|---|
+| `MC_find_hang` (faithful) | L1 violated | violated (18 distinct, trace 6) |
+| `MC_fix_hang` (`FixLaneDeadline`, L1 + L2) | hold | No error (75 distinct, depth 22) |
+| `MC_fixed_hang` (2 slots, 3 jobs, a hang, bulk, keyless; S1-S7, F1, F2, TransitionsLegal, RecoveryPreserves) | hold | No error (15,347 distinct, depth 38) |
+| `MC_witness_stall` (the stalled job still completes) | reachable | reached (trace 17) |
+| `MC_fixed` (regression, flag off) | hold | No error (11,448) |
+| `MC_mutant_watchdog` (naive watchdog, no fence) | S1 violated | violated |
+
+`MC_mutant_watchdog` stays the negative control: a watchdog WITHOUT the abort + fence double-claims.

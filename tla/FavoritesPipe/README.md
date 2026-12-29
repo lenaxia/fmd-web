@@ -887,3 +887,57 @@ path from the finalize window back to `queued`/`retry` keeping `attempts`:
 So no traced path reaches the F9 window with `attempts` reset.
 
 **F14 stays open** (benign, §10.3).
+
+## 12. Story 48: F18 fixed, an order-independent seed (rev. 3 after review B1')
+
+Flag `FixSeedSet` (refines `FixSeedCount`), constant `SeedStreak = 3` (the code's
+`KNOWN_SEED_MAX_CHECKS`). The story-48 configs use `ALL48 = ALLFIX + FixSeedSet`. Every earlier config
+keeps its phase-2 semantics. `fixed_safety_combo` was re-run and still gives 627,632 distinct states,
+so the refactor is behaviour-neutral.
+
+**Rule** (`engine.ts` `seedPending`). Chapters are compared as SETS, never by position. FMD2's own
+new-chapter test works the same way: a set difference against `DownloadedChapterList`
+(`uFavoritesManager.pas:352-366`).
+
+| Model (`Commit1`, `FixSeedSet` branch) | Code |
+|---|---|
+| A non-empty listing is merged into the seed (`li`, `sl`) | `downloadedChapterList` merged, nothing announced |
+| `complete == |links(li) ∪ live| ≥ cc ∨ ss + 1 ≥ SeedStreak` | `seeded >= bar \|\| checks >= KNOWN_SEED_MAX_CHECKS` |
+| `cc` is not written while pending, and not by a missing check either | `currentChapter` is not written while pending |
+| `ss` = the seed-check count | column `favorite.known_seed_checks` |
+
+The seed normally clears on the first post-upgrade check. After that, every chapter that appears is
+new, whatever the list order and however many appear per check.
+
+**History**
+- Rev. 1 (`87d4c73`, mutant `MutSeedByPosition + MutSeedAgreeOnly`): the marker cleared only on a
+  listing that added nothing, so it never cleared for a series that kept growing (review B1).
+- Rev. 2 (`2b43745`, mutant `MutSeedByPosition`): classified chapters by list position, assuming
+  oldest-first lists. On a newest-first module it absorbed every new chapter (review B1').
+- Both are kept as mutants.
+
+**What the model covers.** New safety invariant `NoLateAbsorb`, with ghost `lt` = links first
+published after the favorite's first seed: none of them may ever be seeded. It needs no "the site
+eventually stops changing" premise. The growing configs use 3 links and 2 publications, which may
+both land between the same two checks. Publication order is free (`AssumeAppendOrder = FALSE`), and
+both listing orders are covered (`ListNewestFirst`; the shipped rule reads neither).
+
+| config | expected | result (distinct states) |
+|---|---|---|
+| `fix48_growing` (NoUpgradeFlood, NoLateAbsorb) | hold | PASS, 3,624 |
+| `fix48_growing_newest` (the same with a newest-first listing) | hold | PASS, 3,624 |
+| `fix48_growing_combo` (+ crash, missing check; all 12 safety invariants) | hold | PASS, 277,920 |
+| `live48_growing`, `live48_upgrade_newch` (L_Inboxed, L_Delivered, L_SeedClears) | hold | PASS, 308 / 308 |
+| `fix48_seed_partial2` (F18a: two identical truncations), `fix48_seed_partial_combo`, `fix48_upgrade_seed` | hold | PASS, 175 / 16,815 / 18,930 |
+| `live48_upgrade_seed` | hold | PASS, 271 |
+| `mutant48_position_newest` (rev. 2 on a newest-first list) | violated | NoLateAbsorb violated, trace 15 |
+| `mutant48_agree_only` (rev. 1) | violated | NoLateAbsorb violated, trace 15 |
+| `upgrade_seed_partial2` (flag off, F18a) | violated | violated, trace 21 |
+| `witness48_seed_escape` (the check bound clears a short seed) | reachable | reached, trace 21 |
+| `residual48_newch1` (F18b: an old chapter dropped while a new one appeared, same count) | residual | violated: the dropped chapter is reported once |
+| `residual48_growing_partial` (a truncated first listing while chapters are published) | residual | violated: those chapters are seeded, at most the shortfall, within 3 checks |
+| `residual48_escape` (`SeedStreak` identical truncations below the count) | residual | violated |
+
+**Residuals.** No order-free rule can tell an old chapter returning to a listing from a new one when
+the counts match, so the residuals above are inherent. The other residual is rows that were still
+pending on 0.5 or 0.6: F17 had already lowered their bar (review S1).

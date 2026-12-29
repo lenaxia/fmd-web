@@ -764,8 +764,15 @@ export class ActiveDownloadRegistry {
     this.runs.set(jobId, stop);
   }
 
-  unregister(jobId: string): void {
-    this.runs.delete(jobId);
+  /**
+   * Drop a run's hook — only if it is still THIS run's (`stop` as
+   * registered): a run fenced by the lane watchdog unwinds after its job
+   * was re-claimed, and must not unhook the new run.
+   */
+  unregister(jobId: string, stop?: (reason: DownloadStopReason) => void): void {
+    if (stop === undefined || this.runs.get(jobId) === stop) {
+      this.runs.delete(jobId);
+    }
   }
 
   /** Returns false when no live run holds the id (queued row: nothing to abort). */
@@ -841,6 +848,13 @@ export interface DownloadLaneDeps {
   /** [parity-sweep] M10: download-lane slot count (applies at start). */
   readonly parallelChapters?: number;
   /**
+   * TLA+ JobLifecycle F6: the lane watchdog — a chapter run that reports
+   * no progress for this long is aborted and retried (failed
+   * `worker_stalled` once its attempts are spent). Default
+   * {@link DEFAULT_DOWNLOAD_STALL_TIMEOUT_MS}; FMD_DOWNLOAD_STALL_TIMEOUT_MS.
+   */
+  readonly stallTimeoutMs?: number;
+  /**
    * [pipe-health] Per-host pacing (DESIGN-NORTHSTAR §2 PIPE): awaited
    * before a claimed job's first module hop — concurrent jobs whose
    * modules share a RootURL host are spaced (no bursts that trip
@@ -890,6 +904,29 @@ function causeOfLaneError(error: unknown, phase: LanePhase): JobFailureCause {
 
 /** Deterministic work-dir segment for a URL's tail (path-safe) — the
  * shared derivation now lives in jobs/library/filenames.ts (urlSegment). */
+
+/**
+ * TLA+ JobLifecycle F6: the default no-progress bound of a chapter run
+ * (10 min). Progress is reported at every stage and after every image,
+ * so the longest legitimate gap is one image under its own bounds — the
+ * per-op engine deadline, the image fetch timeout with its retries, an
+ * anti-bot solve (60 + 5 s) — or one pack (its own 120 s watchdog).
+ * FMD2 has no task-level bound (only its connection timeout and retry
+ * count), so this is a backstop for an await that never settles, set
+ * far above every legitimate gap rather than tuned to one.
+ * Not covered by the op deadline (it is armed when the op STARTS, review
+ * S2): the wait in the interactive engine thread's serial queue and in
+ * the module connection queue (MaxConnectionLimit). Ahead of a chapter
+ * op the queue holds at most the favorites checks in flight
+ * (FMD_FAVORITE_THREADS, default 1), the info/browse ops of open pages
+ * and other chapters' ops, each under its own 60 s event deadline (plus
+ * at most one 65 s solve per site); a few minutes in the worst common
+ * case. A healthy download stuck behind an unusually long queue costs
+ * one retry (the row goes back with its markers), never data — so the
+ * bound stays at 10 min, raise it with the env var on hosts that queue
+ * more.
+ */
+export const DEFAULT_DOWNLOAD_STALL_TIMEOUT_MS = 10 * 60_000;
 
 const DOWNLOAD_STAGE = 'download';
 
@@ -975,12 +1012,27 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
     const aborted = new Promise<void>((resolve) => {
       signalAbort = resolve;
     });
-    deps.active.register(job.id, (reason): void => {
+    const stopRun = (reason: DownloadStopReason): void => {
       abortRequested = true;
       interrupted = interrupted || reason === 'shutdown';
       signalAbort();
       runner?.cancel(reason === 'shutdown' ? 'interrupted by shutdown' : 'cancelled by user');
-    });
+    };
+    deps.active.register(job.id, stopRun);
+    // TLA+ JobLifecycle F6: the lane's stall watchdog aborted this run.
+    // It is handled like a cancel — the image run stops, every
+    // side-effecting step below sees stillRunning() false — and the
+    // runner, not this handler, decides the row's outcome.
+    const onStall = (): void => {
+      abortRequested = true;
+      signalAbort();
+      runner?.cancel('stalled (lane watchdog)');
+    };
+    if (ctx.signal?.aborted === true) {
+      onStall();
+    } else {
+      ctx.signal?.addEventListener('abort', onStall, { once: true });
+    }
     const stillRunning = (): boolean => {
       if (abortRequested) {
         return false;
@@ -1411,7 +1463,8 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
         cause: causeOfLaneError(error, phase),
       };
     } finally {
-      deps.active.unregister(job.id);
+      ctx.signal?.removeEventListener('abort', onStall);
+      deps.active.unregister(job.id, stopRun);
       const workDirLeft = workLease.release();
       if (workDirLeft !== undefined) {
         deps.log(`job ${job.id}: work dir ${workDir} not removed (${workDirLeft}) — the boot sweep retries`);
@@ -1426,7 +1479,11 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
   // parity) — the lane slot count is fixed at LaneRunner start, so the
   // value is read once at construction (server start); the UI documents
   // "applies on restart".
-  return { concurrency: deps.parallelChapters ?? 1, handler };
+  return {
+    concurrency: deps.parallelChapters ?? 1,
+    handler,
+    stallTimeoutMs: deps.stallTimeoutMs ?? DEFAULT_DOWNLOAD_STALL_TIMEOUT_MS,
+  };
 }
 
 /** Assemble the queue + lane runner pair (the runtime's download path). */

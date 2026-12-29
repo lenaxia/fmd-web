@@ -6,6 +6,39 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Formal phase-2 fixes: upgrade seed that never hides new chapters,
+  download lane watchdog, one anti-bot solve per site and host (story 48,
+  `tsk-meek-flatboat-verifies`)** — a favorite carried over from 0.4.x
+  no longer loses its stored chapter count during the upgrade seed (TLA+
+  FavoritesPipe F18). Before, two short listings in a row, or a
+  missing-chapter check in between, lowered the count, and a short page
+  could still send part of the backlog to the Home inbox and the download
+  queue. Now every listing is merged as known while the seed is pending,
+  compared as a set of chapters like FMD2 does (list order never
+  matters). The seed ends as soon as it holds the 0.4.x count, normally
+  on the first check after the upgrade. From then on every new chapter
+  reaches the inbox and the auto-download exactly once, on oldest-first
+  and newest-first sites alike, however many appear per check. A seed
+  that stays short (a site that keeps truncating, or a series that
+  really lost chapters) ends after three checks. One case stays: if the
+  first listing drops an old chapter while a new one appeared, the
+  dropped chapter is reported once when it comes back. New column
+  `known_seed_checks` (added automatically). The
+  download lane has a watchdog (TLA+ JobLifecycle F6): a chapter run
+  with no progress for 10 minutes (`FMD_DOWNLOAD_STALL_TIMEOUT_MS`) is
+  aborted and retried, or fails as `worker_stalled` ("no progress for
+  600 s (lane watchdog)") once its attempts are spent. Before, a single
+  hung wait held the job `running` and the lane slot until a restart. A
+  stalled run that wakes later is fenced off and writes nothing.
+  Anti-bot solves are single-flight per site across both engine threads
+  (TLA+ EngineState F6). When both threads hit the same challenge, one
+  sidecar solve runs and the other thread reuses its cookies and user
+  agent, but only for the same host: another host of the same module
+  waits its turn and solves for itself, so one host's clearance is never
+  sent to another. Models: `FixSeedSet` (with the new `NoLateAbsorb`
+  check on a site that keeps publishing), `FixLaneDeadline` and
+  `FixSolveLease` pass in bounded re-runs; the faithful configs still
+  fail.
 - **Settings secrets sealed at rest + favorites `unseenCount` (story 49,
   `tsk-fallow-titanium-rushes`)** — the proxy passwords (global and per
   site), the per-site cookie strings and the webhook signing secret are no

@@ -19,9 +19,9 @@ BASE = dict(
     FixFreshRow='FALSE', FixAnnounce='FALSE', FixLaneBootGate='FALSE',
     FixFinalizeIdem='FALSE', FixReAddSeed='FALSE', FixAtomicEnqueue='FALSE',
     FixLiveJobGuard='FALSE', FixUpgradeSeed='FALSE', InitUpgraded='FALSE',
-    FixSweepRound='FALSE', FixSeedCount='FALSE',
+    FixSweepRound='FALSE', FixSeedCount='FALSE', FixSeedSet='FALSE', SeedStreak=3, AssumeAppendOrder='FALSE', ListNewestFirst='FALSE',
     MutPacerCap2='FALSE', MutNoSlotCap='FALSE', MutDiffByLabel='FALSE',
-    MutInboxNoIgnore='FALSE', MutNoDualWrite='FALSE',
+    MutInboxNoIgnore='FALSE', MutNoDualWrite='FALSE', MutSeedAgreeOnly='FALSE', MutSeedByPosition='FALSE',
 )
 
 # PRE39 = the fixes as shipped on main a276160 (stories 02, 03, 16, 12, 34;
@@ -36,6 +36,11 @@ PRE39 = dict(FixStartAfterBoot='TRUE', FixPoke='TRUE', FixSingleFlight='TRUE',
 # Still not shipped: FixAtomicEnqueue (the enqueue loop and the dual-write
 # are separate statements; F11 is covered by FixLiveJobGuard instead).
 ALLFIX = dict(PRE39, FixFinalizeIdem='TRUE', FixSweepRound='TRUE', FixSeedCount='TRUE')
+# ALL48 = ALLFIX plus story 48's FixSeedSet (F18: the upgrade seed by chapter
+# identity, engine.ts runCheck). SeedStreak=3 is the code's
+# KNOWN_SEED_MAX_CHECKS. Used by the story-48 configs only, so every
+# earlier config (and its SUMMARY line) stays the phase-2 result.
+ALL48 = dict(ALLFIX, FixSeedSet='TRUE')
 # the shipped fixes without the queue guard (story 12): shows which mutants
 # the guard masks
 NOGUARD = dict(ALLFIX, FixLiveJobGuard='FALSE')
@@ -143,6 +148,56 @@ CFGS = {
                                 B_Partial=2), ['NoUpgradeFlood'], []),
     'upgrade_seed_partial_newch': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', InitSite='{"c1"}',
                                      B_Site=1, B_Partial=1), ['NoUpgradeFlood'], []),
+    # story 48 (F18 fixed): the two residual configs above with FixSeedSet
+    'fix48_seed_partial2': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1", "c2"}',
+                              B_Partial=2), ['NoUpgradeFlood'], []),
+    # F18a's second shape: a missing check on a short listing between seeds
+    'fix48_seed_partial_combo': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1", "c2"}',
+                                   B_Partial=2, B_Crash=1, B_Net=1, B_Manual=1, AllowMissing='TRUE'),
+                                 SAFETY_ALL + ['NoUpgradeFlood'], []),
+    'fix48_upgrade_seed': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', B_Site=1, B_Crash=1, B_Net=1,
+                             B_Manual=1), SAFETY_ALL + ['NoUpgradeFlood'], []),
+    # the marker always clears and new chapters still arrive (never pinned)
+    'live48_upgrade_seed': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1", "c2"}',
+                              B_Partial=1, B_Site=0, B_Net=1),
+                            ['TypeOK', 'NoUpgradeFlood'], ['L_SeedClears', 'L_Inboxed', 'L_Checked']),
+    'live48_upgrade_newch': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', B_Site=1),
+                             ['TypeOK', 'NoUpgradeFlood'], ['L_SeedClears', 'L_Inboxed', 'L_Delivered']),
+    # story 48 review B1/B1': a site that keeps publishing after the first
+    # seed, 3 links, 2 publications (possibly between the same two checks),
+    # any publication order, both listing orders; NoLateAbsorb = no chapter
+    # published after the first seed is ever seeded
+    'fix48_growing': (m(AUTO, ALL48, NLinks=3, InitUpgraded='TRUE', InitSite='{"c1"}', B_Site=2),
+                      ['TypeOK', 'NoUpgradeFlood', 'NoLateAbsorb'], []),
+    'fix48_growing_newest': (m(AUTO, ALL48, NLinks=3, InitUpgraded='TRUE', InitSite='{"c1"}', B_Site=2,
+                               ListNewestFirst='TRUE'), ['TypeOK', 'NoUpgradeFlood', 'NoLateAbsorb'], []),
+    'fix48_growing_combo': (m(AUTO, ALL48, NLinks=3, InitUpgraded='TRUE', InitSite='{"c1"}', B_Site=2,
+                              B_Crash=1, B_Manual=1, AllowMissing='TRUE'),
+                            SAFETY_ALL + ['NoUpgradeFlood', 'NoLateAbsorb'], []),
+    'live48_growing': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1"}', B_Site=1),
+                       ['TypeOK', 'NoUpgradeFlood', 'NoLateAbsorb'], ['L_Inboxed', 'L_Delivered', 'L_SeedClears']),
+    # earlier revisions as mutants (MUST be violated)
+    'mutant48_agree_only': (m(AUTO, TWOLINKS, ALL48, MutSeedByPosition='TRUE', MutSeedAgreeOnly='TRUE',
+                              AssumeAppendOrder='TRUE', InitUpgraded='TRUE', InitSite='{"c1"}', B_Site=1),
+                            ['NoLateAbsorb'], []),
+    'mutant48_position_newest': (m(AUTO, TWOLINKS, ALL48, MutSeedByPosition='TRUE', AssumeAppendOrder='TRUE',
+                                   ListNewestFirst='TRUE', InitUpgraded='TRUE', InitSite='{"c1"}', B_Site=1),
+                                 ['NoLateAbsorb'], []),
+    # residual of the order-free rule: a truncated first listing while chapters
+    # are published (MUST be violated; at most the shortfall, documented)
+    'residual48_growing_partial': (m(AUTO, ALL48, NLinks=3, InitUpgraded='TRUE', InitSite='{"c1", "c2"}', B_Site=1,
+                                     B_Partial=1), ['NoLateAbsorb'], []),
+    # story 48 residual bounds (MUST be violated; documented in README §12):
+    # F18b needs TWO identically truncated listings in a row; the shrink
+    # escape needs SeedStreak+1 identical truncated listings in a row
+    # F18b (an old chapter dropped while a new one appeared, same count):
+    # not separable by a set rule, the dropped chapter is reported once
+    'residual48_newch1': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1"}',
+                            B_Site=1, B_Partial=1), ['NoUpgradeFlood'], []),
+    'residual48_escape': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1", "c2"}',
+                            B_Partial=4), ['NoUpgradeFlood'], []),
+    'witness48_seed_escape': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1", "c2"}',
+                                B_Partial=4), [], ['W_SeedEscape']),
     'upgrade_flood_faithful': (m(AUTO, TWOLINKS, InitUpgraded='TRUE', InitSite='{"c1", "c2"}'),
                                ['NoUpgradeFlood'], []),
     'live_upgrade_fixed': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', B_Crash=1, B_Site=1, B_Net=1),

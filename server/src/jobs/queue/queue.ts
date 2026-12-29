@@ -906,10 +906,30 @@ export type LaneHandlerOutcome =
       readonly reason?: string;
     };
 
-export type LaneHandler = (
-  job: QueueJob,
-  ctx: { setProgress(progress: JobProgress): void },
-) => Promise<LaneHandlerOutcome>;
+export interface LaneHandlerContext {
+  /** Record progress; also resets the lane's stall watchdog. Dropped once the handler is fenced. */
+  setProgress(progress: JobProgress): void;
+  /**
+   * Aborted by the lane's stall watchdog ({@link LaneRunnerLaneOptions.stallTimeoutMs}).
+   * The handler must stop its work and skip every side effect left; its
+   * outcome is ignored from then on. Absent when a handler is driven
+   * directly (unit drills).
+   */
+  readonly signal?: AbortSignal;
+}
+
+export type LaneHandler = (job: QueueJob, ctx: LaneHandlerContext) => Promise<LaneHandlerOutcome>;
+
+/** The reason a stall-watchdog abort carries (`ctx.signal.reason`). */
+export class LaneStallError extends Error {
+  public constructor(public readonly stallMs: number) {
+    super(`no progress for ${String(Math.round(stallMs / 1000))} s (lane watchdog)`);
+    this.name = 'LaneStallError';
+  }
+}
+
+/** Default grace a stalled handler gets to unwind after its abort. */
+export const DEFAULT_LANE_STALL_GRACE_MS = 30_000;
 
 export interface LaneRunnerLaneOptions {
   /** Concurrent in-flight jobs for THIS lane only (§4 independence). */
@@ -917,6 +937,18 @@ export interface LaneRunnerLaneOptions {
   readonly handler: LaneHandler;
   /** Backoff between empty-poll claims (default 250 ms). */
   readonly pollIntervalMs?: number;
+  /**
+   * TLA+ JobLifecycle F6 (FixLaneDeadline): the lane-level bound. A
+   * handler that reports no progress (`ctx.setProgress`) for this long
+   * is aborted (`ctx.signal`) and fenced: its later outcome and progress
+   * are dropped, the runner applies a `retry` (failed `worker_stalled`
+   * once attempts are spent) and the slot frees after at most
+   * {@link stallGraceMs}. Absent/0 = no bound (the handler's own awaits
+   * must all time out).
+   */
+  readonly stallTimeoutMs?: number;
+  /** How long an aborted handler may take to unwind before the slot frees anyway (default 30 s). */
+  readonly stallGraceMs?: number;
 }
 
 export interface LaneRunnerOptions {
@@ -1048,11 +1080,7 @@ export class LaneRunner {
       }
       this.active.set(lane, (this.active.get(lane) ?? 0) + 1);
       try {
-        const outcome: LaneHandlerOutcome = await laneOpts.handler(job, {
-          setProgress: (progress: JobProgress): void => {
-            this.queue.updateProgress(job.id, progress);
-          },
-        });
+        const outcome: LaneHandlerOutcome = await this.runHandler(lane, laneOpts, job);
         this.applyOutcome(job, outcome);
         // [pipe-health] No retry dwell: a retry outcome stamps
         // `next_attempt_at` (exponential backoff — applyOutcome) and
@@ -1081,6 +1109,93 @@ export class LaneRunner {
         this.active.set(lane, Math.max(0, (this.active.get(lane) ?? 0) - 1));
       }
     }
+  }
+
+  /**
+   * Run one handler under the lane's stall watchdog (TLA+ JobLifecycle
+   * F6 / FixLaneDeadline). Without a bound this is just the handler.
+   * With one: every setProgress re-arms the timer; when it fires the
+   * handler is aborted through `ctx.signal` and FENCED (a claim epoch
+   * of one handler invocation: its progress and its outcome no longer
+   * reach the row, so a later claim of the same job never sees them),
+   * it gets `stallGraceMs` to unwind (the slot stays held so its
+   * cleanup does not race a re-claim), and the runner's own outcome
+   * applies: retry while attempts remain, else failed worker_stalled.
+   * The slot is then free even if the handler never settles.
+   */
+  private async runHandler(lane: LaneId, laneOpts: LaneRunnerLaneOptions, job: QueueJob): Promise<LaneHandlerOutcome> {
+    const stallMs = laneOpts.stallTimeoutMs ?? 0;
+    const controller = new AbortController();
+    let fenced = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let fireStall: () => void = (): void => undefined;
+    const stalled = new Promise<'stalled'>((resolve) => {
+      fireStall = (): void => resolve('stalled');
+    });
+    if (stallMs > 0) {
+      timer = setTimeout(fireStall, stallMs);
+      timer.unref();
+    }
+    const ctx: LaneHandlerContext = {
+      setProgress: (progress: JobProgress): void => {
+        if (fenced) {
+          return;
+        }
+        timer?.refresh();
+        this.queue.updateProgress(job.id, progress);
+      },
+      signal: controller.signal,
+    };
+    let handlerRun: Promise<LaneHandlerOutcome>;
+    try {
+      handlerRun = laneOpts.handler(job, ctx);
+    } catch (cause: unknown) {
+      handlerRun = Promise.reject(cause instanceof Error ? cause : new Error(String(cause)));
+    }
+    if (timer === undefined) {
+      return handlerRun;
+    }
+    const settled = handlerRun.then(
+      (outcome): { readonly outcome: LaneHandlerOutcome } => ({ outcome }),
+      (cause: unknown): { readonly error: unknown } => ({ error: cause }),
+    );
+    let first: { readonly outcome: LaneHandlerOutcome } | { readonly error: unknown } | 'stalled';
+    try {
+      first = await Promise.race([settled, stalled]);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (first !== 'stalled') {
+      if ('error' in first) {
+        throw first.error;
+      }
+      return first.outcome;
+    }
+    fenced = true;
+    const reason = new LaneStallError(stallMs);
+    this.log(`lane ${lane}: job ${job.id}: ${reason.message} — aborting the handler`);
+    controller.abort(reason);
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const graceOver = new Promise<'grace'>((resolve) => {
+      grace = setTimeout((): void => resolve('grace'), laneOpts.stallGraceMs ?? DEFAULT_LANE_STALL_GRACE_MS);
+      grace.unref();
+    });
+    const unwound = await Promise.race([settled.then((): 'unwound' => 'unwound'), graceOver]);
+    clearTimeout(grace);
+    if (unwound === 'grace') {
+      this.log(`lane ${lane}: job ${job.id}: the aborted handler did not settle in time — slot freed, its outcome will be dropped`);
+    }
+    void settled.then((late): void => {
+      this.log(
+        `lane ${lane}: job ${job.id}: late ${'outcome' in late ? late.outcome.type : 'error'} from the aborted handler dropped (fenced)`,
+      );
+    });
+    return {
+      type: 'retry',
+      error: `${reason.message}; the attempt was aborted`,
+      exhaustedKind: 'worker_stalled',
+      cause: 'engine',
+    };
   }
 
   private applyOutcome(job: QueueJob, outcome: LaneHandlerOutcome): void {
