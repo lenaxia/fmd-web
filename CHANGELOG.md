@@ -63,6 +63,20 @@ semver (0.x = pre-1.0 development line).
   per engine thread). No product code changed. The run scripts no longer
   kill TLC by parent PID.
 
+- **WebToons episodes list their pages; a challenged GetInfo title no
+  longer shows as `N/A` (story 45, `tsk-pitchy-poncho-mines`)** — XPath
+  attribute name tests now match ASCII-case-insensitively, as in FMD2's
+  InternetTools (`xquery.pas:9475` `striEqual`); `name()` still reports
+  the source spelling. WebToons asks for `@data-URL` on a viewer page that
+  writes `data-url`, so every episode listed 0 pages; a recorded viewer
+  page now yields its 8 pages, matching the FPC oracle. Oracle batch
+  `corpus/fixtures/capture/attr-case-0032`; the corpus gate is 915/915 and
+  no other module's result changed. When GetInfo returns its empty-title
+  placeholder `N/A` (for example a MangaBox site whose info page is a
+  Cloudflare challenge while its chapters come from an API), the manga
+  page heading and cover now show the catalog title the page was opened
+  with. Modules are unchanged.
+
 ## [0.6.0] — 2026-12-29
 
 "Set and forget": durability, operability and outbound hardening on top

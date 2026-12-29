@@ -1,0 +1,39 @@
+{
+  "module": "WebToons",
+  "moduleId": "18f636ec7fdf47fabe95d940ad0b548f",
+  "event": "GetPageNumber",
+  "url": "https://www.webtoons.com/en/fantasy/tower-of-god/season-1-ep-0/viewer?title_no=95&episode_no=1",
+  "fixtureProvenance": "corpus/fixtures/seed/WebToons/viewer.html (RECORDED 2026-12-29); truth = triples.json seed/WebToons/viewer#121#1 (fmd_capture)",
+  "result": {
+    "kind": "boolean",
+    "value": true
+  },
+  "taskPageLinks": [
+    "https://webtoon-phinf.pstatic.net/20200328_249/1585334566015rEpaA_JPEG/15853345629669517.jpg?type=q90",
+    "https://webtoon-phinf.pstatic.net/20200328_277/1585334566029jg5xc_JPEG/15853345634229512.jpg?type=q90",
+    "https://webtoon-phinf.pstatic.net/20200328_202/1585334566015OIWyG_JPEG/15853345629669514.jpg?type=q90",
+    "https://webtoon-phinf.pstatic.net/20200328_228/1585334566028ThPFr_JPEG/15853345628509518.jpg?type=q90",
+    "https://webtoon-phinf.pstatic.net/20200328_65/158533456601392pEY_JPEG/15853345629489519.jpg?type=q90",
+    "https://webtoon-phinf.pstatic.net/20200328_37/1585334568147mJ6lL_JPEG/15853345681279514.jpg?type=q90",
+    "https://webtoon-phinf.pstatic.net/20200328_73/1585334568322LdmJh_JPEG/15853345682999517.jpg?type=q90",
+    "https://webtoon-phinf.pstatic.net/20220923_116/1663865719925zjQye_JPEG/16638657199159510.jpg?type=q90"
+  ],
+  "httpRequests": [
+    {
+      "method": "GET",
+      "url": "https://www.webtoons.com/en/fantasy/tower-of-god/season-1-ep-0/viewer?title_no=95&episode_no=1",
+      "body": "",
+      "mimeType": "",
+      "headers": {
+        "Accept-Encoding": "gzip, deflate, br",
+        "DNT": "1",
+        "Upgrade-Insecure-Requests": "1",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.5",
+        "Accept-Charset": "utf-8",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
+        "Cookie": "ageGatePass=True"
+      }
+    }
+  ]
+}

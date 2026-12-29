@@ -1,0 +1,227 @@
+{
+  "generator": "fmd_capture",
+  "mode": "expression",
+  "fixture": "corpus/fixtures/capture/attr-case-0032.html",
+  "document": "html",
+  "moduleId": "18f636ec7fdf47fabe95d940ad0b548f",
+  "internettoolsCommit": "2724779c4287547137141ec9ec2a6df0af0f82af",
+  "flreCommit": "643bac1dbfb90ed658859db747c99ad558efb613",
+  "fpcVersion": "3.2.2",
+  "triples": [
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "module-webtoons",
+      "expression": "//div[@id=\"_imageList\"]/img[@class=\"_images\"]/@data-URL",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "u1",
+        "u2",
+        "u3"
+      ]
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "lower",
+      "expression": "//img/@data-url",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "u1",
+        "u2",
+        "u3"
+      ]
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "upper",
+      "expression": "//img/@DATA-URL",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "u1",
+        "u2",
+        "u3"
+      ]
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "mixed",
+      "expression": "//img/@Data-Url",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "u1",
+        "u2",
+        "u3"
+      ]
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "axis",
+      "expression": "//img/attribute::data-URL",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "u1",
+        "u2",
+        "u3"
+      ]
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "axis-upper",
+      "expression": "//img/attribute::DATA-URL",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "u1",
+        "u2",
+        "u3"
+      ]
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "pred-id",
+      "expression": "//div[@ID=\"x\"]",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "t"
+      ]
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "pred-upper-source",
+      "expression": "//*[@id=\"_imageList\"]/@class",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "Viewer"
+      ]
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "exists",
+      "expression": "//img[@DATA-url]/@alt",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "third"
+      ]
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "count",
+      "expression": "//img/@data-mixed",
+      "engine": "xpath",
+      "output": "count",
+      "resultKind": "count",
+      "result": 1
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "string-scalar",
+      "expression": "string(//img[1]/@DATA-MIXED)",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "m1"
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "href-title",
+      "expression": "//a[@href=\"/next\"]/@TITLE",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "Next"
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "name-keeps-source",
+      "expression": "//img/@data-URL/name()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "data-url",
+        "DATA-URL",
+        "data-URL"
+      ]
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "names-all",
+      "expression": "//img[1]/@*/name()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "class",
+        "data-url",
+        "Data-Mixed"
+      ]
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "literal-untouched",
+      "expression": "//p[.=\"@data-URL\"]/@id",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "lit"
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "concat-literal",
+      "expression": "concat(\"@data-URL\", \"!\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "@data-URL!"
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "gap-element-name",
+      "expression": "//IMG/@data-url",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "u1",
+        "u2",
+        "u3"
+      ]
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "gap-collation-value",
+      "expression": "//div[@class=\"foo\"]",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "t"
+      ]
+    },
+    {
+      "fixtureId": "capture/attr-case-0032",
+      "id": "gap-element-name-out",
+      "expression": "//div[@id=\"_imageList\"]/name()",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "DIV"
+    }
+  ]
+}

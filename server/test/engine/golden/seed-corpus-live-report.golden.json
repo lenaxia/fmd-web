@@ -3,8 +3,8 @@
   "engine": "fontoxpath-linkedom",
   "normalization": "udata-normalize",
   "summary": {
-    "cases": 914,
-    "passed": 914,
+    "cases": 915,
+    "passed": 915,
     "failed": 0,
     "passRate": 1
   },
@@ -14112,7 +14112,7 @@
       "modules": [
         "18f636ec7fdf47fabe95d940ad0b548f"
       ],
-      "passed": 14,
+      "passed": 15,
       "failed": 0,
       "cases": [
         {
@@ -14284,6 +14284,36 @@
           "status": "pass",
           "expected": [],
           "actual": ""
+        },
+        {
+          "fixtureId": "seed/WebToons/viewer#121#1",
+          "expression": {
+            "id": "121#1",
+            "expression": "//div[@id=\"_imageList\"]/img[@class=\"_images\"]/@data-URL",
+            "language": "xpath",
+            "output": "list"
+          },
+          "status": "pass",
+          "expected": [
+            "https://webtoon-phinf.pstatic.net/20200328_249/1585334566015rEpaA_JPEG/15853345629669517.jpg?type=q90",
+            "https://webtoon-phinf.pstatic.net/20200328_277/1585334566029jg5xc_JPEG/15853345634229512.jpg?type=q90",
+            "https://webtoon-phinf.pstatic.net/20200328_202/1585334566015OIWyG_JPEG/15853345629669514.jpg?type=q90",
+            "https://webtoon-phinf.pstatic.net/20200328_228/1585334566028ThPFr_JPEG/15853345628509518.jpg?type=q90",
+            "https://webtoon-phinf.pstatic.net/20200328_65/158533456601392pEY_JPEG/15853345629489519.jpg?type=q90",
+            "https://webtoon-phinf.pstatic.net/20200328_37/1585334568147mJ6lL_JPEG/15853345681279514.jpg?type=q90",
+            "https://webtoon-phinf.pstatic.net/20200328_73/1585334568322LdmJh_JPEG/15853345682999517.jpg?type=q90",
+            "https://webtoon-phinf.pstatic.net/20220923_116/1663865719925zjQye_JPEG/16638657199159510.jpg?type=q90"
+          ],
+          "actual": [
+            "https://webtoon-phinf.pstatic.net/20200328_249/1585334566015rEpaA_JPEG/15853345629669517.jpg?type=q90",
+            "https://webtoon-phinf.pstatic.net/20200328_277/1585334566029jg5xc_JPEG/15853345634229512.jpg?type=q90",
+            "https://webtoon-phinf.pstatic.net/20200328_202/1585334566015OIWyG_JPEG/15853345629669514.jpg?type=q90",
+            "https://webtoon-phinf.pstatic.net/20200328_228/1585334566028ThPFr_JPEG/15853345628509518.jpg?type=q90",
+            "https://webtoon-phinf.pstatic.net/20200328_65/158533456601392pEY_JPEG/15853345629489519.jpg?type=q90",
+            "https://webtoon-phinf.pstatic.net/20200328_37/1585334568147mJ6lL_JPEG/15853345681279514.jpg?type=q90",
+            "https://webtoon-phinf.pstatic.net/20200328_73/1585334568322LdmJh_JPEG/15853345682999517.jpg?type=q90",
+            "https://webtoon-phinf.pstatic.net/20220923_116/1663865719925zjQye_JPEG/16638657199159510.jpg?type=q90"
+          ]
         }
       ]
     },

@@ -9,6 +9,13 @@
       "kind": "html",
       "url": "https://www.webtoons.com/",
       "description": "Webtoons (Naver)"
+    },
+    {
+      "fixtureId": "seed/WebToons/viewer",
+      "file": "viewer.html",
+      "kind": "html",
+      "url": "https://www.webtoons.com/en/fantasy/tower-of-god/season-1-ep-0/viewer?title_no=95&episode_no=1",
+      "description": "Episode viewer page (GetPageNumber), recorded once 2026-12-29 with the module's ageGatePass cookie; its img._images carry lowercase data-url while the module asks for @data-URL"
     }
   ]
 }
