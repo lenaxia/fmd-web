@@ -24,6 +24,29 @@ semver (0.x = pre-1.0 development line).
   clock, and an http-drain test waits on an event instead of a fixed
   sleep.
 
+- **Docs tell the truth: README, runbook, user guide, API, real
+  screenshots (story 30, `tsk-valiant-porcupine-speeds`)** — the README
+  shows real screenshots (Inbox, Browse, Manga, Downloads, Settings →
+  Sites) taken from the e2e fixture app on amd64 CI by the new
+  `screenshots` workflow (no live-site content), instead of `_pending_`
+  placeholders. Its env-var table now lists every variable the server
+  reads (`FMD_WEB_API_TOKEN`, `FMD_WEB_SECRET`, `FMD_CATALOG_7ZZ`,
+  `FMD2_TARBALL_API_BASE`, `FMD_SYNC_AUTO_BUMP` were missing), and a test
+  (`server/test/docs/readme-env-table.test.ts`) fails when the table and
+  the code disagree in either direction. Settings → Diagnostics links
+  Prometheus metrics to `/api/metrics` (it pointed at `/metrics`, which
+  shows the app), and the About, runbook and user-guide links point at
+  `github.com/lenaxia/fmd-web` (they pointed at another repository, or at
+  a relative `docs/…` path the server does not serve). The runbook gains a
+  headless-alerting section (webhook, inbox, triage), and corrects
+  retention (a Settings control, not a code edit), the mixed log format
+  and the restart behavior of running downloads; API.md says digests come
+  from scheduled sweeps only; the user guide lists Settings in its real
+  order with the Webhook section, and explains that "Check favorites at
+  startup" never turns the schedule off. The README layout, web/README,
+  UX-WORKFLOWS (`#/settings?section=import`) and UX-PARITY (marked as a
+  v0.3 historical record) are brought up to date.
+
 - **Mobile + accessibility: no sideways scroll, readable contrast, one
   h1 per page, skip link, reduced motion, one-tap rows (story 28,
   `tsk-upland-pamphlet-restricts`)** — long titles and unbroken file

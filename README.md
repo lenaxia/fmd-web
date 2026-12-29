@@ -40,7 +40,7 @@ commit, and lands on `ghcr.io/lenaxia/fmd-web` (public — no login
 needed to pull). Run it:
 
 ```sh
-docker pull ghcr.io/lenaxia/fmd-web:latest   # or pin an exact release: v0.5.0
+docker pull ghcr.io/lenaxia/fmd-web:latest   # or pin an exact release: v0.6.0
 docker network create fmd-web
 # the app: NO published port — only the proxy container may reach it.
 # --stop-timeout 30: the SIGTERM drain is bounded at 25 s; docker's
@@ -100,7 +100,7 @@ services:
       - caddy-data:/data
     restart: unless-stopped
   app:
-    image: ghcr.io/lenaxia/fmd-web:latest   # pin releases: v0.5.0
+    image: ghcr.io/lenaxia/fmd-web:latest   # pin releases: v0.6.0
     init: true
     # no `ports:` — reachable only through `proxy`
     environment:
@@ -124,7 +124,7 @@ volumes:
 overrides — no file edits):
 
 ```sh
-export FMD_WEB_IMAGE=ghcr.io/lenaxia/fmd-web FMD_WEB_IMAGE_TAG=v0.5.0
+export FMD_WEB_IMAGE=ghcr.io/lenaxia/fmd-web FMD_WEB_IMAGE_TAG=v0.6.0
 docker compose -f docker/compose.yml pull app proxy
 docker compose -f docker/compose.yml up -d --no-build          # http://localhost:8080
 # LAN/internet: DNS name + public origin + SSO are all required (Compose ≥ 2.24.4)
@@ -146,7 +146,7 @@ docker compose -f docker/compose.yml up --build
 xdg-open http://localhost:8080     # Browse → search → manga → download
 
 # 3. tag a locally built image
-FMD_WEB_IMAGE_TAG=v0.5.0 docker compose -f docker/compose.yml build app
+FMD_WEB_IMAGE_TAG=v0.6.0 docker compose -f docker/compose.yml build app
 ```
 
 No Docker? The process twin is the same app without the container:
@@ -169,25 +169,29 @@ PORT=3000 FMD_STATIC_DIR=web/dist-web FMD_WEB_DATA_DIR=./data \
 # (docs/REVERSE-PROXY.md)
 ```
 
-Docs: product direction for the post-v0.3.2 batch ("pipe with an
-inbox" — the decision record every batch story is chartered by) →
-[`docs/DESIGN-NORTHSTAR.md`](docs/DESIGN-NORTHSTAR.md); operations →
-`docs/runbook.md`; compatibility → `docs/COMPAT.md`; release details
-(decision status, known-broken modules, hardening verification) →
-`docs/RELEASE-NOTES.md`.
+Docs: using the app → [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md);
+scripting (REST/WS, webhook) → [`docs/API.md`](docs/API.md);
+operations → [`docs/runbook.md`](docs/runbook.md); the required proxy →
+[`docs/REVERSE-PROXY.md`](docs/REVERSE-PROXY.md); product direction
+("pipe with an inbox" — the decision record every story is chartered
+by) → [`docs/DESIGN-NORTHSTAR.md`](docs/DESIGN-NORTHSTAR.md);
+compatibility → `docs/COMPAT.md`; release details (decision status,
+known-broken modules, hardening verification) → `docs/RELEASE-NOTES.md`.
 
 ### Screenshots
 
-<!-- PLACEHOLDER — capture at 0.1.x: Browse (latest), Manga detail with
-     live info, Downloads with WS progress, Settings with capability
-     badges. Drop PNGs into docs/screenshots/ and reference here. -->
+Taken from the e2e fixture app (fixture data only, no live site) on
+amd64 CI: `web/e2e/docs-screenshots.spec.ts`, run by the `screenshots`
+workflow (Actions → screenshots → Run workflow), whose
+`readme-screenshots` artifact is committed to `docs/screenshots/`.
 
 | Screen | Screenshot |
 |---|---|
-| Browse / Latest | _pending_ |
-| Manga detail (live info) | _pending_ |
-| Downloads (WS progress) | _pending_ |
-| Settings (capability badges, bootstrap) | _pending_ |
+| Inbox — what arrived since you last looked | ![Inbox](docs/screenshots/inbox.png) |
+| Browse — a site catalog | ![Browse](docs/screenshots/browse.png) |
+| Manga — info and chapter list | ![Manga detail](docs/screenshots/manga.png) |
+| Downloads — the queue with live progress | ![Downloads](docs/screenshots/downloads.png) |
+| Settings → Sites — the module registry | ![Settings, Sites](docs/screenshots/settings-sites.png) |
 
 ## Repository layout (DESIGN.md §11)
 
@@ -197,18 +201,20 @@ fmd-web/
 │                      SPA) · compose.yml (Caddy `proxy` + app; opt-in `browser` profile)
 │                      · compose.e2e.yml (test profile: mock upstream + app env)
 ├── server/            @fmd/server — API server + module engine + jobs + sync + db
-│   ├── src/api/       Fastify routes, WS hub + backfill, auth (API key)  (placeholder)
+│   ├── src/api/       Fastify routes, OpenAPI snapshot, WS hub + backfill, network guard, API key
 │   ├── src/engine/
-│   │   ├── lua/       worker pool (engine-per-worker), chunk cache, watchdog (placeholder)
-│   │   ├── shims/     http · txquery · strings · crypto · duktape · pb · …   (placeholder)
-│   │   ├── state/     per-module shared state service (§5.3)                 (placeholder)
-│   │   └── events/    binding tables GENERATED from contract/contract.json   (placeholder)
-│   ├── src/jobs/      queue lanes, download pipeline, packer, favorites      (placeholder)
+│   │   ├── lua/       worker pool (engine-per-worker), chunk cache, watchdog
+│   │   ├── shims/     http · txquery · strings · crypto · duktape · pb · …
+│   │   ├── state/     per-module shared state service (§5.3)
+│   │   └── events/    binding tables GENERATED from contract/contract.json
+│   ├── src/jobs/      queue lanes, download pipeline, packers, favorites, library
 │   ├── src/runtime/   production assembly: D20 bootstrap, engine-backed live
 │   │                  info, static SPA serving; runtime-entry.ts = the
 │   │                  container entry (SIGTERM drain, readiness gate)
 │   ├── src/sync/      FMD2 lua/ syncer (SHA pin) · FMD2-DB syncer
-│   └── src/db/        app.db migrations, catalog ro-attach, FTS sidecar
+│   ├── src/db/        app.db migrations, catalog ro-attach, FTS sidecar
+│   └── src/webhook/ · src/import/ · src/accounts/ · src/observability/
+│                      the one webhook · FMD2 import · sealed module accounts · metrics/logs
 ├── contract/          @fmd/contract — machine-readable §5 contract
 │   ├── contract.json  §5.2 event-binding table + surfaces, as data (source of
 │   │                  generated code and CI drift checks)
@@ -220,15 +226,21 @@ fmd-web/
 │   ├── harness/       FPC capture harness (D1) — Pascal skeleton + README
 │   ├── fixtures/      recorded/synthetic triples (seed set)
 │   └── runner/        offline replay loader/validator
-├── web/               @fmd/web — React + Vite SPA: Browse · Manga · Downloads · Settings
+├── web/               @fmd/web — React + Vite SPA: Inbox · Browse · Manga · Favorites ·
+│                      Downloads · Library · Attention · Settings
 │                      (typed API client GENERATED from the OpenAPI snapshot; see web/README.md)
 ├── e2e/               Phase-2 e2e assets: fixture lua tree + upstream fixtures,
 │                      node:http mock-upstream.mjs, prep.mjs (builds the crafted
 │                      catalog .7z + fixture zipball), shared e2e constants
-├── docs/              DESIGN.md · COMPAT.md · RELEASE-NOTES.md · REVIEW-00*.md ·
-│                      REVIEW-velvet-pulley-prosper.md · runbook ·
-│                      docker-pinning.md · per-story evidence-*.md
-├── scripts/ci.sh      local CI gate (contract → lint → typecheck → test →
+├── DESIGN.md          the authoritative design (v5)
+├── docs/              USER-GUIDE.md · API.md · runbook.md · REVERSE-PROXY.md ·
+│                      DESIGN-NORTHSTAR.md · COMPAT.md · RELEASE-NOTES.md ·
+│                      docker-pinning.md · REVIEW-*.md · per-story evidence-*.md ·
+│                      screenshots/ (README images, captured by CI)
+├── .github/workflows/ ci.yml (PR gates) · gates.yml · release.yml · site-liveness.yml ·
+│                      screenshots.yml (README screenshots from the e2e fixture app)
+├── scripts/ci.sh      the full gate battery CI runs (contract → lint → typecheck →
+│                      engine boundary → test → design gates → web e2e + visual →
 │                      corpus → e2e phase-2 → e2e phase-3; --live adds the smoke)
 ├── Makefile           thin wrapper over the npm scripts
 ├── vitest.config.ts   root vitest (all workspaces, coverage, offline)
@@ -270,8 +282,9 @@ npm run test:coverage# vitest + v8 coverage
 npm run lint         # eslint . (flat config)
 npm run typecheck    # tsc -b (project references; also emits dist/)
 npm run build        # same as typecheck (tsc -b)
-npm run ci           # scripts/ci.sh full gate: contract → lint → typecheck →
-                     # test → corpus → e2e phase-2 → e2e phase-3 (--live: + smoke)
+npm run ci           # scripts/ci.sh, the full battery PR CI runs: contract → lint →
+                     # typecheck → engine boundary → test → design gates → web e2e
+                     # + visual → corpus → e2e phase-2 → phase-3 (--live: + smoke)
 make ci              # alias of the above
 bash scripts/e2e.sh  # compose e2e gate (see "Compose e2e" below)
 ```
@@ -305,19 +318,22 @@ docker compose -f docker/compose.yml up --build
   (`FROM …@sha256:…`, DESIGN.md §3 — the recorded pin + freshness check
   live in `docs/docker-pinning.md`; `scripts/compose-check.sh`
   re-resolves it against the registry on hosts with a docker CLI — the
-  CI gates container has none, so CI does not check it).
+  gates container has none, so PR CI checks it in its `docker` job on
+  the VM).
 - The `browser` profile (FlareSolverr + Chromium, §5.11) ships as an
   opt-in compose profile in `docker/compose.yml`: start it with
   `docker compose --profile browser up` and set
   `FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191`.
 - Note: the enforcement tests structurally verify Dockerfile/compose
-  (multi-stage, non-root, healthcheck, single active service); an actual
-  image build needs a Docker host — the release workflow's `image` job
-  is the first one (PR CI does not build the image).
+  (multi-stage, non-root, healthcheck, single active service); the real
+  image is built on every PR by `ci.yml`'s `docker` job (build, run
+  until its HEALTHCHECK says healthy, SIGTERM drain, then
+  compose-check + the compose-mode e2e with Caddy in front), and again
+  by the release workflow's `image` job, which pushes it.
 
 ## Release process
 
-A release is a **tag push** — pushing `v*` (e.g. `v0.5.0`) to the repo
+A release is a **tag push** — pushing `v*` (e.g. `v0.6.0`) to the repo
 triggers `.github/workflows/release.yml`:
 
 0. **preflight** — seconds, plain `node`, no install:
@@ -338,7 +354,7 @@ triggers `.github/workflows/release.yml`:
 3. **release** — the GitHub Release is created from the tag with that
    version's CHANGELOG.md section as the body and `sbom.json` as its
    asset. Prerelease tags are marked as prereleases, and their body is
-   the section of their core version (`v0.5.0-rc2` → `[0.5.0]`) unless
+   the section of their core version (`v0.6.0-rc2` → `[0.6.0]`) unless
    the CHANGELOG has a section for the exact prerelease.
 
 **Version = the root `package.json` `version`** — the single source of
@@ -355,9 +371,9 @@ without the arg are labelled `local`.
 
 **Release candidates** are tagged `vX.Y.Z-rcN` on a commit whose
 `package.json` already says `X.Y.Z` — the core version is compared, so
-`v0.5.0-rc2` builds on `0.5.0` and `v0.5.1-rc1` does not. The image
-label reads the full tag (`0.5.0-rc2`); `/healthz` and Settings → About
-read `package.json` (`0.5.0`). The final `vX.Y.Z` tag then goes on the
+`v0.6.0-rc2` builds on `0.6.0` and `v0.6.1-rc1` does not. The image
+label reads the full tag (`0.6.0-rc2`); `/healthz` and Settings → About
+read `package.json` (`0.6.0`). The final `vX.Y.Z` tag then goes on the
 same (or a later) commit with no version bump. Each image also carries
 `org.opencontainers.image.revision` (the tagged commit SHA) and
 `org.opencontainers.image.source` (this repository).
@@ -371,14 +387,18 @@ everything runs on the built-in `GITHUB_TOKEN`. The weekly
 
 | Variable | Default | Effect |
 |---|---|---|
-| `FMD_WEB_DATA_DIR` (alias `FMD_DATA_DIR`) | `./data` (container: `/app/data`) | Data-dir root: `app.db`, `lua/`, `catalogs/`, `fts/`, `library/`, `sync/`, `tmp/` |
+| `FMD_WEB_DATA_DIR` (alias `FMD_DATA_DIR`) | `./data` (container: `/app/data`) | Data-dir root: `app.db`, `library/`, `lua/` + `sync-state.json`, `bootstrap-state.json`, `catalogs/`, `fts/`, `covers/`, `downloads/`, `staging/`, `sync/`, `tmp/` (what each holds: runbook § *What is in the data dir*) |
 | `PORT` | `3000` | HTTP listen port |
+| `FMD_WEB_API_TOKEN` | unset (a token is generated on first run and stored in `app.db`) | Pins the R4 API key: a non-empty value overrides the stored one, Settings → API shows "Managed via environment" and regenerate answers 409 (runbook § *API token*) |
+| `FMD_WEB_SECRET` | unset | Seals module accounts (site logins/cookies) in `app.db` with AES-256-GCM. Unset = account writes fail with `500 … FMD_WEB_SECRET is not configured`; restoring a backup with a different secret means re-entering the accounts |
 | `FMD_TRUSTED_PROXIES` | empty = loopback only (`docker/compose.yml`: `proxy`) | Required reverse proxy: IPs, CIDRs or hostnames allowed to connect and send `X-Forwarded-*`; every other peer gets 403 (docs/REVERSE-PROXY.md) |
 | `FMD_PUBLIC_ORIGIN` | empty (`docker/compose.yml`: `http://localhost:8080`) | The browser-facing origin (e.g. `https://fmd.example.com`, csv for several): pins the Host and Origin checks (anti-DNS-rebinding / anti-CSRF). **Required whenever `FMD_TRUSTED_PROXIES` is set** — the app refuses to start without it |
 | `FMD_ALLOW_DIRECT` | `0` | `1` admits any peer — testing only, loudly logged at boot |
-| `FMD2_REPO` / `FMD2_LUA_SHA` / `FMD2_CODELOAD_URL` | pinned defaults (D9) | Module-tree sync pin; bumping is a deployment act (see runbook) |
+| `FMD2_REPO` / `FMD2_LUA_SHA` / `FMD2_CODELOAD_URL` / `FMD2_TARBALL_API_BASE` | pinned defaults (D9); `https://codeload.githubusercontent.com` / `https://api.github.com` | Module-tree sync pin and its download hosts (codeload zipball, api tarball fallback); bumping the pin is a deployment act (runbook § *Pin bump*) |
+| `FMD_SYNC_AUTO_BUMP` | unset | Refused: any enabling value (`1`/`true`/`yes`/`on`) fails config load (D9 — pin bumps are never automatic) |
 | `FMD_LUA_DIR` | unset | Dev-only: stage+install this local lua tree, skipping the fetch |
 | `FMD_DB_URL` / `FMD_DB_API_BASE` | pinned repo | FMD2-DB catalog upstream override (§6) |
+| `FMD_CATALOG_7ZZ` | unset (`7zz` → `7za` on PATH → the bundled 7zip-bin) | Path of the 7z binary that extracts catalog downloads |
 | `FMD_BOOTSTRAP_CATALOGS` | the three starter catalogs (MangaKatana, MangaKakalot, MangaNato) | D20 first-run bootstrap: csv of catalog ids to install on a **fresh** data dir (no modules or catalogs yet). A data dir past its first run (recorded in `bootstrap-state.json`; every 0.5.0 dir counts) never auto-installs from this list, even when it changes; install more in Settings → Sites |
 | `FMD_BOOTSTRAP_DELAY_MS` | `0` | D20 minimum stage wall time (demo/e2e observability; leave 0 in production) |
 | `FMD_BOOTSTRAP_DISABLE` | unset | D20 disable switch: `1` skips the first-run module+catalog sync ENTIRELY (bootstrap short-circuits to done, `/readyz` stays green, the lua-tree readiness check is dropped — the operator owns provisioning) |
@@ -444,10 +464,12 @@ default `npm test`.
 `contract/contract.json` is the machine-readable §5 contract (the
 15-dispatcher §5.2 event table, module surface, `TASK`/`MANGAINFO`
 fields, require-shim table, capability flags, invariants), validated by
-`contract/schema/contract.schema.json`. Later stories GENERATE the
-`server/src/engine/events` binding tables from it and CI cross-checks it
-against a fresh parse of the Pascal dispatchers (§13.5) — the §5.2 class
-of transcription error becomes mechanically impossible to reintroduce.
+`contract/schema/contract.schema.json`. The
+`server/src/engine/events` binding tables are GENERATED from it
+(`bindings.generated.ts`), and the `contract:check` gate cross-checks
+contract.json against a fresh parse of the Pascal dispatchers AND the
+generated bindings (§13.5) — the §5.2 class of transcription error
+cannot be reintroduced.
 
 ## License
 

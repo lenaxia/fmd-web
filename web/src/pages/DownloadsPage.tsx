@@ -55,6 +55,7 @@ import { JobFilters } from '@/components/downloads/JobFilters';
 import { JobRow } from '@/components/downloads/JobRow';
 import { JobsToolbar } from '@/components/downloads/JobsToolbar';
 import { DownloadsViewTabs } from '@/components/downloads/DownloadsViewTabs';
+import { userGuideHref } from '../docs-links';
 
 const DOWNLOADS_ROUTE: Route = { name: 'downloads', query: {} };
 
@@ -259,7 +260,7 @@ export function DownloadsPage(): ReactElement {
             chapters → Download).
           </p>
           <p>
-            The <a className="underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center" href="docs/USER-GUIDE.md#downloading">downloading guide</a> covers progress, pause/resume/retry and where files land.
+            The <a className="underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center" href={userGuideHref('downloading')}>downloading guide</a> covers progress, pause/resume/retry and where files land.
           </p>
         </EmptyState>
       ) : null}

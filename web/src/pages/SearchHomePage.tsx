@@ -72,6 +72,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { awaitingEntries } from '../state/awaiting-entries';
+import { userGuideHref } from '../docs-links';
 
 const PAGE_LIMIT = 20;
 /** Category quick-chips in the empty state (top languages by size). */
@@ -555,7 +556,7 @@ export function SearchHomePage(props: { route: Route }): ReactElement {
                 result shows the site it came from. New here? Start from a category:
               </p>
               <p>
-                The <a className="underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center" href="docs/USER-GUIDE.md#finding-manga">finding-manga walkthrough</a> covers search, the site picker, filters and shareable URLs.
+                The <a className="underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center" href={userGuideHref('finding-manga')}>finding-manga walkthrough</a> covers search, the site picker, filters and shareable URLs.
               </p>
               <CategoryQuickChips categories={quickCategories} />
             </EmptyState>

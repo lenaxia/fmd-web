@@ -494,7 +494,10 @@ Per row:
   shows Checking… and a **Stop check** button appears.
 - The automatic cadence lives in Settings → **Favorites checks**: a check
   interval in minutes (**0 disables scheduled checks** — Check now keeps
-  working) and **Check favorites at startup**.
+  working) and **Check favorites at startup**: on, the first scheduled
+  check runs as soon as the server has started; off, it runs one
+  interval later. It never turns the schedule off — only an interval of
+  0 does.
 
 ### The new-chapters sheet
 
@@ -570,44 +573,14 @@ manager.
 
 ## Settings
 
-`#/settings`, top to bottom:
+`#/settings`, top to bottom (the sticky chips at the top jump to each
+section):
 
-- **Proxy** — the global proxy (type none/HTTP/SOCKS4/SOCKS5, host, port,
-  user, password). A badge shows whether the **browser sidecar** profile is
-  active — some sites require it (see [Troubleshooting](#troubleshooting)).
-- **API** — the single app-wide API token (the app's only credential;
-  user auth = a reverse proxy with Authelia/Authentik/PocketID in front):
-  reveal, copy, regenerate
-  (regeneration is hidden when the token is pinned via environment for
-  headless deployments). See [API.md](API.md).
-- **Performance** — request timeout (s), retry count, threads per chapter,
-  parallel chapters (applies after a server restart).
-- **Job history** — auto-delete finished job rows after N days, or keep
-  forever.
-- **Filename policy** — Linux-normalized filenames vs FMD2-desktop-parity
-  naming (an environment override beats this checkbox when set).
-- **Diagnostics** — enable structured logging and its minimum level (applies
-  live); links to Prometheus **/metrics** and the operations runbook.
-- **About** — server version, **Install app** (when the browser offers
-  install), links to Releases / Changelog / Repository.
-- **Output defaults** — archive format (ZIP / CBZ / PDF / EPUB; the
-  default is CBZ — the comic-reader library convention), the chapter
-  filename template with the placeholder vocabulary `%NUMBERING%`
-  (the chapter's zero-padded position in the site's chapter list)
-  `%CHAPTER%` `%WEBSITE%` `%MANGA%` `%AUTHOR%` `%ARTIST%` `%FILENAME%`
-  (the shipped default is `%NUMBERING% %CHAPTER%` — a frozen
-  convention scanners sort on; empty = chapter name), digit padding
-  (also the numbering width), remove-manga-name, and unicode
-  replacement (with its replacement character). New chapters also
-  carry an embedded `ComicInfo.xml` (series, title, source) inside
-  CBZ/ZIP archives for Komga/Kavita to read.
-- **Favorites checks** — the scheduler settings described in
-  [Favorites lifecycle](#favorites-lifecycle).
-- **Accounts** — see [Accounts](#accounts).
-- **Modules (<count>)** — the site-module registry:
-  - **Search** by name or category; **Select all / None** global bulk
-    toggles; each **category header** carries per-category bulk
-    enable/disable.
+- **Sites (<count>)** — the site-module registry:
+  - **Search** by name or category, and facet chips (Language, H status,
+    Needs setup, Catalog, Last check) with live counts; **Enable all /
+    Disable all** act on every site the current filter shows; each
+    **category header** carries its own Enable all / Disable all.
   - **Last check** — each row carries a small reachability marker (hover
     for when it was checked and the failure reason); the **Last check**
     facet chips (All / Reachable / Unreachable / Blocked / Unknown, in the
@@ -631,6 +604,42 @@ manager.
     choice is stored **by its position** in the list, matching the Lua
     module's expectations), the **cookies** editor, and a **module proxy
     override** (unchecked = inherit the global proxy).
+- **Proxy** — the global proxy (type none/HTTP/SOCKS4/SOCKS5, host, port,
+  user, password). A badge shows whether the **browser sidecar** profile is
+  active — some sites require it (see [Troubleshooting](#troubleshooting)).
+- **API** — the single app-wide API token (the app's only credential;
+  user auth = a reverse proxy with Authelia/Authentik/PocketID in front):
+  reveal, copy, regenerate
+  (regeneration is hidden when the token is pinned via environment for
+  headless deployments). See [API.md](API.md).
+- **Performance** — request timeout (s), retry count, threads per chapter,
+  parallel chapters (applies after a server restart).
+- **Job history** — auto-delete finished job rows after N days, or keep
+  forever.
+- **Filename policy** — Linux-normalized filenames vs FMD2-desktop-parity
+  naming (an environment override beats this checkbox when set).
+- **Output defaults** — archive format (ZIP / CBZ / PDF / EPUB; the
+  default is CBZ — the comic-reader library convention), the chapter
+  filename template with the placeholder vocabulary `%NUMBERING%`
+  (the chapter's zero-padded position in the site's chapter list)
+  `%CHAPTER%` `%WEBSITE%` `%MANGA%` `%AUTHOR%` `%ARTIST%` `%FILENAME%`
+  (the shipped default is `%NUMBERING% %CHAPTER%` — a frozen
+  convention scanners sort on; empty = chapter name), digit padding
+  (also the numbering width), remove-manga-name, and unicode
+  replacement (with its replacement character). New chapters also
+  carry an embedded `ComicInfo.xml` (series, title, source) inside
+  CBZ/ZIP archives for Komga/Kavita to read.
+- **Favorites checks** — the scheduler settings described in
+  [Favorites lifecycle](#favorites-lifecycle).
+- **Webhook** — the one outbound webhook: URL, optional signing secret,
+  one toggle per event class and **Send test** (the result is reported
+  inline). Payloads and the delivery contract: [API.md](API.md).
+- **Accounts** — see [Accounts](#accounts).
+- **Diagnostics** — enable structured logging and its minimum level (applies
+  live); links to the Prometheus metrics (**/api/metrics**) and the
+  operations runbook.
+- **About** — server version, **Install app** (when the browser offers
+  install), links to Releases / Changelog / Repository.
 - Header actions: **Sync modules** and **Sync all catalogs** (every catalog
   installed on this instance — the bootstrap ones and those you installed
   from Browse/Settings), with result
@@ -662,7 +671,9 @@ manager.
   are reported inline on the Browse picker.
 - **Where logs and metrics live** — server-side structured JSON logs
   (enable/level under Settings → Diagnostics) and Prometheus metrics at
-  `/metrics`. Job-level failures also surface per-row in Downloads.
+  `/api/metrics` (`/metrics` is not a route — it shows the app). Job-level
+  failures also surface per-row in Downloads and, grouped by cause, in
+  Attention.
 
 ## Coming from FMD2 desktop
 

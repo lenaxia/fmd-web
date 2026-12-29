@@ -4,8 +4,10 @@
  * the guide links to sibling docs and its own sections. This gate keeps
  * every one of those references honest at CI time:
  *
- *   1. every in-app `docs/USER-GUIDE.md#<anchor>` href (web/src/**)
- *      must resolve to a heading anchor in docs/USER-GUIDE.md;
+ *   1. every in-app `userGuideHref('<anchor>')` link (web/src/**)
+ *      must resolve to a heading anchor in docs/USER-GUIDE.md, and no
+ *      source may carry a RELATIVE `docs/…` href (the server answers
+ *      those with the SPA index — a dead link in the running app);
  *   2. every guide-internal `](#<anchor>)` link must resolve the same
  *      way;
  *   3. every relative file link in the guide (`](runbook.md)` etc.)
@@ -76,7 +78,20 @@ function collectFiles(dir: string, out: string[] = []): string[] {
 const sourceFiles: string[] = collectFiles(srcRoot);
 
 describe('in-app user-guide links', (): void => {
-  const hrefPattern = /href="docs\/USER-GUIDE\.md#([\w-]+)"/g;
+  const hrefPattern = /href=\{userGuideHref\('([\w-]+)'\)\}/g;
+
+  it('docs links target the repository, never a relative docs/ path the server does not serve', (): void => {
+    const offenders: string[] = [];
+    for (const file of sourceFiles) {
+      for (const match of readFileSync(file, 'utf8').matchAll(/href="(?:\.\/|\/)?docs\/[^"]*"/g)) {
+        offenders.push(`${file}: ${match[0]}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+    const links = readFileSync(join(srcRoot, 'docs-links.ts'), 'utf8');
+    expect(links).toContain("REPO_URL = 'https://github.com/lenaxia/fmd-web'");
+    expect(links).toMatch(/USER_GUIDE_URL = `\$\{REPO_URL\}\/blob\/main\/docs\/USER-GUIDE\.md`/);
+  });
 
   it('the app links into the guide (at least the four empty states)', (): void => {
     const all: string[] = [];

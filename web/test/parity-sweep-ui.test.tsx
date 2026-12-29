@@ -245,8 +245,17 @@ describe('[parity-sweep] Settings sections render + PUT', (): void => {
     expect(screen.getByLabelText('Minimum log level')).toBeDefined();
     expect(screen.getByText(/0\.3\.0-test/)).toBeDefined();
     const diagnostics = screen.getByTestId('diagnostics-settings');
-    expect(diagnostics.querySelector('a[href*="/metrics"]')).not.toBeNull();
+    // The metrics route is /api/metrics (/metrics is the SPA index), and
+    // every repository link names the repo the image is built from.
+    expect(within(diagnostics).getByRole('link', { name: 'Prometheus metrics' }).getAttribute('href')).toBe('/api/metrics');
+    expect(within(diagnostics).getByRole('link', { name: 'Operations runbook' }).getAttribute('href')).toBe(
+      'https://github.com/lenaxia/fmd-web/blob/main/docs/runbook.md',
+    );
     const about = screen.getByTestId('about-section');
-    expect(about.querySelectorAll('a[href*="github.com"]').length).toBeGreaterThanOrEqual(2);
+    const repoLinks = [...about.querySelectorAll('a[href*="github.com"]')].map((a): string => a.getAttribute('href') ?? '');
+    expect(repoLinks.length).toBeGreaterThanOrEqual(3);
+    for (const href of repoLinks) {
+      expect(href.startsWith('https://github.com/lenaxia/fmd-web')).toBe(true);
+    }
   });
 });

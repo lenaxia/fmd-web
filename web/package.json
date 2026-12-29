@@ -4,7 +4,7 @@
   "private": true,
   "license": "GPL-2.0-only",
   "type": "module",
-  "description": "React + Vite SPA (Browse · Manga · Downloads · Settings) — typed API client GENERATED from the committed OpenAPI snapshot (DESIGN.md §10/§11).",
+  "description": "React + Vite SPA (Inbox · Browse · Manga · Favorites · Downloads · Library · Attention · Settings) — typed API client GENERATED from the committed OpenAPI snapshot (DESIGN.md §10/§11).",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "scripts": {
@@ -14,7 +14,8 @@
     "gen:api": "openapi-typescript ../server/src/api/openapi.snapshot.json --output src/api/openapi.d.ts",
     "e2e": "playwright test",
     "e2e:visual": "playwright test -c playwright.visual.config.ts",
-    "e2e:visual:update": "playwright test -c playwright.visual.config.ts --update-snapshots"
+    "e2e:visual:update": "playwright test -c playwright.visual.config.ts --update-snapshots",
+    "e2e:screenshots": "playwright test -c playwright.screenshots.config.ts"
   },
   "dependencies": {
     "@fmd/contract": "*",
