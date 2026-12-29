@@ -19,21 +19,23 @@ BASE = dict(
     FixFreshRow='FALSE', FixAnnounce='FALSE', FixLaneBootGate='FALSE',
     FixFinalizeIdem='FALSE', FixReAddSeed='FALSE', FixAtomicEnqueue='FALSE',
     FixLiveJobGuard='FALSE', FixUpgradeSeed='FALSE', InitUpgraded='FALSE',
+    FixSweepRound='FALSE', FixSeedCount='FALSE',
     MutPacerCap2='FALSE', MutNoSlotCap='FALSE', MutDiffByLabel='FALSE',
     MutInboxNoIgnore='FALSE', MutNoDualWrite='FALSE',
 )
 
-# ALLFIX = the fixes AS SHIPPED in 0.5.0 (stories 02, 03, 16, 12; reconciled
-# against the merged code by story 31, see README §8.0). Not shipped:
-# FixFinalizeIdem (F9 is open) and FixAtomicEnqueue (the enqueue loop and the
-# dual-write are still separate statements; F11 is covered by the queue's
-# one-live-job-per-chapter guard instead, FixLiveJobGuard).
-ALLFIX = dict(FixStartAfterBoot='TRUE', FixPoke='TRUE', FixSingleFlight='TRUE',
-              FixFreshRow='TRUE', FixAnnounce='TRUE', FixLaneBootGate='TRUE',
-              FixFinalizeIdem='FALSE', FixReAddSeed='TRUE', FixAtomicEnqueue='FALSE',
-              FixLiveJobGuard='TRUE', FixUpgradeSeed='TRUE')
-# the shipped fixes plus the proposed (unshipped) F9 fix
-F9FIX = dict(ALLFIX, FixFinalizeIdem='TRUE')
+# PRE39 = the fixes as shipped on main a276160 (stories 02, 03, 16, 12, 34;
+# reconciled by story 31 phase 1, README §10.1): F9, F13 and F17 open.
+PRE39 = dict(FixStartAfterBoot='TRUE', FixPoke='TRUE', FixSingleFlight='TRUE',
+             FixFreshRow='TRUE', FixAnnounce='TRUE', FixLaneBootGate='TRUE',
+             FixFinalizeIdem='FALSE', FixReAddSeed='TRUE', FixAtomicEnqueue='FALSE',
+             FixLiveJobGuard='TRUE', FixUpgradeSeed='TRUE')
+# ALLFIX = the fixes AS SHIPPED on current main (fad175f; story 31 phase 2,
+# README §11): PRE39 plus story 39 / PR #20 — FixFinalizeIdem (F9, the
+# re-claim isFinished check), FixSweepRound (F13) and FixSeedCount (F17).
+# Still not shipped: FixAtomicEnqueue (the enqueue loop and the dual-write
+# are separate statements; F11 is covered by FixLiveJobGuard instead).
+ALLFIX = dict(PRE39, FixFinalizeIdem='TRUE', FixSweepRound='TRUE', FixSeedCount='TRUE')
 # the shipped fixes without the queue guard (story 12): shows which mutants
 # the guard masks
 NOGUARD = dict(ALLFIX, FixLiveJobGuard='FALSE')
@@ -73,8 +75,12 @@ CFGS = {
     'live_fixed_digest': (m(TWO, ALLFIX, InitFavs='{"f1"}', StartupChoices='{TRUE, FALSE}', B_Crash=1,
                             B_Net=1, B_User=2, B_Settings=1, AssumeSweepFits='TRUE'),
                           ['TypeOK'], ['L_Digest']),
-    # F13: without the sweep-fits assumption the digest can starve
-    'live_digest_starve': (m(TWO, ALLFIX), ['TypeOK'], ['L_Digest']),
+    # F13 (fixed by story 39): no sweep-fits assumption, the sweep outlasts
+    # the interval; the round-wrap rule still emits the digest
+    'live_digest_overload': (m(TWO, ALLFIX), ['TypeOK'], ['L_Digest']),
+    'live_digest_overload_env': (m(TWO, ALLFIX, InitFavs='{"f1"}', StartupChoices='{TRUE, FALSE}',
+                                   B_Crash=1, B_Net=1, B_User=1, B_Settings=1),
+                                 ['TypeOK'], ['L_Digest']),
     'live_fixed_1fav': (m(ALLFIX, NFavs=1, InitFavs='{}', StartupChoices='{TRUE, FALSE}',
                           B_Crash=1, B_Net=1, B_User=3, B_Settings=2),
                         ['TypeOK', 'FirstSweepNotWasted', 'NoStrandedFavorite'],
@@ -85,12 +91,8 @@ CFGS = {
                     'NoReDownload'],
                    ['L_Checked', 'L_Digest', 'L_Inboxed', 'L_Delivered']),
     'live_delivered_faithful': (m(AUTO, B_Crash=1), ['TypeOK'], ['L_Delivered']),
-    # NoReDownload is left out: F9 (open) violates it under B_Crash=1, see
-    # fix_crash_finalize; live_delivered_f9fix keeps it with the F9 fix on.
+    # with the F9 fix shipped, NoReDownload is checked here too
     'live_delivered_fixed': (m(AUTO, TWOLINKS, ALLFIX, B_Crash=1, B_Site=1, B_Net=1),
-                             ['TypeOK', 'NoPreBootJobFail'],
-                             ['L_Delivered', 'L_Inboxed', 'L_Checked']),
-    'live_delivered_f9fix': (m(AUTO, TWOLINKS, F9FIX, B_Crash=1, B_Site=1, B_Net=1),
                              ['TypeOK', 'NoPreBootJobFail', 'NoReDownload'],
                              ['L_Delivered', 'L_Inboxed', 'L_Checked']),
     # ---------------- faithful safety: one finding per config -------------
@@ -122,21 +124,25 @@ CFGS = {
     'fixed_safety_combo': (m(AUTO, ALLFIX, AutoChoices='{TRUE, FALSE}', B_Crash=1, B_Net=1,
                              B_User=1, B_Manual=1, B_Inbox=1, B_Purge=1, AllowMissing='TRUE'),
                            SAFETY_ALL, []),
-    'fixed_safety_combo_f9fix': (m(AUTO, F9FIX, AutoChoices='{TRUE, FALSE}', B_Crash=1, B_Net=1,
-                                   B_User=1, B_Manual=1, B_Inbox=1, B_Purge=1, AllowMissing='TRUE'),
-                                 SAFETY_ALL, []),
-    # the F9 design fix (FixFinalizeIdem) closes the crash_finalize scenario
-    'f9fix_crash_finalize': (m(AUTO, F9FIX, B_Crash=1), SAFETY_ALL, []),
-    'f9fix_crash_preboot_job': (m(AUTO, F9FIX, B_Crash=1), SAFETY_ALL, []),
-    'f9fix_hardcrash_enqueue': (m(AUTO, F9FIX, B_Hard=1), SAFETY_ALL, []),
+    # the same combo with two links, a new chapter and a hard crash (F9 at
+    # the finalize window with a second job queued behind it)
+    'fixed_safety_combo_dl': (m(AUTO, TWOLINKS, ALLFIX, B_Crash=1, B_Hard=1, B_Site=1, B_Net=1),
+                              SAFETY_ALL, []),
     # story 34 upgrade seed: the InitFavs rows come from a pre-0.5 data dir
     # (empty known list, marked by the schema step)
     'upgrade_seed': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', B_Site=1, B_Crash=1, B_Net=1,
                        B_Manual=1), SAFETY_ALL + ['NoUpgradeFlood'], []),
-    'upgrade_seed_f9fix': (m(AUTO, TWOLINKS, F9FIX, InitUpgraded='TRUE', B_Site=1, B_Crash=1, B_Net=1,
-                             B_Manual=1), SAFETY_ALL + ['NoUpgradeFlood'], []),
+    # F17 (fixed by story 39): one truncated listing at the seed check
     'upgrade_seed_partial': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', InitSite='{"c1", "c2"}',
                                B_Partial=1), ['NoUpgradeFlood'], []),
+    'upgrade_seed_partial_combo': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', InitSite='{"c1", "c2"}',
+                                     B_Partial=1, B_Crash=1, B_Net=1, B_Manual=1, AllowMissing='TRUE'),
+                                   SAFETY_ALL + ['NoUpgradeFlood'], []),
+    # residual bounds of the F17 fix (the bar is a count, not the link set)
+    'upgrade_seed_partial2': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', InitSite='{"c1", "c2"}',
+                                B_Partial=2), ['NoUpgradeFlood'], []),
+    'upgrade_seed_partial_newch': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', InitSite='{"c1"}',
+                                     B_Site=1, B_Partial=1), ['NoUpgradeFlood'], []),
     'upgrade_flood_faithful': (m(AUTO, TWOLINKS, InitUpgraded='TRUE', InitSite='{"c1", "c2"}'),
                                ['NoUpgradeFlood'], []),
     'live_upgrade_fixed': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', B_Crash=1, B_Site=1, B_Net=1),
@@ -146,6 +152,13 @@ CFGS = {
     # checkMissing is not single-flighted: it can fetch alongside a check
     'fix_missing_singleflight': (m(ALLFIX, B_Manual=1, AllowMissing='TRUE'), ['SingleFlight'], []),
     # ---------------- mutants (each MUST be violated) ----------------------
+    # story 39: each fix switched back off on the shipped base
+    'mutant_pre39_f9': (m(AUTO, ALLFIX, FixFinalizeIdem='FALSE', AutoChoices='{TRUE, FALSE}', B_Crash=1,
+                          B_Net=1, B_User=1, B_Manual=1, B_Inbox=1, B_Purge=1, AllowMissing='TRUE'),
+                        SAFETY_ALL, []),
+    'mutant_pre39_f13': (m(TWO, ALLFIX, FixSweepRound='FALSE'), ['TypeOK'], ['L_Digest']),
+    'mutant_pre39_f17': (m(AUTO, TWOLINKS, ALLFIX, FixSeedCount='FALSE', InitUpgraded='TRUE',
+                           InitSite='{"c1", "c2"}', B_Partial=1), ['NoUpgradeFlood'], []),
     'mutant_pacer': (m(TWO, ALLFIX, MaxConc=2, MutPacerCap2='TRUE'), ['PacedSpacing'], []),
     'mutant_slotcap': (m(TWO, ALLFIX, MutNoSlotCap='TRUE'), ['SlotCap'], []),
     'mutant_label': (m(AUTO, ALLFIX, B_Rename=1, MutDiffByLabel='TRUE'), ['NoDupEngineJob'], []),

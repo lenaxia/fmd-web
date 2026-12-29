@@ -24,6 +24,8 @@
 (*   jobs/library/store.ts upsertFavorite :391 (FULL-ROW overwrite),       *)
 (*                        setDownloadedChapters :351, completeChapter :464 *)
 (*   webhook/sweep.ts (SweepAccumulator), webhook/digest.ts (coalescer)    *)
+(* Story 31 phase 2: the story-39 flags FixFinalizeIdem, FixSweepRound    *)
+(* and FixSeedCount cite main fad175f (README section 11).                *)
 (*                                                                         *)
 (* ABSTRACTIONS (and why they are sound for the properties checked)        *)
 (* A1 Time is abstract. A scheduler next-due stamp is "none" | "due" |     *)
@@ -95,6 +97,7 @@ CONSTANTS
   FixStartAfterBoot, FixPoke, FixSingleFlight, FixFreshRow, FixAnnounce,
   FixLaneBootGate, FixFinalizeIdem, FixReAddSeed, FixAtomicEnqueue,
   FixLiveJobGuard, FixUpgradeSeed,
+  FixSweepRound, FixSeedCount,   \* story 39 (PR #20): F13 sweep-end rule, F17 seed bar
   InitUpgraded,                  \* the InitFavs rows come from a pre-0.5 data dir (empty list, marked)
   \* MUTATION flags (remove a guard the code relies on; TLC must find a violation)
   MutPacerCap2, MutNoSlotCap, MutDiffByLabel, MutInboxNoIgnore, MutNoDualWrite
@@ -112,8 +115,10 @@ SeqRemove(s, x) == SelectSeq(s, LAMBDA y : y # x)
 Range(s) == {s[i] : i \in DOMAIN s}
 
 \* sp = known_seed_pending (the story-34 upgrade marker, a favorite column);
-\* sl = ghost: the links that the upgrade seed marked known
-NoRow == [ex |-> FALSE, en |-> FALSE, au |-> FALSE, li |-> {}, sp |-> FALSE, sl |-> {}]
+\* sl = ghost: the links that the upgrade seed marked known;
+\* cc = current_chapter (the stored listing length). It is only read while sp
+\* holds (FixSeedCount, F17), so it is tracked only then and is 0 otherwise.
+NoRow == [ex |-> FALSE, en |-> FALSE, au |-> FALSE, li |-> {}, sp |-> FALSE, sl |-> {}, cc |-> 0]
 Idle  == [pc |-> "idle", f |-> FavSeq[1], kind |-> "check", snap |-> NoRow, add |-> {}]
 
 VARIABLES
@@ -136,6 +141,7 @@ VARIABLES
   token, granted, pq,
   lockK, lockP,
   tally,      \* SweepAccumulator holds an un-emitted tally
+  swept,      \* FixSweepRound: scheduler.ts sweepChecked (favorites checked this sweep)
   \* ---- ghosts ----
   okBit,      \* flips on every SUCCESSFUL scheduled check of f
   lastFailed, \* last scheduled check of f failed
@@ -145,7 +151,7 @@ VARIABLES
 
 pv   == <<fav, site, inbox, inboxN, announced, jobs, ledger, finN, engN,
           intervalOn, startup, deleted, userEn, userAu>>
-sv   == <<stopped, nd, waitQ, running, timer, tally, okBit, lastFailed, wasted>>
+sv   == <<stopped, nd, waitQ, running, timer, tally, swept, okBit, lastFailed, wasted>>
 cv   == <<chk, bOn, bq, bCancel>>
 pacv == <<token, granted, pq>>
 mv   == <<up, booted, lockK, lockP, preBootJobFail, bud>>
@@ -177,6 +183,11 @@ StartPc(f, kind) == IF FixSingleFlight /\ kind = "check" /\ InFlight(f) THEN "jo
 LiveJobFor(f, c) == \E k \in 1..Len(jobs) : jobs[k].f = f /\ jobs[k].c = c
                                             /\ jobs[k].st \in {"queued", "running", "retry", "paused"}
 Finished(f, c) == finN[f][c] > 0
+\* FixFinalizeIdem ghosts per job row: cl = claims so far (queue.ts stmtClaim
+\* attempts + 1, capped at 2; recoverOrphans keeps it), n0 = finalized
+\* artifacts of the chapter when the row was created (job.createdAt). Both
+\* stay 0 without the flag, so the pre-39 state spaces are unchanged.
+N0(f, c) == IF FixFinalizeIdem THEN finN[f][c] ELSE 0
 Admit(f, c) == ~FixLiveJobGuard \/ (~LiveJobFor(f, c) /\ ~Finished(f, c))
 RunningJobs == {k \in 1..Len(jobs) : jobs[k].st = "running"}
 Dec(field) == bud' = [bud EXCEPT ![field] = @ - 1]
@@ -185,7 +196,10 @@ Init ==
   /\ \E a \in [Favs -> AutoChoices] :
         /\ fav = [f \in Favs |-> IF f \in InitFavs
                                  THEN [ex |-> TRUE, en |-> TRUE, au |-> a[f], li |-> {},
-                                       sp |-> FixUpgradeSeed /\ InitUpgraded, sl |-> {}]
+                                       sp |-> FixUpgradeSeed /\ InitUpgraded, sl |-> {},
+                                       \* the 0.4.x check stored the listing it saw
+                                       cc |-> IF FixSeedCount /\ FixUpgradeSeed /\ InitUpgraded
+                                              THEN Cardinality(InitSite) ELSE 0]
                                  ELSE NoRow]
         /\ userAu = [f \in Favs |-> a[f]]
   /\ site = [f \in Favs |-> [c \in Links |-> IF c \in InitSite THEN 0 ELSE -1]]
@@ -205,7 +219,7 @@ Init ==
   /\ chk = [p \in Procs |-> Idle] /\ bOn = FALSE /\ bq = <<>> /\ bCancel = FALSE
   /\ token = Cap /\ granted = 0 /\ pq = <<>>
   /\ lockK = "free" /\ lockP = BProc
-  /\ tally = FALSE
+  /\ tally = FALSE /\ swept = {}
   /\ okBit = [f \in Favs |-> FALSE] /\ lastFailed = [f \in Favs |-> FALSE]
   /\ wasted = FALSE /\ preBootJobFail = FALSE
   /\ bud = [crash |-> B_Crash, hard |-> B_Hard, net |-> B_Net, partial |-> B_Partial,
@@ -260,7 +274,7 @@ Dispatch ==
                /\ timer' = (timer \/
                             ((\E g \in Favs : g \notin running' /\ nd1[g] = "wait")
                              /\ ~(\E g \in Favs : g \notin running' /\ nd1[g] = "due")))
-  /\ UNCHANGED <<pv, stopped, tally, okBit, lastFailed, wasted, bOn, bq, bCancel,
+  /\ UNCHANGED <<pv, stopped, tally, swept, okBit, lastFailed, wasted, bOn, bq, bCancel,
                  pacv, up, booted, lockP, preBootJobFail, bud>>
 
 \* Time passes: the oldest waiting stamps become due; a pending wake timer
@@ -280,19 +294,29 @@ Tick ==
   /\ IF timer /\ ~stopped
      THEN timer' = FALSE /\ lockK' = "dispatch"
      ELSE UNCHANGED <<timer, lockK>>
-  /\ UNCHANGED <<pv, stopped, running, tally, okBit, lastFailed, wasted, cv, pacv,
+  /\ UNCHANGED <<pv, stopped, running, tally, swept, okBit, lastFailed, wasted, cv, pacv,
                  up, booted, lockP, preBootJobFail, bud>>
 
 \* Completion continuation of a scheduled check, scheduler.ts:280-311:
 \* onError (fail) / recordCheck (ok) ; running.delete ; nextDue := now+I+J or
 \* delete when interval<=0 ; sweep boundary -> onSweepIdle -> digest ; dispatch.
+\* FixSweepRound (story 39, F13; scheduler.ts:338-368 at fad175f): the key
+\* joins sweepChecked, and the sweep also ends when a favorite already in
+\* sweepChecked is due again (sweepWrapped :282-291). A running favorite keeps
+\* its due stamp in the code (claim() does not touch nextDue) and in the
+\* model (nd stays "due"), so a re-claimed one counts as due again in both.
 SFin(f, ok, pre) ==
   LET nd2 == [nd EXCEPT ![f] = IF intervalOn THEN "wait" ELSE "none"]
       r2  == running \ {f}
+      sw1 == IF FixSweepRound THEN swept \cup {f} ELSE {}
+      idle == r2 = {} /\ \A g \in Favs : nd2[g] # "due"
+      wrapped == \E g \in sw1 : nd2[g] = "due"
+      emit == idle \/ wrapped
   IN /\ running' = r2
      /\ nd' = nd2
      /\ waitQ' = IF intervalOn THEN Append(SeqRemove(waitQ, f), f) ELSE SeqRemove(waitQ, f)
-     /\ tally' = ~(r2 = {} /\ \A g \in Favs : nd2[g] # "due")   \* :294-305 + sweep.ts take()
+     /\ tally' = ~emit                                   \* :360-368 + sweep.ts take()
+     /\ swept' = IF emit THEN {} ELSE sw1                \* :367 sweepChecked.clear()
      /\ okBit' = IF ok THEN [okBit EXCEPT ![f] = ~@] ELSE okBit
      /\ lastFailed' = [lastFailed EXCEPT ![f] = ~ok]
      /\ wasted' = (wasted \/ pre)
@@ -323,7 +347,7 @@ SetInterval(b) ==
           /\ waitQ' = SelectSeq(waitQ, LAMBDA g : ~Live(g))
           /\ lockK' = "dispatch"                                \* :168
   /\ UNCHANGED <<fav, site, inbox, inboxN, announced, jobs, ledger, finN, engN,
-                 startup, deleted, userEn, userAu, stopped, running, timer, tally,
+                 startup, deleted, userEn, userAu, stopped, running, timer, tally, swept,
                  okBit, lastFailed, wasted, cv, pacv, up, booted, lockP, preBootJobFail>>
 
 \* checkAtStartup is only persisted; the live sink (assembly.ts:1106-1109)
@@ -348,7 +372,7 @@ Restart ==
   /\ IF startup /\ ~FixStartAfterBoot
      THEN StartSched
      ELSE UNCHANGED <<stopped, nd, lockK>>
-  /\ UNCHANGED <<pv, waitQ, running, timer, tally, okBit, lastFailed, wasted, cv, pacv,
+  /\ UNCHANGED <<pv, waitQ, running, timer, tally, swept, okBit, lastFailed, wasted, cv, pacv,
                  booted, lockP, preBootJobFail, bud>>
 
 \* D20 bootstrap finishes: bootRegistry() sets booted=true (assembly.ts:521).
@@ -369,7 +393,7 @@ Boot ==
                   /\ timer' = (W # <<>>)
                   /\ UNCHANGED lockK
      ELSE UNCHANGED <<stopped, nd, waitQ, timer, lockK>>
-  /\ UNCHANGED <<pv, running, tally, okBit, lastFailed, wasted, cv, pacv,
+  /\ UNCHANGED <<pv, running, tally, swept, okBit, lastFailed, wasted, cv, pacv,
                  up, lockP, preBootJobFail, bud>>
 
 CrashReset ==
@@ -380,6 +404,7 @@ CrashReset ==
   /\ granted' = IF AssumeRestartSlow THEN 0 ELSE granted
   /\ lockK' = "free" /\ lockP' = BProc
   /\ tally' = FALSE                                   \* digest tally is lossy (assembly.ts:1322)
+  /\ swept' = {}
   \* queue.ts:378 recoverOrphans on open: running -> retry
   /\ jobs' = [k \in 1..Len(jobs) |->
                 IF jobs[k].st = "running" THEN [jobs[k] EXCEPT !.st = "retry", !.ph = "none"]
@@ -458,17 +483,26 @@ Commit1(p, live) ==
   \* fetched list is merged into the known list and the marker cleared; no
   \* inbox row, no download. An empty fetched list keeps the marker. Only
   \* checkFavorite does this (checkMissing ignores the marker).
+  \* FixSeedCount (story 39, F17; engine.ts:209-233 at fad175f): the marker
+  \* also stays while the fetched list is SHORTER than current_chapter (the
+  \* stored count); a non-empty list is merged and writes its own count, so
+  \* the bar is "not shorter than the last listing".
   ELSE IF FixUpgradeSeed /\ chk[p].kind = "check" /\ cur.sp
-  THEN /\ fav' = IF live = {} THEN fav
-                 ELSE [fav EXCEPT ![f] = [cur EXCEPT !.li = cur.li \cup live, !.sp = FALSE,
-                                                     !.sl = {q[1] : q \in live}]]
+  THEN LET complete == live # {} /\ (FixSeedCount => Cardinality(live) >= cur.cc) IN
+       /\ fav' = IF live = {} THEN fav
+                 ELSE [fav EXCEPT ![f] = [cur EXCEPT !.li = cur.li \cup live, !.sp = ~complete,
+                                                     !.sl = cur.sl \cup {q[1] : q \in live},
+                                                     !.cc = IF complete THEN 0 ELSE Cardinality(live)]]
        /\ Fin(p, TRUE, FALSE)
        /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn,
                       startup, deleted, userEn, userAu, bOn, bq, bCancel, pacv, up, booted,
                       preBootJobFail>>
   ELSE IF chk[p].kind = "missing"
-  THEN \* engine.ts:245-254 checkMissing: upsert of the snapshot row, report only
-       /\ fav' = [fav EXCEPT ![f] = [base EXCEPT !.ex = TRUE]]
+  THEN \* engine.ts:245-254 checkMissing: upsert of the snapshot row, report only.
+       \* It writes current_chapter = the fetched length (engine.ts:387-394 at
+       \* fad175f) even while the seed is pending, i.e. it moves the F17 bar.
+       /\ fav' = [fav EXCEPT ![f] = [base EXCEPT !.ex = TRUE,
+                                     !.cc = IF FixSeedCount /\ base.sp THEN Cardinality(live) ELSE base.cc]]
        /\ Fin(p, TRUE, FALSE)
        /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn,
                       startup, deleted, userEn, userAu, bOn, bq, bCancel, pacv, up, booted,
@@ -506,7 +540,8 @@ Fetch(p) ==
 
 NewJobs(f, P) ==
   LET ls == SelectSeq(LinkSeq, LAMBDA c : (\E q \in P : q[1] = c) /\ Admit(f, c)) IN
-  [i \in 1..Len(ls) |-> [f |-> f, c |-> ls[i], st |-> "queued", ph |-> "none", att |-> 0]]
+  [i \in 1..Len(ls) |-> [f |-> f, c |-> ls[i], st |-> "queued", ph |-> "none", att |-> 0,
+                          cl |-> 0, n0 |-> N0(f, ls[i])]]
 
 \* C3 = dualWriteNewChapters engine.ts:264-277: ledger merge, then
 \* upsertFavorite({...updated(SNAPSHOT), list: stored ∪ new}).
@@ -605,7 +640,7 @@ Add(f, au) ==
   /\ UserPre /\ ~fav[f].ex
   /\ FixReAddSeed => booted
   /\ Dec("user")
-  /\ fav' = [fav EXCEPT ![f] = [ex |-> TRUE, en |-> TRUE, au |-> au, sp |-> FALSE, sl |-> {},
+  /\ fav' = [fav EXCEPT ![f] = [ex |-> TRUE, en |-> TRUE, au |-> au, sp |-> FALSE, sl |-> {}, cc |-> 0,
                                 li |-> IF FixReAddSeed THEN SiteList(f) ELSE {}]]
   /\ deleted' = [deleted EXCEPT ![f] = FALSE]
   /\ userEn' = [userEn EXCEPT ![f] = TRUE]
@@ -700,7 +735,8 @@ LaneClaim(j) ==                                    \* queue.ts:836-837 claim
   /\ up /\ Free /\ jobs[j].st \in {"queued", "retry"}
   /\ Cardinality(RunningJobs) < LaneSlots
   /\ FixLaneBootGate => booted
-  /\ jobs' = [jobs EXCEPT ![j].st = "running", ![j].ph = "acq"]
+  /\ jobs' = [jobs EXCEPT ![j].st = "running", ![j].ph = "acq",
+                          ![j].cl = IF FixFinalizeIdem THEN Min(@ + 1, 2) ELSE 0]
   /\ UNCHANGED <<fav, site, inbox, inboxN, announced, ledger, finN, engN, intervalOn, startup,
                  deleted, userEn, userAu, sv, cv, pacv, mv>>
 
@@ -708,22 +744,26 @@ LaneClaim(j) ==                                    \* queue.ts:836-837 claim
 \* module' pre-boot -> catch :1006 -> failed kind 'net', TERMINAL).
 LaneAcq(j) ==
   /\ up /\ Free /\ jobs[j].st = "running" /\ jobs[j].ph = "acq"
-  \* FixFinalizeIdem (proposed F9 fix, not shipped): a claimed job whose
-  \* chapter is already FINISHED (library file on record) is marked done
-  \* without downloading. Story 31: the earlier condition "chapter in the
-  \* ledger" skipped every auto-download, because the engine's dual-write
-  \* puts a chapter in the ledger when it is queued (README F16).
-  /\ IF FixFinalizeIdem /\ Finished(jobs[j].f, jobs[j].c)
+  \* FixFinalizeIdem = the F9 fix as shipped (story 39, download-lane.ts:1013-1050
+  \* at fad175f), the first step of the handler, before the pacer and
+  \* createHooks: a RE-claimed row (attempts > 1) whose chapter has a library
+  \* file recorded after the row was created (libraryFilePathForChapter(...,
+  \* job.createdAt), store.ts:1226-1244) completes the ledger (completeChapter,
+  \* idempotent) and is marked done without downloading. Never keyed on the
+  \* ledger (F16). Not modelled: the existsSync check (a recorded file that is
+  \* gone from disk downloads again, which is wanted).
+  /\ IF FixFinalizeIdem /\ jobs[j].cl > 1 /\ finN[jobs[j].f][jobs[j].c] > jobs[j].n0
      THEN /\ jobs' = [jobs EXCEPT ![j].st = "done", ![j].ph = "none"]
+          /\ ledger' = [ledger EXCEPT ![jobs[j].f] = @ \cup {jobs[j].c}]
           /\ UNCHANGED <<pq, preBootJobFail>>
      ELSE IF booted
      THEN /\ pq' = Append(pq, [k |-> "job", p |-> BProc, j |-> j])
           /\ jobs' = [jobs EXCEPT ![j].ph = "pace"]
-          /\ UNCHANGED preBootJobFail
+          /\ UNCHANGED <<preBootJobFail, ledger>>
      ELSE /\ jobs' = [jobs EXCEPT ![j].st = "failed", ![j].ph = "none"]
           /\ preBootJobFail' = TRUE
-          /\ UNCHANGED pq
-  /\ UNCHANGED <<fav, site, inbox, inboxN, announced, ledger, finN, engN, intervalOn, startup,
+          /\ UNCHANGED <<pq, ledger>>
+  /\ UNCHANGED <<fav, site, inbox, inboxN, announced, finN, engN, intervalOn, startup,
                  deleted, userEn, userAu, sv, cv, token, granted, up, booted, lockK, lockP, bud>>
 
 \* runner.run() -> pack -> finalize + completeChapter (:943-969)
@@ -756,7 +796,8 @@ JobUser(j) ==                                      \* retry-all / cancel / pause
   /\ Dec("jobops")
   /\ \/ /\ jobs[j].st \in {"failed", "cancelled"}   \* retry = chained fresh row (:281, :295-321)
         /\ FixLiveJobGuard => ~LiveJobFor(jobs[j].f, jobs[j].c)   \* replayed, no new row
-        /\ jobs' = Append(jobs, [jobs[j] EXCEPT !.st = "queued", !.ph = "none", !.att = 0])
+        /\ jobs' = Append(jobs, [jobs[j] EXCEPT !.st = "queued", !.ph = "none", !.att = 0,
+                                               !.cl = 0, !.n0 = N0(jobs[j].f, jobs[j].c)])
      \/ /\ jobs[j].st \in {"queued", "retry", "paused"}
         /\ jobs' = [jobs EXCEPT ![j].st = "cancelled"]
      \/ /\ jobs[j].st = "queued"

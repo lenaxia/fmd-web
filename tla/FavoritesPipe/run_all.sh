@@ -27,7 +27,8 @@ run_one() {
     sleep 5
     mb=$(du -sm "$meta" 2>/dev/null | cut -f1)
     if [ "${mb:-0}" -gt "${TLC_MAX_STATE_MB:-1024}" ]; then
-      capped=1; kill "$tlc_pid"; pkill -P "$tlc_pid" 2>/dev/null; break
+      # `timeout` forwards the TERM to TLC; never kill by parent/pattern
+      capped=1; kill "$tlc_pid"; break
     fi
   done
   wait "$tlc_pid"

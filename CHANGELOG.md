@@ -44,6 +44,25 @@ semver (0.x = pre-1.0 development line).
   (`web/test/token-contrast.test.ts`) computes every text/background
   token pair in both themes, including opacity-dimmed containers.
 
+- **Formal re-verification, phase 2: story 39's favorites fixes hold
+  (story 31, `tsk-secluded-orange-pearls`)** — the TLA+ FavoritesPipe
+  model now states the F9, F13 and F17 fixes as they shipped (PR #20),
+  checked against main `fad175f`. On it every safety configuration and
+  the liveness configurations pass. A crash between finalize and `done`
+  no longer downloads the chapter again. The favorites digest is still
+  sent when a sweep outlasts the interval. A single truncated listing at
+  the first check after a 0.4.x upgrade no longer floods the backlog.
+  Each fix switched back off in the model brings its violation back. New,
+  not fixed here (F18, low): the upgrade seed's bar is a chapter count,
+  so two truncated listings in a row, or one that drops an old chapter
+  while a new one appeared, can still flood part of the backlog. A
+  check-missing during the seed also lowers the bar. Still open after a
+  code re-check: JobLifecycle F6 (the lane has no bound of its own on a
+  hung download handler, although every await in it now has a deadline)
+  and EngineState F6 (up to two concurrent anti-bot solves per site, one
+  per engine thread). No product code changed. The run scripts no longer
+  kill TLC by parent PID.
+
 ## [0.6.0] — 2026-12-29
 
 "Set and forget": durability, operability and outbound hardening on top

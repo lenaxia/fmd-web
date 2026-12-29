@@ -288,3 +288,32 @@ flip once fixed.
 * `server/test/tla-repro/job-lifecycle-duplicates.test.ts`: F3 (×2) and F4 (×2).
 * `server/test/tla-repro/job-lifecycle-cancel-delete.test.ts`: F1 (pacer-window cancel finalizes and
   writes the ledger) and F2 (lane slot loop rejects on delete).
+
+## Status of F6 on main `6c16cb9` (story 31 phase 2)
+
+The model was not changed or re-run. This is a code check of the one open finding.
+Citations are at `6c16cb9`.
+
+**F6 (a hung await keeps a job `running` until a restart): OPEN, by design, mitigated.**
+* **Still unwired.** `staleRunningJobs` (`queue.ts:845-852`) has no caller anywhere in
+  `server/src`. Its doc comment (`queue.ts:190-196`) records why: a naive running → retry
+  watchdog double-claims a hung-but-alive handler (`MC_mutant_watchdog`), and claim-epoch
+  fencing is needed first. Nothing else moves a `running` row except the handler's own
+  outcome and `recoverOrphans` at boot (`queue.ts:839-843`).
+* **Narrowed since 0.4.4.** The hang points the model lumps into `Hang` are now each bounded
+  in the code:
+  - engine RPCs carry a per-op deadline (`engine-thread.ts:324-342`). Chapter ops default to
+    `DEFAULT_CHAPTER_OP_DEADLINE_MS` (`:85`), passed by `createDownloadHooks` (`:674-695`) and
+    every `chapter.call` (`:768-781`);
+  - image fetches abort on a timeout (`image-fetch.ts:116`);
+  - packing runs under the 120 s `PackWatchdog` (`jobs/packers/watchdog.ts`);
+  - the host pacer is a FIFO token bucket that its own timer refills.
+* **Gap:** there is no lane-level bound. `LaneRunner` awaits the handler with no deadline of
+  its own (`queue.ts:1051-1055`), so `L1 NoStuckRunning` holds only as long as every await in
+  the handler keeps its own timeout. If an await without one is added, or an existing bound
+  is missed, the row stays `running` and its lane slot stays occupied until the next restart
+  (`recoverOrphans`), with no error shown.
+* **Fix shape (unchanged):** a watchdog over `staleRunningJobs` that first aborts the old
+  handler (through `ActiveDownloadRegistry`) and fences its late outcome with a claim epoch,
+  and only then requeues the row. `MC_mutant_watchdog` is the check that a version without
+  the fence must fail.
