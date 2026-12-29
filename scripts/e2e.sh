@@ -272,7 +272,10 @@ fi
 # ── SIGTERM graceful drain (≤30s, flush logs asserted) ─────────────────
 log "SIGTERM drain: stopping the app (bound 30s), asserting flush logs"
 # Millisecond timing: whole-second granularity could pass a 30.x s drain.
-DRAIN_STARTED_MS=$(date +%s%3N)
+# Monotonic: the wall clock can step (NTP) mid-drain — negative drain
+# times were seen with the wall-clock reading.
+mono_ms() { python3 -c 'import time; print(int(time.monotonic() * 1000))'; }
+DRAIN_STARTED_MS=$(mono_ms)
 if [[ "$MODE" == "compose" ]]; then
   # Stop FIRST, then read the logs: `compose logs` covers the container's
   # whole life including the post-SIGTERM drain lines — captured before
@@ -285,7 +288,7 @@ else
   [[ -n "$APP_PID" ]] && kill -TERM "$APP_PID"
   wait "$APP_PID" 2>/dev/null || true
 fi
-DRAIN_MS=$(( $(date +%s%3N) - DRAIN_STARTED_MS ))
+DRAIN_MS=$(( $(mono_ms) - DRAIN_STARTED_MS ))
 echo "${DRAIN_MS}ms" > "$ART/drain-ms.txt"
 echo "$(( DRAIN_MS / 1000 ))" > "$ART/drain-seconds.txt"
 if [[ "$DRAIN_MS" -gt 30000 ]]; then
