@@ -8,7 +8,8 @@
  *    (`RemoveHostFromURL` = SplitURL's path part, uBaseUnit.pas:969-972;
  *    §5.8 stores catalog/chapter links host-relative the same way),
  *    compared ASCII-case-insensitively like every ledger line
- *    (`AnsiCompareText`). This is what a mirror / domain move keeps;
+ *    (`AnsiCompareText`) — the ONE shared helper, engine/link-normalize.ts.
+ *    This is what a mirror / domain move keeps;
  * 2. the chapter TITLE as data: exact equality after case, punctuation
  *    and whitespace folding (library file names are sanitized renderings
  *    of the title). Nothing is extracted from it.
@@ -19,14 +20,9 @@
  * identifies stays not-downloaded on the new site (honest, and its file
  * stays on disk).
  */
-import { asciiLowerCase } from '../library/merge.js';
+import { chapterLinkKey } from '../../engine/facade.js';
 
-/** RemoveHostFromURL parity (scheme + authority dropped), ASCII-folded. */
-export function chapterLinkKey(link: string): string {
-  const trimmed = link.trim();
-  const withoutHost = trimmed.replace(/^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/?#]*/iu, '');
-  return asciiLowerCase(withoutHost === '' ? '/' : withoutHost);
-}
+export { chapterLinkKey };
 
 /** Title fold: lowercase, every run of non-letters/digits → one space. */
 export function chapterTitleKey(title: string): string {
