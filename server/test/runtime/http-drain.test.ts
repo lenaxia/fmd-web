@@ -65,7 +65,14 @@ describe('closeHttpServer', (): void => {
       body += String(chunk);
     });
     await arrived;
+    const ended = new Promise<void>((resolve): void => {
+      socket.once('close', (): void => {
+        resolve();
+      });
+    });
     const result = await closeHttpServer(server, { graceMs: 5_000, pollMs: 20, sockets });
+    // the server side is closed; the client may not have read the response yet
+    await ended;
     expect(body).toContain('slow');
     expect(result).toMatchObject({ destroyed: 0, closed: true });
     expect(result.elapsedMs).toBeLessThan(2_000);
