@@ -7112,6 +7112,14 @@
           },
           "passSet": {
             "type": "boolean"
+          },
+          "passState": {
+            "type": "string",
+            "enum": [
+              "set",
+              "unset",
+              "sealed-unreadable"
+            ]
           }
         },
         "required": [
@@ -7119,7 +7127,8 @@
           "host",
           "port",
           "user",
-          "passSet"
+          "passSet",
+          "passState"
         ]
       },
       "TriageJob": {
@@ -7376,6 +7385,14 @@
           "secretSet": {
             "type": "boolean"
           },
+          "secretState": {
+            "type": "string",
+            "enum": [
+              "set",
+              "unset",
+              "sealed-unreadable"
+            ]
+          },
           "events": {
             "type": "object",
             "properties": {
@@ -7405,6 +7422,7 @@
         "required": [
           "url",
           "secretSet",
+          "secretState",
           "events"
         ]
       },
@@ -7591,6 +7609,14 @@
           "webhook",
           "onboarding",
           "browser"
+        ]
+      },
+      "SettingsResponse0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
         ]
       },
       "ApiTokenResponse": {
@@ -8335,6 +8361,22 @@
         "type": "string",
         "pattern": "^[0-9a-f]{32}$"
       },
+      "GetSettings200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
+      "UpdateProxy200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
       "UpdateProxyBody0": {
         "type": "string",
         "enum": [
@@ -8355,6 +8397,62 @@
       },
       "UpdateProxyBody4": {
         "type": "string"
+      },
+      "UpdateOutputDefaults200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
+      "UpdatePerformanceSettings200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
+      "UpdateRetentionSettings200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
+      "UpdateFilenamePolicySettings200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
+      "UpdateDiagnosticsSettings200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
+      "UpdateFavoritesSettings200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
+      "UpdateWebhookSettings200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
       },
       "UpdateWebhookSettingsBody0": {
         "default": "",
@@ -8396,6 +8494,14 @@
             "type": "boolean"
           }
         }
+      },
+      "CompleteOnboarding200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
       },
       "CatalogSearchQuery0": {
         "type": "string",

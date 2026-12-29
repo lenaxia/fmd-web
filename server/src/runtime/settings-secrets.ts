@@ -24,20 +24,47 @@
  * the key file stays readable after `FMD_WEB_SECRET` is set (the file is
  * tried as a fallback) and is re-sealed under the env secret.
  *
+ * Key purpose: settings envelopes use their own HKDF labels
+ * (SETTINGS_SECRET_PURPOSE, never the account-field key) and carry the
+ * row key + field path as AAD, so no other envelope opens in their place.
+ *
  * Failure state, never a crash: a value no candidate key opens (wrong or
- * rotated `FMD_WEB_SECRET`, deleted or foreign key file) is reported per
- * field (names only — never a value) and treated as UNSET (`passSet` /
- * `secretSet` false). The sealed row is left untouched, so restoring the
- * right key brings the value back until the operator re-enters it.
+ * rotated `FMD_WEB_SECRET`, deleted, foreign or malformed key file) is
+ * reported per field (names only — never a value) and runs as unset; the
+ * API reports it as `sealed-unreadable`. Its ORIGINAL envelope is carried
+ * through every save that keeps the stored secret (see
+ * {@link sealSecretFields}), so restoring the right key brings it back;
+ * only a new value or an explicit clear replaces it.
  */
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { isSealedEnvelope, openSecret, sealSecret, SecretBoxError } from '../accounts/secret-box.js';
+import {
+  ACCOUNT_SECRET_PURPOSE,
+  openSecret,
+  sealSecret,
+  SecretBoxError,
+  SETTINGS_SECRET_PURPOSE,
+  type SecretBoxOptions,
+} from '../accounts/secret-box.js';
 
 /** The generated key file name (in the data dir). */
 export const SETTINGS_KEY_FILE = 'secret.key';
 const KEY_FILE_PATTERN = /^[0-9a-f]{64}$/;
+/**
+ * A sealed envelope's exact shape (12-byte IV, 16-byte tag): a legacy
+ * plaintext that merely starts with `enc1.` is still plaintext.
+ */
+const ENVELOPE_PATTERN = /^enc1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{22}$/;
+
+/**
+ * The additional authenticated data binding a settings envelope to its
+ * row + field: an envelope copied into another field (or from the
+ * accounts table) fails authentication.
+ */
+export function settingsSecretAad(rowKey: string, path: SecretFieldPath): string {
+  return `fmd-web settings ${rowKey}:${path.join('.')}`;
+}
 
 /** Where the active sealing key comes from. */
 export type SettingsKeySource = 'env' | 'keyfile';
@@ -48,9 +75,12 @@ export type OpenedSecretStatus =
   | 'empty'
   /** Opened with the active key — the row is already in its final form. */
   | 'sealed'
-  /** Legacy plaintext (no `enc1.` prefix) — needs the seal-in-place migration. */
+  /** Legacy plaintext (not an `enc1.` envelope) — needs the seal-in-place migration. */
   | 'legacy'
-  /** Opened with the fallback key file — needs a re-seal under the env secret. */
+  /**
+   * Opened with a non-current key — the key file while FMD_WEB_SECRET is
+   * set, or the pre-separation shared accounts derivation — needs a re-seal.
+   */
   | 'rekey'
   /** No candidate key opens it — treated as unset. */
   | 'unreadable';
@@ -64,6 +94,13 @@ export interface SettingsSecretsOptions {
   readonly dataDir: string;
   /** `FMD_WEB_SECRET` (read per call; '' or undefined = not configured). */
   readonly envSecret: () => string | undefined;
+  /**
+   * Accept envelopes sealed with the ACCOUNTS derivation and no AAD (the
+   * pre-review head of story 49, never released) and re-seal them. The
+   * assembly turns this off once the data dir records the current format,
+   * so an account envelope pasted into a settings field later never opens.
+   */
+  readonly acceptSharedAccountKey?: boolean;
 }
 
 /**
@@ -89,38 +126,47 @@ export class SettingsSecrets {
   }
 
   /**
-   * Seal one plaintext value. '' stays '' (an unset secret has nothing to
-   * hide and `passSet`/`secretSet` key off emptiness). Throws
+   * Seal one plaintext value for `aad` (see {@link settingsSecretAad}).
+   * '' stays '' (an unset secret has nothing to hide). Throws
    * {@link SecretBoxError} when no key can be obtained (unwritable data
    * dir, malformed key file).
    */
-  public seal(plaintext: string): string {
+  public seal(plaintext: string, aad: string): string {
     if (plaintext === '') {
       return plaintext;
     }
-    return sealSecret(plaintext, this.activeKey());
+    return sealSecret(plaintext, this.activeKey(), { purpose: SETTINGS_SECRET_PURPOSE, aad });
   }
 
   /** Open one stored value (see {@link OpenedSecretStatus}). Never throws. */
-  public open(stored: string): OpenedSecret {
+  public open(stored: string, aad: string): OpenedSecret {
     if (stored === '') {
       return { value: '', status: 'empty' };
     }
-    if (!isSealedEnvelope(stored)) {
+    if (!ENVELOPE_PATTERN.test(stored)) {
       return { value: stored, status: 'legacy' };
     }
+    const current: SecretBoxOptions = { purpose: SETTINGS_SECRET_PURPOSE, aad };
     const env = this.env();
-    if (env !== undefined) {
-      const opened = tryOpen(stored, env);
-      if (opened !== undefined) {
-        return { value: opened, status: 'sealed' };
+    const fileKey = this.readFileKey();
+    const activeSecret = env ?? fileKey;
+    const candidates: { secret: string; options: SecretBoxOptions; current: boolean }[] = [];
+    for (const secret of [env, fileKey]) {
+      if (secret !== undefined) {
+        candidates.push({ secret, options: current, current: secret === activeSecret });
       }
     }
-    const fileKey = this.readFileKey();
-    if (fileKey !== undefined) {
-      const opened = tryOpen(stored, fileKey);
+    if (this.options.acceptSharedAccountKey === true) {
+      for (const secret of [env, fileKey]) {
+        if (secret !== undefined) {
+          candidates.push({ secret, options: { purpose: ACCOUNT_SECRET_PURPOSE }, current: false });
+        }
+      }
+    }
+    for (const candidate of candidates) {
+      const opened = tryOpen(stored, candidate.secret, candidate.options);
       if (opened !== undefined) {
-        return { value: opened, status: env !== undefined ? 'rekey' : 'sealed' };
+        return { value: opened, status: candidate.current ? 'sealed' : 'rekey' };
       }
     }
     return { value: '', status: 'unreadable' };
@@ -182,6 +228,7 @@ export class SettingsSecrets {
       try {
         // link() never replaces an existing file: a concurrent creator wins.
         fs.linkSync(temp, this.keyPath);
+        fsyncDir(this.options.dataDir);
       } catch (err: unknown) {
         if ((err as NodeJS.ErrnoException).code !== 'EEXIST') {
           throw err;
@@ -207,9 +254,24 @@ export class SettingsSecrets {
   }
 }
 
-function tryOpen(envelope: string, secret: string): string | undefined {
+/** Persist a new directory entry (the key must survive a power loss). */
+function fsyncDir(dir: string): void {
+  let fd: number | undefined;
   try {
-    return openSecret(envelope, secret);
+    fd = fs.openSync(dir, 'r');
+    fs.fsyncSync(fd);
+  } catch {
+    // best effort: some filesystems refuse a directory fsync
+  } finally {
+    if (fd !== undefined) {
+      fs.closeSync(fd);
+    }
+  }
+}
+
+function tryOpen(envelope: string, secret: string, options: SecretBoxOptions): string | undefined {
+  try {
+    return openSecret(envelope, secret, options);
   } catch (err: unknown) {
     if (err instanceof SecretBoxError) {
       return undefined;
@@ -239,65 +301,97 @@ function mapAt(row: unknown, path: SecretFieldPath, fn: (value: string) => strin
   return { ...row, [head]: mapAt(row[head], rest, fn) };
 }
 
-/** Seal every string at `paths` (missing paths are left alone). */
-export function sealSecretFields(row: unknown, paths: readonly SecretFieldPath[], secrets: SettingsSecrets): unknown {
+/**
+ * Seal every string at `paths` of the `rowKey` row (missing paths are left
+ * alone). `preserved(path)` returns the ORIGINAL envelope of a field that
+ * was unreadable at boot and that no save has replaced since: its empty
+ * in-memory value is written back as that envelope, so restoring the
+ * right key still brings the secret back.
+ */
+export function sealSecretFields(
+  row: unknown,
+  rowKey: string,
+  paths: readonly SecretFieldPath[],
+  secrets: SettingsSecrets,
+  preserved: (path: SecretFieldPath) => string | undefined = (): undefined => undefined,
+): unknown {
   let out = row;
   for (const path of paths) {
-    out = mapAt(out, path, (value): string => secrets.seal(value));
+    out = mapAt(out, path, (value): string => {
+      const keep = value === '' ? preserved(path) : undefined;
+      return keep ?? secrets.seal(value, settingsSecretAad(rowKey, path));
+    });
   }
   return out;
+}
+
+/** A stored field no candidate key opened. */
+export interface UnreadableSecretField {
+  readonly path: SecretFieldPath;
+  /** The untouched stored envelope (carried through later saves). */
+  readonly envelope: string;
 }
 
 export interface OpenedSecretFields {
   /** The row with plaintext values (unreadable ones blanked) — the seed. */
   readonly row: unknown;
   /**
-   * The row to write back when legacy plaintext or key-file values were
-   * found (sealed under the active key; unreadable values keep their
-   * original envelope); undefined = the stored row is already final.
+   * The row to write back when legacy plaintext or non-current envelopes
+   * were found (sealed under the current key; unreadable values keep
+   * their original envelope); undefined = the stored row is already final.
    */
   readonly migrated: unknown;
-  /** Dotted field names no key opened (names only, never values). */
-  readonly unreadable: readonly string[];
+  /** True when legacy PLAINTEXT was found (its old bytes must be scrubbed). */
+  readonly hadPlaintext: boolean;
+  /** Fields no key opened (paths only, never values). */
+  readonly unreadable: readonly UnreadableSecretField[];
   /** A migration was needed but no sealing key could be obtained. */
   readonly sealError?: string;
 }
 
 /**
- * Open every string at `paths` (see {@link OpenedSecretStatus}) and
- * compute the seal-in-place migration. Never throws.
+ * Open every string at `paths` of the `rowKey` row (see
+ * {@link OpenedSecretStatus}) and compute the seal-in-place migration.
+ * Never throws.
  */
-export function openSecretFields(row: unknown, paths: readonly SecretFieldPath[], secrets: SettingsSecrets): OpenedSecretFields {
+export function openSecretFields(
+  row: unknown,
+  rowKey: string,
+  paths: readonly SecretFieldPath[],
+  secrets: SettingsSecrets,
+): OpenedSecretFields {
   let seed = row;
-  const unreadable: string[] = [];
+  let hadPlaintext = false;
+  const unreadable: UnreadableSecretField[] = [];
   const toReseal = new Map<string, string>();
   for (const path of paths) {
     seed = mapAt(seed, path, (stored): string => {
-      const result = secrets.open(stored);
+      const result = secrets.open(stored, settingsSecretAad(rowKey, path));
       if (result.status === 'legacy' || result.status === 'rekey') {
-        toReseal.set(stored, result.value);
+        toReseal.set(path.join('\0'), result.value);
+        hadPlaintext ||= result.status === 'legacy';
       } else if (result.status === 'unreadable') {
-        unreadable.push(path.join('.'));
+        unreadable.push({ path, envelope: stored });
       }
       return result.value;
     });
   }
   if (toReseal.size === 0) {
-    return { row: seed, migrated: undefined, unreadable };
+    return { row: seed, migrated: undefined, hadPlaintext, unreadable };
   }
   try {
     let persisted = row;
     for (const path of paths) {
       persisted = mapAt(persisted, path, (stored): string => {
-        const plaintext = toReseal.get(stored);
-        return plaintext !== undefined ? secrets.seal(plaintext) : stored;
+        const plaintext = toReseal.get(path.join('\0'));
+        return plaintext !== undefined ? secrets.seal(plaintext, settingsSecretAad(rowKey, path)) : stored;
       });
     }
-    return { row: seed, migrated: persisted, unreadable };
+    return { row: seed, migrated: persisted, hadPlaintext, unreadable };
   } catch (err: unknown) {
     if (!(err instanceof SecretBoxError)) {
       throw err;
     }
-    return { row: seed, migrated: undefined, unreadable, sealError: err.message };
+    return { row: seed, migrated: undefined, hadPlaintext, unreadable, sealError: err.message };
   }
 }

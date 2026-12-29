@@ -42,12 +42,12 @@ describe('GET /api/settings returns no secret values', (): void => {
       expect(secretsIn(res.payload), res.payload.slice(0, 120)).toEqual([]);
     }
     const settings = reads[0]?.json() as { proxy: Record<string, unknown>; webhook: Record<string, unknown> };
-    expect(settings.proxy).toEqual({ type: 'HTTP', host: 'p.lan', port: '3128', user: 'op', passSet: true });
+    expect(settings.proxy).toEqual({ type: 'HTTP', host: 'p.lan', port: '3128', user: 'op', passSet: true, passState: 'set' });
     expect(settings.proxy).not.toHaveProperty('pass');
-    expect(settings.webhook).toMatchObject({ url: 'https://hooks.example/x', secretSet: true });
+    expect(settings.webhook).toMatchObject({ url: 'https://hooks.example/x', secretSet: true, secretState: 'set' });
     expect(settings.webhook).not.toHaveProperty('secret');
     const moduleA = (reads[1]?.json() as { modules: { id: string; proxy: unknown }[] }).modules.find((m) => m.id === MODULE_A_ID);
-    expect(moduleA?.proxy).toEqual({ type: 'SOCKS5', host: 's.lan', port: '1080', user: 'm', passSet: true });
+    expect(moduleA?.proxy).toEqual({ type: 'SOCKS5', host: 's.lan', port: '1080', user: 'm', passSet: true, passState: 'set' });
     // The values are still stored and used (engine/notifier seams).
     expect(h.settings.get().proxy.pass).toBe(PASS);
     expect(h.settings.getWebhookSettings().secret).toBe(SECRET);

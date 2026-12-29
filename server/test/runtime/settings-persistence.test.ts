@@ -176,8 +176,8 @@ const OUTPUT = {
 } as const;
 const MODULE_PROXY = { type: 'HTTP', host: 'proxy.lan', port: '3128', user: '', pass: '' } as const;
 /** The wire projection (story 20: the password is write-only — `passSet`). */
-const MODULE_PROXY_VIEW = { type: 'HTTP', host: 'proxy.lan', port: '3128', user: '', passSet: false } as const;
-const GLOBAL_PROXY_VIEW = { type: 'SOCKS5', host: '10.0.0.9', port: '1080', user: 'op', passSet: true } as const;
+const MODULE_PROXY_VIEW = { type: 'HTTP', host: 'proxy.lan', port: '3128', user: '', passSet: false, passState: 'unset' } as const;
+const GLOBAL_PROXY_VIEW = { type: 'SOCKS5', host: '10.0.0.9', port: '1080', user: 'op', passSet: true, passState: 'set' } as const;
 const MODULE_OPTIONS = { showscangroup: true, suffix: 'x', pages: 4, lang: 2 } as const;
 const MODULE_COOKIES = 'cf_clearance=abc;session=xyz';
 

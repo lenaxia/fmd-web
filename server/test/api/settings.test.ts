@@ -16,7 +16,7 @@ import {
 
 const NO_PROXY = { type: '', host: '', port: '', user: '', pass: '' };
 /** Story 20: the wire never carries the password — `passSet` reports it. */
-const NO_PROXY_VIEW = { type: '', host: '', port: '', user: '', passSet: false };
+const NO_PROXY_VIEW = { type: '', host: '', port: '', user: '', passSet: false, passState: 'unset' };
 
 describe('GET /api/settings', (): void => {
   it('defaults: no proxy (all-empty config) + browser profile disabled', async (): Promise<void> => {
@@ -51,7 +51,7 @@ describe('PUT /api/settings/proxy', (): void => {
       payload: { type: 'SOCKS5', host: 'proxy.example', port: '1080', user: 'u', pass: 'pw' },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json().proxy).toEqual({ type: 'SOCKS5', host: 'proxy.example', port: '1080', user: 'u', passSet: true });
+    expect(res.json().proxy).toEqual({ type: 'SOCKS5', host: 'proxy.example', port: '1080', user: 'u', passSet: true, passState: 'set' });
     expect(h.settings.get().proxy.pass).toBe('pw');
     const get = await h.app.inject({ method: 'GET', url: '/api/settings' });
     expect(get.json().proxy.type).toBe('SOCKS5');
@@ -101,7 +101,7 @@ describe('per-module proxy override (PUT /api/modules/:id proxy)', (): void => {
       payload: { proxy: { type: 'SOCKS4', host: 's.example', port: '1080', user: '', pass: '' } },
     });
     expect(set.statusCode).toBe(200);
-    expect(set.json().proxy).toEqual({ type: 'SOCKS4', host: 's.example', port: '1080', user: '', passSet: false });
+    expect(set.json().proxy).toEqual({ type: 'SOCKS4', host: 's.example', port: '1080', user: '', passSet: false, passState: 'unset' });
     // other modules stay on the global (null)
     const other = await h.app.inject({ method: 'GET', url: '/api/modules' });
     const beta = (other.json() as { modules: Array<{ id: string; proxy: unknown }> }).modules.find(

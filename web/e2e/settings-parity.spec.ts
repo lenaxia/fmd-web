@@ -66,7 +66,7 @@ async function installSettingsMockApi(page: Page, state: SettingsMockState): Pro
   await page.route(API('settings$'), (route): void => {
     void route.fulfill(
       json({
-        proxy: { type: '', host: '', port: '', user: '', passSet: false },
+        proxy: { type: '', host: '', port: '', user: '', passSet: false, passState: 'unset' },
         output: {
           format: 'zip',
           chapterNameTemplate: '',

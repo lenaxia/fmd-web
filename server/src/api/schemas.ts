@@ -134,6 +134,26 @@ export const ProxySettingsSchema = z
 export type ProxySettingsT = z.infer<typeof ProxySettingsSchema>;
 
 /**
+ * Story 49: a write-only secret's stored state. `sealed-unreadable` = a
+ * value IS stored, sealed, but no key opens it (a changed FMD_WEB_SECRET,
+ * a restore without `secret.key`): the app runs without it, saves that
+ * keep the stored secret keep the sealed value, and restoring the right
+ * key brings it back. Only a new value or an explicit clear replaces it.
+ */
+export const SecretStateSchema = z.enum(['set', 'unset', 'sealed-unreadable']);
+export type SecretStateT = z.infer<typeof SecretStateSchema>;
+
+/** Which stored settings secrets are sealed but unreadable (internal). */
+export interface SealedUnreadableT {
+  readonly proxy: boolean;
+  readonly webhook: boolean;
+}
+
+function secretState(value: string, unreadable: boolean): SecretStateT {
+  return value !== '' ? 'set' : unreadable ? 'sealed-unreadable' : 'unset';
+}
+
+/**
  * The proxy config as the API RETURNS it (story 20, finding S3): the
  * password is write-only — `passSet` says whether one is stored, the
  * value never leaves the app (GET /api/settings, /api/modules).
@@ -143,8 +163,10 @@ export const ProxySettingsViewSchema = z.object({
   host: z.string(),
   port: z.string(),
   user: z.string(),
-  /** True when a proxy password is stored (the value is never returned). */
+  /** True when a proxy password is stored AND usable (the value is never returned). */
   passSet: z.boolean(),
+  /** Story 49 (additive): `set` / `unset` / `sealed-unreadable` (stored, but no key opens it). */
+  passState: SecretStateSchema,
 });
 export type ProxySettingsViewT = z.infer<typeof ProxySettingsViewSchema>;
 
@@ -168,8 +190,27 @@ export const ProxySettingsUpdateSchema = z
 export type ProxySettingsUpdateT = z.infer<typeof ProxySettingsUpdateSchema>;
 
 /** Stored → wire (password redacted). */
-export function toProxyView(proxy: ProxySettingsT): ProxySettingsViewT {
-  return { type: proxy.type, host: proxy.host, port: proxy.port, user: proxy.user, passSet: proxy.pass !== '' };
+export function toProxyView(proxy: ProxySettingsT, passUnreadable = false): ProxySettingsViewT {
+  return {
+    type: proxy.type,
+    host: proxy.host,
+    port: proxy.port,
+    user: proxy.user,
+    passSet: proxy.pass !== '',
+    passState: secretState(proxy.pass, passUnreadable),
+  };
+}
+
+/** Did the merge keep the STORED password by omission (story 49)? */
+export function proxyUpdateKeepsStoredPass(update: ProxySettingsUpdateT, stored: ProxySettingsT | null | undefined): boolean {
+  return (
+    update.type !== '' &&
+    update.pass === undefined &&
+    stored !== null &&
+    stored !== undefined &&
+    stored.host === update.host &&
+    stored.user === update.user
+  );
 }
 
 /** Wire update + the stored config → the config to store (see {@link ProxySettingsUpdateSchema}). */
@@ -342,14 +383,21 @@ export type WebhookSettingsT = z.infer<typeof WebhookSettingsSchema>;
 /** The webhook group as the API RETURNS it: the HMAC secret is write-only (`secretSet`). */
 export const WebhookSettingsViewSchema = z.object({
   url: z.string(),
-  /** True when a signing secret is stored (the value is never returned). */
+  /** True when a signing secret is stored AND usable (the value is never returned). */
   secretSet: z.boolean(),
+  /** Story 49 (additive): `set` / `unset` / `sealed-unreadable` (stored, but no key opens it). */
+  secretState: SecretStateSchema,
   events: WebhookEventTogglesSchema,
 });
 export type WebhookSettingsViewT = z.infer<typeof WebhookSettingsViewSchema>;
 
-export function toWebhookView(webhook: WebhookSettingsT): WebhookSettingsViewT {
-  return { url: webhook.url, secretSet: webhook.secret !== '', events: { ...webhook.events } };
+export function toWebhookView(webhook: WebhookSettingsT, secretUnreadable = false): WebhookSettingsViewT {
+  return {
+    url: webhook.url,
+    secretSet: webhook.secret !== '',
+    secretState: secretState(webhook.secret, secretUnreadable),
+    events: { ...webhook.events },
+  };
 }
 
 /**
@@ -393,6 +441,11 @@ export function mergeWebhookUpdate(update: WebhookSettingsUpdateRequestT, stored
   // secret in the body means unsigned until one is set again.
   const keep = update.url === stored.url;
   return { url: update.url, secret: update.secret ?? (keep ? stored.secret : ''), events: { ...update.events } };
+}
+
+/** Did the merge keep the STORED signing secret by omission (story 49)? */
+export function webhookUpdateKeepsStoredSecret(update: WebhookSettingsUpdateRequestT, stored: WebhookSettingsT): boolean {
+  return update.secret === undefined && update.url === stored.url;
 }
 
 /**
@@ -485,11 +538,14 @@ export const SettingsResponseSchema = SettingsStateSchema.extend({
 });
 export type SettingsResponseT = z.infer<typeof SettingsResponseSchema>;
 
-export function toSettingsResponse(state: SettingsStateT): SettingsResponseT {
+export function toSettingsResponse(
+  state: SettingsStateT,
+  unreadable: SealedUnreadableT = { proxy: false, webhook: false },
+): SettingsResponseT {
   return SettingsResponseSchema.parse({
     ...state,
-    proxy: toProxyView(state.proxy),
-    webhook: toWebhookView(state.webhook),
+    proxy: toProxyView(state.proxy, unreadable.proxy),
+    webhook: toWebhookView(state.webhook, unreadable.webhook),
   });
 }
 

@@ -75,7 +75,10 @@ export function WebhookNotifyForm(props: {
   }, [settings.data, seeded]);
 
   const savedUrl: string = settings.data?.webhook?.url ?? '';
-  const secretSet: boolean = settings.data?.webhook?.secretSet ?? false;
+  // A sealed-but-unreadable secret (story 49: its key is missing) is
+  // STORED: an unchanged URL keeps it, exactly like a usable one.
+  const secretUnreadable: boolean = settings.data?.webhook?.secretState === 'sealed-unreadable';
+  const secretSet: boolean = (settings.data?.webhook?.secretSet ?? false) || secretUnreadable;
   const savedEvents: WebhookEventsT = { ...DEFAULT_EVENTS, ...settings.data?.webhook?.events };
   const eventsDirty: boolean = surface === 'settings' && !sameEvents(events, savedEvents);
   const dirty: boolean = seeded && (url !== savedUrl || secret.trim() !== '' || clearSecret || eventsDirty);
@@ -159,7 +162,13 @@ export function WebhookNotifyForm(props: {
           id={id('secret')}
           name="secret"
           type="password"
-          placeholder={secretSet ? 'A secret is stored — type a new one to replace it' : 'HMAC-SHA256 signs every delivery'}
+          placeholder={
+            secretUnreadable
+              ? 'A secret is stored but unreadable — type a new one to replace it'
+              : secretSet
+                ? 'A secret is stored — type a new one to replace it'
+                : 'HMAC-SHA256 signs every delivery'
+          }
           data-testid={id('secret')}
           value={secret}
           autoComplete="new-password"
@@ -169,6 +178,13 @@ export function WebhookNotifyForm(props: {
           }}
         />
       </label>
+      {secretUnreadable ? (
+        <p className="text-xs text-destructive" data-testid={id('secret-unreadable')}>
+          The stored secret can&apos;t be read: the key that sealed it (FMD_WEB_SECRET or the data dir&apos;s
+          secret.key) is missing, so deliveries go out unsigned. Restore the key to bring it back, or enter a new
+          secret.
+        </p>
+      ) : null}
       {secretSet && url.trim() !== savedUrl && secret.trim() === '' && !clearSecret ? (
         <p className="text-xs text-muted-foreground" data-testid={id('secret-url-hint')}>
           Changing the URL removes the stored secret — enter it again to keep deliveries signed.

@@ -61,7 +61,7 @@ import type {
   SettingsStateT,
   WebhookSettingsT,
 } from './schemas.js';
-import { toProxyView } from './schemas.js';
+import { toProxyView, type SealedUnreadableT } from './schemas.js';
 import { ApiError } from './errors.js';
 import { decodeCursor, encodeCursor } from './cursor.js';
 import { downloadedChaptersKey } from '../jobs/library/merge.js';
@@ -94,6 +94,12 @@ export interface ModuleService {
       options?: Record<string, OptionValueT>;
       cookies?: string;
       proxy?: ProxySettingsT | null;
+      /**
+       * Story 49: the proxy merge KEPT the stored password by omission
+       * (same host + user, no `pass`) — a sealed-but-unreadable password
+       * survives this save. Absent/false = the save replaced it.
+       */
+      keepStoredProxyPass?: boolean;
     },
   ): ModuleSummaryT;
 }
@@ -137,6 +143,7 @@ function toSummary(
   availability: (id: string) => SiteAvailabilityRecord,
   preferred: (id: string) => boolean,
   storedOptions: Readonly<Record<string, OptionValueT>> = {},
+  proxyPassUnreadable = false,
 ): ModuleSummaryT {
   const optionValues = applicableOptionValues(row.options, storedOptions);
   return {
@@ -154,7 +161,7 @@ function toSummary(
     ),
     ...(Object.keys(optionValues).length > 0 ? { optionValues } : {}),
     // Write-only password on the wire (story 20): `passSet`, never the value.
-    proxy: proxy === null ? null : toProxyView(proxy),
+    proxy: proxy === null ? null : toProxyView(proxy, proxyPassUnreadable),
     catalogInstalled: catalogInstalled(row.id),
     availability: availability(row.id),
     preferred: preferred(row.id),
@@ -257,9 +264,34 @@ export interface ModuleSettingsRecord {
  * current tree no longer registers are kept (a later sync may bring the
  * module back). The sink receives the full snapshot after each change.
  */
+/** The sealed secret fields of one module's settings record. */
+export type ModuleSealedField = 'proxy' | 'cookies';
+
 export class ModuleSettingsState {
   private readonly records = new Map<string, ModuleSettingsRecord>();
   private sink: ((all: Record<string, ModuleSettingsRecord>) => void) | undefined;
+  /**
+   * Story 49: secret fields whose stored envelope no key opened at boot
+   * (in memory they are ''). Persistence carries the envelope through
+   * every save until a save REPLACES the field (a new value, a clear).
+   */
+  private readonly unreadableFields = new Map<string, Set<ModuleSealedField>>();
+
+  /** Assembly seam: record a boot-unreadable sealed field. */
+  markUnreadable(id: string, field: ModuleSealedField): void {
+    const fields = this.unreadableFields.get(id) ?? new Set<ModuleSealedField>();
+    fields.add(field);
+    this.unreadableFields.set(id, fields);
+  }
+
+  /** Is the field still the boot-unreadable envelope (no save replaced it)? */
+  unreadable(id: string, field: ModuleSealedField): boolean {
+    return this.unreadableFields.get(id)?.has(field) ?? false;
+  }
+
+  private release(id: string, field: ModuleSealedField): void {
+    this.unreadableFields.get(id)?.delete(field);
+  }
 
   /** Assembly seam: seed from app.db + bind the write-back (the seed does not fire it). */
   bind(seed: Readonly<Record<string, ModuleSettingsRecord>>, sink?: (all: Record<string, ModuleSettingsRecord>) => void): void {
@@ -296,6 +328,7 @@ export class ModuleSettingsState {
       cookies?: string;
       proxy?: ProxySettingsT | null;
     },
+    opts: { readonly keepStoredProxyPass?: boolean } = {},
   ): void {
     if (
       patch.enabled === undefined &&
@@ -314,8 +347,12 @@ export class ModuleSettingsState {
     }
     if (patch.cookies !== undefined) {
       next.cookies = patch.cookies;
+      this.release(id, 'cookies');
     }
     if (patch.proxy !== undefined) {
+      if (patch.proxy === null || patch.proxy.pass !== '' || opts.keepStoredProxyPass !== true) {
+        this.release(id, 'proxy');
+      }
       if (patch.proxy === null) {
         delete next.proxy;
       } else {
@@ -414,6 +451,7 @@ export class InMemoryModuleService implements ModuleService {
       this.availability,
       this.preferred,
       this.settings.options(row.id),
+      this.settings.unreadable(row.id, 'proxy'),
     );
   }
 
@@ -440,6 +478,7 @@ export class InMemoryModuleService implements ModuleService {
       options?: Record<string, OptionValueT>;
       cookies?: string;
       proxy?: ProxySettingsT | null;
+      keepStoredProxyPass?: boolean;
     },
   ): ModuleSummaryT {
     const row = this.rows.find((r): boolean => r.id === id);
@@ -455,7 +494,7 @@ export class InMemoryModuleService implements ModuleService {
       ...(patch.options !== undefined ? { options: patch.options } : {}),
       ...(patch.cookies !== undefined ? { cookies: patch.cookies } : {}),
       ...(patch.proxy !== undefined ? { proxy: patch.proxy } : {}),
-    });
+    }, { keepStoredProxyPass: patch.keepStoredProxyPass === true });
     const current = this.get(id);
     if (current === undefined) {
       throw new ApiError(404, 'not_found', `unknown module: ${id}`);
@@ -484,8 +523,12 @@ export class InMemoryModuleService implements ModuleService {
  */
 export interface SettingsService {
   get(): SettingsStateT;
-  /** Replace the global proxy config (PUT /api/settings/proxy). */
-  setProxy(proxy: ProxySettingsT): SettingsStateT;
+  /**
+   * Replace the global proxy config (PUT /api/settings/proxy).
+   * `keptStoredSecret`: the merge kept the stored password by omission —
+   * a sealed-but-unreadable password survives (story 49).
+   */
+  setProxy(proxy: ProxySettingsT, opts?: { readonly keptStoredSecret?: boolean }): SettingsStateT;
   /** Replace the output defaults (PUT /api/settings/output, additive). */
   setOutput(output: OutputDefaultsT): SettingsStateT;
   /** [parity-sweep] M10: replace the Performance group (PUT /api/settings/performance). */
@@ -524,8 +567,13 @@ export interface SettingsService {
    * a PUT applies to the very next event.
    */
   getWebhookSettings(): WebhookSettingsT;
-  /** Replace the webhook group (PUT /api/settings/webhook). */
-  setWebhookSettings(settings: WebhookSettingsT): SettingsStateT;
+  /** Replace the webhook group (PUT /api/settings/webhook); `keptStoredSecret` as for setProxy. */
+  setWebhookSettings(settings: WebhookSettingsT, opts?: { readonly keptStoredSecret?: boolean }): SettingsStateT;
+  /**
+   * Story 49: which stored secrets are sealed but unreadable (no key
+   * opened them at boot and no save has replaced them since).
+   */
+  sealedUnreadable(): SealedUnreadableT;
   /**
    * First-run onboarding status ([salted-pintail-shines]): the ONE
    * completion flag. `completeOnboarding` is deliberately one-way —
@@ -539,6 +587,17 @@ export interface SettingsService {
 
 export class InMemorySettingsService implements SettingsService {
   private proxy: ProxySettingsT = { type: '', host: '', port: '', user: '', pass: '' };
+  private readonly unreadable: { proxy: boolean; webhook: boolean } = { proxy: false, webhook: false };
+
+  /** Assembly seam (story 49): a stored secret no key opened at boot. */
+  markSealedUnreadable(field: keyof SealedUnreadableT): void {
+    this.unreadable[field] = true;
+  }
+
+  sealedUnreadable(): SealedUnreadableT {
+    return { ...this.unreadable };
+  }
+
   // Every field of OutputDefaultsSchema carries a zod default — parse
   // the empty object to build the default (single source; new fields
   // land here automatically).
@@ -617,8 +676,11 @@ export class InMemorySettingsService implements SettingsService {
     };
   }
 
-  setProxy(proxy: ProxySettingsT): SettingsStateT {
+  setProxy(proxy: ProxySettingsT, opts: { readonly keptStoredSecret?: boolean } = {}): SettingsStateT {
     this.proxy = { ...proxy };
+    if (proxy.pass !== '' || opts.keptStoredSecret !== true) {
+      this.unreadable.proxy = false;
+    }
     this.proxySink?.(this.proxy);
     return this.get();
   }
@@ -785,8 +847,11 @@ export class InMemorySettingsService implements SettingsService {
     return { url: this.webhook.url, secret: this.webhook.secret, events: { ...this.webhook.events } };
   }
 
-  setWebhookSettings(webhook: WebhookSettingsT): SettingsStateT {
+  setWebhookSettings(webhook: WebhookSettingsT, opts: { readonly keptStoredSecret?: boolean } = {}): SettingsStateT {
     this.webhook = { url: webhook.url, secret: webhook.secret, events: { ...webhook.events } };
+    if (webhook.secret !== '' || opts.keptStoredSecret !== true) {
+      this.unreadable.webhook = false;
+    }
     this.webhookSink?.(this.webhook);
     return this.get();
   }

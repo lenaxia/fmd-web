@@ -179,6 +179,12 @@ function ModuleProxyEditor(props: { module: ModuleSummaryT }): ReactElement {
         />{' '}
         Site proxy override {override ? '' : '(inherits the global proxy)'}
       </label>
+      {override && props.module.proxy?.passState === 'sealed-unreadable' ? (
+        <p className="col-span-2 text-xs text-destructive" data-testid={`proxy-override-pass-unreadable-${props.module.id}`}>
+          The stored password can&apos;t be read (its key is missing); saving keeps it while the host and user stay
+          the same. Restore the key to bring it back.
+        </p>
+      ) : null}
       {override ? (
         <>
           <label htmlFor={`proxy-type-${props.module.id}`} className="text-sm font-medium leading-9">Type</label>

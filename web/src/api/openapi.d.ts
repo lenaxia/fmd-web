@@ -1353,6 +1353,8 @@ export interface components {
             port: string;
             user: string;
             passSet: boolean;
+            /** @enum {string} */
+            passState: "set" | "unset" | "sealed-unreadable";
         };
         TriageJob: {
             id: string;
@@ -1406,6 +1408,8 @@ export interface components {
         WebhookSettings: {
             url: string;
             secretSet: boolean;
+            /** @enum {string} */
+            secretState: "set" | "unset" | "sealed-unreadable";
             events: {
                 /** @default true */
                 chapterDownloaded: boolean;
@@ -1469,6 +1473,8 @@ export interface components {
                 url: string;
             };
         };
+        /** @enum {string} */
+        SettingsResponse0: "set" | "unset" | "sealed-unreadable";
         ApiTokenResponse: {
             token: string | null;
             envManaged: boolean;
@@ -1631,11 +1637,29 @@ export interface components {
         UpdateModuleBody4: string;
         BulkUpdateModulesBody0: string;
         /** @enum {string} */
+        GetSettings200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
+        UpdateProxy200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
         UpdateProxyBody0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
         UpdateProxyBody1: string;
         UpdateProxyBody2: string;
         UpdateProxyBody3: string;
         UpdateProxyBody4: string;
+        /** @enum {string} */
+        UpdateOutputDefaults200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
+        UpdatePerformanceSettings200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
+        UpdateRetentionSettings200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
+        UpdateFilenamePolicySettings200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
+        UpdateDiagnosticsSettings200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
+        UpdateFavoritesSettings200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
+        UpdateWebhookSettings200Response0: "set" | "unset" | "sealed-unreadable";
         /** @default  */
         UpdateWebhookSettingsBody0: string;
         UpdateWebhookSettingsBody1: string;
@@ -1660,6 +1684,8 @@ export interface components {
             /** @default true */
             jobFailed: boolean;
         };
+        /** @enum {string} */
+        CompleteOnboarding200Response0: "set" | "unset" | "sealed-unreadable";
         CatalogSearchQuery0: string;
         CatalogSearchQuery1: string;
         CatalogSearchQuery2: string;
