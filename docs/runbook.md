@@ -80,9 +80,11 @@ rehearsed path: `server/test/runtime/portable-data-dir.test.ts`).
 | `app.db` (+ `-wal`/`-shm` while running) | job queue, library ledger, downloaded-chapters ledger, favorites, inbox, module accounts (sealed), every setting saved from the UI (API token, proxy, webhook, module settings, retention, output defaults) | everything above is gone — this is the file that matters |
 | `library/` | the packed chapters (what Komga/Kavita scan) | the files themselves |
 | `lua/` + `sync-state.json` | the synced module tree and the pin it came from | the next boot re-syncs modules (network only); without `sync-state.json` it re-syncs even if `lua/` is there |
+| `bootstrap-state.json` | the D20 first-run marker: `pending` while the first bootstrap of an empty data dir runs, `complete` once it finished (`"adopted": true` when a pre-0.6.0 dir was recorded as bootstrapped) | fail-safe: a dir without the marker but WITH modules or catalogs counts as bootstrapped and is re-adopted on the next boot (nothing is installed). Only an interrupted first run loses its retry of the starter catalogs — install those from Settings → Sites |
 | `catalogs/` + `fts/` | installed catalog dbs + receipts, their search sidecars | re-downloaded by the bootstrap / `POST /api/sync/catalog/<ID>` |
 | `covers/` | cover image cache | refetched on demand |
-| `downloads/`, `staging/`, `sync/`, `tmp/` | in-flight chapter work dirs, finalize stages, sync batch state, scratch | an interrupted chapter starts over; nothing else |
+| `downloads/`, `staging/`, `sync/`, `tmp/` | in-flight chapter work dirs, finalize stages, sync batch state (`sync/catalog-batch.json`), scratch | an interrupted chapter starts over; nothing else |
+| `.sync-*/`, `.lua.previous-*/` | a module sync's staging dir and the previous tree kept during the swap (transient) | nothing: swept at boot (a `lua/` lost mid-swap is restored from the backup first); do not back them up |
 
 NOT in the data dir — carry these yourself: the environment
 (`FMD_WEB_SECRET`, an env-pinned `FMD_WEB_API_TOKEN`,
@@ -214,7 +216,7 @@ the queue writes:
 ```sh
 B=/backups/2026-11-14; mkdir -p "$B"
 sqlite3 /app/data/app.db ".backup '$B/app.db'"
-for d in catalogs lua sync-state.json library fts covers; do
+for d in catalogs lua sync-state.json bootstrap-state.json library fts covers; do
   if [ -e "/app/data/$d" ]; then cp -a "/app/data/$d" "$B/"; fi   # fts/ etc. may not exist yet
 done
 # Here (live) NEVER copy -wal/-journal/-shm sidecars — a live sidecar is
@@ -954,7 +956,7 @@ A green run leaves no trace artifacts (retained on failure only).
 
 | Knob | Default | Effect |
 |---|---|---|
-| `FMD_BOOTSTRAP_CATALOGS` | empty | csv of catalog ids the bootstrap installs on an empty data dir (after the §6.1 commits check, one call) |
+| `FMD_BOOTSTRAP_CATALOGS` | the three starter catalogs | csv of catalog ids the bootstrap installs on an empty data dir, on its first run only (after the §6.1 commits check, one call) |
 | `FMD_BOOTSTRAP_DELAY_MS` | `0` | Minimum wall time per stage — demo/e2e affordance that makes the progress banner/log stages observable; leave 0 in production |
 | `FMD_BOOTSTRAP_DISABLE` | unset | `1` = the ENTIRE first-run sync is skipped: the bootstrap short-circuits to done (log: `bootstrap: disabled (FMD_BOOTSTRAP_DISABLE=1) …`), zero sync jobs enqueued, zero upstream traffic, and `/readyz` is green on an empty data dir (the lua-tree readiness check is dropped with the bootstrap — the operator owns provisioning) |
 
@@ -967,6 +969,15 @@ schedule) or unset it for the next restart to let the bootstrap resume
 the SHA-gated remainder. While the registry is unprovisioned, live info
 answers 503 with the `FMD_BOOTSTRAP_DISABLE=1` reason instead of the
 bootstrap-still-running one.
+
+Since 0.6.0 (story 43) the resumed bootstrap no longer INSTALLS
+catalogs on a provisioned data dir: a dir that holds modules or
+catalogs is recorded as bootstrapped (`bootstrap-state.json`), so a
+default or `FMD_BOOTSTRAP_CATALOGS` id you did not provision stays
+uninstalled — only provisioned ones whose receipt or db fails
+verification are re-synced. Install the rest with
+`POST /api/sync/catalog/<ID>` or Settings → Sites. The flag itself never
+writes the marker.
 
 ### Filename parity vs Linux-normalized (D5)
 

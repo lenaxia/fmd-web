@@ -32,7 +32,7 @@ describe('App bootstrap banner (D20 progress)', (): void => {
 
     // The stage (server `reason`) replaces the connecting state once the
     // first /readyz poll answers 503.
-    await screen.findByText(/bootstrap: modules…/);
+    await screen.findByText(/First-run bootstrap running: modules…/);
     expect(screen.getByTestId('bootstrap-status')).toHaveTextContent('First-run bootstrap running');
 
     // Next poll reports ready → the banner disappears.

@@ -171,7 +171,7 @@ function BootstrapBanner(): ReactElement | null {
   // dir's first bootstrap reports `bootstrap…`. Until the server answers
   // (connecting) the label stays as it was.
   const label = stage.startsWith('startup') ? 'Starting up' : 'First-run bootstrap running';
-  const shown = stage.replace(/^startup: /, '');
+  const shown = stage.replace(/^(?:startup|bootstrap): /, '');
   return (
     <div
       role="status"

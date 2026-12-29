@@ -26,7 +26,8 @@ export interface BootstrapPending {
 export function bootstrapStageText(reason: string | undefined): string {
   const stage: string = reason ?? '';
   if (/catalog/i.test(stage)) {
-    return 'setting up the starter catalogs';
+    // A restart (`startup: catalogs…`) installs no starter (story 43).
+    return stage.startsWith('startup') ? 'checking the installed catalogs' : 'setting up the starter catalogs';
   }
   if (/module/i.test(stage)) {
     return 'fetching the list of sites';
