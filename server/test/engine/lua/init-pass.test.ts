@@ -125,15 +125,16 @@ describe('Init pass (§5.1) — seed module set vs golden JSON', () => {
     const showcase = entries.find((e) => e.file === 'options-showcase.lua')?.modules[0];
     expect(showcase).toBeDefined();
     expect(showcase?.accountSupport).toBe(true);
+    // the caption is the AddOption* 2nd argument (LuaWebsiteModules.pas:757-766)
     expect(showcase?.options).toEqual([
-      { name: 'dark_mode', kind: 'checkbox', defaultValue: true },
-      { name: 'session', kind: 'edit', defaultValue: 'abc123' },
-      { name: 'concurrency', kind: 'spinedit', defaultValue: 3 },
-      { name: 'quality', kind: 'combobox', defaultValue: 2, items: ['Low', 'Medium', 'High'] },
+      { name: 'dark_mode', caption: 'Dark mode:', kind: 'checkbox', defaultValue: true },
+      { name: 'session', caption: 'Session ID:', kind: 'edit', defaultValue: 'abc123' },
+      { name: 'concurrency', caption: 'Concurrency:', kind: 'spinedit', defaultValue: 3 },
+      { name: 'quality', caption: 'Quality:', kind: 'combobox', defaultValue: 2, items: ['Low', 'Medium', 'High'] },
     ]);
     // real modules with options: Comicaso (edit), Manta (edit)
     const comicaso = entries.find((e) => e.file === 'Comicaso.lua')?.modules[0];
-    expect(comicaso?.options).toEqual([{ name: 'session', kind: 'edit', defaultValue: '' }]);
+    expect(comicaso?.options).toEqual([{ name: 'session', caption: 'Session ID:', kind: 'edit', defaultValue: '' }]);
   });
 
   it('unknown properties no-op silently and keys are case-sensitive (§5.1)', async () => {

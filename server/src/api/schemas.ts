@@ -623,6 +623,13 @@ export type OptionValueT = z.infer<typeof OptionValueSchema>;
 
 export const ModuleOptionDescriptorSchema = z.object({
   name: z.string(),
+  /**
+   * The module's own caption for the option (AddOption* 2nd argument,
+   * evaluated in Init; '' when none). Display it trimmed, falling back
+   * to `name` when blank — FMD2's website-options form
+   * (frmWebsiteOptionCustom.pas:255, :262-263).
+   */
+  caption: z.string(),
   kind: ModuleOptionKindSchema,
   defaultValue: z.union([z.boolean(), z.string(), z.number()]),
   /** Combobox items — the STORED value is the item INDEX, not the text. */

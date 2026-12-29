@@ -102,6 +102,14 @@ export type LuaChunkSetup = (engine: LuaStateSurface, bridge: LuaFacadeBridge) =
 /** One registered option (§5.1 options API; combobox stores the INDEX). */
 export interface ModuleOptionDescriptor {
   readonly name: string;
+  /**
+   * The caption the module passed to AddOption* (the 2nd argument,
+   * LuaWebsiteModules.pas:757-766), as evaluated in Init — often a
+   * per-language lookup (MangaKatana.lua:35 `lang:get('svrpref')`).
+   * '' when the module gave none; FMD2's form then labels the option
+   * with its name (frmWebsiteOptionCustom.pas:255, :262-263).
+   */
+  readonly caption: string;
   readonly kind: 'checkbox' | 'edit' | 'spinedit' | 'combobox';
   readonly defaultValue: boolean | string | number;
   /** Combobox items (line-split like FMD2 `Items.Text :=`); other kinds omit. */

@@ -599,7 +599,9 @@ section):
   - Each module row: the **enabled** checkbox, category and root URL,
     capability badges, and **Re-sync catalog** (offered when a catalog is
     installed — refreshes it with a progress toast).
-  - **Configure** opens the per-module editor: the module's own **options**
+  - **Configure** opens the per-module editor: the module's own **options**,
+    each labeled with the module's caption as in FMD2 (MangaKatana:
+    "Server preference:")
     (checkboxes, text fields, number inputs, and dropdowns — a dropdown
     choice is stored **by its position** in the list, matching the Lua
     module's expectations), the **cookies** editor, and a **module proxy
@@ -619,7 +621,9 @@ section):
 - **Filename policy** — Linux-normalized filenames vs FMD2-desktop-parity
   naming (an environment override beats this checkbox when set).
 - **Output defaults** — archive format (ZIP / CBZ / PDF / EPUB; the
-  default is CBZ — the comic-reader library convention), the chapter
+  default is CBZ — the comic-reader library convention; PDF embeds
+  JPEG/PNG pages only, so a chapter with WebP, GIF, BMP, TIFF or AVIF pages
+  fails to pack as PDF — pick CBZ for such sites), the chapter
   filename template with the placeholder vocabulary `%NUMBERING%`
   (the chapter's zero-padded position in the site's chapter list)
   `%CHAPTER%` `%WEBSITE%` `%MANGA%` `%AUTHOR%` `%ARTIST%` `%FILENAME%`

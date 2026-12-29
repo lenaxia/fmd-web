@@ -41,14 +41,14 @@ export const UNKNOWN_CATALOG_ID = 'f'.repeat(32);
 
 /** Combobox INDEX semantics fixture (§5.1): items listed, index stored. */
 const OPTIONS_A: RegistrationRecord['options'] = [
-  { name: 'UseMobile', kind: 'checkbox', defaultValue: false },
-  { name: 'StartDate', kind: 'edit', defaultValue: '' },
-  { name: 'Delay', kind: 'spinedit', defaultValue: 0 },
-  { name: 'Language', kind: 'combobox', defaultValue: 0, items: ['en', 'ja', 'zh'] },
+  { name: 'UseMobile', caption: '', kind: 'checkbox', defaultValue: false },
+  { name: 'StartDate', caption: '', kind: 'edit', defaultValue: '' },
+  { name: 'Delay', caption: '', kind: 'spinedit', defaultValue: 0 },
+  { name: 'Language', caption: '', kind: 'combobox', defaultValue: 0, items: ['en', 'ja', 'zh'] },
 ];
 
 const OPTIONS_B: RegistrationRecord['options'] = [
-  { name: 'SortOrder', kind: 'combobox', defaultValue: 1, items: ['latest', 'oldest'] },
+  { name: 'SortOrder', caption: 'Sort order:', kind: 'combobox', defaultValue: 1, items: ['latest', 'oldest'] },
 ];
 
 export function makeRegistration(

@@ -22,6 +22,16 @@ import { NativeSelect } from '@/components/patterns/NativeSelect';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
+/**
+ * The label FMD2's website-options form shows for an option: the
+ * module's own caption, trimmed; the trimmed option name only when the
+ * caption is blank (frmWebsiteOptionCustom.pas:255, :262-263).
+ */
+export function optionLabel(descriptor: Pick<ModuleOptionDescriptorT, 'name' | 'caption'>): string {
+  const caption = descriptor.caption.trim();
+  return caption !== '' ? caption : descriptor.name.trim();
+}
+
 /** Form draft state: checkbox → boolean; all others keep string form. */
 export type OptionDrafts = Record<string, boolean | string>;
 
@@ -124,6 +134,7 @@ export function OptionsEditor(props: {
         <div className="flex flex-col gap-3">
           {descriptors.map((descriptor): ReactElement => {
             const controlId = `option-${props.module.id}-${descriptor.name}`;
+            const label = optionLabel(descriptor);
             if (descriptor.kind === 'checkbox') {
               const checked = drafts[descriptor.name] === true || drafts[descriptor.name] === 'true';
               return (
@@ -138,7 +149,7 @@ export function OptionsEditor(props: {
                     }}
                   />
                   <label htmlFor={controlId} className="text-sm font-medium">
-                    {descriptor.name}
+                    {label}
                   </label>
                 </div>
               );
@@ -149,7 +160,7 @@ export function OptionsEditor(props: {
               return (
                 <div className="option-row grid grid-cols-[14rem_1fr] items-center gap-3" key={descriptor.name}>
                   <label htmlFor={controlId} className="text-sm font-medium">
-                    {descriptor.name} <span className="option-hint text-xs font-normal text-muted-foreground">(stored: item index)</span>
+                    {label} <span className="option-hint text-xs font-normal text-muted-foreground">(stored: item index)</span>
                   </label>
                   <NativeSelect
                     id={controlId}
@@ -172,7 +183,7 @@ export function OptionsEditor(props: {
             return (
               <div className="option-row grid grid-cols-[14rem_1fr] items-center gap-3" key={descriptor.name}>
                 <label htmlFor={controlId} className="text-sm font-medium">
-                  {descriptor.name}
+                  {label}
                 </label>
                 <Input
                   id={controlId}

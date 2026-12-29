@@ -36,10 +36,10 @@ function registration(id: string, name: string): RegistrationRecord {
     category: 'Manga',
     accountSupport: false,
     options: [
-      { name: 'showscangroup', kind: 'checkbox', defaultValue: false },
-      { name: 'suffix', kind: 'edit', defaultValue: '' },
-      { name: 'pages', kind: 'spinedit', defaultValue: 1 },
-      { name: 'lang', kind: 'combobox', defaultValue: 0, items: ['en', 'ja', 'fr'] },
+      { name: 'showscangroup', caption: '', kind: 'checkbox', defaultValue: false },
+      { name: 'suffix', caption: '', kind: 'edit', defaultValue: '' },
+      { name: 'pages', caption: '', kind: 'spinedit', defaultValue: 1 },
+      { name: 'lang', caption: '', kind: 'combobox', defaultValue: 0, items: ['en', 'ja', 'fr'] },
     ],
     file: `${name}.lua`,
     capabilities: {

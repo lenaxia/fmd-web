@@ -421,3 +421,50 @@ SendError→error. `luaToString` coercion (LuaUtils.pas:206-213 =
 lua_tolstring): strings and numbers coerce, every other type (nil,
 booleans, tables) → '' — never a Lua error. The Pascal `Logger.Send`'s
 MultiLog level is the info level → HostLogRecord `log`.
+
+## Saved page formats (ImgInfos.pas → `jobs/download/image-files.ts`)
+
+A saved page is named by its bytes like FMD2 (`SaveImageStreamToFile` →
+`GetImageStreamExt`, uBaseUnit.pas:2411, ImgInfos.pas:632-639): JPEG,
+PNG, WebP, GIF, BMP, TIFF, checked in FMD2's order; the response
+Content-Type plays no part.
+
+**AVIF pages — a deliberate fmd-web extension beyond FMD2 (story 52).**
+ImgInfos has no AVIF handler, so FMD2 fails an AVIF page ("save
+failed"). fmd-web saves it as `.avif`, because:
+
+- sites in FMD2's own module tree serve AVIF: InkStory.lua:63 sniffs the
+  `ftypavi` signature in its page payloads and RaijinScans.lua:135
+  accepts `.avif` page URLs;
+- fmd-web 0.5.x saved AVIF pages (from an `image/avif` Content-Type);
+  0.6.0 stopped when it moved to FMD2's byte detection, and a release
+  that drops pages it used to save is a worse workflow, not parity.
+
+Detection: an ISOBMFF `ftyp` box (bytes 4-7) whose major brand (bytes
+8-11) or one of its compatible brands (inside the box) is `avif` (still
+image) or `avis` (image sequence). HEIC (`heic`/`mif1` without `avif`)
+and MP4 do not match. The check runs AFTER FMD2's six handlers, so every
+stream FMD2 recognizes keeps FMD2's extension and order; the resume
+probe (`FindImageFile`) looks for `.avif` after FMD2's extensions.
+Packing: ZIP/CBZ store the bytes as-is; EPUB lists the page as
+`image/avif` (not an EPUB core media type — readers without AVIF support
+show no image); PDF refuses AVIF pages with `pack-unsupported-image`
+(re-encode hint), like WebP/GIF/BMP, because the PDF writer embeds
+JPEG/PNG only and never decodes. Covers served as `application/octet-stream`
+that are AVIF are proxied as `image/avif`. Tests:
+`server/test/jobs/download/image-files.test.ts`,
+`runner-image-bytes.test.ts`, `server/test/jobs/packers/packers.test.ts`
+("AVIF pages").
+
+## Module option captions (frmWebsiteOptionCustom.pas → `OptionsEditor.tsx`)
+
+Each `AddOptionCheckBox/Edit/SpinEdit/ComboBox(name, caption, …)` call
+keeps its caption as evaluated in Init (LuaWebsiteModules.pas:757-766 —
+mostly a per-language lookup such as MangaKatana.lua:35
+`lang:get('svrpref')` → "Server preference:"). `GET /api/modules` carries
+it as `options[].caption`; Settings → Sites → Configure labels the option
+with the trimmed caption and falls back to the trimmed name only when it
+is blank (frmWebsiteOptionCustom.pas:255, :262-263). Checked over the
+whole tree by `server/test/engine/registry/sweep.test.ts`: 61 files
+declare options, 60 register offline (MangaPlus fails Init), and all 93
+registered options carry a non-blank caption that is not the key.

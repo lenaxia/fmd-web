@@ -6,6 +6,21 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Module options show their captions; AVIF pages save again (story 52,
+  `tsk-marshy-railroad-restricts`)** — Settings → Sites → Configure
+  labels each option with the module's own caption, as FMD2 does
+  ("Server preference:" for MangaKatana, not the raw key `svrpref`);
+  the key shows only when a module gives no caption. `GET /api/modules`
+  carries it as `options[].caption`. Checked over the whole FMD2 tree:
+  all 93 options of the 60 option-declaring modules that register have
+  a caption. AVIF pages (detected by their `ftyp` box, brand `avif` or
+  `avis`) are saved as `.avif` again, as 0.5.x did — a deliberate
+  extension beyond FMD2, which has no AVIF handler although sites in its
+  tree serve AVIF (docs/COMPAT.md). FMD2's six formats are checked first,
+  unchanged. ZIP/CBZ store AVIF pages, EPUB lists them as `image/avif`,
+  and PDF refuses them like WebP/GIF (re-encode hint). Retires the 0.6.0
+  known issue "AVIF pages are not saved".
+
 - **Formal phase-2 fixes: upgrade seed that never hides new chapters,
   download lane watchdog, one anti-bot solve per site and host (story 48,
   `tsk-meek-flatboat-verifies`)** — a favorite carried over from 0.4.x
