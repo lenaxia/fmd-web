@@ -39,7 +39,7 @@ import type { FavoriteRow, LibraryStore } from '../library/store.js';
 import type { HostPacerPort } from '../host-pacing.js';
 import { doCheck } from './do-check.js';
 import { missingChapters, newChapters } from './diff.js';
-import { matchDownloadedChapters } from './transfer-match.js';
+import { matchDownloadedChapters, titleOfLibraryFileName } from './transfer-match.js';
 
 /**
  * [check-failure] The cause of a failed favorites check: the
@@ -141,17 +141,23 @@ export interface FavoritesEngineDeps {
    */
   readonly onKnownSeed?: (favorite: FavoriteRow, chapters: number, pending?: KnownSeedPending) => void;
   /**
-   * [transfer-seed] The labels (chapter names, or library file names
-   * reduced to them) of the chapters downloaded from a series on a site
-   * — the transfer matches them onto the target site's list. Absent =
-   * nothing carried (hermetic tests that do not exercise it).
+   * [transfer-seed] The canonical ABSOLUTE manga url of `url` on
+   * `moduleId` — the RootURL join POST /api/info applies (FMD2
+   * MaybeFillHost; favorites made from a catalog row store the §5.8
+   * host-relative link, while the downloaded ledger and the library
+   * provenance are keyed by the absolute one). Absent = identity.
    */
-  readonly downloadedChapterLabels?: (moduleId: string, url: string) => readonly string[];
+  readonly canonicalUrl?: (moduleId: string, url: string) => string;
   /**
-   * [transfer-seed] A transfer seeded the target site's list as known:
-   * `known` chapters, `downloaded` of them matched to the old site's
-   * downloads. Absent = silent (the assembly logs it).
+   * [transfer-seed] The library files recorded for a series (absolute
+   * url): their provenance chapter link and file name — the transfer
+   * carries "downloaded" across by link or title (transfer-match.ts).
+   * Absent = only the downloaded ledger is read (hermetic tests).
    */
+  readonly libraryChapters?: (
+    moduleId: string,
+    url: string,
+  ) => ReadonlyArray<{ readonly chapterLink: string | null; readonly fileName: string }>;
   readonly onTransferSeed?: (favorite: FavoriteRow, known: number, downloaded: number) => void;
   /** Wall/fake clock (epoch ms). */
   readonly now?: () => number;
@@ -635,8 +641,10 @@ export class FavoritesEngine {
    *   checked "clear and reload": it replaces it — FMD2's tag-100
    *   re-ingest, :237-240/:282-285/:356-361);
    * - the chapters already downloaded from the old site are matched to
-   *   the target's links by title or chapter number and written to the
-   *   target key's downloaded ledger, so they still read as downloaded;
+   *   the target's links by host-less link or exact (folded) title —
+   *   never a number read out of a title (D1 §5/§7, transfer-match.ts) —
+   *   and written to the target's downloaded ledger under its canonical
+   *   absolute url, so they still read as downloaded;
    * - if the target is unreachable (or lists nothing), the unchecked
    *   transfer still moves the row, marked for the upgrade-seed path:
    *   its first successful check seeds the list instead of diffing it.
@@ -707,10 +715,25 @@ export class FavoritesEngine {
     };
     this.deps.store.deleteFavorite(id);
     this.deps.store.upsertFavorite(reloaded);
-    const labels = this.deps.downloadedChapterLabels?.(fresh.moduleId, fresh.url) ?? [];
-    const matched = matchDownloadedChapters(labels, live);
+    // Both sides on the canonical absolute url (what /api/info reads the
+    // ledger by), whatever form the favorite and the target were stored in.
+    const canonical = this.deps.canonicalUrl ?? ((_moduleId: string, url: string): string => url);
+    const oldUrl = canonical(fresh.moduleId, fresh.url);
+    const targetUrl = canonical(target.moduleId, target.url);
+    const oldUrls = [...new Set([oldUrl, fresh.url])];
+    const files = oldUrls.flatMap((url) => this.deps.libraryChapters?.(fresh.moduleId, url) ?? []);
+    const matched = matchDownloadedChapters(
+      {
+        links: [
+          ...oldUrls.flatMap((url) => splitTextLines(this.deps.store.getDownloadedChapters(fresh.moduleId, url))),
+          ...files.flatMap((file) => (file.chapterLink !== null ? [file.chapterLink] : [])),
+        ],
+        titles: files.map((file) => titleOfLibraryFileName(file.fileName)),
+      },
+      live,
+    );
     if (matched.length > 0) {
-      this.deps.store.setDownloadedChapters(target.moduleId, target.url, linesToText(matched));
+      this.deps.store.setDownloadedChapters(target.moduleId, targetUrl, linesToText(matched));
     }
     this.deps.onTransferSeed?.(reloaded, live.chapterLinks.length, matched.length);
     return reloaded;

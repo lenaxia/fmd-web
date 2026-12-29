@@ -1510,8 +1510,9 @@ const OPERATIONS: readonly RouteOperation[] = [
       'ledger row is NOT touched). [transfer-seed] The target site\'s live chapter list is ' +
       'fetched and seeded as KNOWN either way, so the next check reports 0 new and queues ' +
       'nothing; only chapters the target adds later are new. Chapters already downloaded from ' +
-      'the old site are matched onto the target\'s list by title or chapter number and recorded ' +
-      'as downloaded under the new key. `clearDownloadedList: true` (the tag-100 reload) replaces ' +
+      'the old site are matched onto the target\'s list by host-less chapter link or exact (folded) ' +
+      'title — never a number read from a title — and recorded under the target\'s canonical absolute url ' +
+      'as downloaded. `clearDownloadedList: true` (the tag-100 reload) replaces ' +
       'the stored list with the target\'s list instead of merging, and fails (502, old favorite ' +
       'kept) when the target cannot be fetched; without it an unreachable target still moves ' +
       'the favorite, and its first successful check seeds the list instead of diffing it. ' +

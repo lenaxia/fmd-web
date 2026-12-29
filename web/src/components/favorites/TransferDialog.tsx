@@ -187,7 +187,7 @@ export function TransferDialog(props: {
             known, so the move adds nothing to the Inbox and downloads
             nothing; only chapters the site adds later are new. Chapters
             you already downloaded stay marked as downloaded where the new
-            site has the same chapter number or title. Clearing the list
+            site lists the same chapter link or title. Clearing the list
             only drops the old site&apos;s chapter links.
           </p>
           {transfer.isError ? <ErrorBanner error={transfer.error} /> : null}

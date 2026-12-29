@@ -14,8 +14,12 @@
  * 2. a chapter the new site adds AFTER the transfer is announced once
  *    (and auto-downloaded once);
  * 3. the chapter already downloaded from the old site stays downloaded:
- *    matched on the new site by its chapter number (links differ), it
- *    lands in the new key's downloaded ledger;
+ *    matched on the new site by its host-less link (a mirror) or its exact
+ *    title — never a number read from a title (D1 §5/§7) — it lands in
+ *    the new site's ledger under the CANONICAL ABSOLUTE url /api/info
+ *    reads, although the favorite and the transfer target are stored
+ *    host-relative (catalog links) and the download records absolute
+ *    (review of PR #38: the stubbed-absolute tests hid "0 matched");
  * 4. a transfer while the new site is unreachable still moves the row,
  *    and its first successful check seeds instead of flooding.
  */
@@ -27,17 +31,28 @@ import { SqliteLibraryStore } from '../../../src/jobs/library/store.js';
 import { SqliteInboxService } from '../../../src/runtime/inbox.js';
 import { downloadedChaptersKey, splitTextLines } from '../../../src/jobs/library/merge.js';
 import {
-  chapterLabelOfFileName,
-  chapterNumberOf,
+  chapterLinkKey,
   matchDownloadedChapters,
+  titleOfLibraryFileName,
 } from '../../../src/jobs/favorites/transfer-match.js';
+import { transferSeedPorts } from '../../../src/runtime/manga-url.js';
 import type { NormalizedInfo } from '../../../src/api/services.js';
 import { mkTmpDir, rmDir } from '../helpers.js';
 
 const OLD_MODULE = 'a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8';
 const NEW_MODULE = 'f0e1d2c3b4a5968778695a4b3c2d1e0f';
-const OLD_URL = 'https://old.example/manga/one-piece';
-const NEW_URL = 'https://new.example/series/one-piece';
+// Catalog links — and so the favorite and the transfer target — are
+// HOST-RELATIVE (§5.8); the download lane records the ABSOLUTE url.
+const OLD_ROOT = 'https://old.example';
+const NEW_ROOT = 'https://new.example';
+const OLD_URL = '/manga/one-piece';
+const NEW_URL = '/series/one-piece';
+const OLD_ABS = `${OLD_ROOT}${OLD_URL}`;
+const NEW_ABS = `${NEW_ROOT}${NEW_URL}`;
+const ROOTS = new Map([
+  [OLD_MODULE, OLD_ROOT],
+  [NEW_MODULE, NEW_ROOT],
+]);
 const OLD_KEY = downloadedChaptersKey(OLD_MODULE, OLD_URL);
 const NEW_KEY = downloadedChaptersKey(NEW_MODULE, NEW_URL);
 
@@ -77,9 +92,11 @@ class SitesInfo {
     const ns = Array.from({ length: n }, (_, i) => i + 1);
     // newest first, like most sites
     ns.reverse();
+    // the new site names its chapters differently — except chapter 1,
+    // whose title is the same on both (the exact-title match)
     return moduleId === OLD_MODULE
       ? info(url, ns.map(oldLink), ns.map((k) => `Chapter ${String(k)}`))
-      : info(url, ns.map(newLink), ns.map((k) => `One Piece Ch.${String(k).padStart(3, '0')}`));
+      : info(url, ns.map(newLink), ns.map((k) => (k === 1 ? 'Chapter 1' : `One Piece Ch.${String(k).padStart(3, '0')}`)));
   }
 }
 
@@ -123,10 +140,8 @@ function harness(): {
         return { jobId: String(queued.length) };
       },
     },
-    downloadedChapterLabels: (moduleId, url): readonly string[] =>
-      store
-        .listLibraryRowsForTitle(moduleId, url, [])
-        .map((row): string => chapterLabelOfFileName(row.fileName)),
+    // the assembly's own wiring (runtime/manga-url.ts)
+    ...transferSeedPorts(store, (moduleId) => ROOTS.get(moduleId)),
   });
   return { engine, store, inbox, sites, queued };
 }
@@ -134,14 +149,16 @@ function harness(): {
 /** A followed series on the old site with Chapter 1 already on disk. */
 async function followedWithOneDownload(h: ReturnType<typeof harness>): Promise<void> {
   await h.engine.addFavorite({ moduleId: OLD_MODULE, url: OLD_URL, title: 'One Piece', autoDownload: true });
-  h.store.setDownloadedChapters(OLD_MODULE, OLD_URL, `${oldLink(1)}\n`);
+  // what the download lane records for a manga-page download: the
+  // absolute manga url, the host-relative chapter link
+  h.store.setDownloadedChapters(OLD_MODULE, OLD_ABS, `${oldLink(1)}\n`);
   h.store.recordLibraryFile({
     moduleId: OLD_MODULE,
     manga: 'One Piece',
     fileName: '0005 Chapter 1.cbz',
     path: path.join(dir, 'library', 'One Piece', '0005 Chapter 1.cbz'),
     bytes: 10,
-    mangaUrl: OLD_URL,
+    mangaUrl: OLD_ABS,
     chapterLink: oldLink(1),
   });
 }
@@ -178,13 +195,39 @@ describe('transfer site seeds the new site as known (lens L-01)', (): void => {
     });
   }
 
-  it('the chapter downloaded from the old site stays downloaded on the new one (matched by number, links differ)', async (): Promise<void> => {
+  it('the chapter downloaded from the old site stays downloaded on the new one: relative favorite + target, absolute records', async (): Promise<void> => {
     const h = harness();
     await followedWithOneDownload(h);
     await h.engine.transferFavorite(OLD_KEY, { moduleId: NEW_MODULE, url: NEW_URL, clearDownloadedList: false });
-    expect(splitTextLines(h.store.getDownloadedChapters(NEW_MODULE, NEW_URL))).toEqual([newLink(1)]);
+    // written where POST /api/info reads it: the RootURL-joined absolute url
+    expect(splitTextLines(h.store.getDownloadedChapters(NEW_MODULE, NEW_ABS))).toEqual([newLink(1)]);
     // the old site's ledger row is left alone (same as a plain delete)
-    expect(splitTextLines(h.store.getDownloadedChapters(OLD_MODULE, OLD_URL))).toEqual([oldLink(1)]);
+    expect(splitTextLines(h.store.getDownloadedChapters(OLD_MODULE, OLD_ABS))).toEqual([oldLink(1)]);
+  });
+
+  it('a mirror (same paths, other host) matches by host-less link — names differ', async (): Promise<void> => {
+    const h = harness();
+    await h.engine.addFavorite({ moduleId: OLD_MODULE, url: OLD_URL, title: 'One Piece' });
+    // the old ledger holds absolute chapter links (a favorites auto-download)
+    h.store.setDownloadedChapters(OLD_MODULE, OLD_URL, `${OLD_ROOT}${newLink(3)}\n`);
+    await h.engine.transferFavorite(OLD_KEY, { moduleId: NEW_MODULE, url: NEW_URL, clearDownloadedList: false });
+    expect(splitTextLines(h.store.getDownloadedChapters(NEW_MODULE, NEW_ABS))).toEqual([newLink(3)]);
+  });
+
+  it('no number is read from a title: "Chapter 2" on disk does not mark "One Piece Ch.002"', async (): Promise<void> => {
+    const h = harness();
+    await h.engine.addFavorite({ moduleId: OLD_MODULE, url: OLD_URL, title: 'One Piece' });
+    h.store.recordLibraryFile({
+      moduleId: OLD_MODULE,
+      manga: 'One Piece',
+      fileName: '0004 Chapter 2.cbz',
+      path: path.join(dir, 'library', 'One Piece', '0004 Chapter 2.cbz'),
+      bytes: 10,
+      mangaUrl: OLD_ABS,
+      chapterLink: oldLink(2),
+    });
+    await h.engine.transferFavorite(OLD_KEY, { moduleId: NEW_MODULE, url: NEW_URL, clearDownloadedList: false });
+    expect(h.store.getDownloadedChapters(NEW_MODULE, NEW_ABS)).toBe('');
   });
 
   it('a transfer while the new site is unreachable still moves the row; its first good check seeds, never floods', async (): Promise<void> => {
@@ -217,31 +260,28 @@ describe('transfer site seeds the new site as known (lens L-01)', (): void => {
   });
 });
 
-describe('transfer-match (chapter identity across sites)', (): void => {
-  it('reads chapter numbers after a keyword, or a bare number', (): void => {
-    expect(chapterNumberOf('Chapter 12')).toBe('12');
-    expect(chapterNumberOf('One Piece Ch.012.50')).toBe('12.5');
-    expect(chapterNumberOf('Vol.3 Chapter 1045: The Peak')).toBe('1045');
-    expect(chapterNumberOf('Episode 7')).toBe('7');
-    expect(chapterNumberOf('ch-3')).toBe('3');
-    expect(chapterNumberOf('42')).toBe('42');
-    expect(chapterNumberOf('Prologue')).toBeUndefined();
-    expect(chapterNumberOf('Chapters of Fate 9')).toBeUndefined();
+describe('transfer-match (link or title identity — no title parsing)', (): void => {
+  it('chapterLinkKey is RemoveHostFromURL + ASCII fold', (): void => {
+    expect(chapterLinkKey('https://Old.Example/Manga/X/c1')).toBe('/manga/x/c1');
+    expect(chapterLinkKey('//cdn.example/manga/x/c1?p=2')).toBe('/manga/x/c1?p=2');
+    expect(chapterLinkKey('/manga/x/c1')).toBe('/manga/x/c1');
   });
 
-  it('strips the default numbering prefix and the archive extension off a library file name', (): void => {
-    expect(chapterLabelOfFileName('0001 Chapter 1.cbz')).toBe('Chapter 1');
-    expect(chapterLabelOfFileName('Chapter 1.pdf')).toBe('Chapter 1');
-    expect(chapterLabelOfFileName('0007 12.cbz')).toBe('12');
+  it('a library file name gives back the title it renders (our numbering prefix + extension off)', (): void => {
+    expect(titleOfLibraryFileName('0001 Chapter 1.cbz')).toBe('Chapter 1');
+    expect(titleOfLibraryFileName('Chapter 1.pdf')).toBe('Chapter 1');
   });
 
-  it('matches by folded title, else by number; nothing for unreadable labels', (): void => {
+  it('matches by host-less link, else by folded title; nothing otherwise', (): void => {
     const live = {
-      chapterLinks: ['l3', 'l2', 'l1', 'lp'],
+      chapterLinks: ['/s/x/3', '/s/x/2', '/s/x/1', '/s/x/p'],
       chapterNames: ['Ch. 3', 'Ch. 2', 'Ch. 1', 'Prologue: Romance Dawn'],
     };
-    expect(matchDownloadedChapters(['Chapter 1', 'Prologue - Romance Dawn'], live)).toEqual(['l1', 'lp']);
-    expect(matchDownloadedChapters(['Side story'], live)).toEqual([]);
-    expect(matchDownloadedChapters([], live)).toEqual([]);
+    expect(matchDownloadedChapters({ links: ['https://m.example/s/x/2'], titles: ['Prologue - Romance Dawn'] }, live)).toEqual([
+      '/s/x/2',
+      '/s/x/p',
+    ]);
+    expect(matchDownloadedChapters({ links: [], titles: ['Chapter 1'] }, live)).toEqual([]);
+    expect(matchDownloadedChapters({ links: [], titles: [] }, live)).toEqual([]);
   });
 });

@@ -12,8 +12,10 @@ semver (0.x = pre-1.0 development line).
   new site's whole backlog into "new": the transfer fetches the new
   site's chapter list and stores it as already known, so the next check
   reports 0 new and queues nothing, and only chapters the site adds later
-  are announced (once); chapters already downloaded are not downloaded
-  again. The "Clear downloaded chapter list" box still defaults to off;
+  are announced (once). Chapters already downloaded from the old site
+  stay marked downloaded on the new one when it lists the same chapter
+  link (a mirror) or the same chapter title; no chapter number is ever
+  read from a title. The "Clear downloaded chapter list" box still defaults to off;
   the dialog now says what the move does. If the new site cannot be
   reached, the favorite still moves and its first good check seeds the
   list instead. A favorite whose check fails now says so: the row shows

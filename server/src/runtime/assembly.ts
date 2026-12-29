@@ -134,7 +134,7 @@ import { runRootUrlProbe, type AvailabilitySink } from '../engine/facade.js';
 import { SqliteFavoritesService } from './favorites-service.js';
 import { SqliteInboxService } from './inbox.js';
 import { FavoritesEngine } from '../jobs/favorites/engine.js';
-import { chapterLabelOfFileName } from '../jobs/favorites/transfer-match.js';
+import { transferSeedPorts } from './manga-url.js';
 import {
   DEFAULT_INTERVAL_MS,
   DEFAULT_JITTER_MS,
@@ -1605,14 +1605,13 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
           : `favorites: known-chapter seed for ${favorite.mangaKey} (favorite from before 0.5.0, or transferred while its new site was unreachable): ${String(chapters)} chapter(s) marked known (${String(pending.known)} seeded of the ${String(pending.bar)} stored${pending.agrees ? '' : ', the listing added chapters'}) — the next check seeds again`,
       );
     },
-    // [transfer-seed] the old site's downloads, as chapter labels (the
-    // library files recorded for the series) — a transfer matches them
-    // onto the target site's chapter list.
-    downloadedChapterLabels: (moduleId, url): readonly string[] =>
-      libraryStore
-        .listLibraryRowsForTitle(moduleId, url, [])
-        .filter((row): boolean => row.state !== 'missing')
-        .map((row): string => chapterLabelOfFileName(row.fileName)),
+    // [transfer-seed] the /api/info RootURL join (one canonical absolute
+    // url for the ledger) and the series' library files (provenance link
+    // + file name) — a transfer carries "downloaded" by link or title.
+    ...transferSeedPorts(
+      libraryStore,
+      (moduleId): string | undefined => moduleRows.find((module): boolean => module.id === moduleId)?.rootURL,
+    ),
     onTransferSeed: (favorite, known, downloaded): void => {
       log(
         `favorites: transfer to ${favorite.mangaKey}: ${String(known)} chapter(s) on the new site marked known (none reported as new), ${String(downloaded)} matched to chapters already downloaded`,
