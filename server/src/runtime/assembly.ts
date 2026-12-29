@@ -694,12 +694,14 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     ...(config.dbApiBase !== undefined ? { apiBase: config.dbApiBase } : {}),
     fetchImpl: platformFetch.fetch,
     // The update check re-verifies every catalog this instance holds —
-    // the bootstrap list AND user-installed ones (NEW-2).
+    // bootstrap-installed AND user-installed ones (NEW-2).
     knownCatalogIds: (): readonly string[] => catalogIdsToRefresh(),
   });
-  const catalogIdsToRefresh = (): readonly string[] => [
-    ...new Set([...config.bootstrapCatalogIds, ...catalogSync.installedIds()]),
-  ];
+  // INSTALLED ids only (story 43): a configured bootstrap id that is not
+  // installed is no refresh target — "Sync all" and the update check
+  // must not install a starter catalog on a data dir past its first run
+  // (the first-run bootstrap installs its own list directly).
+  const catalogIdsToRefresh = (): readonly string[] => catalogSync.installedIds();
   // NEW-4: tmp/ only holds in-flight archives — anything here now is
   // crash residue from a previous process.
   const tmpSwept = catalogSync.sweepTempDir();

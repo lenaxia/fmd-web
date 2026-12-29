@@ -218,6 +218,26 @@ audit follow-ups) and story 38 (v0.5.0 audit follow-ups, P3).
 
 ### Fixed
 
+- **Fixed: starter catalogs install on a fresh data dir only (story 43,
+  `tsk-modest-octave-tints`; v0.6.0 pre-tag audit GAP 1)** — the first
+  boot on a 0.5.0 data dir installed the new starter catalogs
+  (MangaKatana, MangaKakalot, MangaNato, about 38 MB from FMD2-DB), and
+  with FMD2-DB unreachable `/readyz` stayed 503 indefinitely under a
+  "First-run bootstrap running" banner. The bootstrap now records its
+  first run in `<data dir>/bootstrap-state.json`: a genuinely empty data
+  dir installs the configured starters (an interrupted first bootstrap
+  still retries them, on the next attempt or boot); any data dir that
+  already holds modules or catalogs — every 0.5.0 one — is recorded as
+  bootstrapped and never auto-installs a configured catalog again,
+  including after a defaults-list or `FMD_BOOTSTRAP_CATALOGS` change. An
+  upgraded instance is ready without FMD2-DB. "Sync all catalogs"
+  refreshes installed catalogs only. A restart's `/readyz` reason reads
+  `startup: …` and the banner "Starting up" (only a first run says
+  "First-run bootstrap running"). Install new starters from Settings →
+  Sites. Also from the audit: a job whose hook was refused by the
+  outbound policy now says so in its error, not just "GetPageNumber
+  failed".
+
 - **Fixed: cross-PR integration follow-ups — outbound refusals typed
   as `policy`, `failureCause` on `job.failed` (story 41,
   `tsk-basic-garden-rambles`)** — a module request refused because its

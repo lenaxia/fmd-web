@@ -234,6 +234,10 @@ describe('typed failure causes: set at the source, persisted, grouped by triage'
       ['policy', 'engine_fault'], // ...nor the module, when it refused a module hop
     ]);
     expect(groupOf(legacy.id)).toBe('module_broken'); // text fallback
+    // v0.6.0 audit P3: the user-visible error of a policy-refused hook
+    // names the refusal (it used to read only "GetPageNumber failed").
+    expect(queue.get(ids[8] as string)?.error).toMatch(/^GetPageNumber failed: a request was refused by this server's outbound policy/);
+    expect(queue.get(ids[1] as string)?.error).toBe('GetPageNumber failed');
     const job = snapshot.groups.flatMap((g) => g.sites.flatMap((s) => s.jobs)).find((j) => j.id === ids[2]);
     expect(job?.failureCause).toBe('antibot');
     expect(snapshot.groups.flatMap((g) => g.sites.flatMap((s) => s.jobs)).find((j) => j.id === legacy.id)?.failureCause).toBeNull();

@@ -167,6 +167,11 @@ function BootstrapBanner(): ReactElement | null {
     return null;
   }
   const stage = status.isError ? 'connecting to the server…' : (status.data?.reason ?? 'connecting to the server…');
+  // A restart or upgrade reports `startup…` (story 43); only a fresh data
+  // dir's first bootstrap reports `bootstrap…`. Until the server answers
+  // (connecting) the label stays as it was.
+  const label = stage.startsWith('startup') ? 'Starting up' : 'First-run bootstrap running';
+  const shown = stage.replace(/^startup: /, '');
   return (
     <div
       role="status"
@@ -174,7 +179,7 @@ function BootstrapBanner(): ReactElement | null {
       data-testid="bootstrap-status"
       className="border-b border-primary/50 bg-surface px-4 py-2 text-sm text-foreground"
     >
-      First-run bootstrap running: {stage}
+      {label}: {shown}
     </div>
   );
 }

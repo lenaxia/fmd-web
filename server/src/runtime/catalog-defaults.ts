@@ -11,8 +11,12 @@
  * fmd-web also returned full chapter lists for all three (story 29
  * evidence). Chapter DOWNLOADS are NOT verified: from the story-29
  * sandbox MangaKakalot / MangaNato chapter pages answered a Cloudflare
- * challenge, and MangaKatana fails in our engine's page-list parse
- * (story 36 fixes that; CHANGELOG known issue).
+ * challenge. MangaKatana's page list now resolves (story 36: liberal
+ * json(), checked offline against the recorded chapter page).
+ *
+ * The list is a FIRST-RUN install only (story 43): changing it never
+ * installs anything on a data dir that already bootstrapped
+ * (bootstrap.ts BOOTSTRAP_STATE_FILE).
  *
  * SFW BY DEFAULT (owner decision, ROADMAP-1.0 / story 29): no adult
  * catalog ships in the starter set — a first run must not surprise

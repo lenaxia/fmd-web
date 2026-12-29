@@ -792,7 +792,7 @@ sidecar request itself (compose network).
 | `engine_oom` failures / RSS near budget | Engine pool memory (§5.12: 2 GB default budget) | Watch `fmd_engine_pool_rss_bytes` + GC counters; reduce concurrent downloads (queue concurrency per lane); pack failures under memory pressure are retryable by design (D16) |
 | Pack failures (`fmd_job_failures_total{kind="pack"}`) | Packer hit its 512 MB per-job budget or disk full (D16) | Check disk headroom under `library/`; retry the job — packing restarts from persisted markers; persistent failures on one chapter → inspect the page set size |
 | Sync rate-limit (403/429 in sync logs, batch stalls) | GitHub rate budget exhausted (§6.1: 10 req/s, burst 50) | The batch stops CLEANLY — pending catalog ids stay in `data/sync/catalog-batch.json`; wait for the rate window, then `POST /api/sync/catalog/all` resumes from ETags (unchanged blobs skip). Never loop-retry inside the window |
-| /readyz 503 `bootstrap: …` / `bootstrap failed (attempt N): … — retrying in Ns` | D20 first-run bootstrap still running, or failed and backing off | The bootstrap retries ON ITS OWN — indefinitely, capped exponential backoff 1.5 s → 60 s, until it succeeds or SIGTERM (`/healthz` stays 200, so the container is not restarted, and does not need to be). The reason carries the last failure: fix upstream reachability (GitHub codeload / FMD2-DB) and the next retry (≤ 60 s) completes it; stages already installed are skipped |
+| /readyz 503 `bootstrap: …` / `bootstrap failed (attempt N): … — retrying in Ns` (a restart: `startup: …` / `startup failed (attempt N): …`) | D20 first-run bootstrap (or a restart's startup) still running, or failed and backing off | The bootstrap retries ON ITS OWN — indefinitely, capped exponential backoff 1.5 s → 60 s, until it succeeds or SIGTERM (`/healthz` stays 200, so the container is not restarted, and does not need to be). The reason carries the last failure: fix upstream reachability (GitHub codeload / FMD2-DB) and the next retry (≤ 60 s) completes it; stages already installed are skipped |
 | `/api/info` 502 `… loopback transport refuses non-loopback host: <host> — set FMD_HTTP_ALLOW_HOSTS …` (boot log: `egress: FMD_HTTP_ALLOW_HOSTS unset — …`) | The module HTTP allow-list is empty: loopback-only, every live site call refused | Set `FMD_HTTP_ALLOW_HOSTS='*'` (the image + `docker/compose.yml` default) or a csv including `<host>` (and the site's image CDN), then restart. The process twin (`node server/dist/src/runtime-entry.js`) has no default |
 | /readyz 503 `catalogs (…): file is not a database` | Catalog file corrupted (partial copy, bad restore) | /healthz stays 200 — do NOT restart-loop. Re-sync that catalog: `POST /api/sync/catalog/<ID>` (a missing/corrupt installed copy drops its stored ETag and is fetched unconditionally, then re-installed atomically), or restart (the bootstrap re-syncs a bootstrap catalog whose db does not verify), or full restore from backup (see Backup/restore) |
 | Catalog sync `failed` with `invalid-catalog: <reason>` | The downloaded catalog failed the pre-install probe (zero-byte, not SQLite, `quick_check` failure, no `masterlist` table) | Nothing was replaced: the previous catalog (if any) keeps serving. The batch keeps the old ETag, so the next sync retries the upstream file; persistent failures = a broken FMD2-DB upload upstream |
@@ -856,6 +856,15 @@ A green run leaves no trace artifacts (retained on failure only).
   registry sweep; catalogs listed in `FMD_BOOTSTRAP_CATALOGS` (csv)
   without an install receipt → §6.1 commits check + blob sync. Every
   stage skips when its artifact is installed, so restarts resume.
+  Catalogs are installed on the FIRST RUN only (story 43):
+  `data/bootstrap-state.json` is written `pending` before the first
+  sync of an empty data dir and `complete` when it finishes; a data dir
+  with modules or catalogs but no marker (0.5.0 and older) is adopted as
+  `complete`. Past the first run a listed catalog is only REPAIRED (its
+  receipt or db is on disk but does not verify), never installed, so
+  readiness does not depend on FMD2-DB; `/readyz` reasons read
+  `startup: …` instead of `bootstrap: …`. Deleting the marker on a
+  populated dir re-adopts it; it never triggers a re-install.
   A failed bootstrap is retried indefinitely with capped exponential
   backoff (1.5 s doubling to 60 s; `BootstrapRunner.runUntilDone`)
   until done or SIGTERM — the first retry covers compose start-order

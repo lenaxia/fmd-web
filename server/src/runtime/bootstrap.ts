@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ReadinessStatus } from '@fmd/contract';
 import { recoverModuleTree } from '../sync/modules/swap.js';
@@ -32,7 +32,36 @@ import { recoverModuleTree } from '../sync/modules/swap.js';
  * /api/sync/catalog/… afterwards). The runtime pairs the flag with
  * dropping the lua-tree readiness check, so /readyz is green on an
  * empty data dir.
+ *
+ * Starter catalogs are a FIRST-RUN-ONLY install (story 43, the v0.6.0
+ * pre-tag audit GAP 1). Pre-fix every boot synced each configured id
+ * without a receipt, so changing the default list (story 29) made the
+ * first 0.6.0 boot on a 0.5.0 data dir download the new starters — and
+ * with FMD2-DB unreachable /readyz stayed 503 forever. The decision is
+ * persisted in `bootstrap-state.json` (BOOTSTRAP_STATE_FILE):
+ * - no marker + a genuinely empty data dir (no lua tree, no
+ *   sync-state.json, no catalog receipt or db) → `pending` is written
+ *   BEFORE any sync, so an interrupted first bootstrap still installs
+ *   the starters on the next attempt or boot; a completed catalogs
+ *   stage flips it to `complete`;
+ * - no marker + anything installed (every data dir from 0.5.0 or older,
+ *   which never wrote one) → adopted as `complete`; nothing installed;
+ * - `complete` → the configured ids are never auto-installed again,
+ *   including after a defaults-list change. Only REPAIR remains: a
+ *   configured id whose receipt or db is on disk but does not verify is
+ *   re-synced (TLA SyncInstall F9). New catalogs are installed from
+ *   Settings → Sites.
  */
+
+/** Data-dir file that records whether the first-run bootstrap finished. */
+export const BOOTSTRAP_STATE_FILE = 'bootstrap-state.json';
+
+interface BootstrapStateFile {
+  readonly state: 'pending' | 'complete';
+  readonly updatedAt: string;
+  /** true when an existing pre-marker data dir was adopted as bootstrapped. */
+  readonly adopted?: boolean;
+}
 
 export interface BootstrapDeps {
   /** Data dir (receipt/tree existence = the empty-dir test). */
@@ -50,7 +79,8 @@ export interface BootstrapDeps {
   readonly bootRegistry: () => Promise<{ source: string; modules: number }>;
   /** Catalog sync for one id (fetch 7z → extract → install). */
   readonly syncCatalog: (id: string) => Promise<{ state: string; error?: string }>;
-  /** Catalog ids the bootstrap installs (FMD_BOOTSTRAP_CATALOGS). */
+  /** Catalog ids the bootstrap installs (FMD_BOOTSTRAP_CATALOGS) — on the
+   * data dir's first run only; later boots only repair them. */
   readonly catalogIds: readonly string[];
   /**
    * Does the installed catalog verify (db exists, opens, matches its
@@ -153,17 +183,34 @@ export class BootstrapRunner {
   /** Wakes a pending backoff sleep (cancel()). */
   private wake: (() => void) | undefined;
   private cancelRequested = false;
+  /**
+   * Is this the data dir's first-run bootstrap (starter catalogs are
+   * installed)? Read-only guess at construction (so /readyz words the
+   * very first probe right), settled — and persisted — by run().
+   */
+  private firstRun: boolean;
 
-  constructor(private readonly deps: BootstrapDeps) {}
+  constructor(private readonly deps: BootstrapDeps) {
+    const marker = this.readStateFile();
+    this.firstRun = marker !== undefined ? marker.state === 'pending' : this.dataDirEmpty();
+  }
+
+  /** True while this boot is the data dir's first-run bootstrap. */
+  get isFirstRun(): boolean {
+    return this.firstRun;
+  }
 
   /** The /readyz probe input while bootstrap runs. */
   readiness(): ReadinessStatus {
+    // A restart / upgrade is not a "first run": its reasons say
+    // `startup` so neither the operator nor the SPA banner reads it as one.
+    const label = this.firstRun ? 'bootstrap' : 'startup';
     switch (this.stage) {
       case 'idle':
       case 'modules':
       case 'registry':
       case 'catalogs': {
-        const base = `bootstrap: ${this.stage === 'idle' ? 'starting' : this.stage}…`;
+        const base = `${label}: ${this.stage === 'idle' ? 'starting' : this.stage}…`;
         // A retry in flight keeps the previous failure visible — the
         // operator sees WHY it is on attempt N, not just a stage name.
         return this.failedAttempts > 0
@@ -179,14 +226,14 @@ export class BootstrapRunner {
           return {
             ready: false,
             reason:
-              `bootstrap failed (attempt ${String(this.failedAttempts)}): ${this.failure ?? 'unknown error'}` +
+              `${label} failed (attempt ${String(this.failedAttempts)}): ${this.failure ?? 'unknown error'}` +
               ` — retrying in ${String(seconds)}s (capped backoff; retries until it succeeds)`,
           };
         }
-        return { ready: false, reason: `bootstrap failed: ${this.failure ?? 'unknown error'}` };
+        return { ready: false, reason: `${label} failed: ${this.failure ?? 'unknown error'}` };
       }
       case 'cancelled':
-        return { ready: false, reason: 'bootstrap cancelled (shutdown)' };
+        return { ready: false, reason: `${label} cancelled (shutdown)` };
       case 'done':
         return { ready: true };
     }
@@ -209,6 +256,7 @@ export class BootstrapRunner {
       return;
     }
     try {
+      this.firstRun = this.settleFirstRun();
       this.enter('modules');
       await this.pace();
       // F3: a crash between the swap's two renames leaves no lua/ and the
@@ -256,16 +304,30 @@ export class BootstrapRunner {
 
       this.enter('catalogs');
       await this.pace();
-      // Only ids without an install receipt are synced — and the §6.1
+      // Only ids without a verified install are synced — and the §6.1
       // update check fires once, before the first blob sync (a fully
-      // populated data dir makes zero upstream traffic).
+      // populated data dir makes zero upstream traffic). After the first
+      // run a configured id is never INSTALLED, only REPAIRED (receipt
+      // or db on disk that does not verify): see BOOTSTRAP_STATE_FILE.
       const toSync: string[] = [];
+      const notInstalled: string[] = [];
       for (const id of this.deps.catalogIds) {
         if (this.catalogInstalled(id)) {
           this.deps.log(`bootstrap: catalog ${id} already installed — sync skipped`);
           continue;
         }
+        if (!this.firstRun && !this.catalogOnDisk(id)) {
+          notInstalled.push(id);
+          continue;
+        }
         toSync.push(id);
+      }
+      if (notInstalled.length > 0) {
+        this.deps.log(
+          `bootstrap: ${String(notInstalled.length)} configured catalog(s) not installed on this data dir ` +
+            `(${notInstalled.join(', ')}) — starter catalogs install on the first run only; ` +
+            'install them from Settings → Sites',
+        );
       }
       if (toSync.length > 0) {
         const check = await this.deps.checkCatalogUpdates();
@@ -285,6 +347,9 @@ export class BootstrapRunner {
         this.deps.log(`bootstrap: catalog ${id} ${result.state}`);
       }
       this.checkCancelled();
+      if (this.firstRun) {
+        this.writeStateFile({ state: 'complete', updatedAt: new Date().toISOString() });
+      }
       this.stage = 'done';
       this.deps.log(`bootstrap: done (${String(this.deps.catalogIds.length)} catalog(s) configured)`);
     } catch (error: unknown) {
@@ -441,5 +506,86 @@ export class BootstrapRunner {
     }
     const catalogs = join(this.deps.dataDir, 'catalogs');
     return existsSync(join(catalogs, `${id}.meta.json`)) && existsSync(join(catalogs, `${id}.db`));
+  }
+
+  /** A receipt or a db for `id` is on disk (installed once, maybe broken). */
+  private catalogOnDisk(id: string): boolean {
+    const catalogs = join(this.deps.dataDir, 'catalogs');
+    return existsSync(join(catalogs, `${id}.meta.json`)) || existsSync(join(catalogs, `${id}.db`));
+  }
+
+  /**
+   * Never bootstrapped: no lua tree, no module sync state, no catalog
+   * receipt or db. app.db does not count — the runtime opens it before
+   * the bootstrap runs, on every boot.
+   */
+  private dataDirEmpty(): boolean {
+    const dir = this.deps.dataDir;
+    if (existsSync(join(dir, 'lua', 'modules')) || existsSync(join(dir, 'sync-state.json'))) {
+      return false;
+    }
+    let names: string[];
+    try {
+      names = readdirSync(join(dir, 'catalogs'));
+    } catch {
+      return true;
+    }
+    return !names.some((name) => name.endsWith('.meta.json') || name.endsWith('.db'));
+  }
+
+  /** Decide (once per data dir) and persist whether this is the first run. */
+  private settleFirstRun(): boolean {
+    const marker = this.readStateFile();
+    if (marker !== undefined) {
+      return marker.state === 'pending';
+    }
+    const now = new Date().toISOString();
+    if (this.dataDirEmpty()) {
+      // Written BEFORE any sync: an interrupted first bootstrap stays a
+      // first run on the next attempt (and the next boot).
+      this.writeStateFile({ state: 'pending', updatedAt: now });
+      return true;
+    }
+    this.writeStateFile({ state: 'complete', updatedAt: now, adopted: true });
+    this.deps.log(
+      'bootstrap: existing data dir (bootstrapped before this version) — recorded as bootstrapped; ' +
+        'starter catalogs are not auto-installed on it',
+    );
+    return false;
+  }
+
+  private readStateFile(): BootstrapStateFile | undefined {
+    let raw: string;
+    try {
+      raw = readFileSync(join(this.deps.dataDir, BOOTSTRAP_STATE_FILE), 'utf8');
+    } catch {
+      return undefined;
+    }
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed === 'object' && parsed !== null) {
+        const state = (parsed as { state?: unknown }).state;
+        if (state === 'pending' || state === 'complete') {
+          return parsed as BootstrapStateFile;
+        }
+      }
+    } catch {
+      // unreadable → decided again from the data dir's contents
+    }
+    return undefined;
+  }
+
+  private writeStateFile(state: BootstrapStateFile): void {
+    const file = join(this.deps.dataDir, BOOTSTRAP_STATE_FILE);
+    const tmp = `${file}.tmp`;
+    try {
+      writeFileSync(tmp, `${JSON.stringify(state)}\n`);
+      renameSync(tmp, file);
+    } catch (error: unknown) {
+      this.deps.log(
+        `bootstrap: WARNING — could not record the bootstrap state in ${BOOTSTRAP_STATE_FILE}: ` +
+          (error instanceof Error ? error.message : String(error)),
+      );
+    }
   }
 }
