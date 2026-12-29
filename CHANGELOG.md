@@ -378,6 +378,15 @@ audit follow-ups) and story 38 (v0.5.0 audit follow-ups, P3).
   logged with its count, including WebSocket peers that never answer
   the close frame. The flush always runs within ~5.5 s of SIGTERM.
 
+- **USER-GUIDE quickstart matches the shipped stack (story 42,
+  `tsk-retro-porcupine-tramps`; 0.5.0 post-audit P2-1).** The guide said
+  `docker compose -f docker/compose.yml up --build` serves
+  `http://localhost:3000`. Since 0.5.0 the compose stack publishes only
+  the bundled Caddy proxy, on `127.0.0.1:8080`, so `:3000` answered
+  nothing. Its no-Docker snippet also left out `FMD_HTTP_ALLOW_HOSTS='*'`,
+  which the process twin needs for any live site call. Both are fixed,
+  and the snippet as written boots to a working search.
+
 ### Security
 
 - **Security: outbound hardening II — DNS-resolved private addresses,
