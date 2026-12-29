@@ -71,6 +71,7 @@ import { ImportFavoritesDialog } from '../components/favorites/ImportFavoritesDi
 import { SaveToDialog } from '../components/favorites/SaveToDialog';
 import { DeleteFavoriteDialog } from '../components/favorites/DeleteFavoriteDialog';
 import { routeToHash } from '../router';
+import { userGuideHref } from '../docs-links';
 
 function NewChapterBadge(props: { count: number }): ReactElement | null {
   if (props.count <= 0) {
@@ -544,7 +545,7 @@ export function FavoritesPage(): ReactElement {
             finds.
           </p>
           <p>
-            The <a className="underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center" href="docs/USER-GUIDE.md#favorites-lifecycle">favorites lifecycle guide</a> walks through checks, the new-chapters sheet, transfers and imports.
+            The <a className="underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center" href={userGuideHref('favorites-lifecycle')}>favorites lifecycle guide</a> walks through checks, the new-chapters sheet, transfers and imports.
           </p>
         </EmptyState>
       )

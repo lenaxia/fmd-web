@@ -1,0 +1,69 @@
+name: screenshots
+
+# README screenshots (docs/screenshots/*.png) from the e2e FIXTURE app:
+# web/e2e/docs-screenshots.spec.ts drives the real SPA on the vite dev
+# server with every API call answered by web/e2e/fixtures.ts — no live
+# site, no real server. The PNGs are uploaded as the `readme-screenshots`
+# artifact; a maintainer downloads it and commits the files. Same rule
+# as the visual baselines: commit only amd64 CI captures, never a dev
+# sandbox (arm64) run. Same container and font set as gates.yml, so the
+# text rasterizes like the certified visual fixtures.
+#
+# Runs on demand, and on a pull request that changes the capture itself
+# (so a changed script is proven before it merges). Read-only: nothing
+# is committed or published here.
+
+on:
+  workflow_dispatch: {}
+  pull_request:
+    branches:
+      - main
+    paths:
+      - web/e2e/docs-screenshots.spec.ts
+      - web/playwright.screenshots.config.ts
+      - .github/workflows/screenshots.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screenshots-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    container:
+      image: node:24-bookworm@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Install Playwright chromium + the capture font set (as gates.yml)
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends fonts-dejavu-core
+          node_modules/.bin/playwright install --with-deps chromium
+          apt-get purge -y fonts-liberation fonts-unifont fonts-noto-color-emoji
+          fc-cache -fs >/dev/null
+          echo "arch: $(uname -m)"
+          fc-list | sed 's/:.*//' | sort -u
+
+      - name: Capture (web/e2e/docs-screenshots.spec.ts → docs/screenshots/)
+        run: |
+          npm run e2e:screenshots -w @fmd/web
+          ls -l docs/screenshots/
+          sha256sum docs/screenshots/*.png
+
+      - name: Upload the screenshots
+        uses: actions/upload-artifact@v7
+        with:
+          name: readme-screenshots
+          path: docs/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 30

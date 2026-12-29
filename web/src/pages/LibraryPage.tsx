@@ -61,6 +61,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { cn } from 'cn';
 import { formatFavoriteDate } from '../components/favorites/FavoritesColumns';
+import { userGuideHref } from '../docs-links';
 
 const LIBRARY_ROUTE: Route = { name: 'library', query: {} };
 
@@ -463,7 +464,7 @@ export function LibraryPage(): ReactElement {
           <EmptyState title="No chapters downloaded yet">
             <p>Finished downloads land here as packed archives (Browse → pick a title → Download).</p>
             <p>
-              The <a className="underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center" href="docs/USER-GUIDE.md#library">library guide</a> explains formats and retrieving files.
+              The <a className="underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center" href={userGuideHref('library')}>library guide</a> explains formats and retrieving files.
             </p>
           </EmptyState>
         )

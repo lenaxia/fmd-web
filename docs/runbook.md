@@ -53,14 +53,26 @@ surface first, then the procedures.
   Scrape with any Prometheus; alert on queue-depth-per-lane growth and
   `fmd_job_failures_total{kind="worker_stalled"}` deltas.
 
-## Logs (§4, structured JSON)
+## Logs (§4, structured JSON + plain lines)
 
-- One JSON object per line on stdout:
+The log is MIXED — parse it line by line and keep what parses:
+
+- Structured lines: one JSON object per line on stdout,
   `{ "ts": RFC3339, "level": debug|info|warn|error, "msg", "module"?,
-  "event"?, … }`. `module` is the 32-hex module id — filter/group by it
-  to correlate a site module's engine calls (`jq 'select(.module=="…")'`).
-- The legacy `fmd: …` plain lines (bootstrap stages, SIGTERM drain)
-  remain for compose log assertions; everything new is structured.
+  "event"?, … }` (`job_failed`, `audit`, `expression_failure`,
+  `library_path_migration`, …). `module` is the 32-hex module id —
+  filter/group by it to correlate a site module's engine calls. Settings
+  → Diagnostics switches them off or raises the minimum level, live
+  (at `warn` the `info`-level `audit` lines are dropped too).
+- Plain `fmd: …` lines on stdout — still the majority of a normal boot:
+  bootstrap/startup stages, the egress and auth posture, the network
+  guard, favorites checks, the SIGTERM drain. They are always written
+  (the Diagnostics switch does not apply) and compose log assertions
+  key on them.
+- Bare `[http-transport] …` (transport errors, timeouts) and
+  `[engine-thread] …` lines on stderr, without a module or host field.
+- Read the JSON part with `jq -R 'fromjson? | select(.module=="…")'`
+  (`-R` + `fromjson?` skips the plain lines).
 - **Expression-failure WARN dedup (§5.6 review bound)**: modules fail
   XPath/JSON expressions by design (swallowed, FMD2 Eval semantics).
   Each `(module, expression-template)` pair emits AT MOST ONE WARN per
@@ -229,10 +241,11 @@ done
 # a torn read; the .backup snapshot already contains their content.
 ```
 
-In-code (`server/test/observability/backup-restore.test.ts`):
-`backupDataDir({ dataDir, backupDir })` / `restoreDataDir({ backupDir,
-dataDir }).valid` in `server/src/observability/backup.ts` — the same
-online backup plus the `/readyz` checks as restore validation.
+(For contributors: the same online backup plus the `/readyz` checks
+as restore validation exist as library functions,
+`server/src/observability/backup.ts`, exercised by
+`server/test/observability/backup-restore.test.ts`; there is no CLI
+for them — the commands above are the operator procedure.)
 
 ## Release (tag push)
 
@@ -776,13 +789,46 @@ sidecar request itself (compose network).
   TLS-over-tunnel (SOCKS4(a)/SOCKS5), TLS-verified with SNI; SOCKS5
   gets RFC 1929 auth subnegotiation; SOCKS4 uses the 4a hostname form.
 
+## Headless alerting: webhook, inbox, triage
+
+The pipe runs with no screen open; these are the three places it
+reports to. Full payloads and the cookbook: docs/API.md (§ *Webhook*,
+inbox and triage routes).
+
+- **Webhook** (at most one): Settings → Webhook or `PUT
+  /api/settings/webhook` (`url`, optional signing `secret`, per-class
+  toggles); `POST /api/settings/webhook/test` sends one test delivery
+  and reports what happened. Classes: `chapter.downloaded` (each
+  finalized chapter), `chapter.new` (each check that found chapters),
+  `job.failed` (terminal download failures, one notice per site per
+  15-minute window), and from the SCHEDULED check sweeps only
+  `favorites.digest` (one summary per sweep) and `failure.digest` (check
+  failures per site per 15-minute window) — a manual Check now / batch
+  check reports in its response and `chapter.new`, not in a digest.
+  Delivery is at-least-once with 2 retries, then dropped (logged); a
+  window still open at shutdown is dropped. With a secret every attempt
+  carries `X-FMD-Signature: sha256=<hex>`. Deliveries ride the global
+  proxy. The inbox and triage below stay the source of truth.
+- **Inbox**: `GET /api/inbox` (`newCount`, unacknowledged chapters
+  newest first) — every chapter any check found, once.
+  `POST /api/inbox/ack` / `POST /api/inbox/caught-up` acknowledge.
+- **Triage** (the Attention tab): `GET /api/triage` groups failed
+  downloads by cause (`site_dead`, `antibot`, `throttled`,
+  `module_broken`, `engine_fault`, `other`); `failedTotal: 0` is the
+  healthy state. `POST /api/triage/retry` retries one group, paced per
+  host.
+- **Logs and metrics**: every terminal download failure also writes one
+  structured `"event":"job_failed"` line (alert on it in a log
+  pipeline) and counts in `fmd_job_failures_total{lane,kind}`.
+
 ## Retention tuning (§9)
 
 - Job history: terminal jobs (done/failed/cancelled) are pruned after
-  30 days (`RETENTION_MS`, §9). The default needs no action; to change
-  the window, adjust `RETENTION_MS` in `server/src/jobs/queue/queue.ts`
-  and redeploy (pruning runs with the queue's normal writes — no
-  separate job).
+  30 days by default. Change the window in Settings → Job history or
+  with `PUT /api/settings/retention` (`{"days": N}`, `0` = keep
+  forever); it is stored in `app.db`, survives restarts and applies to
+  the next prune sweep — no redeploy (`RETENTION_MS` in
+  `server/src/jobs/queue/queue.ts` is only the default).
 - WAL growth: auto-checkpoint is 1000 pages (tunable via
   `SqliteJobQueueOptions.walAutocheckpointPages`). If the `-wal`
   sidecar grows unbounded (watch `ls -la <dataDir>/app.db-wal` in the
@@ -804,7 +850,7 @@ sidecar request itself (compose network).
 | `/api/info` 502 `… loopback transport refuses non-loopback host: <host> — set FMD_HTTP_ALLOW_HOSTS …` (boot log: `egress: FMD_HTTP_ALLOW_HOSTS unset — …`) | The module HTTP allow-list is empty: loopback-only, every live site call refused | Set `FMD_HTTP_ALLOW_HOSTS='*'` (the image + `docker/compose.yml` default) or a csv including `<host>` (and the site's image CDN), then restart. The process twin (`node server/dist/src/runtime-entry.js`) has no default |
 | /readyz 503 `catalogs (…): file is not a database` | Catalog file corrupted (partial copy, bad restore) | /healthz stays 200 — do NOT restart-loop. Re-sync that catalog: `POST /api/sync/catalog/<ID>` (a missing/corrupt installed copy drops its stored ETag and is fetched unconditionally, then re-installed atomically), or restart (the bootstrap re-syncs a bootstrap catalog whose db does not verify), or full restore from backup (see Backup/restore) |
 | Catalog sync `failed` with `invalid-catalog: <reason>` | The downloaded catalog failed the pre-install probe (zero-byte, not SQLite, `quick_check` failure, no `masterlist` table) | Nothing was replaced: the previous catalog (if any) keeps serving. The batch keeps the old ETag, so the next sync retries the upstream file; persistent failures = a broken FMD2-DB upload upstream |
-| Queue depth grows, nothing claims | Lane stopped / worker drain stuck | `GET /api/jobs?state=queued` for the lane; restart is safe (orphaned `running` rows re-enter as `retry` at boot, progress preserved) |
+| Queue depth grows, nothing claims | Lane stopped / worker drain stuck | `GET /api/jobs?state=queued` for the lane; restart is safe: a SIGTERM drain hands in-flight downloads back to the queue (`retry`, never `failed`), and after a SIGKILL/crash the orphaned `running` rows re-enter as `retry` at boot — progress (resume markers) preserved either way |
 
 ### Phase-3 e2e gate (`scripts/e2e.sh --phase3`) — failure artifacts
 
@@ -851,7 +897,8 @@ A green run leaves no trace artifacts (retained on failure only).
   typecheck → test → corpus.
 - Tests are offline; nothing in `npm test` reaches the network.
 - Container: `docker compose -f docker/compose.yml up --build` →
-  `GET :3000/healthz`.
+  `curl http://localhost:8080/healthz` (through the bundled Caddy
+  proxy; the app's own port 3000 is not published).
 
 ### Runtime (server/src/runtime-entry.ts)
 
@@ -1107,8 +1154,10 @@ pipeline's explicit D13 header and stays fully detectable.
 ### Volumes & permissions (non-root container)
 
 The image runs as the `node` user (uid/gid 1000). The data root
-`/app/data` (env `FMD_WEB_DATA_DIR`) holds `app.db`, `lua/`,
-`catalogs/`, `fts/`, `library/`, `sync/`, `tmp/`.
+`/app/data` (env `FMD_WEB_DATA_DIR`) holds `app.db`, `library/`,
+`lua/` + `sync-state.json`, `bootstrap-state.json`, `catalogs/`,
+`fts/`, `covers/`, `downloads/`, `staging/`, `sync/` and `tmp/` (the
+table in Backup / restore says what each one is).
 
 - **Named volume (default, `docker/compose.yml`):** the Dockerfile
   pre-creates `/app/data` and `chown node:node`s it BEFORE the

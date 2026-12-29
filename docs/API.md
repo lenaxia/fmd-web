@@ -460,10 +460,13 @@ Event classes (the `event` field every envelope carries):
 
 - `chapter.downloaded` — fires **individually** per finalized chapter
   (manga, chapter link, file path/bytes/format, job id).
-- `favorites.digest` — ONE summary per completed check sweep
+- `favorites.digest` — ONE summary per completed SCHEDULED check sweep
   (`favoritesChecked`, `newChaptersFound`, `downloadsQueued`,
-  `checkFailures`).
-- `failure.digest` — per-SITE coalesced check failures: a dead site
+  `checkFailures`). Only the scheduler's sweeps emit it: a manual check
+  (`POST /api/favorites/:id/check`, the batch `POST /api/favorites/check`)
+  answers with its own results and fires `chapter.new`, never a digest.
+- `failure.digest` — per-SITE coalesced failures of SCHEDULED checks
+  (manual checks report theirs in the response): a dead site
   with 50 favorites produces ONE entry per 15-minute window (with
   `failureCount`, affected-favorite count + sample, first/last error),
   never 50 notifications.

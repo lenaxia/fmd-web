@@ -34,7 +34,7 @@ Verdicts are measured against the invariants (§C). **keep** = serves its workfl
 | **Settings — Favorites** (check cadence) | `#/settings?section=favorites` | scheduled-check interval + check-at-startup | W7 | keep |
 | **Settings — API token** | `#/settings?section=api-token` | the \*arr-style script key: view, rotate | W7 | keep |
 | **Settings — Accounts** | `#/settings?section=accounts` | per-site credentials (cookies) | W7 | keep |
-| **Settings — Import from FMD2** | `#/settings#import` (hidden, deep-linkable) | the desktop-migration card | W8 | keep — hidden from the nav chips on purpose (a destination, not a section you browse) |
+| **Settings — Import from FMD2** | `#/settings?section=import` (hidden, deep-linkable; inside the Favorites block) | the desktop-migration card | W8 | keep — hidden from the nav chips on purpose (a destination, not a section you browse) |
 | **Settings — Proxy / Performance / Retention / Filename policy / Output / Diagnostics / About** | `#/settings?section=…` | deployment-level preferences | W7 | keep |
 | **Settings — webhook** | `#/settings?section=webhook` | webhook url/secret + test-send (events carried on save, never reset) | W7 | keep — **landed (`tsk-weathered-marsh-generates`)**: the ONE form (WebhookNotifyForm) mounts BOTH here (its permanent home, a visible section chip) and embedded in the flow's step 3; before this, webhook config was API-only on main |
 | **Onboarding welcome flow** | `#/inbox?welcome=1&step=sites\|files\|notify` | the guided first-run subset | W1 | keep — **landed (`tsk-weathered-marsh-generates`)**: the archived lane (1bcc24b) merged onto main as a content-carry, its picker rows REPLACED by the shared SiteRow + row-level Install (I3/R4), its installer riding the ONE install-progress experience (R6's seam, install-progress.tsx); URL-truth steps and the one-way completion flag intact |
@@ -71,7 +71,7 @@ Alternate entries, same surface: scope selector **Manage sites** (R2), picker **
 `#/settings` → the section (token, cadence, accounts, output, proxy, …) → change → saved. Site management lives in **Websites** (W3's surface).
 
 **W8 — migrate from desktop FMD2** *(trigger: "I have FMD2 on my PC")*
-`#/settings#import` (deep-linked from the onboarding escape hatch on the branch, or the section anchor) → **Import from FMD2** card → import favorites → they land in `#/favorites` and start answering.
+`#/settings?section=import` (deep-linked from the onboarding escape hatch, or the section anchor; a bare `#/settings#import` is not a route and lands on the Inbox) → **Import from FMD2** card → import favorites → they land in `#/favorites` and start answering.
 
 ---
 

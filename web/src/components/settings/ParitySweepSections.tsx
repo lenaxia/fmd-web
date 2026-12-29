@@ -25,10 +25,8 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/patterns/NativeSelect';
 import { ErrorBanner } from '@/components/patterns/ErrorBanner';
+import { CHANGELOG_URL, RELEASES_URL, REPO_URL, RUNBOOK_URL } from '../../docs-links';
 
-/** Repo/release constants (About links — M12). */
-const REPO_URL = 'https://github.com/anomalyco/fmd-web';
-const RELEASES_URL = `${REPO_URL}/releases`;
 
 function SavedHint(props: { show: boolean }): ReactElement | null {
   if (!props.show) {
@@ -324,12 +322,12 @@ export function DiagnosticsSection(): ReactElement {
         {update.isError ? <ErrorBanner error={update.error} /> : null}
       </form>
       <p className="mt-2 flex flex-wrap gap-4 text-sm">
-        <a className="underline underline-offset-4" href="/metrics" target="_blank" rel="noreferrer">
+        <a className="underline underline-offset-4" href="/api/metrics" target="_blank" rel="noreferrer">
           Prometheus metrics
         </a>
         <a
           className="underline underline-offset-4"
-          href="https://github.com/anomalyco/fmd-web/blob/main/docs/runbook.md"
+          href={RUNBOOK_URL}
           target="_blank"
           rel="noreferrer"
         >
@@ -381,7 +379,7 @@ export function AboutSection(): ReactElement {
         </a>
         <a
           className="underline underline-offset-4"
-          href="https://github.com/anomalyco/fmd-web/blob/main/CHANGELOG.md"
+          href={CHANGELOG_URL}
           target="_blank"
           rel="noreferrer"
         >
