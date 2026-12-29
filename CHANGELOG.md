@@ -239,7 +239,18 @@ audit follow-ups) and story 38 (v0.5.0 audit follow-ups, P3).
     used; a value that no longer fits the option (wrong type, combobox
     index out of range) falls back to the default. Together these make
     MangaKatana's Server 2 selectable and used (verified live: page list
-    and image 200).
+    and image 200). Upgrade note: module option values saved under 0.5.x
+    were stored but ignored; they now take effect.
+  - **A fresh install defaults MangaKatana to Server 2.** MangaKatana's
+    default "Server 1" image CDN answers 403 (an nginx Referer check;
+    FMD2 sends no Referer). The first-run bootstrap seeds `svrpref` = 1
+    (Server 2) into the same module-settings store the Settings →
+    Sites → Configure editor writes (persisted in app.db), so it shows
+    there and can be changed. It is a user setting, not a module edit,
+    and no Referer is added. Only a fresh data dir's first run seeds it
+    (a value the user already stored is kept); a data dir upgraded from
+    0.5.x keeps Server 1 and needs the manual switch. Verified live: a
+    MangaKatana chapter downloads end to end on a fresh install.
   - **The process twin's non-root check is numeric.** `scripts/e2e.sh`
     compared the space-padded `ps -o uid=` output with `"0"`, so a root
     server passed and the gates log printed `server uid=    0
@@ -323,8 +334,8 @@ audit follow-ups) and story 38 (v0.5.0 audit follow-ups, P3).
   page list resolves live (50 pages), but on the module's default image
   server the images still fail: MangaKatana's "Server 1" CDN now answers
   403 to a request without a Referer, and FMD2 sends none either (site
-  drift). Switch the site to Server 2 (story 44 below; RELEASE-NOTES
-  known issues).
+  drift). Fresh installs now default the site to Server 2; upgraded data
+  dirs switch by hand (story 44 below; RELEASE-NOTES known issues).
 
 - **Fixed: favorites pipeline gaps found by the formal re-verification
   (story 39, `tsk-pristine-snorkel-drills`)** — three real gaps the
@@ -561,12 +572,13 @@ release's own entries introduced:
 - **Check-missing is not single-flighted (story 31, FavoritesPipe F14,
   benign).** A manual missing-chapter check can fetch alongside a
   scheduled check of the same favorite.
-- **First-run starters do not all download out of the box (story 44).**
-  MangaKatana downloads only after switching its "Server preference" to
-  Server 2 (Settings → Sites → MangaKatana → Configure); the default Server 1 CDN
-  answers 403. MangaKakalot and MangaNato chapter pages answered a
-  Cloudflare challenge in the release checks (search and chapter lists
-  work), so their downloads are unverified. Details in RELEASE-NOTES.
+- **Starter sites (story 44).** A data dir upgraded from 0.5.x keeps
+  MangaKatana on Server 1, whose CDN answers 403: switch it to Server 2
+  (Settings → Sites → MangaKatana → Configure); fresh installs default to
+  Server 2. MangaKakalot and MangaNato chapter pages answered a Cloudflare
+  challenge in the release checks (search and chapter lists work), so
+  their downloads are unverified and may fail with the `antibot` cause.
+  Details in RELEASE-NOTES.
 
 ## [0.5.0] — 2026-12-28
 

@@ -122,6 +122,13 @@ export interface BootstrapDeps {
    * the progress surfaces are exercised; production leaves it 0.
    */
   readonly stageDelayMs?: number;
+  /**
+   * First-run-only user-setting seeds (catalog-defaults.ts
+   * FIRST_RUN_MODULE_OPTIONS): called once per run() while the data dir
+   * is on its first run, before any sync — never on an existing or
+   * adopted data dir. Must keep any value the user already stored.
+   */
+  readonly seedFirstRunSettings?: () => void;
 }
 
 type Stage = 'idle' | 'modules' | 'registry' | 'catalogs' | 'done' | 'failed' | 'cancelled';
@@ -257,6 +264,9 @@ export class BootstrapRunner {
     }
     try {
       this.firstRun = this.settleFirstRun();
+      if (this.firstRun) {
+        this.deps.seedFirstRunSettings?.();
+      }
       this.enter('modules');
       await this.pace();
       // F3: a crash between the swap's two renames leaves no lua/ and the

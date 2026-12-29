@@ -233,30 +233,36 @@ PR #18, story 38).**
 
 ### Known issues
 
-Each item was re-checked on `aef737b` (code read or live check on a
-process twin; the evidence lists how).
+Checked live on 2026-12-29 on the story-44 code (one search, one manga
+page, one chapter page list and one image per starter site):
 
-- **Not every first-run starter downloads out of the box (medium).**
-  Checked live on 2026-12-29 with one search, one manga page, one chapter
-  page list and one image per starter:
-  - **MangaKatana**: search, manga page and page list work, but images
-    from its default image server ("Server 1") are refused with 403: the
-    site now requires a Referer there, and FMD2 does not send one either.
-    **Workaround:** Settings → Sites → MangaKatana → **Configure** → *Server preference* →
-    **Server 2** (verified: the image downloads). Before 0.6.0 this
+- **Starter sites: MangaKatana needs Server 2; MangaKakalot and MangaNato
+  may be challenged (medium).**
+  - **MangaKatana**: its default image server ("Server 1") refuses image
+    requests with 403 (an nginx Referer check; FMD2 sends no Referer
+    either). **A fresh 0.6.0 install defaults MangaKatana to Server 2**
+    (seeded once as a normal user setting on the first run; you can
+    change it under Settings → Sites → MangaKatana → **Configure** →
+    *Server preference*). Verified: a chapter downloads end to end. **A
+    data dir upgraded from 0.5.x keeps Server 1** (upgrades are never
+    changed): switch it to **Server 2** there by hand. Before 0.6.0 this
     setting offered one entry and had no effect.
   - **MangaKakalot** and **MangaNato**: search and chapter lists work,
     but their chapter pages answered a Cloudflare challenge from the
-    check's network, so downloads are unverified and may fail with a
-    "blocked" cause. Their manga pages also come back without a title
-    (chapters are listed). A residential connection may not be
-    challenged; otherwise use another site.
+    check's network, so downloads are unverified and may fail with the
+    `antibot` cause (the "Anti-bot" group in Attention). Their manga
+    pages also come back without a title (the title comes from the
+    challenged page; chapters are listed). A residential connection may
+    not be challenged; otherwise use another site.
   - The starters are installed on a fresh data dir's first run only
     (story 43): a data dir that already bootstrapped never gets a changed
     starter list, and its installed catalogs stay as they are.
   - A changed module option applies to the next module request; a manga
     page fetched in the last minute is served from the 60 s info cache
     and does not reflect it yet.
+
+The items below were re-checked on `aef737b` (code read or live check on
+a process twin; the evidence lists how).
 
 - **An interrupted 0.5.0 first run is adopted as bootstrapped (low).**
   If a 0.5.0 data dir's very first bootstrap stopped part-way (some
