@@ -58,6 +58,8 @@ MOCK_HOST_URL="http://127.0.0.1:8091"
 
 log() { printf '\n[e2e] %s\n' "$*"; }
 fail() { printf '\n[e2e] FAIL: %s\n' "$*" >&2; exit 1; }
+# shellcheck source=scripts/lib/non-root.sh
+. "$ROOT/scripts/lib/non-root.sh"
 
 if [[ "$MODE" == "auto" ]]; then
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
@@ -155,6 +157,19 @@ if [[ "$MODE" == "process" ]]; then
   E2E_CATALOG=$(python3 -c "import json;print(json.load(open('e2e/fixtures/e2e.json'))['catalogId'])")
   DATA_DIR="$TMP/app-data"
   rm -rf "$DATA_DIR"
+  # The twin must run NON-ROOT like the image (USER node). When the
+  # invoking user is root (the CI gates container), drop the app to an
+  # unprivileged uid — `node` in node:* images, else nobody — that owns
+  # only its data dir; otherwise run as the invoking user.
+  RUN_AS=()
+  if ! uid_is_non_root "$(id -u)"; then
+    APP_USER=node
+    id -u "$APP_USER" >/dev/null 2>&1 || APP_USER=nobody
+    mkdir -p "$DATA_DIR"
+    chown "$APP_USER" "$DATA_DIR"
+    RUN_AS=(setpriv "--reuid=$APP_USER" "--regid=$(id -g "$APP_USER")" --clear-groups env "HOME=$DATA_DIR")
+    log "invoking user is root — the app runs as $APP_USER (uid $(id -u "$APP_USER")) via setpriv"
+  fi
   log "starting the app runtime (process mode, empty data dir → D20 bootstrap)"
   PORT=3000 \
   NODE_ENV=production \
@@ -167,7 +182,7 @@ if [[ "$MODE" == "process" ]]; then
   FMD_DB_URL="http://127.0.0.1:8091/FMD2-DB/master" \
   FMD_DB_API_BASE="http://127.0.0.1:8091/api-github" \
   FMD_BOOTSTRAP_CATALOGS="$E2E_CATALOG" \
-  node server/dist/src/runtime-entry.js >"$APP_LOG" 2>&1 &
+  "${RUN_AS[@]}" node server/dist/src/runtime-entry.js >"$APP_LOG" 2>&1 &
   APP_PID=$!
   echo "$APP_PID" > "$TMP/app.pid"
 fi
@@ -231,7 +246,7 @@ PY
 if [[ "$MODE" == "compose" ]]; then
   log "asserting the container runs as a NON-ROOT user (id-asserted)"
   UID_OUT=$($COMPOSE exec -T app id -u)
-  [[ "$UID_OUT" =~ ^[0-9]+$ ]] && [[ "$UID_OUT" != "0" ]] || fail "app container runs as uid $UID_OUT (expected non-root)"
+  uid_is_non_root "$UID_OUT" || fail "app container runs as uid $UID_OUT (expected non-root)"
   ID_FULL=$($COMPOSE exec -T app id)
   echo "app container: $ID_FULL" > "$ART/non-root-id.txt"
   log "container identity: $ID_FULL"
@@ -247,10 +262,10 @@ if [[ "$MODE" == "compose" ]]; then
   fi
 else
   log "asserting the server process runs NON-ROOT (process-mode id equivalent)"
-  SERVER_UID=$(ps -o uid= -p "$(cat "$TMP/app.pid")")
-  [[ "$SERVER_UID" != "0" ]] || fail "server runs as uid 0"
+  SERVER_UID=$(uid_trim "$(ps -o uid= -p "$(cat "$TMP/app.pid")")")
+  uid_is_non_root "$SERVER_UID" || fail "server runs as uid '$SERVER_UID' (expected a numeric non-root uid)"
   id > "$ART/non-root-id.txt"
-  echo "process-mode twin: server uid=$SERVER_UID (invoking user, non-root)" >> "$ART/non-root-id.txt"
+  echo "process-mode twin: server uid=$SERVER_UID (non-root)" >> "$ART/non-root-id.txt"
   log "server uid=$SERVER_UID (non-root)"
 fi
 

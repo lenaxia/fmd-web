@@ -94,6 +94,8 @@ export interface EngineThreadDeps {
   readonly bypassUrl?: string;
   /** Settings-resolved proxy for the run (plain config; null = direct). */
   readonly proxy?: ProxyConfig | null;
+  /** The operator's stored module options (MODULE.GetOption at run time). */
+  readonly optionValues?: Readonly<Record<string, boolean | string | number>>;
   /**
    * The module's `MaxConnectionLimit` queue (shared cells — FMD2
    * `THTTPQueue`, httpsendthread.pas:413-437); absent = no limit.
@@ -364,6 +366,7 @@ async function runInfo(
     },
     availabilitySink: collectingSink(availability),
     ...(deps.proxy !== undefined ? { proxyFor: (): ProxyConfig | undefined => deps.proxy ?? undefined } : {}),
+    ...(deps.optionValues !== undefined ? { optionValuesFor: (): Readonly<Record<string, boolean | string | number>> | undefined => deps.optionValues } : {}),
     ...(bypass !== undefined ? { bypass } : {}),
     moduleState: (): Promise<ModuleSharedState> => Promise.resolve(fakeSharedState(moduleId, jar)),
     hostFactory: workerSubstrate.createHostFactory(),
@@ -406,6 +409,7 @@ async function createChapterSession(
     },
     availabilitySink: collectingSink(availability),
     ...(deps.proxy !== undefined ? { proxyFor: (): ProxyConfig | undefined => deps.proxy ?? undefined } : {}),
+    ...(deps.optionValues !== undefined ? { optionValuesFor: (): Readonly<Record<string, boolean | string | number>> | undefined => deps.optionValues } : {}),
     ...(bypass !== undefined ? { bypass } : {}),
     moduleState: (): Promise<ModuleSharedState> => Promise.resolve(fakeSharedState(moduleId, jar)),
     hostFactory: workerSubstrate.createHostFactory(),
@@ -534,6 +538,7 @@ async function runDirectoryWalk(
     },
     availabilitySink: collectingSink(availability),
     ...(deps.proxy !== undefined ? { proxyFor: (): ProxyConfig | undefined => deps.proxy ?? undefined } : {}),
+    ...(deps.optionValues !== undefined ? { optionValuesFor: (): Readonly<Record<string, boolean | string | number>> | undefined => deps.optionValues } : {}),
     ...(bypass !== undefined ? { bypass } : {}),
     moduleState: (): Promise<ModuleSharedState> => Promise.resolve(fakeSharedState(moduleId, jar)),
     hostFactory: workerSubstrate.createHostFactory(),
@@ -567,6 +572,7 @@ async function runLogin(
       records.push(record);
     },
     moduleState: (): Promise<ModuleSharedState> => Promise.resolve(fakeSharedState(moduleId, jar)),
+    ...(deps.optionValues !== undefined ? { optionValuesFor: (): Readonly<Record<string, boolean | string | number>> | undefined => deps.optionValues } : {}),
     hostFactory: workerSubstrate.createHostFactory(),
   });
   try {

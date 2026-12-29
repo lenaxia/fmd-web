@@ -797,6 +797,11 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // effective proxy, fail closed (outbound-policy.ts). Engine HTTP gets
   // the proxy through proxyFor → installShims, pinned on the transport.
   const outboundPolicies = new OutboundPolicies({ allowedHosts: config.httpAllowedHosts, proxyFor });
+  // The operator's stored module options reach MODULE.GetOption on every
+  // engine path (info, live-scrape walk, download, login) — FMD2 reads
+  // the user's current value, not the AddOption* default.
+  const optionValuesFor = (moduleId: string): Readonly<Record<string, OptionValueT>> =>
+    moduleService.settingsState.options(moduleId);
 
   const info = substrate.createInfoService({
     luaRoot,
@@ -820,6 +825,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       }
     },
     proxyFor,
+    optionValuesFor,
     // [site-availability] opportunistic writes ride the GetInfo path
     // (browse info, favorites checks, transfer previews).
     availabilitySink: (moduleId, outcome): void => recordAvailability(moduleId, outcome),
@@ -870,6 +876,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       }
     },
     proxyFor,
+    optionValuesFor,
     ...(bypass !== undefined ? { bypass } : {}),
   });
   const catalogFallback = new LiveScrapeCatalogStore({
@@ -1334,6 +1341,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       egress,
       moduleState,
       proxyFor,
+      optionValuesFor,
       // [site-availability] download dispatches feed the record too —
       // a dead site's chapter run is the loudest traffic signal there is.
       availabilitySink: (moduleId, outcome): void => recordAvailability(moduleId, outcome),
@@ -1710,6 +1718,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       transport,
       egress,
       proxyFor,
+      optionValuesFor,
       moduleState,
       swallowDeduper: logger.expressionDedup,
       logSink: (record): void => {

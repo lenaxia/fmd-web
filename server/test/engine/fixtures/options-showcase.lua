@@ -14,7 +14,7 @@ function Init()
 	m.AddOptionCheckBox('dark_mode', 'Dark mode:', true)
 	m.AddOptionEdit('session', 'Session ID:', 'abc123')
 	m.AddOptionSpinEdit('concurrency', 'Concurrency:', 3)
-	m.AddOptionComboBox('quality', 'Quality:', 'Low,Medium,High', 2)
+	m.AddOptionComboBox('quality', 'Quality:', 'Low\nMedium\nHigh', 2)
 	local a = m.Account
 	a.Username = 'user'
 end

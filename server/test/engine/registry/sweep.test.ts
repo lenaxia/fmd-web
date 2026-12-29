@@ -180,6 +180,55 @@ describe('§5.10 capability flags — named special cases', () => {
     expect(typeof combo?.defaultValue).toBe('number');
   });
 
+  it('combobox items split on line breaks like FMD2 `Items.Text := AItems` (frmWebsiteOptionCustom.pas:411)', () => {
+    const combos = sweep.registrations.flatMap((r) =>
+      r.options.filter((o) => o.kind === 'combobox').map((o) => ({ module: r.name, option: o })),
+    );
+    const byKey = new Map(combos.map((c) => [`${c.module}/${c.option.name}`, c.option.items ?? []]));
+    // every module that declares a combobox and registers offline (MangaPlus
+    // fails the Init pass on its .proto file — see the failures list)
+    expect([...byKey.keys()].sort()).toEqual([
+      'ComicK/lang',
+      'E-Hentai/imagesize',
+      'ExHentai/imagesize',
+      'HentaiLib/svr',
+      'Kagane/chaptertitle',
+      'Lunar Manga/lang',
+      'MangaBall/lang',
+      'MangaDex/lualang',
+      'MangaDotNet/lang',
+      'MangaDotNet/listtype',
+      'MangaFire/chaptertype',
+      'MangaFire/lang',
+      'MangaFire/listtype',
+      'MangaKatana/svrpref',
+      'MangaLib/svr',
+      'OniSaga/lang',
+      'SlashLib/svr',
+      'WebToons/lualang',
+      'WeebDex/lang',
+    ]);
+    for (const { module, option } of combos) {
+      const items = option.items ?? [];
+      const label = `${module}/${option.name}`;
+      expect(items.length, label).toBeGreaterThan(1);
+      expect(items.some((item) => /[\r\n]/.test(item)), label).toBe(false);
+      expect(option.defaultValue, label).toBeLessThan(items.length);
+    }
+    // MangaKatana.lua:22 'Server 1\nServer 2\nServer 3' — the server switch
+    expect(byKey.get('MangaKatana/svrpref')).toEqual(['Server 1', 'Server 2', 'Server 3']);
+    // Kagane.lua:221 — items that contain commas stay whole
+    expect(byKey.get('Kagane/chaptertitle')).toEqual([
+      "Title only (e.g. 'Title' / 'Ch. 26')",
+      "Chapter and title (e.g. 'Ch. 26 - Title')",
+      "Volume, chapter, and title (e.g. 'Vol. 3 Ch. 26 - Title')",
+    ]);
+    // language lists built with '\r\n' (MangaDex.lua:52)
+    expect(byKey.get('MangaDex/lualang')?.[0]).toBe('All');
+    expect(byKey.get('MangaDex/lualang')?.length).toBeGreaterThan(14);
+    expect(byKey.get('MangaLib/svr')).toEqual(['Main', 'Secondary', 'Compress', 'Download']);
+  });
+
   it('event coverage: Init-declared On* props captured per module', () => {
     const coverage = sweep.summary.eventCoverage;
     expect(Object.keys(coverage).every((e) => e.startsWith('On'))).toBe(true);

@@ -96,6 +96,8 @@ export interface EngineThreadRequestDeps {
   readonly egressAllow: readonly string[];
   readonly bypassUrl?: string;
   readonly proxy?: unknown;
+  /** The operator's stored module options for the op (MODULE.GetOption). */
+  readonly optionValues?: Readonly<Record<string, boolean | string | number>>;
 }
 
 /** The module jar an op reads and writes (absent = no shared state). */
@@ -532,10 +534,12 @@ function requestDeps(
     readonly luaRoot: string;
     readonly modules: () => unknown;
     readonly proxyFor?: (moduleId: string) => unknown;
+    readonly optionValuesFor?: (moduleId: string) => Readonly<Record<string, boolean | string | number>> | undefined;
   },
   threadOptions: ThreadOptions,
   moduleId: string,
 ): EngineThreadRequestDeps {
+  const optionValues = options.optionValuesFor?.(moduleId);
   return {
     luaRoot: options.luaRoot,
     modules: options.modules(),
@@ -545,6 +549,7 @@ function requestDeps(
     egressAllow: threadOptions.egressAllow,
     ...(threadOptions.bypassUrl !== undefined ? { bypassUrl: threadOptions.bypassUrl } : {}),
     ...(options.proxyFor !== undefined ? { proxy: options.proxyFor(moduleId) ?? null } : {}),
+    ...(optionValues !== undefined ? { optionValues: { ...optionValues } } : {}),
     ...connectionQueueFor(options.modules, moduleId),
   };
 }

@@ -51,7 +51,8 @@ and workflow polish (story 29). Per-fix detail is in `CHANGELOG.md`
   are truthful (details below).
 - **Workflow polish.** One vocabulary (Follow, Download, Adult), an
   actionable Inbox and Attention, an honest first run, SFW starter
-  catalogs, and MangaKatana chapters download their pages again.
+  catalogs, MangaKatana chapters list their pages again, and module
+  options (such as MangaKatana's server) take effect.
 - **Operability.** `stop_grace_period: 30s` in compose, a SIGTERM drain
   that closes connections before it flushes, a boot sweep that no longer
   blocks `/healthz`, and PR CI that builds the image and runs the compose
@@ -213,7 +214,9 @@ PR #18, story 38).**
   (stories 24, 35, 38, 41).
 - **Engine** — `MaxConnectionLimit`, `blocked` availability, chapter
   cancel and per-op deadlines (story 25); liberal `json()` like FMD2, so
-  MangaKatana downloads (story 36); V8 wasm crash mitigation (story 40).
+  MangaKatana lists its pages (story 36); V8 wasm crash mitigation (story
+  40); module options split their items like FMD2 and the stored value
+  reaches the module (story 44).
 - **API** — served OpenAPI, truthful ids, pagination to the end, 4xx for
   client errors, truthful sync status (story 27).
 - **UI** — one vocabulary, Attention badge, Inbox Download action,
@@ -232,6 +235,28 @@ PR #18, story 38).**
 
 Each item was re-checked on `aef737b` (code read or live check on a
 process twin; the evidence lists how).
+
+- **Not every first-run starter downloads out of the box (medium).**
+  Checked live on 2026-12-29 with one search, one manga page, one chapter
+  page list and one image per starter:
+  - **MangaKatana**: search, manga page and page list work, but images
+    from its default image server ("Server 1") are refused with 403: the
+    site now requires a Referer there, and FMD2 does not send one either.
+    **Workaround:** Settings → Sites → MangaKatana → **Configure** → *Server preference* →
+    **Server 2** (verified: the image downloads). Before 0.6.0 this
+    setting offered one entry and had no effect.
+  - **MangaKakalot** and **MangaNato**: search and chapter lists work,
+    but their chapter pages answered a Cloudflare challenge from the
+    check's network, so downloads are unverified and may fail with a
+    "blocked" cause. Their manga pages also come back without a title
+    (chapters are listed). A residential connection may not be
+    challenged; otherwise use another site.
+  - The starters are installed on a fresh data dir's first run only
+    (story 43): a data dir that already bootstrapped never gets a changed
+    starter list, and its installed catalogs stay as they are.
+  - A changed module option applies to the next module request; a manga
+    page fetched in the last minute is served from the 60 s info cache
+    and does not reflect it yet.
 
 - **An interrupted 0.5.0 first run is adopted as bootstrapped (low).**
   If a 0.5.0 data dir's very first bootstrap stopped part-way (some

@@ -7,6 +7,7 @@
 import { ApiError } from '@fmd/contract';
 import { DeadlineAbortHandle, createDeadlineCells } from '../lua/abort.js';
 import { createMemoryLogger, TeeMemoryLogger, type MemoryLogger } from '../lua/logger.js';
+import { withOptionValues } from '../lua/module-facade.js';
 import { initShimsHook, installShims, loadRealModuleFile } from '../shims/install.js';
 import type { ProxyConfig } from '../shims/http-proxy.js';
 import type { BypassExecutorPort } from '../sidecar/bypass-adapter.js';
@@ -64,6 +65,12 @@ export interface EngineDownloadOptions {
    * none, §9/§10): seeds each HTTP object's initial SetProxy state.
    */
   readonly proxyFor?: (moduleId: string) => ProxyConfig | undefined;
+  /**
+   * The operator's stored module options (PUT /api/modules/:id): what
+   * MODULE.GetOption returns at run time (FMD2 parity,
+   * LuaWebsiteModules.pas:921-950). Absent = the AddOption* defaults.
+   */
+  readonly optionValuesFor?: (moduleId: string) => Readonly<Record<string, boolean | string | number>> | undefined;
   /** §5.11 browser sidecar adapter (undefined = denied stub stands). */
   readonly bypass?: BypassExecutorPort;
   /**
@@ -188,7 +195,8 @@ export class EngineDownloadHooks implements ModuleDownloadHooks {
         throw withFailureCause(error instanceof Error ? error : new Error(String(error)), 'module_error');
       },
     );
-    const descriptor = descriptors.find((d) => d.id === moduleId) ?? descriptors[0];
+    const loaded = descriptors.find((d) => d.id === moduleId) ?? descriptors[0];
+    const descriptor = loaded === undefined ? undefined : withOptionValues(loaded, options.optionValuesFor?.(loaded.id));
     if (descriptor === undefined) {
       await host.dispose();
       throw Object.assign(new ApiError(502, 'upstream_error', `module ${moduleId} failed to initialize`), {

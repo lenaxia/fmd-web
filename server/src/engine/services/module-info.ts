@@ -17,6 +17,7 @@ import type { BypassExecutorPort } from '../sidecar/bypass-adapter.js';
 import type { SwallowSharedDeduper } from '../shims/txquery-shim.js';
 import { normalizeMangaInfo } from '../normalize/udata.js';
 import { fillHost } from '../lua/pascal-strings.js';
+import { withOptionValues } from '../lua/module-facade.js';
 import type { HttpPipeline } from '../shims/http-pipeline.js';
 import type { RegistrationRecord } from '../registry/capabilities.js';
 import type { ModuleSharedState } from '../state/module-state.js';
@@ -68,6 +69,12 @@ export interface EngineInfoOptions {
    * none, §9/§10): seeds each HTTP object's initial SetProxy state.
    */
   readonly proxyFor?: (moduleId: string) => ProxyConfig | undefined;
+  /**
+   * The operator's stored module options (PUT /api/modules/:id): what
+   * MODULE.GetOption returns at run time (FMD2 parity,
+   * LuaWebsiteModules.pas:921-950). Absent = the AddOption* defaults.
+   */
+  readonly optionValuesFor?: (moduleId: string) => Readonly<Record<string, boolean | string | number>> | undefined;
   /** §5.11 browser sidecar adapter (undefined = denied stub stands). */
   readonly bypass?: BypassExecutorPort;
   /**
@@ -153,7 +160,8 @@ export class EngineInfoService implements ModuleInfoPort {
       // keyed by the lua-root-relative path.
       const modulePath = `modules/${registration.file}`;
       const descriptors = await loadRealModuleFile(host, luaRoot, modulePath, hook);
-      const descriptor = descriptors.find((d) => d.id === moduleId) ?? descriptors[0];
+      const loaded = descriptors.find((d) => d.id === moduleId) ?? descriptors[0];
+      const descriptor = loaded === undefined ? undefined : withOptionValues(loaded, this.options.optionValuesFor?.(loaded.id));
       if (descriptor === undefined) {
         throw new ApiError(502, 'upstream_error', `module ${moduleId} failed to initialize`);
       }
