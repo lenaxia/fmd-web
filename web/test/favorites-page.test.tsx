@@ -84,11 +84,11 @@ describe('FavoritesPage', (): void => {
     expect(screen.getByText(/12 chapters/u)).toBeInTheDocument();
   });
 
-  it('shows the new-chapter badge only when newChapterCount > 0', async (): Promise<void> => {
+  it('shows the new-chapter badge only when unseenCount > 0', async (): Promise<void> => {
     const state = favoritesState([
       // distinct ids — both rows otherwise share the default fixture id
-      favoriteFixture({ id: 'f'.repeat(32) + 'https://ex.org/manga/fresh', title: 'Fresh', newChapterCount: 3 }),
-      favoriteFixture({ id: '0'.repeat(32) + 'https://ex.org/manga/quiet', title: 'Quiet', newChapterCount: 0 }),
+      favoriteFixture({ id: 'f'.repeat(32) + 'https://ex.org/manga/fresh', title: 'Fresh', newChapterCount: 3, unseenCount: 3 }),
+      favoriteFixture({ id: '0'.repeat(32) + 'https://ex.org/manga/quiet', title: 'Quiet', newChapterCount: 0, unseenCount: 0 }),
     ]);
     const { fetch } = mockFetch([listRoute(state)]);
     renderWithProviders(<FavoritesPage />, { fetch });
@@ -98,6 +98,22 @@ describe('FavoritesPage', (): void => {
     expect(badges[0]).toHaveTextContent('3 new');
     // the zero-count favorite renders without a badge but with its row
     expect(screen.getByText('Quiet')).toBeInTheDocument();
+  });
+
+  it('the badge follows unseenCount, not the last check\'s newChapterCount (story 49)', async (): Promise<void> => {
+    const state = favoritesState([
+      // checked with 3 new, then all 3 acknowledged in the Inbox
+      favoriteFixture({ id: 'f'.repeat(32) + 'https://ex.org/manga/seen', title: 'Seen', newChapterCount: 3, unseenCount: 0 }),
+      // two older arrivals still unseen, the last check found nothing
+      favoriteFixture({ id: '0'.repeat(32) + 'https://ex.org/manga/older', title: 'Older', newChapterCount: 0, unseenCount: 2 }),
+    ]);
+    const { fetch } = mockFetch([listRoute(state)]);
+    renderWithProviders(<FavoritesPage />, { fetch });
+
+    expect(await screen.findByText('Seen')).toBeInTheDocument();
+    const badges = await screen.findAllByTestId('new-chapter-badge');
+    expect(badges).toHaveLength(1);
+    expect(badges[0]).toHaveTextContent('2 new');
   });
 
   it('renders the FMD2 columns: website name (modules join), save-to and the three dates', async (): Promise<void> => {
@@ -167,7 +183,8 @@ describe('FavoritesPage', (): void => {
         method: 'POST',
         match: (url): boolean => url.pathname === `/api/favorites/${ENC_ID}/check`,
         respond: (): { body: object } => {
-          state.state = [favoriteFixture({ newChapterCount: 5, currentChapter: 14 })];
+          // the check recorded 5 inbox arrivals → the server's unseenCount
+          state.state = [favoriteFixture({ newChapterCount: 5, unseenCount: 5, currentChapter: 14 })];
           return {
             body: {
               favorite: state.state[0],

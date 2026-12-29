@@ -1305,7 +1305,9 @@ const OPERATIONS: readonly RouteOperation[] = [
     summary: 'Favorites listing (§7.2 DoCheck engine)',
     description:
       'One row per favorite (`id` = LowerCase(ModuleID+Link)): `currentChapter`/`status` from the ' +
-      'last successful check (immediate update parity), `newChapterCount` for the UI badge, and the ' +
+      'last successful check (immediate update parity), `newChapterCount` = new chapters found by the ' +
+      'LAST check (the next check resets it; Inbox Seen / Caught up do not), `unseenCount` (additive) = ' +
+      'the favorite\'s unacknowledged Inbox arrivals (Seen / Caught up clear them; the UI badge), and the ' +
       'auto-download flag gating pipeline enqueues. R5 arrival (additive): `?since=<ISO 8601 UTC>` ' +
       "switches each row's `newsSince` flag on — true when a check ran at/after `since` AND found " +
       'new chapters (`lastCheck >= since && newChapterCount > 0`) — the favorites half of the ' +

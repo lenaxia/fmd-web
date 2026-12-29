@@ -85,6 +85,15 @@ Facts that matter to scripts:
   the proxy password or the webhook signing secret. On `PUT`, omit `pass` /
   `secret` to keep the stored value (`""` clears it); a stored proxy password
   is kept only while `host` and `user` are unchanged.
+- **Secrets are sealed at rest** (v0.7): the proxy passwords, the per-site
+  cookie strings and the webhook signing secret are stored in `app.db` as
+  AES-256-GCM `enc1.` values, keyed by `FMD_WEB_SECRET` when it is set, else
+  by a generated `<dataDir>/secret.key` (0600), with their own HKDF purpose
+  (never the account-field key) and bound to their field. Older plaintext
+  values are sealed at the first boot. Additive `proxy.passState` /
+  `webhook.secretState`: `set`, `unset` or `sealed-unreadable` (stored, but
+  no key opens it — saves that omit the field keep it; restoring the key
+  brings it back). See the runbook's Backup / restore table.
 - `fmd_http_requests_total{auth="none|token",…}` in `/api/metrics`
   counts every request by how it authenticated.
 
@@ -321,7 +330,9 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
   -d '{"scope":"all"}' "$BASE/api/favorites/check" | jq '.results'
 
 curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/favorites" \
-  | jq '.favorites[] | {title, newChapterCount, autoDownload}'
+  | jq '.favorites[] | {title, unseenCount, newChapterCount, autoDownload}'
+# unseenCount   = this favorite's unseen Inbox arrivals (Seen / Caught up clear it; the UI badge)
+# newChapterCount = new chapters found by the LAST check (the next check resets it)
 
 # import (one row; loop your FMD2 export)
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \

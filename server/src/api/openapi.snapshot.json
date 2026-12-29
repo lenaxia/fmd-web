@@ -4872,7 +4872,7 @@
       "get": {
         "operationId": "listFavorites",
         "summary": "Favorites listing (§7.2 DoCheck engine)",
-        "description": "One row per favorite (`id` = LowerCase(ModuleID+Link)): `currentChapter`/`status` from the last successful check (immediate update parity), `newChapterCount` for the UI badge, and the auto-download flag gating pipeline enqueues. R5 arrival (additive): `?since=<ISO 8601 UTC>` switches each row's `newsSince` flag on — true when a check ran at/after `since` AND found new chapters (`lastCheck >= since && newChapterCount > 0`) — the favorites half of the 'While you were away' summary. Without the param the flag is omitted (pre-R5 shape).",
+        "description": "One row per favorite (`id` = LowerCase(ModuleID+Link)): `currentChapter`/`status` from the last successful check (immediate update parity), `newChapterCount` = new chapters found by the LAST check (the next check resets it; Inbox Seen / Caught up do not), `unseenCount` (additive) = the favorite's unacknowledged Inbox arrivals (Seen / Caught up clear them; the UI badge), and the auto-download flag gating pipeline enqueues. R5 arrival (additive): `?since=<ISO 8601 UTC>` switches each row's `newsSince` flag on — true when a check ran at/after `since` AND found new chapters (`lastCheck >= since && newChapterCount > 0`) — the favorites half of the 'While you were away' summary. Without the param the flag is omitted (pre-R5 shape).",
         "tags": [
           "favorites"
         ],
@@ -7112,6 +7112,14 @@
           },
           "passSet": {
             "type": "boolean"
+          },
+          "passState": {
+            "type": "string",
+            "enum": [
+              "set",
+              "unset",
+              "sealed-unreadable"
+            ]
           }
         },
         "required": [
@@ -7119,7 +7127,8 @@
           "host",
           "port",
           "user",
-          "passSet"
+          "passSet",
+          "passState"
         ]
       },
       "TriageJob": {
@@ -7376,6 +7385,14 @@
           "secretSet": {
             "type": "boolean"
           },
+          "secretState": {
+            "type": "string",
+            "enum": [
+              "set",
+              "unset",
+              "sealed-unreadable"
+            ]
+          },
           "events": {
             "type": "object",
             "properties": {
@@ -7405,6 +7422,7 @@
         "required": [
           "url",
           "secretSet",
+          "secretState",
           "events"
         ]
       },
@@ -7593,6 +7611,14 @@
           "browser"
         ]
       },
+      "SettingsResponse0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
       "ApiTokenResponse": {
         "type": "object",
         "properties": {
@@ -7706,6 +7732,11 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
+          "unseenCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
           "autoDownload": {
             "type": "boolean"
           },
@@ -7766,6 +7797,7 @@
           "status",
           "currentChapter",
           "newChapterCount",
+          "unseenCount",
           "autoDownload",
           "lastCheck",
           "lastUpdated",
@@ -8329,6 +8361,22 @@
         "type": "string",
         "pattern": "^[0-9a-f]{32}$"
       },
+      "GetSettings200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
+      "UpdateProxy200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
       "UpdateProxyBody0": {
         "type": "string",
         "enum": [
@@ -8349,6 +8397,62 @@
       },
       "UpdateProxyBody4": {
         "type": "string"
+      },
+      "UpdateOutputDefaults200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
+      "UpdatePerformanceSettings200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
+      "UpdateRetentionSettings200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
+      "UpdateFilenamePolicySettings200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
+      "UpdateDiagnosticsSettings200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
+      "UpdateFavoritesSettings200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
+      },
+      "UpdateWebhookSettings200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
       },
       "UpdateWebhookSettingsBody0": {
         "default": "",
@@ -8390,6 +8494,14 @@
             "type": "boolean"
           }
         }
+      },
+      "CompleteOnboarding200Response0": {
+        "type": "string",
+        "enum": [
+          "set",
+          "unset",
+          "sealed-unreadable"
+        ]
       },
       "CatalogSearchQuery0": {
         "type": "string",

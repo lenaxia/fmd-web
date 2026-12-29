@@ -150,6 +150,11 @@ export interface InboxService {
   /** Physical housekeeping: delete acknowledged rows past the
    * archive window. Returns how many rows were removed. */
   purge(now: number): number;
+  /** Unacknowledged arrivals per series (`manga_key` = the favorite id);
+   * series with none are absent. The favorites `unseenCount` source. */
+  unseenCounts(): ReadonlyMap<string, number>;
+  /** Unacknowledged arrivals of ONE series (0 when none). */
+  unseenCountFor(mangaKey: string): number;
 }
 
 export function ensureInboxSchema(db: Database.Database): void {
@@ -168,6 +173,8 @@ export function ensureInboxSchema(db: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS inbox_event_seen_idx
       ON inbox_event (seen_at, detected_at);
+    CREATE INDEX IF NOT EXISTS inbox_event_manga_seen_idx
+      ON inbox_event (manga_key, seen_at);
   `);
 }
 
@@ -209,6 +216,8 @@ export class SqliteInboxService implements InboxService {
   private readonly listArchiveRowsAfter: Database.Statement;
   private readonly countNewRows: Database.Statement;
   private readonly purgeRows: Database.Statement;
+  private readonly unseenByManga: Database.Statement;
+  private readonly unseenOfManga: Database.Statement;
   private readonly db: Database.Database;
 
   public constructor(db: Database.Database) {
@@ -254,6 +263,12 @@ export class SqliteInboxService implements InboxService {
     );
     this.purgeRows = db.prepare(
       'DELETE FROM inbox_event WHERE seen_at IS NOT NULL AND seen_at < ?',
+    );
+    this.unseenByManga = db.prepare(
+      'SELECT manga_key, COUNT(*) AS n FROM inbox_event WHERE seen_at IS NULL GROUP BY manga_key',
+    );
+    this.unseenOfManga = db.prepare(
+      'SELECT COUNT(*) AS n FROM inbox_event WHERE manga_key = ? AND seen_at IS NULL',
     );
   }
 
@@ -338,5 +353,14 @@ export class SqliteInboxService implements InboxService {
 
   public purge(now: number): number {
     return this.purgeRows.run(now - INBOX_ARCHIVE_WINDOW_MS).changes;
+  }
+
+  public unseenCounts(): ReadonlyMap<string, number> {
+    const rows = this.unseenByManga.all() as { manga_key: string; n: number }[];
+    return new Map(rows.map((row): [string, number] => [row.manga_key, row.n]));
+  }
+
+  public unseenCountFor(mangaKey: string): number {
+    return (this.unseenOfManga.get(mangaKey) as { n: number }).n;
   }
 }

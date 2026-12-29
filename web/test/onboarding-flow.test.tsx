@@ -513,6 +513,7 @@ describe('OnboardingFlow — step 3 embeds the webhook surface; finish sets the 
     let savedWebhook: Record<string, unknown> = {
       url: '',
       secretSet: false,
+      secretState: 'unset',
       events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true, chapterNew: true, jobFailed: true },
     };
     const settingsStateful: MockRoute = {
@@ -672,6 +673,7 @@ describe('SettingsPage — the webhook settings form’s permanent home [tsk-wea
     let savedWebhook: Record<string, unknown> = {
       url: 'https://existing.example/hook',
       secretSet: false,
+      secretState: 'unset',
       events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true, chapterNew: true, jobFailed: true },
     };
     const settingsStateful: MockRoute = {

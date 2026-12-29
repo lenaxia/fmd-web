@@ -103,6 +103,8 @@ import {
   ReadyzResponseSchema,
   toSettingsResponse,
   mergeProxyUpdate,
+  proxyUpdateKeepsStoredPass,
+  webhookUpdateKeepsStoredSecret,
   mergeWebhookUpdate,
   SyncModulesResponseSchema,
   FavoriteCheckBatchCancelResponseSchema,
@@ -680,6 +682,8 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
           ? {
               proxy:
                 patch.proxy === null ? null : mergeProxyUpdate(patch.proxy, settings.moduleProxyOverride(id)),
+              keepStoredProxyPass:
+                patch.proxy !== null && proxyUpdateKeepsStoredPass(patch.proxy, settings.moduleProxyOverride(id)),
             }
           : {}),
       }),
@@ -776,12 +780,16 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
 
   // ── settings (global proxy + §5.11 browser profile state) ────────
   app.get('/api/settings', async (): Promise<SettingsResponseT> => {
-    return toSettingsResponse(settings.get());
+    return toSettingsResponse(settings.get(), settings.sealedUnreadable());
   });
 
   app.put('/api/settings/proxy', async (req): Promise<SettingsResponseT> => {
     const proxy = parseOr400(ProxyUpdateRequestSchema, req.body, 'proxy update body');
-    return toSettingsResponse(settings.setProxy(mergeProxyUpdate(proxy, settings.get().proxy)));
+    const stored = settings.get().proxy;
+    return toSettingsResponse(
+      settings.setProxy(mergeProxyUpdate(proxy, stored), { keptStoredSecret: proxyUpdateKeepsStoredPass(proxy, stored) }),
+      settings.sealedUnreadable(),
+    );
   });
 
   // Output defaults (FMD2 Save-to options parity, additive): default
@@ -789,7 +797,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   // download lane on NEW jobs (packer selection + §7.1 finalize).
   app.put('/api/settings/output', async (req): Promise<SettingsResponseT> => {
     const output = parseOr400(OutputDefaultsUpdateRequestSchema, req.body, 'output defaults body');
-    return toSettingsResponse(settings.setOutput(output));
+    return toSettingsResponse(settings.setOutput(output), settings.sealedUnreadable());
   });
 
   // [parity-sweep] M10: Performance group (FMD2 Connections subset) —
@@ -798,27 +806,27 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   // threads per chapter (image-worker width).
   app.put('/api/settings/performance', async (req): Promise<SettingsResponseT> => {
     const performance = parseOr400(PerformanceSettingsUpdateRequestSchema, req.body, 'performance settings body');
-    return toSettingsResponse(settings.setPerformance(performance));
+    return toSettingsResponse(settings.setPerformance(performance), settings.sealedUnreadable());
   });
 
   // [parity-sweep] M2: job-history retention — auto-delete finished
   // job history after N days (0 = keep forever); drives the prune sweep.
   app.put('/api/settings/retention', async (req): Promise<SettingsResponseT> => {
     const retention = parseOr400(RetentionSettingsUpdateRequestSchema, req.body, 'retention settings body');
-    return toSettingsResponse(settings.setRetention(retention));
+    return toSettingsResponse(settings.setRetention(retention), settings.sealedUnreadable());
   });
 
   // [parity-sweep] M4: filename policy — Linux-normalized vs the
   // FMD2-desktop-parity default (precedence: env > setting > parity).
   app.put('/api/settings/filename-policy', async (req): Promise<SettingsResponseT> => {
     const policy = parseOr400(FilenamePolicySettingsUpdateRequestSchema, req.body, 'filename policy body');
-    return toSettingsResponse(settings.setFilenamePolicy(policy));
+    return toSettingsResponse(settings.setFilenamePolicy(policy), settings.sealedUnreadable());
   });
 
   // [parity-sweep] M13: diagnostics — structured-log enable + level.
   app.put('/api/settings/diagnostics', async (req): Promise<SettingsResponseT> => {
     const diagnostics = parseOr400(DiagnosticsSettingsUpdateRequestSchema, req.body, 'diagnostics settings body');
-    return toSettingsResponse(settings.setDiagnostics(diagnostics));
+    return toSettingsResponse(settings.setDiagnostics(diagnostics), settings.sealedUnreadable());
   });
 
   // Favorites scheduler settings (Options → Updates parity, additive):
@@ -831,7 +839,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
       req.body,
       'favorites scheduler settings body',
     );
-    return toSettingsResponse(settings.setFavoritesSettings(body));
+    return toSettingsResponse(settings.setFavoritesSettings(body), settings.sealedUnreadable());
   });
 
   // ── the ONE outbound webhook (D1 §3: at most one, zero adapters) ──
@@ -843,7 +851,13 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   // source of truth.
   app.put('/api/settings/webhook', async (req): Promise<SettingsResponseT> => {
     const body = parseOr400(WebhookSettingsUpdateRequestSchema, req.body, 'webhook settings body');
-    return toSettingsResponse(settings.setWebhookSettings(mergeWebhookUpdate(body, settings.getWebhookSettings())));
+    const stored = settings.getWebhookSettings();
+    return toSettingsResponse(
+      settings.setWebhookSettings(mergeWebhookUpdate(body, stored), {
+        keptStoredSecret: webhookUpdateKeepsStoredSecret(body, stored),
+      }),
+      settings.sealedUnreadable(),
+    );
   });
 
   // ── first-run onboarding flag ([salted-pintail-shines]) ───────────
@@ -853,7 +867,7 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   // rides GET /api/settings like every other settings group.
   app.put('/api/settings/onboarding', async (req): Promise<SettingsResponseT> => {
     parseOr400(OnboardingCompleteRequestSchema, req.body, 'onboarding complete body');
-    return toSettingsResponse(settings.completeOnboarding());
+    return toSettingsResponse(settings.completeOnboarding(), settings.sealedUnreadable());
   });
 
   // Test-send action: ONE awaited full delivery cycle (initial + up to

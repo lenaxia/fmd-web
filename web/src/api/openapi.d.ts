@@ -949,7 +949,7 @@ export interface paths {
         };
         /**
          * Favorites listing (§7.2 DoCheck engine)
-         * @description One row per favorite (`id` = LowerCase(ModuleID+Link)): `currentChapter`/`status` from the last successful check (immediate update parity), `newChapterCount` for the UI badge, and the auto-download flag gating pipeline enqueues. R5 arrival (additive): `?since=<ISO 8601 UTC>` switches each row's `newsSince` flag on — true when a check ran at/after `since` AND found new chapters (`lastCheck >= since && newChapterCount > 0`) — the favorites half of the 'While you were away' summary. Without the param the flag is omitted (pre-R5 shape).
+         * @description One row per favorite (`id` = LowerCase(ModuleID+Link)): `currentChapter`/`status` from the last successful check (immediate update parity), `newChapterCount` = new chapters found by the LAST check (the next check resets it; Inbox Seen / Caught up do not), `unseenCount` (additive) = the favorite's unacknowledged Inbox arrivals (Seen / Caught up clear them; the UI badge), and the auto-download flag gating pipeline enqueues. R5 arrival (additive): `?since=<ISO 8601 UTC>` switches each row's `newsSince` flag on — true when a check ran at/after `since` AND found new chapters (`lastCheck >= since && newChapterCount > 0`) — the favorites half of the 'While you were away' summary. Without the param the flag is omitted (pre-R5 shape).
          */
         get: operations["listFavorites"];
         put?: never;
@@ -1353,6 +1353,8 @@ export interface components {
             port: string;
             user: string;
             passSet: boolean;
+            /** @enum {string} */
+            passState: "set" | "unset" | "sealed-unreadable";
         };
         TriageJob: {
             id: string;
@@ -1406,6 +1408,8 @@ export interface components {
         WebhookSettings: {
             url: string;
             secretSet: boolean;
+            /** @enum {string} */
+            secretState: "set" | "unset" | "sealed-unreadable";
             events: {
                 /** @default true */
                 chapterDownloaded: boolean;
@@ -1469,6 +1473,8 @@ export interface components {
                 url: string;
             };
         };
+        /** @enum {string} */
+        SettingsResponse0: "set" | "unset" | "sealed-unreadable";
         ApiTokenResponse: {
             token: string | null;
             envManaged: boolean;
@@ -1493,6 +1499,7 @@ export interface components {
             status: string | null;
             currentChapter: number | null;
             newChapterCount: number;
+            unseenCount: number;
             autoDownload: boolean;
             lastCheck: components["schemas"]["Timestamp"] | null;
             lastUpdated: components["schemas"]["Timestamp"] | null;
@@ -1630,11 +1637,29 @@ export interface components {
         UpdateModuleBody4: string;
         BulkUpdateModulesBody0: string;
         /** @enum {string} */
+        GetSettings200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
+        UpdateProxy200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
         UpdateProxyBody0: "" | "HTTP" | "SOCKS4" | "SOCKS5";
         UpdateProxyBody1: string;
         UpdateProxyBody2: string;
         UpdateProxyBody3: string;
         UpdateProxyBody4: string;
+        /** @enum {string} */
+        UpdateOutputDefaults200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
+        UpdatePerformanceSettings200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
+        UpdateRetentionSettings200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
+        UpdateFilenamePolicySettings200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
+        UpdateDiagnosticsSettings200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
+        UpdateFavoritesSettings200Response0: "set" | "unset" | "sealed-unreadable";
+        /** @enum {string} */
+        UpdateWebhookSettings200Response0: "set" | "unset" | "sealed-unreadable";
         /** @default  */
         UpdateWebhookSettingsBody0: string;
         UpdateWebhookSettingsBody1: string;
@@ -1659,6 +1684,8 @@ export interface components {
             /** @default true */
             jobFailed: boolean;
         };
+        /** @enum {string} */
+        CompleteOnboarding200Response0: "set" | "unset" | "sealed-unreadable";
         CatalogSearchQuery0: string;
         CatalogSearchQuery1: string;
         CatalogSearchQuery2: string;

@@ -27,7 +27,7 @@ const STORED_EVENTS: Events = {
 };
 
 function routes(puts: { path: string; body: unknown }[]): MockRoute[] {
-  const stored = { ...FULL_SETTINGS, webhook: { url: 'https://hooks.example/x', secretSet: false, events: STORED_EVENTS } };
+  const stored = { ...FULL_SETTINGS, webhook: { url: 'https://hooks.example/x', secretSet: false, secretState: 'unset', events: STORED_EVENTS } };
   return [
     {
       method: 'GET',

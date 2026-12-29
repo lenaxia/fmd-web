@@ -29,6 +29,7 @@ describe('webhook settings API', (): void => {
     expect(body.webhook).toEqual({
       url: '',
       secretSet: false,
+      secretState: 'unset',
       events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true },
     });
   });

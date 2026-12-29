@@ -243,6 +243,7 @@ async function installFavoritesFlow(page: Page): Promise<{ downloads: { paused: 
     lastCheck: null,
     lastUpdated: null,
     newChapterCount: 0,
+    unseenCount: 0,
     coverLink: null,
   };
   const NEW_CHAPTERS = [

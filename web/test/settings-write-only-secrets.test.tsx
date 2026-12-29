@@ -17,15 +17,23 @@ autoCleanup();
 
 const STORED = {
   ...FULL_SETTINGS,
-  proxy: { type: 'HTTP', host: 'p.lan', port: '3128', user: 'op', passSet: true },
+  proxy: { type: 'HTTP', host: 'p.lan', port: '3128', user: 'op', passSet: true, passState: 'set' },
   webhook: {
     url: 'https://hooks.example/x',
     secretSet: true,
+    secretState: 'set',
     events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true },
   },
 };
 
-function routes(puts: { path: string; body: unknown }[]): MockRoute[] {
+/** Story 49: both secrets stored, sealed, but no key opens them. */
+const UNREADABLE = {
+  ...STORED,
+  proxy: { ...STORED.proxy, passSet: false, passState: 'sealed-unreadable' },
+  webhook: { ...STORED.webhook, secretSet: false, secretState: 'sealed-unreadable' },
+};
+
+function routes(puts: { path: string; body: unknown }[], stored: object = STORED): MockRoute[] {
   return [
     {
       method: 'GET',
@@ -35,14 +43,14 @@ function routes(puts: { path: string; body: unknown }[]): MockRoute[] {
     {
       method: 'GET',
       match: (url): boolean => url.pathname === '/api/settings',
-      respond: (): { body: object } => ({ body: STORED }),
+      respond: (): { body: object } => ({ body: stored }),
     },
     {
       method: 'PUT',
       match: (url): boolean => url.pathname.startsWith('/api/settings/'),
       respond: (url, body): { body: object } => {
         puts.push({ path: url.pathname, body });
-        return { body: STORED };
+        return { body: stored };
       },
     },
   ];
@@ -113,5 +121,32 @@ describe('write-only secrets in Settings', (): void => {
       expect(puts).toHaveLength(2);
     });
     expect(puts[1]?.body).toMatchObject({ secret: '' });
+  });
+
+  it('sealed-unreadable secrets are shown as stored-but-unreadable, never as empty, and a save keeps them', async (): Promise<void> => {
+    const puts: { path: string; body: unknown }[] = [];
+    renderWithProviders(<SettingsPage />, { fetch: mockFetch(routes(puts, UNREADABLE)).fetch });
+    const secret = await screen.findByTestId('settings-webhook-secret');
+    await waitFor((): void => {
+      expect(secret).toBeEnabled();
+    });
+    expect(secret.getAttribute('placeholder')).toContain('stored but unreadable');
+    expect(screen.getByTestId('settings-webhook-secret-unreadable')).toHaveTextContent("can't be read");
+    // The explicit clear is offered (the value IS stored).
+    expect(screen.getByTestId('settings-webhook-secret-clear')).toBeInTheDocument();
+
+    const section = await screen.findByTestId('proxy-section');
+    await userEvent.click(within(section).getByTestId('proxy-toggle'));
+    const editor = await screen.findByTestId('proxy-editor');
+    expect(within(editor).getByLabelText('Password')).toHaveAttribute('placeholder', 'stored but unreadable — leave empty to keep');
+    expect(within(editor).getByTestId('proxy-pass-unreadable')).toBeVisible();
+    await userEvent.clear(within(editor).getByLabelText('Port'));
+    await userEvent.type(within(editor).getByLabelText('Port'), '8080');
+    await userEvent.click(within(editor).getByRole('button', { name: 'Save proxy' }));
+    await waitFor((): void => {
+      expect(puts).toHaveLength(1);
+    });
+    // `pass` omitted: the server keeps the sealed value.
+    expect(puts[0]?.body).toEqual({ type: 'HTTP', host: 'p.lan', port: '8080', user: 'op' });
   });
 });

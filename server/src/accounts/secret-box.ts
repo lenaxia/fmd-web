@@ -15,8 +15,39 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:cr
  * distinguishable from any legacy plaintext in a column.
  */
 
-const HKDF_SALT = 'fmd-web/accounts/v1';
-const HKDF_INFO = 'account-field-encryption';
+/**
+ * One key per PURPOSE (HKDF domain separation): the same deployment
+ * secret derives unrelated AES keys for unrelated data, so an envelope of
+ * one purpose never opens as another (story 49 review). The accounts
+ * labels are the historical ones (existing account rows depend on them).
+ */
+export interface SecretPurpose {
+  readonly salt: string;
+  readonly info: string;
+}
+
+/** Account fields (username/password/cookies) — the original labels. */
+export const ACCOUNT_SECRET_PURPOSE: SecretPurpose = {
+  salt: 'fmd-web/accounts/v1',
+  info: 'account-field-encryption',
+};
+
+/** Settings secrets (proxy passwords, module cookies, webhook secret). */
+export const SETTINGS_SECRET_PURPOSE: SecretPurpose = {
+  salt: 'fmd-web/settings-secrets/v1',
+  info: 'fmd-web settings-secrets v1',
+};
+
+/**
+ * Seal/open options: the key purpose (default: accounts) and optional
+ * additional authenticated data binding an envelope to where it is
+ * stored (a pasted envelope from another field fails authentication).
+ */
+export interface SecretBoxOptions {
+  readonly purpose?: SecretPurpose;
+  readonly aad?: string;
+}
+
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
@@ -29,12 +60,19 @@ export class SecretBoxError extends Error {
   }
 }
 
-/** AES-256 key = HKDF-SHA256(secret) — deterministic per secret+labels. */
-export function deriveAccountKey(secret: string): Buffer {
+/** AES-256 key = HKDF-SHA256(secret, purpose) — deterministic per secret+purpose. */
+export function deriveSecretKey(secret: string, purpose: SecretPurpose): Buffer {
   if (secret === '') {
     throw new SecretBoxError('FMD_WEB_SECRET must not be empty');
   }
-  return Buffer.from(hkdfSync('sha256', Buffer.from(secret, 'utf8'), Buffer.from(HKDF_SALT, 'utf8'), Buffer.from(HKDF_INFO, 'utf8'), KEY_BYTES));
+  return Buffer.from(
+    hkdfSync('sha256', Buffer.from(secret, 'utf8'), Buffer.from(purpose.salt, 'utf8'), Buffer.from(purpose.info, 'utf8'), KEY_BYTES),
+  );
+}
+
+/** The account-field key (the accounts purpose). */
+export function deriveAccountKey(secret: string): Buffer {
+  return deriveSecretKey(secret, ACCOUNT_SECRET_PURPOSE);
 }
 
 /** true when `value` looks like a sealed envelope (prefix check only). */
@@ -51,17 +89,20 @@ function b64urlDecode(value: string): Buffer {
 }
 
 /** Seal one field value under the deployment secret. */
-export function sealSecret(plaintext: string, secret: string): string {
-  const key = deriveAccountKey(secret);
+export function sealSecret(plaintext: string, secret: string, options: SecretBoxOptions = {}): string {
+  const key = deriveSecretKey(secret, options.purpose ?? ACCOUNT_SECRET_PURPOSE);
   const iv = randomBytes(IV_BYTES);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
+  if (options.aad !== undefined) {
+    cipher.setAAD(Buffer.from(options.aad, 'utf8'));
+  }
   const ct = Buffer.concat([cipher.update(Buffer.from(plaintext, 'utf8')), cipher.final()]);
   return [ENVELOPE_PREFIX, b64urlEncode(iv), b64urlEncode(ct), b64urlEncode(cipher.getAuthTag())].join('.');
 }
 
 /** Open one sealed envelope; ANY failure (format, wrong secret, tamper)
  * raises the typed {@link SecretBoxError} — never a partial plaintext. */
-export function openSecret(envelope: string, secret: string): string {
+export function openSecret(envelope: string, secret: string, options: SecretBoxOptions = {}): string {
   const parts = envelope.split('.');
   if (parts.length !== 4 || parts[0] !== ENVELOPE_PREFIX) {
     throw new SecretBoxError(`not a sealed envelope: ${JSON.stringify(envelope.slice(0, 24))}…`);
@@ -85,12 +126,15 @@ export function openSecret(envelope: string, secret: string): string {
   }
   let key: Buffer;
   try {
-    key = deriveAccountKey(secret);
+    key = deriveSecretKey(secret, options.purpose ?? ACCOUNT_SECRET_PURPOSE);
   } catch (err: unknown) {
     throw err instanceof SecretBoxError ? err : new SecretBoxError('secret derivation failed');
   }
   const decipher = createDecipheriv('aes-256-gcm', key, iv);
   decipher.setAuthTag(tag);
+  if (options.aad !== undefined) {
+    decipher.setAAD(Buffer.from(options.aad, 'utf8'));
+  }
   try {
     return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
   } catch {

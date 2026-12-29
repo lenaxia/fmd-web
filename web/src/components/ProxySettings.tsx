@@ -33,7 +33,10 @@ export function ProxySettingsSection(): ReactElement {
   // omitted `pass` keeps it (same host + user); typing replaces it.
   const stored = settings.data?.proxy;
   const current: ProxySettingsUpdateT = draft ?? (stored !== undefined ? proxyUpdateFromView(stored) : EMPTY_PROXY);
-  const passSet: boolean = stored?.passSet ?? false;
+  // A sealed-but-unreadable password (story 49: its key is missing) is
+  // STORED: leaving the field empty keeps it, exactly like a usable one.
+  const passUnreadable: boolean = stored?.passState === 'sealed-unreadable';
+  const passSet: boolean = (stored?.passSet ?? false) || passUnreadable;
   // An emptied field means "keep" (never a silent clear); clearing the
   // stored password is the explicit checkbox below.
   const [clearPass, setClearPass] = useState(false);
@@ -161,7 +164,7 @@ export function ProxySettingsSection(): ReactElement {
                 id="proxy-pass"
                 type="password"
                 autoComplete="new-password"
-                placeholder={passSet ? 'stored — leave empty to keep' : ''}
+                placeholder={passUnreadable ? 'stored but unreadable — leave empty to keep' : passSet ? 'stored — leave empty to keep' : ''}
                 value={current.pass ?? ''}
                 disabled={current.type === '' || clearPass}
                 onChange={(e): void => {
@@ -184,6 +187,13 @@ export function ProxySettingsSection(): ReactElement {
                   />
                   Remove the stored password
                 </label>
+              ) : null}
+              {passUnreadable ? (
+                <p className="col-start-2 text-xs text-destructive" data-testid="proxy-pass-unreadable">
+                  The stored password can&apos;t be read: the key that sealed it (FMD_WEB_SECRET or the data
+                  dir&apos;s secret.key) is missing. The proxy runs without it. Restore the key to bring it back, or
+                  enter a new password.
+                </p>
               ) : null}
               {credentialMoved && (current.pass ?? '') === '' && !clearPass ? (
                 <p className="col-start-2 text-xs text-muted-foreground" data-testid="proxy-pass-moved-hint">

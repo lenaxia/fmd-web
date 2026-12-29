@@ -143,7 +143,7 @@ describe('Settings page: proxy section + module capability badges + override', (
         match: (url): boolean => url.pathname.startsWith('/api/modules/'),
         respond: (_url, body): { body: object } => {
           moduleBodies.push(body);
-          return { body: moduleFixture({ id: 'a'.repeat(32), name: 'BrowserSite', proxy: { type: 'HTTP', host: 'p', port: '8080', user: '', passSet: false } }) };
+          return { body: moduleFixture({ id: 'a'.repeat(32), name: 'BrowserSite', proxy: { type: 'HTTP', host: 'p', port: '8080', user: '', passSet: false, passState: 'unset' } }) };
         },
       },
     ];
@@ -188,7 +188,7 @@ describe('Settings page: proxy section + module capability badges + override', (
               moduleFixture({
                 id: 'b'.repeat(32),
                 name: 'OverriddenSite',
-                proxy: { type: 'SOCKS4', host: 's', port: '1080', user: '', passSet: false },
+                proxy: { type: 'SOCKS4', host: 's', port: '1080', user: '', passSet: false, passState: 'unset' },
               }),
             ],
             count: 1,

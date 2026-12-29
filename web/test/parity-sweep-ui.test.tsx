@@ -22,7 +22,7 @@ import { autoCleanup, mockFetch, renderWithProviders, type MockRoute } from './h
 autoCleanup();
 
 const SETTINGS_BODY = {
-  proxy: { type: '', host: '', port: '', user: '', passSet: false },
+  proxy: { type: '', host: '', port: '', user: '', passSet: false, passState: 'unset' },
   output: {
     format: 'cbz',
     chapterNameTemplate: '%NUMBERING% %CHAPTER%',
