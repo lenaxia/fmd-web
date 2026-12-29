@@ -914,6 +914,17 @@ function causeOfLaneError(error: unknown, phase: LanePhase): JobFailureCause {
  * FMD2 has no task-level bound (only its connection timeout and retry
  * count), so this is a backstop for an await that never settles, set
  * far above every legitimate gap rather than tuned to one.
+ * Not covered by the op deadline (it is armed when the op STARTS, review
+ * S2): the wait in the interactive engine thread's serial queue and in
+ * the module connection queue (MaxConnectionLimit). Ahead of a chapter
+ * op the queue holds at most the favorites checks in flight
+ * (FMD_FAVORITE_THREADS, default 1), the info/browse ops of open pages
+ * and other chapters' ops, each under its own 60 s event deadline (plus
+ * at most one 65 s solve per site); a few minutes in the worst common
+ * case. A healthy download stuck behind an unusually long queue costs
+ * one retry (the row goes back with its markers), never data — so the
+ * bound stays at 10 min, raise it with the env var on hosts that queue
+ * more.
  */
 export const DEFAULT_DOWNLOAD_STALL_TIMEOUT_MS = 10 * 60_000;
 

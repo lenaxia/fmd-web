@@ -6,32 +6,37 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
-- **Formal phase-2 fixes: upgrade seed by chapter identity, download
-  lane watchdog, one anti-bot solve per site (story 48,
-  `tsk-meek-flatboat-verifies`)** — a favorite carried over from 0.4.x
-  is now seeded by chapter identity, not a chapter count (TLA+
-  FavoritesPipe F18). Its marker clears only on a listing that adds no
-  chapter to what was already seeded, with at least as many chapters
-  seeded as 0.4.x counted. Before, two short listings in a row, or one
-  that dropped an old chapter while a new one appeared, still sent part
-  of the backlog to the Home inbox and the download queue. A series that
-  really lost chapters clears after three agreeing listings in a row, so
-  the marker never stays forever. A missing-chapter check no longer
-  lowers the count during the seed. New column `known_seed_streak`
-  (added automatically). A seeded favorite now needs one more check
-  before chapters count as new. The download lane has a watchdog (TLA+
-  JobLifecycle F6): a chapter run with no progress for 10 minutes
-  (`FMD_DOWNLOAD_STALL_TIMEOUT_MS`) is aborted and retried, or fails as
-  `worker_stalled` ("no progress for 600 s (lane watchdog)") once its
-  attempts are spent. Before, a single hung wait held the job `running`
-  and the lane slot until a restart. A stalled run that wakes later is
-  fenced off and writes nothing. Anti-bot solves are single-flight per
-  site across both engine threads (TLA+ EngineState F6): when the
-  interactive thread and the walk thread hit the same challenge, one
+- **Formal phase-2 fixes: upgrade seed by chapter position, download
+  lane watchdog, one anti-bot solve per site and host (story 48,
+  `tsk-meek-flatboat-verifies`)** — the upgrade seed of a favorite
+  carried over from 0.4.x no longer trusts a chapter count alone (TLA+
+  FavoritesPipe F18). Before, two short listings in a row, or one that
+  dropped an old chapter while a new one appeared, still sent part of
+  the backlog to the Home inbox and the download queue. While the seed
+  is pending, a chapter listed before the newest already-known one is an
+  old chapter a truncated page dropped, and it is marked known. A
+  chapter after it is new from the first post-upgrade check on, even for
+  a series that grows at every check: it reaches the inbox and the
+  auto-download exactly once. A seed still short of the 0.4.x count
+  first takes the missing number from the end, which covers a first
+  listing cut at its end. The marker clears once a listing marks nothing
+  known. A series that really lost chapters clears after three such
+  listings. A missing-chapter check leaves the count alone during the
+  seed. New column `known_seed_streak` (added automatically). The
+  download lane has a watchdog (TLA+ JobLifecycle F6): a chapter run
+  with no progress for 10 minutes (`FMD_DOWNLOAD_STALL_TIMEOUT_MS`) is
+  aborted and retried, or fails as `worker_stalled` ("no progress for
+  600 s (lane watchdog)") once its attempts are spent. Before, a single
+  hung wait held the job `running` and the lane slot until a restart. A
+  stalled run that wakes later is fenced off and writes nothing.
+  Anti-bot solves are single-flight per site across both engine threads
+  (TLA+ EngineState F6). When both threads hit the same challenge, one
   sidecar solve runs and the other thread reuses its cookies and user
-  agent. Before, there were two concurrent solves, either of which could
-  rotate the other's clearance. Models: `FixSeedSet`, `FixLaneDeadline`
-  and `FixSolveLease` pass in bounded re-runs; the faithful configs still
+  agent, but only for the same host: another host of the same module
+  waits its turn and solves for itself, so one host's clearance is never
+  sent to another. Models: `FixSeedSet` (with the new `NoLateAbsorb`
+  check on a site that keeps publishing), `FixLaneDeadline` and
+  `FixSolveLease` pass in bounded re-runs; the faithful configs still
   fail.
 - **Settings secrets sealed at rest + favorites `unseenCount` (story 49,
   `tsk-fallow-titanium-rushes`)** — the proxy passwords (global and per
