@@ -472,7 +472,7 @@ export function MangaPage(props: { route: Route }): ReactElement {
                 className="font-medium text-(--primary) underline-offset-2 hover:underline"
                 data-testid="manga-enqueue-downloads-link"
               >
-                View in Downloads
+                Follow it in the queue
               </a>
             </p>
           ) : null}
