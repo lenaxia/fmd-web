@@ -6,6 +6,33 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Formal phase-2 fixes: upgrade seed by chapter identity, download
+  lane watchdog, one anti-bot solve per site (story 48,
+  `tsk-meek-flatboat-verifies`)** — a favorite carried over from 0.4.x
+  is now seeded by chapter identity, not a chapter count (TLA+
+  FavoritesPipe F18). Its marker clears only on a listing that adds no
+  chapter to what was already seeded, with at least as many chapters
+  seeded as 0.4.x counted. Before, two short listings in a row, or one
+  that dropped an old chapter while a new one appeared, still sent part
+  of the backlog to the Home inbox and the download queue. A series that
+  really lost chapters clears after three agreeing listings in a row, so
+  the marker never stays forever. A missing-chapter check no longer
+  lowers the count during the seed. New column `known_seed_streak`
+  (added automatically). A seeded favorite now needs one more check
+  before chapters count as new. The download lane has a watchdog (TLA+
+  JobLifecycle F6): a chapter run with no progress for 10 minutes
+  (`FMD_DOWNLOAD_STALL_TIMEOUT_MS`) is aborted and retried, or fails as
+  `worker_stalled` ("no progress for 600 s (lane watchdog)") once its
+  attempts are spent. Before, a single hung wait held the job `running`
+  and the lane slot until a restart. A stalled run that wakes later is
+  fenced off and writes nothing. Anti-bot solves are single-flight per
+  site across both engine threads (TLA+ EngineState F6): when the
+  interactive thread and the walk thread hit the same challenge, one
+  sidecar solve runs and the other thread reuses its cookies and user
+  agent. Before, there were two concurrent solves, either of which could
+  rotate the other's clearance. Models: `FixSeedSet`, `FixLaneDeadline`
+  and `FixSolveLease` pass in bounded re-runs; the faithful configs still
+  fail.
 - **Settings secrets sealed at rest + favorites `unseenCount` (story 49,
   `tsk-fallow-titanium-rushes`)** — the proxy passwords (global and per
   site), the per-site cookie strings and the webhook signing secret are no

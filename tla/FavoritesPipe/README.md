@@ -887,3 +887,37 @@ path from the finalize window back to `queued`/`retry` keeping `attempts`:
 So no traced path reaches the F9 window with `attempts` reset.
 
 **F14 stays open** (benign, §10.3).
+
+## 12. Story 48: F18 fixed, the seed by chapter identity
+
+Flag `FixSeedSet` (refines `FixSeedCount`; constant `SeedStreak = 3`, the code's
+`KNOWN_SEED_AGREEING_STREAK`). The story-48 configs use `ALL48 = ALLFIX + FixSeedSet`; every
+earlier config is unchanged and keeps its phase-2 result.
+
+| Model | Code (`server/src/jobs/favorites/engine.ts` runCheck / checkMissing) |
+|---|---|
+| `cc` (the 0.4.x count) is never written while `sp` holds, by a seed or by a missing check | `currentChapter: max(stored, live)` while pending, in both paths; the real length once the seed clears |
+| `agrees == liveL ⊆ links(li)`: the listing adds no link the merged seed lacks | `live.chapterLinks.every(link ∈ downloadedChapterList)` (case-insensitive) |
+| `complete == agrees ∧ (|links(li) ∪ liveL| ≥ cc ∨ ss' ≥ SeedStreak)` | `agrees && (mergedCount >= storedCount \|\| streak >= KNOWN_SEED_AGREEING_STREAK)` |
+| `ss` = agreeing streak (reset by a listing that adds links) | column `favorite.known_seed_streak` (additive ALTER, `store.ts`) |
+
+Results (`results/SUMMARY.txt`, one TLC at a time, metadir under `/tmp/opencode`, deleted):
+
+| config | expected | result |
+|---|---|---|
+| `fix48_seed_partial2` (F18a: two identical truncated listings) | hold | PASS, 223 distinct |
+| `fix48_seed_partial_newch` (F18b: a dropped old chapter + a new one) | hold | PASS, 754 |
+| `fix48_seed_partial_combo` (2 truncations + missing check + crash + net, all 12 safety invariants) | hold | PASS, 24,630 |
+| `fix48_upgrade_seed` (all 12 safety invariants + NoUpgradeFlood) | hold | PASS, 21,000 |
+| `live48_upgrade_seed`, `live48_upgrade_newch` (`L_SeedClears`, `L_Inboxed`, `L_Checked` / `L_Delivered`) | hold | PASS, 343 / 754 |
+| `upgrade_seed_partial2`, `upgrade_seed_partial_newch` (the same with `FixSeedSet = FALSE`) | violated | violated (NoUpgradeFlood, traces 21 / 15) |
+| `witness48_seed_escape` (the never-pinned escape fires) | reachable | reached (trace 28) |
+| `residual48_newch2` (F18b with TWO identical truncations in a row) | residual | violated (trace 22) |
+| `residual48_escape` (`SeedStreak + 1` identical truncations of a listing below the count) | residual | violated (trace 35) |
+
+`L_SeedClears` is `(<>[](Stable(f) ∧ SiteList(f) ≠ {})) ⇒ <>¬sp`: the marker always clears once
+the site lists anything (an empty listing keeps it by design; there is nothing to seed and nothing new
+to suppress). The two `residual48_*` configs are the documented bound of the fix: a pre-0.5 store
+holds only a chapter COUNT, so no rule can tell a truncation that repeats identically from a real
+listing. Before, ONE truncated check (F18b) or two (F18a) leaked part of the backlog; now F18b needs
+two identical truncations in a row and a listing below the old count needs four.

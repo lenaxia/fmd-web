@@ -38,6 +38,21 @@ import type { HostPacerPort } from '../host-pacing.js';
 import { doCheck } from './do-check.js';
 import { missingChapters, newChapters } from './diff.js';
 
+/**
+ * [upgrade-seed] F18: agreeing seed listings in a row that clear the
+ * marker even when the merged seed stays below the 0.4.x count (a
+ * series that really lost chapters). A truncation has to repeat this
+ * many times in a row, identically, to leak part of the backlog.
+ */
+export const KNOWN_SEED_AGREEING_STREAK = 3;
+
+/** [upgrade-seed] Why a seed check kept the marker (see `onKnownSeed`). */
+export interface KnownSeedPending {
+  readonly bar: number;
+  readonly known: number;
+  readonly agrees: boolean;
+}
+
 /** The Phase-3 pipeline port the engine auto-downloads through. */
 export interface FavoriteDownloadQueue {
   /** Enqueue one chapter download (queue idempotency NOT used — the
@@ -97,11 +112,12 @@ export interface FavoritesEngineDeps {
    * [upgrade-seed] A pre-0.5 favorite's first successful check stored
    * the live list as known (`chapters` links) instead of reporting it as
    * new. Absent = silent (hermetic tests); the assembly logs it.
-   * `pendingBelow` is set when the live list was shorter than the
-   * stored 0.4.x count: the links were merged but the marker stays
-   * (TLA+ FavoritesPipe F17).
+   * `pending` is set when the links were merged but the marker stays
+   * (TLA+ FavoritesPipe F17/F18): `bar` = the stored 0.4.x count,
+   * `known` = distinct links seeded so far, `agrees` = this listing
+   * added nothing to the seed.
    */
-  readonly onKnownSeed?: (favorite: FavoriteRow, chapters: number, pendingBelow?: number) => void;
+  readonly onKnownSeed?: (favorite: FavoriteRow, chapters: number, pending?: KnownSeedPending) => void;
   /** Wall/fake clock (epoch ms). */
   readonly now?: () => number;
 }
@@ -199,37 +215,53 @@ export class FavoritesEngine {
     // the marker in place, so the next real list still seeds.
     // TLA+ FavoritesPipe F17: a truncated but parseable list (a site
     // that paged out, a half-rendered page) seeded only part of the
-    // backlog and the rest flooded the inbox at the next check. So the
-    // marker also stays while the live list is SHORTER than the chapter
-    // count the 0.4.x check stored: those links are merged (seeding is
-    // additive and idempotent) and the next check merges again. Each
-    // check writes its count, so the bar is "not shorter than the last
-    // listing": a series that really lost chapters clears on the next
-    // check that agrees, and the marker can never pin a favorite.
+    // backlog and the rest flooded the inbox at the next check, so the
+    // marker stays while the seed looks short of the 0.4.x count.
+    // F18 (story 48): that bar was a COUNT. Two short listings in a row
+    // lowered it to their own length, and a listing that dropped an old
+    // chapter while a new one appeared had the same length. The seed is
+    // now applied by chapter IDENTITY: every listing is merged (seeding
+    // is additive and idempotent), and the marker clears only on a
+    // listing that adds no link the merged seed lacks (it agrees with
+    // what was already seeded) while the merged seed holds at least the
+    // 0.4.x count of distinct chapters. The bar is never lowered while the
+    // marker is set (not here, not by checkMissing). A series that really
+    // shrank below the old count can never reach the bar, so
+    // KNOWN_SEED_AGREEING_STREAK agreeing listings in a row clear the
+    // marker regardless: it can never pin a favorite (and so never
+    // absorb its new chapters) for good.
     if (favorite.knownSeedPending === true) {
       const seeded = live.chapterLinks.length > 0;
       const storedCount = favorite.currentChapter ?? 0;
-      const complete = seeded && live.chapterLinks.length >= storedCount;
+      const knownList = favorite.downloadedChapterList ?? '';
+      const known = new Set(splitTextLines(knownList).map(asciiLowerCase));
+      const agrees = seeded && live.chapterLinks.every((link): boolean => known.has(asciiLowerCase(link)));
+      const merged = seeded ? mergeCaseInsensitive(knownList, linesToText([...live.chapterLinks])) : knownList;
+      const mergedCount = new Set(splitTextLines(merged).map(asciiLowerCase)).size;
+      const streak = agrees ? (favorite.knownSeedStreak ?? 0) + 1 : 0;
+      const complete = agrees && (mergedCount >= storedCount || streak >= KNOWN_SEED_AGREEING_STREAK);
       this.deps.store.recordFavoriteCheck(mangaKey, {
         status: live.status,
         lastCheck: this.now(),
         newChapterCount: 0,
-        // An empty list keeps the stored count too: it must not lower the bar.
+        // An empty list keeps the stored count, the list and the streak.
         ...(seeded
           ? {
-              currentChapter: live.chapterLinks.length,
-              downloadedChapterList: mergeCaseInsensitive(
-                favorite.downloadedChapterList ?? '',
-                linesToText([...live.chapterLinks]),
-              ),
-              ...(complete ? { knownSeedPending: false } : {}),
+              // the real count once seeded; until then never below the bar
+              currentChapter: complete ? live.chapterLinks.length : Math.max(storedCount, live.chapterLinks.length),
+              downloadedChapterList: merged,
+              ...(complete ? { knownSeedPending: false } : { knownSeedPending: true, knownSeedStreak: streak }),
             }
           : {}),
         ...(live.coverLink !== '' ? { coverLink: live.coverLink } : {}),
       });
       const updated = this.deps.store.getFavorite(mangaKey) ?? favorite;
       if (seeded) {
-        this.deps.onKnownSeed?.(updated, live.chapterLinks.length, complete ? undefined : storedCount);
+        this.deps.onKnownSeed?.(
+          updated,
+          live.chapterLinks.length,
+          complete ? undefined : { bar: storedCount, known: mergedCount, agrees },
+        );
       }
       return { favorite: updated, outcome: 'checked', newChapters: [], queuedDownloads: 0, transferIngest: false };
     }
@@ -385,8 +417,12 @@ export class FavoritesEngine {
     }
     const missing = missingChapters(live.chapterLinks, fresh.downloadedChapterList ?? '');
     this.deps.store.recordFavoriteCheck(mangaKey, {
-      // Immediate count/status update (DoCheckMissing :421-422).
-      currentChapter: live.chapterLinks.length,
+      // Immediate count/status update (DoCheckMissing :421-422). F18: while
+      // the upgrade seed is pending the count is its bar, never lowered.
+      currentChapter:
+        fresh.knownSeedPending === true
+          ? Math.max(fresh.currentChapter ?? 0, live.chapterLinks.length)
+          : live.chapterLinks.length,
       status: live.status,
       // DateLastChecked := now (:509).
       lastCheck: this.now(),

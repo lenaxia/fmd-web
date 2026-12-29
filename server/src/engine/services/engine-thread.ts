@@ -68,6 +68,7 @@ import type {
 } from './engine-thread-worker.js';
 import type { RegistrationRecord } from '../registry/capabilities.js';
 import { moduleConnectionQueues, ownerIdFor, type ConnectionQueueCells } from '../state/connection-queue.js';
+import { moduleBypassLeases, type BypassLeaseCells } from '../state/bypass-lease.js';
 import { CausedError, type JobFailureCause } from './failure-cause.js';
 import { DEFAULT_EVENT_DEADLINE_MS } from '../lua/worker-pool.js';
 
@@ -95,6 +96,8 @@ export interface EngineThreadRequestDeps {
   readonly tlsVerify?: boolean;
   readonly egressAllow: readonly string[];
   readonly bypassUrl?: string;
+  /** The module's anti-bot solve lease (story 48, EngineState F6); set with bypassUrl. */
+  readonly bypassLease?: BypassLeaseCells;
   readonly proxy?: unknown;
   /** The operator's stored module options for the op (MODULE.GetOption). */
   readonly optionValues?: Readonly<Record<string, boolean | string | number>>;
@@ -462,6 +465,8 @@ export class EngineThread {
       // connection slots (MaxConnectionLimit) — reclaim them, or the
       // module's limit shrinks for the rest of the process lifetime.
       moduleConnectionQueues.releaseOwner(connectionOwner);
+      // ...and the same for an anti-bot solve lease it held (story 48).
+      moduleBypassLeases.releaseOwner(connectionOwner);
       if (this.worker !== worker) {
         return;
       }
@@ -547,7 +552,9 @@ function requestDeps(
     ...(threadOptions.ca !== undefined ? { ca: threadOptions.ca } : {}),
     ...(threadOptions.tlsVerify !== undefined ? { tlsVerify: threadOptions.tlsVerify } : {}),
     egressAllow: threadOptions.egressAllow,
-    ...(threadOptions.bypassUrl !== undefined ? { bypassUrl: threadOptions.bypassUrl } : {}),
+    ...(threadOptions.bypassUrl !== undefined
+      ? { bypassUrl: threadOptions.bypassUrl, bypassLease: moduleBypassLeases.cellsFor(moduleId) }
+      : {}),
     ...(options.proxyFor !== undefined ? { proxy: options.proxyFor(moduleId) ?? null } : {}),
     ...(optionValues !== undefined ? { optionValues: { ...optionValues } } : {}),
     ...connectionQueueFor(options.modules, moduleId),

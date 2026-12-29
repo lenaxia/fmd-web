@@ -4,7 +4,7 @@ BASE = dict(NI=2, NC=1, MaxStamp=5, CrashBudget=1, Exit0Budget=0, HangBudget=1,
             FailBudget=1, ExpireBudget=1, CancelBudget=1, RestartBudget=0, TotalFaults=0,
             WalkerOn='TRUE', LoginOn='FALSE', LoginWired='FALSE', BypassOn='TRUE',
             SiteChurn='TRUE', Offload='TRUE', Serial='TRUE', Deadline='TRUE',
-            MergeMode='"upsert"')
+            MergeMode='"upsert"', FixSolveLease='FALSE')
 CFGS = {
   # ---- faithful model, safety properties expected to FAIL (findings) ----
   'MC_P1_revert':      (dict(), ['NoRevert'], []),
@@ -34,6 +34,13 @@ CFGS = {
                         ['NoRevert', 'NoCallRevert', 'NoLostWrite', 'NoResurrection'], []),
   'MC_fixed_stamped_faults': (dict(MergeMode='"stamped"', WalkerOn='FALSE', NI=1, MaxStamp=4, TotalFaults=3),
                         ['NoRevert', 'NoLostWrite', 'NoResurrection'], []),
+  # ---- story 48 FIX (EngineState F6): the per-module solve lease ----
+  'MC_fix_solver':     (dict(TotalFaults=1, NI=1, FixSolveLease='TRUE'), ['TypeOK', 'SingleSolver'], []),
+  'MC_fix_solver_parallel': (dict(WalkerOn='FALSE', Serial='FALSE', TotalFaults=1, FixSolveLease='TRUE'),
+                        ['SingleSolver'], []),
+  'MC_fix_solver_live': (dict(NI=1, NC=0, TotalFaults=1, FixSolveLease='TRUE'), ['TypeOK', 'SingleSolver'],
+                        ['OpSettles', 'ChallengeResolves', 'WaiterResolves', 'WalkWaiterResolves']),
+  'MC_witness_solve_reused': (dict(NI=1, NC=0, TotalFaults=1, FixSolveLease='TRUE'), [], ['W_SolveReused']),
   # ---- MUTANTS (a guard removed): TLC must FIND a violation ----
   'MC_mutant_exit0':     (dict(WalkerOn='FALSE', Exit0Budget=1, TotalFaults=1, NI=1), [], ['OpSettles']),
   'MC_mutant_nodeadline':(dict(WalkerOn='FALSE', Deadline='FALSE', TotalFaults=1, NI=1), [], ['OpSettles']),

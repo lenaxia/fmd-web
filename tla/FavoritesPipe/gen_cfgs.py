@@ -19,7 +19,7 @@ BASE = dict(
     FixFreshRow='FALSE', FixAnnounce='FALSE', FixLaneBootGate='FALSE',
     FixFinalizeIdem='FALSE', FixReAddSeed='FALSE', FixAtomicEnqueue='FALSE',
     FixLiveJobGuard='FALSE', FixUpgradeSeed='FALSE', InitUpgraded='FALSE',
-    FixSweepRound='FALSE', FixSeedCount='FALSE',
+    FixSweepRound='FALSE', FixSeedCount='FALSE', FixSeedSet='FALSE', SeedStreak=3,
     MutPacerCap2='FALSE', MutNoSlotCap='FALSE', MutDiffByLabel='FALSE',
     MutInboxNoIgnore='FALSE', MutNoDualWrite='FALSE',
 )
@@ -36,6 +36,11 @@ PRE39 = dict(FixStartAfterBoot='TRUE', FixPoke='TRUE', FixSingleFlight='TRUE',
 # Still not shipped: FixAtomicEnqueue (the enqueue loop and the dual-write
 # are separate statements; F11 is covered by FixLiveJobGuard instead).
 ALLFIX = dict(PRE39, FixFinalizeIdem='TRUE', FixSweepRound='TRUE', FixSeedCount='TRUE')
+# ALL48 = ALLFIX plus story 48's FixSeedSet (F18: the upgrade seed by chapter
+# identity, engine.ts runCheck). SeedStreak=3 is the code's
+# KNOWN_SEED_AGREEING_STREAK. Used by the story-48 configs only, so every
+# earlier config (and its SUMMARY line) stays the phase-2 result.
+ALL48 = dict(ALLFIX, FixSeedSet='TRUE')
 # the shipped fixes without the queue guard (story 12): shows which mutants
 # the guard masks
 NOGUARD = dict(ALLFIX, FixLiveJobGuard='FALSE')
@@ -143,6 +148,32 @@ CFGS = {
                                 B_Partial=2), ['NoUpgradeFlood'], []),
     'upgrade_seed_partial_newch': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', InitSite='{"c1"}',
                                      B_Site=1, B_Partial=1), ['NoUpgradeFlood'], []),
+    # story 48 (F18 fixed): the two residual configs above with FixSeedSet
+    'fix48_seed_partial2': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1", "c2"}',
+                              B_Partial=2), ['NoUpgradeFlood'], []),
+    'fix48_seed_partial_newch': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1"}',
+                                   B_Site=1, B_Partial=1), ['NoUpgradeFlood'], []),
+    # F18a's second shape: a missing check on a short listing between seeds
+    'fix48_seed_partial_combo': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1", "c2"}',
+                                   B_Partial=2, B_Crash=1, B_Net=1, B_Manual=1, AllowMissing='TRUE'),
+                                 SAFETY_ALL + ['NoUpgradeFlood'], []),
+    'fix48_upgrade_seed': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', B_Site=1, B_Crash=1, B_Net=1,
+                             B_Manual=1), SAFETY_ALL + ['NoUpgradeFlood'], []),
+    # the marker always clears and new chapters still arrive (never pinned)
+    'live48_upgrade_seed': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1", "c2"}',
+                              B_Partial=1, B_Site=0, B_Net=1),
+                            ['TypeOK', 'NoUpgradeFlood'], ['L_SeedClears', 'L_Inboxed', 'L_Checked']),
+    'live48_upgrade_newch': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', B_Partial=1, B_Site=1),
+                             ['TypeOK', 'NoUpgradeFlood'], ['L_SeedClears', 'L_Inboxed', 'L_Delivered']),
+    # story 48 residual bounds (MUST be violated; documented in README §12):
+    # F18b needs TWO identically truncated listings in a row; the shrink
+    # escape needs SeedStreak+1 identical truncated listings in a row
+    'residual48_newch2': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1"}',
+                            B_Site=1, B_Partial=2), ['NoUpgradeFlood'], []),
+    'residual48_escape': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1", "c2"}',
+                            B_Partial=4), ['NoUpgradeFlood'], []),
+    'witness48_seed_escape': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1", "c2"}',
+                                B_Partial=4), [], ['W_SeedEscape']),
     'upgrade_flood_faithful': (m(AUTO, TWOLINKS, InitUpgraded='TRUE', InitSite='{"c1", "c2"}'),
                                ['NoUpgradeFlood'], []),
     'live_upgrade_fixed': (m(AUTO, TWOLINKS, ALLFIX, InitUpgraded='TRUE', B_Crash=1, B_Site=1, B_Net=1),

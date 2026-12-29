@@ -421,3 +421,34 @@ Citations are at `6c16cb9`.
   for the winner's jar merge and retries with the merged clearance, which also closes F7.
   `MC_P5_solver` is the config that has to pass, and `MC_mutant_parallel` stays the negative
   control.
+
+## Story 48: F6 fixed (`FixSolveLease`)
+
+One anti-bot solve per module across every engine thread:
+`server/src/engine/state/bypass-lease.ts` (shared-memory lease per module, created on the main
+thread by `moduleBypassLeases.cellsFor`, carried on every op's deps next to the connection queue
+cells, `engine-thread.ts` `requestDeps`; the worker wraps its executor in `withSolveLease`,
+`engine-thread-worker.ts` `bypassFor`; a dead worker's lease is reclaimed in `failAll`). A thread that
+hits the challenge while another solves WAITS (bounded by the solve budget + 6 s) and reuses the
+published solution (cookies, user agent, status; the page body is not shared). A failed solve fails
+the waiter with the same error class; a lease freed without a result (holder died) lets the waiter
+solve itself.
+
+FMD2: `TWebsiteBypass.Guardian`, `TryEnterCriticalsection` (`LuaWebsiteBypass.pas:14-18`,
+`:159-191`); its loser re-sends at once instead of waiting (`:193-196`). Waiting and reusing is a
+documented divergence.
+
+Model: `SolveLeaseFree == solW + solM = 0` gates `HopChallenge` and `WalkChallenge`; new actions
+`HopWaitSolve`, `WaitDone` (reuse / failed / no result → challenge again), `WaitFail` (own budget),
+`WalkWaitSolve`, `WalkWaitDone`. Reuse is over-approximated (any valid current session). The jar
+effect of the walker's reuse is not modelled, so `FixSolveLease` configs check P5 and liveness only.
+
+| config | expected | result |
+|---|---|---|
+| `MC_P5_solver` (faithful) | P5 violated | violated (652 distinct, trace 7) |
+| `MC_fix_solver` (`FixSolveLease`; TypeOK, SingleSolver) | hold | No error (60,446 distinct) |
+| `MC_mutant_parallel` (worker not serial, flag off) | P5 violated | violated (trace 8) |
+| `MC_fix_solver_parallel` (worker not serial, flag on) | hold | No error (114,660) |
+| `MC_fix_solver_live` (OpSettles, ChallengeResolves, WaiterResolves, WalkWaiterResolves) | hold | No error (10,597) |
+| `MC_witness_solve_reused` (a waiter replies ok with the reused solve) | reachable | reached (trace 9) |
+| `MC_offload_only` (regression, flag off) | hold | No error (9,838) |

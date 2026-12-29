@@ -60,7 +60,8 @@ import { EgressPolicy } from '../shims/http-egress.js';
 import { DeltaCookieJar, type CookieJarDelta } from '../shims/http-cookies.js';
 import { SyncHostGate, type HostGateConfig } from '../shims/http-hostgate.js';
 import type { ProxyConfig } from '../shims/http-proxy.js';
-import { FlareSolverrBypassExecutor } from '../sidecar/bypass-adapter.js';
+import { FlareSolverrBypassExecutor, type BypassExecutorPort } from '../sidecar/bypass-adapter.js';
+import { BYPASS_LEASE_WAIT_MARGIN_MS, withSolveLease, type BypassLeaseCells } from '../state/bypass-lease.js';
 import { EngineInfoService } from './module-info.js';
 import { EngineDownloadHooks, type ModuleDownloadHooks } from './download-hooks.js';
 import { EngineDirectoryWalker } from './directory-walk.js';
@@ -101,6 +102,11 @@ export interface EngineThreadDeps {
    * `THTTPQueue`, httpsendthread.pas:413-437); absent = no limit.
    */
   readonly connectionQueue?: ConnectionQueueCells;
+  /**
+   * The module's anti-bot solve lease (story 48, TLA+ EngineState F6):
+   * one solve per module across every engine thread; absent = unshared.
+   */
+  readonly bypassLease?: BypassLeaseCells;
 }
 
 interface ChapterSession {
@@ -281,15 +287,25 @@ export function transportFor(
     : new ConnectionQueuedTransport(enforced, deps.connectionQueue, ownerIdFor(threadId), isTerminated);
 }
 
-function bypassFor(deps: EngineThreadDeps): FlareSolverrBypassExecutor | undefined {
+function bypassFor(deps: EngineThreadDeps): BypassExecutorPort | undefined {
   if (deps.bypassUrl === undefined || deps.bypassUrl === '') {
     return undefined;
   }
   // keyed by the allow-list too: every solve target is checked against
   // the op's FMD_HTTP_ALLOW_HOSTS before the sidecar sees it
-  return bypasses.get(JSON.stringify([deps.bypassUrl, deps.allowedHosts]), (): FlareSolverrBypassExecutor =>
+  const executor = bypasses.get(JSON.stringify([deps.bypassUrl, deps.allowedHosts]), (): FlareSolverrBypassExecutor =>
     new FlareSolverrBypassExecutor({ baseUrl: deps.bypassUrl as string, allowedHosts: [...deps.allowedHosts] }),
   (b): void => { b.dispose(); });
+  if (deps.bypassLease === undefined) {
+    return executor;
+  }
+  // Story 48 (EngineState F6): the module's solve is single-flight across
+  // the engine threads; a waiter reuses the holder's solution. It waits
+  // at most as long as the holder's own blocking budget (+ margin).
+  return withSolveLease(executor, deps.bypassLease, {
+    owner: ownerIdFor(threadId),
+    waitMs: executor.budget.timeoutMs + BYPASS_LEASE_WAIT_MARGIN_MS,
+  });
 }
 
 /** The live-scrape per-host gate (re-created here from its plain config;

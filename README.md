@@ -409,6 +409,7 @@ everything runs on the built-in `GITHUB_TOKEN`. The weekly
 | `FMD_FAVORITE_THREADS` / `FMD_FAVORITE_INTERVAL_MS` / `FMD_FAVORITE_JITTER_MS` | scheduler defaults | §7.2 favorites scheduler bounds |
 | `FMD_CATALOG_LIVE_CONCURRENCY` | `2` | §6.8 live-scrape walks that run at once (browse of a site without a catalog); values above `4` are clamped to `4` |
 | `FMD_CATALOG_LIVE_HOST_LIMIT` / `FMD_CATALOG_LIVE_TTL_MS` | `4` / 6 h | §6.8 per-host connection limit for scrape page fetches / live-scrape cache lifetime |
+| `FMD_DOWNLOAD_STALL_TIMEOUT_MS` | 10 min | download lane watchdog: a chapter run that reports no progress this long is aborted and retried (failed `worker_stalled` once its attempts are spent) |
 
 Full operational detail: `docs/runbook.md`.
 

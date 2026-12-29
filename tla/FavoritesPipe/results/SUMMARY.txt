@@ -82,3 +82,12 @@ witness_renamenoop VIOLATED(Action_property_W_RenameNoop_is_violated) distinct=1
 witness_restartok VIOLATED(Action_property_W_RestartOk_is_violated) distinct=41 depth=10 trace=10 time=1s
 witness_retrydone VIOLATED(Action_property_W_RetryDone_is_violated) distinct=216 depth=21 trace=21 time=1s
 witness_upgrade_dl VIOLATED(Invariant_W_UpgradeDl_is_violated) distinct=168 depth=23 trace=23 time=5s
+fix48_seed_partial2 PASS distinct=223 depth=35 trace=0 time=5s
+fix48_seed_partial_newch PASS distinct=754 depth=45 trace=0 time=5s
+residual48_newch2 VIOLATED(Invariant_NoUpgradeFlood_is_violated) distinct=412 depth=22 trace=22 time=5s
+residual48_escape VIOLATED(Invariant_NoUpgradeFlood_is_violated) distinct=489 depth=35 trace=35 time=5s
+witness48_seed_escape VIOLATED(Action_property_W_SeedEscape_is_violated) distinct=330 depth=28 trace=28 time=5s
+fix48_seed_partial_combo PASS distinct=24630 depth=54 trace=0 time=5s
+fix48_upgrade_seed PASS distinct=21000 depth=60 trace=0 time=5s
+live48_upgrade_seed PASS distinct=343 depth=35 trace=0 time=5s
+live48_upgrade_newch PASS distinct=754 depth=45 trace=0 time=5s

@@ -73,7 +73,8 @@ CONSTANTS
   Offload,           \* TRUE = engine-thread substrate (assembly.ts:443-452)
   Serial,            \* TRUE = worker promise chain (worker.ts:460); FALSE = mutant
   Deadline,          \* TRUE = per-event deadline / transport maxWait bounds a hang
-  MergeMode          \* "upsert" (code) | "stamped" (fix)
+  MergeMode,         \* "upsert" (code) | "stamped" (fix)
+  FixSolveLease      \* FIX (story 48, F6): one anti-bot solve per module across threads
 
 InfoIds  == 1..NI
 CallIds  == (NI+1)..(NI+NC)
@@ -84,7 +85,7 @@ SnapOps == InfoIds \cup {CreateId}
 
 NoCk == [p |-> FALSE, s |-> 99]         \* "reply carries no cookies"
 Cookies == [p : BOOLEAN, s : 0..MaxStamp]
-Pending == {"queued", "exec", "solving", "hung"}
+Pending == {"queued", "exec", "solving", "hung", "waitsolve"}
 Terminal == {"done", "failed", "skipped"}
 
 VARIABLES
@@ -113,10 +114,12 @@ FaultOK == nCrash + nExit0 + nHang + nFail + nExp + nCancel + nRestart < TotalFa
 Max(a, b) == IF a > b THEN a ELSE b
 Valid(c) == c.p /\ c.s = srv
 Fresh == next <= MaxStamp
-Busy == \E o \in Ops : st[o] \in {"exec", "solving", "hung"}
+\* story 48 (FixSolveLease): the per-module solve lease is free iff no solver runs
+SolveLeaseFree == solW + solM = 0
+Busy == \E o \in Ops : st[o] \in {"exec", "solving", "hung", "waitsolve"}
 
 \* "the main thread blocks on module I/O" (DESIGN-NORTHSTAR §3)
-MainBlocked == \/ walk \in {"hop", "solving"}
+MainBlocked == \/ walk \in {"hop", "solving", "waitsolve"}
                \/ login = "hop"
                \/ (~Offload /\ Busy)
 
@@ -285,6 +288,7 @@ HopDelete(o) ==
 \* anti-bot challenge -> websitebypass Lua -> RunCommandHide -> solveSync (worker executor)
 HopChallenge(o) ==
   /\ HopOp(o) /\ BypassOn /\ ~Valid(Cur(o))
+  /\ FixSolveLease => SolveLeaseFree
   /\ st' = [st EXCEPT ![o] = "solving"]
   /\ solW' = solW + 1
   /\ redundant' = (redundant \/ Valid(jar))  \* main jar already held a valid cookie
@@ -318,6 +322,39 @@ HopHang(o) ==
 \* DeadlineAbortHandle / transport maxWait (http-transport.ts:753-771)
 DeadlineFire(o) ==
   /\ Deadline /\ st[o] = "hung"
+  /\ Reply(o, FALSE, Cur(o))
+  /\ UNCHANGED <<loc, sj, sessAlive, opw, opdel, solved, srv, next, solW, solM, redundant>>
+  /\ UnchangedExec
+
+\* FIX (story 48, EngineState F6): the per-module solve lease
+\* (engine/state/bypass-lease.ts, shared memory every engine thread sees).
+\* The lease is held exactly while a solve is in flight, so it is free iff
+\* no solver runs. A challenged hop that finds it held WAITS (its thread
+\* blocks, bounded by the solve budget + margin) and, once the solve ends,
+\* REUSES its published result: a solved clearance is adopted as its own
+\* (over-approximated: any valid current session), a failed solve fails
+\* the hop, a lease freed with no result (the solver's thread died)
+\* retries the challenge. The wait can always time out (WaitFail).
+
+HopWaitSolve(o) ==
+  /\ FixSolveLease /\ HopOp(o) /\ BypassOn /\ ~Valid(Cur(o)) /\ ~SolveLeaseFree
+  /\ st' = [st EXCEPT ![o] = "waitsolve"]
+  /\ UNCHANGED <<rq, revBy, loc, sj, sessAlive, rc, rok, opw, opdel, solved, srv, next, solW, solM,
+                 redundant>>
+  /\ UnchangedExec
+
+WaitDone(o) ==
+  /\ st[o] = "waitsolve" /\ SolveLeaseFree
+  /\ \/ /\ srv # 0                                   \* reuse the solved clearance
+        /\ LET c == [p |-> TRUE, s |-> srv] IN SetCur(o, c) /\ Reply(o, TRUE, c)
+     \/ /\ Reply(o, FALSE, Cur(o)) /\ UNCHANGED <<loc, sj>>   \* the solve failed
+     \/ /\ st' = [st EXCEPT ![o] = "exec"]                \* no result: challenge again
+        /\ UNCHANGED <<loc, sj, rq, rok, rc>>
+  /\ UNCHANGED <<sessAlive, opw, opdel, solved, srv, next, solW, solM, redundant>>
+  /\ UnchangedExec
+
+WaitFail(o) ==       \* the waiter's own budget (solve budget + margin) expired
+  /\ st[o] = "waitsolve"
   /\ Reply(o, FALSE, Cur(o))
   /\ UNCHANGED <<loc, sj, sessAlive, opw, opdel, solved, srv, next, solW, solM, redundant>>
   /\ UnchangedExec
@@ -393,7 +430,7 @@ Restart ==
   /\ jar' = [p |-> FALSE, s |-> 0] /\ hw' = 0 /\ committed' = 0 /\ delC' = 0
   /\ UNCHANGED durC
   /\ solW' = 0 /\ solM' = 0
-  /\ walk' = IF walk \in {"hop", "solving"} THEN "fail" ELSE walk
+  /\ walk' = IF walk \in {"hop", "solving", "waitsolve"} THEN "fail" ELSE walk
   /\ login' = IF login = "hop" THEN "fail" ELSE login
   /\ UNCHANGED <<revBy, loc, rc, rok, opw, opdel, solved, ep, srv, next, redundant, loginStamp,
                  acct, cancelled, nCrash, nExit0, nHang, nFail, nExp, nCancel>>
@@ -420,6 +457,7 @@ WalkDelete ==
   /\ UNCHANGED <<srv, solM>> /\ WalkU /\ UNCHANGED envVars
 WalkChallenge ==   \* main-side executor (assembly.ts:572-574 -> directory-walk.ts:179)
   /\ walk = "hop" /\ BypassOn /\ ~Valid(jar)
+  /\ FixSolveLease => SolveLeaseFree
   /\ walk' = "solving" /\ solM' = solM + 1
   /\ UNCHANGED <<jarVars, srv, next>> /\ WalkU /\ UNCHANGED envVars
 Walk403 ==
@@ -438,7 +476,20 @@ WalkSolveFail ==
   /\ walk = "solving" /\ solM' = solM - 1 /\ walk' = "fail"
   /\ UNCHANGED <<jarVars, srv, next>> /\ WalkU /\ UNCHANGED envVars
 
-WalkStep == WalkOk \/ WalkRotate \/ WalkDelete \/ WalkChallenge \/ Walk403
+\* FIX (story 48): the walker side of the lease. Its reuse of a solved
+\* clearance is modelled as the hop succeeding (its jar write is not
+\* modelled; configs with FixSolveLease check P5 and liveness only).
+WalkWaitSolve ==
+  /\ FixSolveLease /\ walk = "hop" /\ BypassOn /\ ~Valid(jar) /\ ~SolveLeaseFree
+  /\ walk' = "waitsolve"
+  /\ UNCHANGED <<jarVars, srv, next, solM>> /\ WalkU /\ UNCHANGED envVars
+WalkWaitDone ==
+  /\ walk = "waitsolve"
+  /\ \/ SolveLeaseFree /\ walk' \in {"ok", "hop"}       \* reused / no result: challenge again
+     \/ walk' = "fail"                                   \* failed solve or its own budget
+  /\ UNCHANGED <<jarVars, srv, next, solM>> /\ WalkU /\ UNCHANGED envVars
+
+WalkStep == WalkOk \/ WalkRotate \/ WalkDelete \/ WalkChallenge \/ Walk403 \/ WalkWaitSolve
 WalkSolve == WalkSolveOk \/ WalkSolveFail
 
 (* MAIN-THREAD OnLogin (account-session.ts:119-220; account-service.ts:168-215) *)
@@ -469,6 +520,8 @@ Next ==
   \/ \E o \in Ops : Dispatch(o) \/ Skip(o) \/ Merge(o) \/ ExecStep(o)
                     \/ HopNetFail(o) \/ HopHang(o) \/ DeadlineFire(o)
                     \/ SolveOk(o) \/ SolveFail(o)
+                    \/ HopWaitSolve(o) \/ WaitDone(o) \/ WaitFail(o)
+  \/ WalkWaitDone
   \/ Start \/ Crash \/ Exit0 \/ Expire \/ Cancel \/ Restart
   \/ WalkStart \/ WalkStep \/ WalkNetFail \/ WalkSolve
   \/ LoginStart \/ LoginOk \/ LoginInvalid \/ LoginNetFail
@@ -479,8 +532,9 @@ Fairness ==
   /\ \A o \in Ops : WF_vars(Dispatch(o)) /\ WF_vars(Skip(o)) /\ WF_vars(Merge(o))
                     /\ WF_vars(ExecStep(o)) /\ WF_vars(DeadlineFire(o))
                     /\ WF_vars(SolveOk(o) \/ SolveFail(o))
+                    /\ WF_vars(HopWaitSolve(o)) /\ WF_vars(WaitDone(o) \/ WaitFail(o))
   /\ WF_vars(Start)
-  /\ WF_vars(WalkStart) /\ WF_vars(WalkStep) /\ WF_vars(WalkSolve)
+  /\ WF_vars(WalkStart) /\ WF_vars(WalkStep) /\ WF_vars(WalkSolve) /\ WF_vars(WalkWaitDone)
   /\ WF_vars(LoginStart) /\ WF_vars(LoginOk \/ LoginInvalid)
 
 Spec == Init /\ [][Next]_vars /\ Fairness
@@ -488,7 +542,7 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 -----------------------------------------------------------------------------
 (* SAFETY                                                                  *)
 TypeOK ==
-  /\ st \in [Ops -> {"idle", "queued", "exec", "solving", "hung", "replied",
+  /\ st \in [Ops -> {"idle", "queued", "exec", "solving", "hung", "waitsolve", "replied",
                      "done", "failed", "skipped", "orphan"}]
   /\ jar \in Cookies /\ sj \in Cookies \cup {NoCk}
   /\ solW \in 0..Cardinality(Ops) /\ solM \in 0..1
@@ -515,6 +569,9 @@ DurableCookies == jar.s >= durC
 (* LIVENESS                                                                *)
 OpSettles == \A o \in Ops : (st[o] \in Pending \cup {"replied"}) ~> (st[o] \in Terminal)
 ChallengeResolves == \A o \in Ops : (st[o] = "solving") ~> (st[o] \in {"replied"} \cup Terminal)
+\* story 48: a hop waiting on another thread's solve always goes ahead or fails
+WaiterResolves == \A o \in Ops : (st[o] = "waitsolve") ~> (st[o] \in {"replied", "exec"} \cup Terminal)
+WalkWaiterResolves == (walk = "waitsolve") ~> (walk # "waitsolve")
 MainUnblocks == MainBlocked ~> ~MainBlocked
 ChapterFinishes == <>(st[DisposeId] \in Terminal)
 HappyAllDone == <>(\A o \in Ops : st[o] = "done")
@@ -527,5 +584,7 @@ W_RotationMerged == ~(\E o \in Ops : opw[o] > 1 /\ ~opdel[o] /\ st[o] = "done" /
 W_CrashRecover  == ~(nCrash > 0 /\ \E o \in Ops : ep[o] > 0 /\ st[o] = "done")
 W_LoginOk       == ~(login = "ok" /\ loginStamp > 0)
 W_WalkOk        == ~(walk = "ok")
+\* story 48: a challenged hop reused another thread's solve (action witness)
+W_SolveReused   == [][~(\E o \in Ops : st[o] = "waitsolve" /\ st'[o] = "replied" /\ rok'[o])]_vars
 W_WalkSolved    == ~(walk = "ok" /\ jar.p /\ jar.s > 1 /\ solM = 0 /\ nExp > 0)
 =============================================================================

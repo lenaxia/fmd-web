@@ -98,6 +98,8 @@ CONSTANTS
   FixLaneBootGate, FixFinalizeIdem, FixReAddSeed, FixAtomicEnqueue,
   FixLiveJobGuard, FixUpgradeSeed,
   FixSweepRound, FixSeedCount,   \* story 39 (PR #20): F13 sweep-end rule, F17 seed bar
+  FixSeedSet,                    \* story 48: F18 seed by chapter identity (refines FixSeedCount)
+  SeedStreak,                    \* story 48: agreeing listings that clear a marker below the bar
   InitUpgraded,                  \* the InitFavs rows come from a pre-0.5 data dir (empty list, marked)
   \* MUTATION flags (remove a guard the code relies on; TLC must find a violation)
   MutPacerCap2, MutNoSlotCap, MutDiffByLabel, MutInboxNoIgnore, MutNoDualWrite
@@ -118,7 +120,9 @@ Range(s) == {s[i] : i \in DOMAIN s}
 \* sl = ghost: the links that the upgrade seed marked known;
 \* cc = current_chapter (the stored listing length). It is only read while sp
 \* holds (FixSeedCount, F17), so it is tracked only then and is 0 otherwise.
-NoRow == [ex |-> FALSE, en |-> FALSE, au |-> FALSE, li |-> {}, sp |-> FALSE, sl |-> {}, cc |-> 0]
+\* ss = the agreeing-listing streak of a pending seed (story 48, FixSeedSet;
+\* stored as known_seed_pending = 1 + ss). 0 unless sp holds.
+NoRow == [ex |-> FALSE, en |-> FALSE, au |-> FALSE, li |-> {}, sp |-> FALSE, sl |-> {}, cc |-> 0, ss |-> 0]
 Idle  == [pc |-> "idle", f |-> FavSeq[1], kind |-> "check", snap |-> NoRow, add |-> {}]
 
 VARIABLES
@@ -199,7 +203,8 @@ Init ==
                                        sp |-> FixUpgradeSeed /\ InitUpgraded, sl |-> {},
                                        \* the 0.4.x check stored the listing it saw
                                        cc |-> IF FixSeedCount /\ FixUpgradeSeed /\ InitUpgraded
-                                              THEN Cardinality(InitSite) ELSE 0]
+                                              THEN Cardinality(InitSite) ELSE 0,
+                                       ss |-> 0]
                                  ELSE NoRow]
         /\ userAu = [f \in Favs |-> a[f]]
   /\ site = [f \in Favs |-> [c \in Links |-> IF c \in InitSite THEN 0 ELSE -1]]
@@ -487,12 +492,28 @@ Commit1(p, live) ==
   \* also stays while the fetched list is SHORTER than current_chapter (the
   \* stored count); a non-empty list is merged and writes its own count, so
   \* the bar is "not shorter than the last listing".
+  \* FixSeedSet (story 48, F18): the seed is applied by chapter IDENTITY. The
+  \* bar (cc, the 0.4.x count) is never lowered by a seed or a missing check;
+  \* the marker clears only on a listing that adds no link the merged seed
+  \* lacks (it agrees with what was seeded) and the merged seed has at least
+  \* cc distinct links, or after SeedStreak agreeing listings in a row (a
+  \* series that really shrank below the 0.4.x count is never pinned).
   ELSE IF FixUpgradeSeed /\ chk[p].kind = "check" /\ cur.sp
-  THEN LET complete == live # {} /\ (FixSeedCount => Cardinality(live) >= cur.cc) IN
+  THEN LET liveL   == {q[1] : q \in live}
+           knownL  == {q[1] : q \in cur.li}
+           agrees  == live # {} /\ liveL \subseteq knownL
+           streak  == IF agrees THEN Min(cur.ss + 1, SeedStreak) ELSE 0
+           complete ==
+             IF FixSeedCount /\ FixSeedSet
+             THEN agrees /\ (Cardinality(knownL \cup liveL) >= cur.cc \/ streak >= SeedStreak)
+             ELSE live # {} /\ (FixSeedCount => Cardinality(live) >= cur.cc) IN
        /\ fav' = IF live = {} THEN fav
                  ELSE [fav EXCEPT ![f] = [cur EXCEPT !.li = cur.li \cup live, !.sp = ~complete,
-                                                     !.sl = cur.sl \cup {q[1] : q \in live},
-                                                     !.cc = IF complete THEN 0 ELSE Cardinality(live)]]
+                                                     !.sl = cur.sl \cup liveL,
+                                                     !.cc = IF complete THEN 0
+                                                            ELSE IF FixSeedSet THEN cur.cc
+                                                            ELSE Cardinality(live),
+                                                     !.ss = IF complete \/ ~FixSeedSet THEN 0 ELSE streak]]
        /\ Fin(p, TRUE, FALSE)
        /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn,
                       startup, deleted, userEn, userAu, bOn, bq, bCancel, pacv, up, booted,
@@ -501,8 +522,10 @@ Commit1(p, live) ==
   THEN \* engine.ts:245-254 checkMissing: upsert of the snapshot row, report only.
        \* It writes current_chapter = the fetched length (engine.ts:387-394 at
        \* fad175f) even while the seed is pending, i.e. it moves the F17 bar.
+       \* FixSeedSet (story 48): while the seed is pending it never lowers the bar.
        /\ fav' = [fav EXCEPT ![f] = [base EXCEPT !.ex = TRUE,
-                                     !.cc = IF FixSeedCount /\ base.sp THEN Cardinality(live) ELSE base.cc]]
+                                     !.cc = IF FixSeedCount /\ ~FixSeedSet /\ base.sp
+                                            THEN Cardinality(live) ELSE base.cc]]
        /\ Fin(p, TRUE, FALSE)
        /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn,
                       startup, deleted, userEn, userAu, bOn, bq, bCancel, pacv, up, booted,
@@ -640,7 +663,7 @@ Add(f, au) ==
   /\ UserPre /\ ~fav[f].ex
   /\ FixReAddSeed => booted
   /\ Dec("user")
-  /\ fav' = [fav EXCEPT ![f] = [ex |-> TRUE, en |-> TRUE, au |-> au, sp |-> FALSE, sl |-> {}, cc |-> 0,
+  /\ fav' = [fav EXCEPT ![f] = [ex |-> TRUE, en |-> TRUE, au |-> au, sp |-> FALSE, sl |-> {}, cc |-> 0, ss |-> 0,
                                 li |-> IF FixReAddSeed THEN SiteList(f) ELSE {}]]
   /\ deleted' = [deleted EXCEPT ![f] = FALSE]
   /\ userEn' = [userEn EXCEPT ![f] = TRUE]
@@ -921,6 +944,10 @@ L_Inboxed == \A f \in Favs, c \in Links :
 \* (an artifact is finalized). Story 31: this used to read `c \in ledger[f]`,
 \* but the engine's dual-write puts a chapter in the ledger when it is QUEUED
 \* (FMD2 timing), so a job burned before boot (F10) still satisfied it.
+\* story 48: an upgraded favorite's seed marker always clears (never pinned)
+\* once the site lists anything (an empty listing keeps the marker by design:
+\* there is nothing to seed and nothing new to suppress)
+L_SeedClears == \A f \in Favs : (<>[](Stable(f) /\ SiteList(f) # {})) => <>~fav[f].sp
 L_Delivered == \A f \in Favs, c \in Links :
                (<>[](Stable(f) /\ fav[f].au /\ site[f][c] >= 0 /\ c \notin fav[f].sl))
                  => <>(finN[f][c] > 0)
@@ -946,6 +973,10 @@ W_RenameNoop  == [][~(\E f \in Favs, c \in Links :
                         /\ engN' = engN)]_vars
 W_BatchDone   == [][~(bOn /\ ~bOn' /\ bq = <<>> /\ ~bCancel /\ up')]_vars
 W_Purged      == [][~(\E f \in Favs, c \in Links : inbox[f][c] = "seen" /\ inbox'[f][c] = "none")]_vars
+\* story 48: a pending seed whose merged links are still below the bar is
+\* cleared through the SeedStreak escape (the never-pinned branch fires)
+W_SeedEscape  == [][~(\E f \in Favs : fav[f].sp /\ fav'[f].ex /\ ~fav'[f].sp
+                        /\ fav[f].cc > Cardinality({q[1] : q \in fav'[f].li}))]_vars
 W_RetryDone   == [][~(\E j \in 1..Len(jobs) : jobs[j].att > 0 /\ jobs[j].st = "running"
                                                /\ jobs'[j].st = "done")]_vars
 
