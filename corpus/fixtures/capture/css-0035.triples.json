@@ -1,0 +1,504 @@
+{
+  "generator": "fmd_capture",
+  "mode": "expression",
+  "fixture": "corpus/fixtures/capture/css-0035.html",
+  "document": "html",
+  "moduleId": "00000000000000000000000000000000",
+  "internettoolsCommit": "2724779c4287547137141ec9ec2a6df0af0f82af",
+  "flreCommit": "643bac1dbfb90ed658859db747c99ad558efb613",
+  "fpcVersion": "3.2.2",
+  "triples": [
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "class-ci",
+      "expression": "count(css(\"table.ptt\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "class-multi",
+      "expression": "count(css(\"div.chapter-list\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "class-two",
+      "expression": "count(css(\"div.chapter-list.big\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "id-ci",
+      "expression": "count(css(\"div#main a\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "3"
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "attr-contains-ci",
+      "expression": "count(css(\"a[href*=read]\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "2"
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "attr-eq-ci",
+      "expression": "count(css(\"a[title='CH 1']\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "attr-eq-dq",
+      "expression": "css(\"a[title=\\\"ch 1\\\"]\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "attr-starts",
+      "expression": "css(\"a[href^=/READ]\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "Chapter 1",
+        "Chapter 2"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "attr-ends",
+      "expression": "css(\"a[href$='/2']\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "Chapter 2",
+        "J2"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "attr-exists",
+      "expression": "count(css(\"a[title]\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "2"
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "attr-tilde",
+      "expression": "css(\"p[class~=B]\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "p1"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "attr-dash",
+      "expression": "css(\"p[data-k|=KEY]\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "p1"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "attr-name-ci",
+      "expression": "css(\"a[HREF='/p']\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "7"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "elem-ci",
+      "expression": "count(css(\"TABLE td\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "3"
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "ehentai-71",
+      "expression": "css(\"table.ptt>tbody>tr>td:nth-last-child(2)>a\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "7"
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "japscan-20",
+      "expression": "css(\"div#chapters_list div.chapters_list > a\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "J2",
+        "J1"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "9hentai-5",
+      "expression": "css(\"div#info > h1\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "Info Title"
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "nth-child-odd",
+      "expression": "css(\"ul.items li:nth-child(odd)\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "i1",
+        "i3",
+        "i5"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "nth-child-even",
+      "expression": "css(\"ul.items li:nth-child(even)\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "i2",
+        ""
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "nth-child-2n1",
+      "expression": "css(\"ul.items li:nth-child(2n+1)\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "i1",
+        "i3",
+        "i5"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "nth-child-n",
+      "expression": "css(\"ul.items li:nth-child(-n+2)\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "i1",
+        "i2"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "nth-child-3",
+      "expression": "css(\"ul.items li:nth-child(3)\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "i3"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "nth-last-child",
+      "expression": "css(\"ul.items li:nth-last-child(1)\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "i5"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "nth-of-type",
+      "expression": "css(\"body > span:nth-of-type(2)\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "s2"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "nth-last-of-type",
+      "expression": "css(\"body > p:nth-last-of-type(1)\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "p2"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "first-child",
+      "expression": "css(\"ul.items li:first-child\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "i1"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "last-child",
+      "expression": "css(\"ul.items li:last-child\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "i5"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "first-of-type",
+      "expression": "css(\"body > span:first-of-type\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "s1"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "last-of-type",
+      "expression": "css(\"body > span:last-of-type\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "s3"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "only-child",
+      "expression": "css(\"div#info h1:only-child\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "only-of-type",
+      "expression": "css(\"div#info h2:only-of-type\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "sub"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "empty",
+      "expression": "count(css(\"ul.items li:empty\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "not-class",
+      "expression": "css(\"ul.items li:not(.odd)\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "i2",
+        "",
+        "i5"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "not-elem",
+      "expression": "css(\"div#info > :not(h1)\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "sub"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "adjacent",
+      "expression": "css(\"p + span\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "s1",
+        "s2"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "sibling",
+      "expression": "css(\"p ~ span\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "s1",
+        "s2",
+        "s3"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "group",
+      "expression": "css(\"h1, h2\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "Info Title",
+        "sub"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "universal",
+      "expression": "count(css(\"ul.items *\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "5"
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "checked",
+      "expression": "css(\"input:checked\")/@name",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "Agree"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "link",
+      "expression": "count(css(\"a:link\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "6"
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "lang",
+      "expression": "css(\"a:lang('en-US')\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "Chapter 3"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "root",
+      "expression": "count(css(\"html:root\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "wild-class",
+      "expression": "count(css(\".odd\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "2"
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "bad-pseudo",
+      "expression": "css(\"a:hover\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "bad-elem",
+      "expression": "css(\"a::before\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "context",
+      "expression": "//div[@id=\"info\"]/css(\"h1\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "Info Title"
+      ]
+    },
+    {
+      "fixtureId": "capture/css-0035",
+      "id": "context-self",
+      "expression": "count(//ul/css(\"ul\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    }
+  ]
+}

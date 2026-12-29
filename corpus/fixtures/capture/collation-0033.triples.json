@@ -1,0 +1,1779 @@
+{
+  "generator": "fmd_capture",
+  "mode": "expression",
+  "fixture": "corpus/fixtures/capture/collation-0033.html",
+  "document": "html",
+  "moduleId": "00000000000000000000000000000000",
+  "internettoolsCommit": "2724779c4287547137141ec9ec2a6df0af0f82af",
+  "flreCommit": "643bac1dbfb90ed658859db747c99ad558efb613",
+  "fpcVersion": "3.2.2",
+  "triples": [
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-attr-eq",
+      "expression": "//div[@class=\"foo\"]/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "x"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-str-eq",
+      "expression": "\"abc\" = \"ABC\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-str-eqv",
+      "expression": "\"abc\" eq \"ABC\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-str-ne",
+      "expression": "\"abc\" != \"ABC\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-str-nev",
+      "expression": "\"abc\" ne \"ABC\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-lt-case",
+      "expression": "\"a\" < \"B\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-lower-vs-upper",
+      "expression": "\"_\" < \"a\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-lower-vs-upper2",
+      "expression": "\"_\" < \"A\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-clever-gt",
+      "expression": "\"a10\" > \"a9\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-clever-ltv",
+      "expression": "\"a10\" lt \"a9\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-zero-eq",
+      "expression": "\"a01\" = \"a1\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-zero-gt",
+      "expression": "\"a01\" > \"a1\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-zero-lt",
+      "expression": "\"a01\" < \"a1\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-zero-cont",
+      "expression": "\"a01c\" < \"a1b\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-zero-cont2",
+      "expression": "\"a01b\" < \"a1c\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-00",
+      "expression": "\"00\" > \"0\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-prefix",
+      "expression": "\"ab\" < \"abc\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-nonascii",
+      "expression": "codepoints-to-string(233) = codepoints-to-string(201)",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-strasse",
+      "expression": "(\"Stra\" || codepoints-to-string(223) || \"e\") = \"STRASSE\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-contains",
+      "expression": "contains(\"Hello World\", \"WORLD\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-contains-attr",
+      "expression": "//div[contains(@class, \"chapter\")]/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "sp"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-starts",
+      "expression": "starts-with(\"Chapter 1\", \"chapter\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-starts-node",
+      "expression": "//div[starts-with(., \"chapter\")]/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "sp"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-ends",
+      "expression": "ends-with(\"file.JPG\", \".jpg\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-before",
+      "expression": "substring-before(\"aXb\", \"x\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "a"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-after",
+      "expression": "substring-after(\"aXb\", \"x\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "b"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-after-node",
+      "expression": "substring-after(//div[@id=\"sp\"], \"chapter \")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "12"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-compare",
+      "expression": "compare(\"abc\", \"ABD\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "-1"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-compare-eq",
+      "expression": "compare(\"abc\", \"ABC\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "0"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-compare-clever",
+      "expression": "compare(\"a10\", \"a9\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-index-of",
+      "expression": "index-of((\"a\",\"B\",\"b\"), \"b\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "2",
+        "3"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-distinct",
+      "expression": "distinct-values((\"a\",\"A\",\"b\"))",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-deep-equal",
+      "expression": "deep-equal((\"a\"), (\"A\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-max",
+      "expression": "max((\"a\",\"B\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "B"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-min-clever",
+      "expression": "min((\"a10\",\"a9\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "a9"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-sort",
+      "expression": "sort((\"b\",\"A\",\"c\",\"a10\",\"a9\"))",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "A",
+        "a9",
+        "a10",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-contains-token",
+      "expression": "contains-token(\"Foo bar\", \"foo\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-matches",
+      "expression": "matches(\"ABC\", \"abc\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-replace",
+      "expression": "replace(\"ABC\",\"b\",\"x\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "ABC"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-trim-eq",
+      "expression": "//div[.=\"Chapter 12\"]/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "sp"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-trim-attr",
+      "expression": "//span[@data-n=\"7\"]/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "n3"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-lit-case",
+      "expression": "//p[@id = \"J\"]/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "j"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-seq",
+      "expression": "(\"a\",\"b\") = (\"B\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-empty",
+      "expression": "\"a\" = ()",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-emptyv",
+      "expression": "\"a\" eq ()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-in-seq",
+      "expression": "//div[@class = (\"FOO\",\"x\")]/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "x"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-node-node",
+      "expression": "//div[@id = //div[@id=\"x\"]/@class]",
+      "engine": "xpath",
+      "output": "count",
+      "resultKind": "count",
+      "result": 0
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-str-int",
+      "expression": "\"10\" = 10",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-zero-int",
+      "expression": "\"05\" = 5",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-zero-intv",
+      "expression": "\"05\" eq 5",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-intv",
+      "expression": "\"5\" eq 5",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-attr-int",
+      "expression": "//span[@data-n = 5]/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-attr-space",
+      "expression": "//span[@data-n = 7]/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-bad",
+      "expression": "\"abc\" = 5",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-bad-node",
+      "expression": "//span[@data-n > 1]/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-text-gt",
+      "expression": "//span[. > 6]/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-dbl",
+      "expression": "\"1.5\" = 1.5",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-nan",
+      "expression": "\"NaN\" = 1",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-nan-ne",
+      "expression": "number(\"x\") != 1",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-nan-nev",
+      "expression": "number(\"x\") ne 1",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "b-true",
+      "expression": "true() = \"true\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "b-TRUE",
+      "expression": "true() = \"TRUE\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "b-one",
+      "expression": "true() = 1",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "b-int",
+      "expression": "1 = true()",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-num-str",
+      "expression": "json(//p[@id=\"j\"]).n = \"05\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-num-strv",
+      "expression": "json(//p[@id=\"j\"]).n eq \"05\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-str-untrim",
+      "expression": "json(//p[@id=\"j\"]).s = \"x\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-str-sp",
+      "expression": "json(//p[@id=\"j\"]).s = \" x \"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-arr",
+      "expression": "json(//p[@id=\"j\"]).a = \"q\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-bool",
+      "expression": "json(//p[@id=\"j\"]).b = \"TRUE\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-bool2",
+      "expression": "json(//p[@id=\"j\"]).b = true()",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-obj",
+      "expression": "json(//p[@id=\"j\"]).o = \"x\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-null",
+      "expression": "json(//p[@id=\"j\"]).z = \"\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-key-case",
+      "expression": "json(//p[@id=\"j\"]).key",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-key-exact",
+      "expression": "json(//p[@id=\"j\"]).Key",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "v"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-contains",
+      "expression": "contains(json(//p[@id=\"j\"]).Key, \"V\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-upper",
+      "expression": "//IMG/@data-url",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "u1",
+        "u2",
+        "u3"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-mixed-count",
+      "expression": "count(//Div)",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "3"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-li",
+      "expression": "//LI/@class",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "A",
+        "b"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-li-lower",
+      "expression": "//li/@class",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "A",
+        "b"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-axis",
+      "expression": "//img[1]/ancestor::DIV/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "main"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-child-axis",
+      "expression": "//ul/child::Li/@class",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "A",
+        "b"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-name-upper",
+      "expression": "//div[@id=\"main\"]/name()",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "DIV"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-name-list",
+      "expression": "//img/name()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "img",
+        "IMG",
+        "img"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-local-name",
+      "expression": "local-name(//div[@id=\"main\"])",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "DIV"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-name-arg",
+      "expression": "name(//LI)",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-name-eq",
+      "expression": "//*[name()=\"div\"]/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "main",
+        "x",
+        "sp"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-name-li",
+      "expression": "//ul/*/name()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "LI",
+        "li"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-a-name",
+      "expression": "//a/name()",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "a"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "s-string-attr",
+      "expression": "string(//div[@id=\"x\"]/@class)",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "Foo"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "s-string-join",
+      "expression": "string-join(//img/@data-url, \",\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "u1,u2,u3"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "s-not-attr",
+      "expression": "not(//img/@alt)",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "s-json-attr",
+      "expression": "json(//a/@data-json).t",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "Hi"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "s-string-sp",
+      "expression": "string(//span[@id=\"n3\"]/@data-n)",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "7"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "o-attr-order",
+      "expression": "//img[1]/@*/name()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "class",
+        "data-url",
+        "Data-Mixed"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "o-attr-order2",
+      "expression": "//a/@*/name()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "id",
+        "data-json",
+        "HREF"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-attr-int-ok",
+      "expression": "//span[@id=\"n1\"][@data-n = 5]/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "n1"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-attr-space-ok",
+      "expression": "//span[@id=\"n3\"][@data-n = 7]/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "n3"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-text-zero",
+      "expression": "count(//span[@id=\"n1\"][. = 5])",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "1"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-dec",
+      "expression": "\"5\" = 5.0",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-exp",
+      "expression": "\"1e1\" = 10",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-empty-str",
+      "expression": "\"\" = 0",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-space-v",
+      "expression": "\" 5\" eq 5",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-space-g",
+      "expression": "\" 5 \" = 5",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-dbl-v",
+      "expression": "\"5\" eq 5.0e0",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "n-int-int",
+      "expression": "5 = 5.0",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "u-umlaut",
+      "expression": "codepoints-to-string(196) = codepoints-to-string(228)",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "u-contains",
+      "expression": "contains((codepoints-to-string(196) || \"B\"),(codepoints-to-string(228) || \"b\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "u-contains2",
+      "expression": "contains((\"x\" || codepoints-to-string(196) || \"By\"),(codepoints-to-string(196) || \"b\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-contains-empty",
+      "expression": "contains(\"abc\", \"\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-contains-emptyseq",
+      "expression": "contains((), \"x\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-before-empty",
+      "expression": "substring-before(\"abc\",\"\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-after-empty",
+      "expression": "substring-after(\"abc\",\"\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "abc"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-after-miss",
+      "expression": "substring-after(\"abc\",\"z\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-index-zero",
+      "expression": "index-of((\"a01\",\"a1\",\"A1\"), \"a1\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "2",
+        "3"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-distinct-zero",
+      "expression": "distinct-values((\"a01\",\"a1\",\"A1\"))",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "a01",
+        "a1"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-max-clever",
+      "expression": "max((\"a10\",\"a9\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "a10"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-max-num",
+      "expression": "max((3, 10))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "10"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-max-mixed",
+      "expression": "max((\"3\", \"10\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "10"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-compare-empty",
+      "expression": "compare((), \"a\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-ends-node",
+      "expression": "//div[ends-with(@class, \"LIST\")]/@id",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "sp"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-distinct-attr",
+      "expression": "distinct-values(//li/@class)",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "A",
+        "b"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-index-attr",
+      "expression": "index-of(//li/@class, \"a\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "1"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "v-seq-err",
+      "expression": "(\"a\",\"b\") eq \"a\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "empty",
+      "result": ""
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "g-li",
+      "expression": "//li[@class = \"a\"]/text()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "one"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "a-name-eq",
+      "expression": "//a/@*[name()=\"href\"]",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "/x"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "a-local-eq",
+      "expression": "//a/@*[local-name()=\"HREF\"]",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "/x"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-starts",
+      "expression": "starts-with(json(//p[@id=\"j\"]).Key, \"V\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-n-gt",
+      "expression": "json(//p[@id=\"j\"]).n > 10",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-n-gt-str",
+      "expression": "json(//p[@id=\"j\"]).n > \"10\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-s-lt",
+      "expression": "json(//p[@id=\"j\"]).Key < \"W\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-pos",
+      "expression": "//LI[1]/@class",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "A"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-path",
+      "expression": "//DIV[@ID=\"main\"]/IMG[2]/@DATA-URL",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "u2"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-last",
+      "expression": "//ul/LI[last()]/@class",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "b"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-self",
+      "expression": "//*[self::LI]/@class",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "A",
+        "b"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-localname-eq",
+      "expression": "count(//*[local-name()=\"DIV\"])",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "3"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-attr-eq",
+      "expression": "//div[@id=\"x\"]/@class = \"FOO\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-desc",
+      "expression": "count(//BODY//Span)",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "3"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-union",
+      "expression": "count(//LI | //li)",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "2"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-name-text",
+      "expression": "//li[1]/text()/name()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        ""
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-name-ctx",
+      "expression": "//ul/*[name() = \"LI\"]/@class",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "A",
+        "b"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-name-json",
+      "expression": "json(//p[@id=\"j\"])/*/name()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "empty",
+      "result": []
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "e-node-name",
+      "expression": "node-name(//div[@id=\"main\"])",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "DIV"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "s-string-ctx",
+      "expression": "//li/string()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "one",
+        "two"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "s-string-ctx-attr",
+      "expression": "//li/@class/string()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "A",
+        "b"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "s-string-join-ctx",
+      "expression": "string-join(//li/@class)",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "Ab"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "g-ne-seq",
+      "expression": "(\"a\",\"b\") != \"A\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "g-le",
+      "expression": "\"A\" <= \"a\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "g-ge",
+      "expression": "\"b\" >= \"A\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "v-le",
+      "expression": "\"A\" le \"a\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "v-ge",
+      "expression": "\"a\" ge \"B\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "false"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "v-gt",
+      "expression": "\"b\" gt \"A\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "v-node",
+      "expression": "//div[@id=\"x\"]/@class eq \"foo\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "v-node-int",
+      "expression": "//span[@id=\"n1\"]/@data-n eq 5",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-null-null",
+      "expression": "json(//p[@id=\"j\"]).z = json(//p[@id=\"j\"]).z",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "j-null-num",
+      "expression": "json(//p[@id=\"j\"]).z < 1",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "l-contains-num",
+      "expression": "contains(12345, \"23\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "l-starts-num",
+      "expression": "starts-with(5, \"5\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "l-contains-seq",
+      "expression": "contains(//li, \"o\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "d-distinct-trim",
+      "expression": "distinct-values(//span/@data-n)",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "5",
+        "abc",
+        "7"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "d-distinct-num",
+      "expression": "distinct-values((1, \"1\", 1.0, \"a\", \"A\"))",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "1",
+        "1",
+        "a"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "d-index-num",
+      "expression": "index-of((\"5\", 5), 5)",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "2"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "d-index-node",
+      "expression": "index-of(//span/@data-n, \"7\")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "3"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "d-deep-num",
+      "expression": "deep-equal((1,\"a\"),(1,\"A\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "d-deep-node",
+      "expression": "deep-equal(//li[1], //li[1])",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "s-sort-num",
+      "expression": "sort((3,1,2))",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "s-sort-attr",
+      "expression": "sort(//li/@class)",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "A",
+        "b"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "s-sort-text",
+      "expression": "sort(//li/text())",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "one",
+        "two"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "m-max-attr",
+      "expression": "max(//span[@id != \"n2\"]/@data-n)",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "7"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "m-min-str",
+      "expression": "min((\"b\",\"A\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "A"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "m-max-eq",
+      "expression": "max((\"a\",\"A\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "A"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "m-min-eq",
+      "expression": "min((\"a\",\"A\"))",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "a"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-substr-node",
+      "expression": "substring-before(//div[@id=\"sp\"], \"12\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "Chapter "
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-compare-node",
+      "expression": "compare(//div[@id=\"x\"]/@class, \"foo\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "0"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "f-contains-token-sp",
+      "expression": "contains-token(\"a  B c\", \"b\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-op-paren",
+      "expression": "(//li/@class) = (\"B\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-nested",
+      "expression": "//ul[li[@class=\"B\"] = \"TWO\"]/li[1]/@class",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "A"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-filter",
+      "expression": "(//li)[@class=\"a\"]/text()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "one"
+      ]
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-if",
+      "expression": "if (\"A\" = \"a\") then \"y\" else \"n\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "y"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-not",
+      "expression": "not(\"A\" != \"a\")",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-quant",
+      "expression": "some $x in //li/@class satisfies $x = \"B\"",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    },
+    {
+      "fixtureId": "capture/collation-0033",
+      "id": "c-arith",
+      "expression": "count(//li[@class = \"a\"]) + 1",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "2"
+    }
+  ]
+}

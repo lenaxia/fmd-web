@@ -32,16 +32,13 @@ const triples = (
 const html = readFileSync(join(CAPTURE_DIR, 'attr-case-0032.html'), 'utf8');
 
 /**
- * Oracle cases the shim still diverges on, out of this story's scope.
- * Asserted to diverge so that fixing one forces this list to be updated.
+ * Oracle cases the shim still diverges on. Asserted to diverge so that
+ * fixing one forces this list to be updated. Story 47 turned every former
+ * gap (gap-element-name, gap-collation-value, gap-element-name-out,
+ * string-scalar, names-all) into a parity case; txquery-collation.test.ts
+ * covers them in depth.
  */
-const KNOWN_GAPS: Readonly<Record<string, string>> = {
-  'gap-element-name': 'element name tests are case-sensitive in fontoxpath (InternetTools matches //IMG to <img>)',
-  'gap-collation-value': 'InternetTools compares strings with a case-insensitive default collation; fontoxpath uses codepoints',
-  'gap-element-name-out': 'linkedom element names are lowercased; InternetTools name() keeps the source spelling (DIV)',
-  'string-scalar': 'fontoxpath refuses attribute nodes as arguments to the fmd:string custom function (string(@x) swallows to empty)',
-  'names-all': 'linkedom reorders attributes (sorted by name); InternetTools keeps source order',
-};
+const KNOWN_GAPS: Readonly<Record<string, string>> = {};
 
 describe('attribute-name case vs the FPC oracle (capture/attr-case-0032)', () => {
   const engine = new FontoXPathQueryEngine(createMemoryLogger());
@@ -78,18 +75,19 @@ describe('attribute-name case vs the FPC oracle (capture/attr-case-0032)', () =>
     },
   );
 
-  it.each(triples.filter((t) => KNOWN_GAPS[t.id] !== undefined).map((t) => [t.id, t] as const))(
-    '%s is a documented divergence',
-    (id, t) => {
+  const gaps = triples.filter((t) => KNOWN_GAPS[t.id] !== undefined);
+  if (gaps.length > 0) {
+    it.each(gaps.map((t) => [t.id, t] as const))('%s is a documented divergence', (id, t) => {
       expect(matches(t), KNOWN_GAPS[id]).toBe(false);
-    },
-  );
+    });
+  }
 });
 
 describe('foldAttributeNameTests (dialect transform)', () => {
   it('leaves quoted literals, @* and prefixed names alone', () => {
-    expect(transformExpression('//p[.="@data-URL"]')).toBe('//p[.="@data-URL"]');
-    expect(transformExpression('//img/@*')).toBe('//img/@*');
+    expect(transformExpression('//p[.="@data-URL"]')).toContain('"@data-URL"');
+    expect(transformExpression('//p[.="@data-URL"]')).not.toContain('translate(');
+    expect(transformExpression('//img/@*')).not.toContain('translate(');
     expect(transformExpression('//x/@xml:lang')).toBe('//x/@xml:lang');
   });
 

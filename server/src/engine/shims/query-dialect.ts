@@ -1,3 +1,5 @@
+import { applyInternetToolsSemantics } from './xpath-collation-rewrite.js';
+
 /**
  * InternetTools query-dialect transform (DESIGN.md §5.6, §13.1).
  *
@@ -32,6 +34,15 @@
  * CRLF/CR → LF inside string literals.
  */
 export function transformExpression(expression: string): string {
+  return foldAttributeNameTests(applyInternetToolsSemantics(rewriteDialect(expression)));
+}
+
+/**
+ * The dialect stage of {@link transformExpression} alone: InternetTools
+ * syntax → XPath 3.1, before the collation/name semantics pass and the
+ * attribute-name fold.
+ */
+export function rewriteDialect(expression: string): string {
   let out = '';
   let quote: string | null = null;
   let i = 0;
@@ -126,7 +137,7 @@ export function transformExpression(expression: string): string {
   if (/\bjson\(|\bparse-json\(/u.test(fixed)) {
     fixed = fixed.replace(/\[not\(\s*([A-Za-z_][\w-]*)\s*\)\]/gu, '[not(string($1) = "true")]');
   }
-  return foldAttributeNameTests(expandJsonCallArrayStep(fixed));
+  return expandJsonCallArrayStep(fixed);
 }
 
 const ASCII_UPPER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';

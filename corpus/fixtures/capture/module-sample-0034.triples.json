@@ -1,0 +1,191 @@
+{
+  "generator": "fmd_capture",
+  "mode": "expression",
+  "fixture": "corpus/fixtures/capture/module-sample-0034.html",
+  "document": "html",
+  "moduleId": "00000000000000000000000000000000",
+  "internettoolsCommit": "2724779c4287547137141ec9ec2a6df0af0f82af",
+  "flreCommit": "643bac1dbfb90ed658859db747c99ad558efb613",
+  "fpcVersion": "3.2.2",
+  "triples": [
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "ManhwaTo-54",
+      "expression": "//div[@class=\"other-name\"]/span[not(@class)]",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "Alt One; Alt Two"
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "MangaTown-55",
+      "expression": "//ul[@class=\"chlist\"]/li/string-join((a/text(), span[not(@class)]), \" - \")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "Vol 1 Ch 2 - Title Two",
+        "Vol 1 Ch 1 - Title One"
+      ]
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "Manga18Club-56",
+      "expression": "//div[@class=\"chapter_box\"]//a[not(@title)]/@href",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "/ch-3",
+        "/ch-1"
+      ]
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "MangaGo-182",
+      "expression": "//table[@id=\"chapter_table\"]//a[not(@style)]/@href",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "/mg/c2",
+        "/mg/c1"
+      ]
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "Pururin-134",
+      "expression": "json(//div[@class=\"img-viewer\"]/@data-img).directory",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "/gallery/123"
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "Pururin-135",
+      "expression": "json(//div[@class=\"img-viewer\"]/@data-img).images().filename",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "001.jpg",
+        "002.jpg"
+      ]
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "MangaPlusCreators-65",
+      "expression": "json(//div[@data-pages]/@data-pages).pc().image_url",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "https://img.example/1.jpg",
+        "https://img.example/2.jpg"
+      ]
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "OniSaga-81",
+      "expression": "parse-json(//div[contains(@*[name()=\"snapshot\"], \"post-filter\")]/@*[name()=\"snapshot\"]).name",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "post-filter"
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "OniSaga-127",
+      "expression": "//div[contains(@*[name()=\"snapshot\"], \"manga.chapter-list\")]/@*[name()=\"snapshot\"]",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "{\"name\":\"manga.chapter-list\",\"n\":2}"
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "NewToki-75",
+      "expression": "//img[@src=\"/img/loading-image.gif\"]/@*[contains(name(), \"data-\")]",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "https://img.example/p1.jpg"
+      ]
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "genre-class-ci",
+      "expression": "//div[@class=\"genres\"]/a[@class=\"tag\"]/text()",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "Action",
+        "Drama"
+      ]
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "next-text-ci",
+      "expression": "//ul[@class=\"pagination\"]//a[.=\"Next\"]/@href",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "?page=2"
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "contains-ci",
+      "expression": "//span[contains(., \"CHAPTER\")]",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "Chapter 10",
+        "chapter 9"
+      ]
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "starts-with-node",
+      "expression": "//div[starts-with(., \"description\")]/@class",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "summary__content"
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "substring-after-ci",
+      "expression": "//span[@class=\"chapter-num\"]/substring-after(., \"CHAPTER \")",
+      "engine": "xpath",
+      "output": "list",
+      "resultKind": "list",
+      "result": [
+        "10",
+        "9"
+      ]
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "string-attr",
+      "expression": "string(//div[@data-pages]/@data-pages)",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "{\"pc\":[{\"image_url\":\"https://img.example/1.jpg\"},{\"image_url\":\"https://img.example/2.jpg\"}]}"
+    },
+    {
+      "fixtureId": "capture/module-sample-0034",
+      "id": "not-attr-scalar",
+      "expression": "not(//img/@title)",
+      "engine": "xpath",
+      "output": "scalar",
+      "resultKind": "scalar",
+      "result": "true"
+    }
+  ]
+}

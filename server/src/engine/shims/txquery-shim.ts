@@ -11,6 +11,8 @@ import { parseHTML } from 'linkedom';
 import fontoxpath from 'fontoxpath';
 const { evaluateXPath, registerCustomXPathFunction } = fontoxpath;
 import { transformExpression } from './query-dialect.js';
+import { isAttributeRecord, registerInternetToolsSemantics } from './internettools-collation.js';
+import { recordSourceElementNames, sourceElementName } from './html-source-names.js';
 import {
   FN_PARSE_JSON_OPTIONS,
   InternetToolsJsonNumber,
@@ -272,6 +274,12 @@ export function registerFmdFunctions(): void {
     return items.length === 0 ? '' : items.map(fmdItemString).join('');
   });
   registerCustomXPathFunction({ namespaceURI: FMD_NS, localName: 'string-join' }, ['item()*', 'xs:string'], 'xs:string', (_dc: unknown, seq: unknown, sep: string) => asSeq(seq).map(fmdItemString).join(String(sep ?? '')));
+  // default collation, name tests and name() (story 47, internettools-collation.ts)
+  registerInternetToolsSemantics({
+    jsonKind: (node) => jsonKindOf(node),
+    nodeString: (node) => fmdItemString(node),
+    sourceName: (node) => sourceElementName(node),
+  });
 }
 
 /**
@@ -349,6 +357,10 @@ export function fmdItemString(item: unknown): string {
   }
   if (typeof item === 'number' || typeof item === 'boolean') {
     return String(item);
+  }
+  if (isAttributeRecord(item)) {
+    // attribute nodes reach custom functions as records (xpath-collation-rewrite.ts)
+    return pascalTrim(item['fmd:attr']);
   }
   const node = item as DuckNode & { value?: string | null };
   switch (node.nodeType) {
@@ -436,12 +448,15 @@ export function parseQueryDocument(_kind: QueryDocumentKind, content: string): D
     .replace(/^\s*<\?xml[\s\S]*?\?>/u, '')
     .replace(/^\s*<!DOCTYPE[^>[]*(\[[\s\S]*?\])?[^>]*>/iu, '');
   const normalized = stripped.replace(/\r\n?/gu, '\n');
-  let doc = parseHTML(normalized).document as unknown as DuckDocument;
+  let source = normalized;
+  let doc = parseHTML(source).document as unknown as DuckDocument;
   if (doc.documentElement === null && normalized.trim() !== '') {
     // repairing-parser scaffold: bare text (JSON bodies, plain text) is
     // wrapped into html/head/body by FMD2's TTreeParser
-    doc = parseHTML(`<html><head></head><body>${normalized}</body></html>`).document as unknown as DuckDocument;
+    source = `<html><head></head><body>${normalized}</body></html>`;
+    doc = parseHTML(source).document as unknown as DuckDocument;
   }
+  recordSourceElementNames(doc, source);
   mergeAdjacentTextNodes(doc as unknown as DuckNode);
   dropTextAfterBody(doc);
   return doc;
