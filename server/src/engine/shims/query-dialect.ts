@@ -126,7 +126,51 @@ export function transformExpression(expression: string): string {
   if (/\bjson\(|\bparse-json\(/u.test(fixed)) {
     fixed = fixed.replace(/\[not\(\s*([A-Za-z_][\w-]*)\s*\)\]/gu, '[not(string($1) = "true")]');
   }
-  return expandJsonCallArrayStep(fixed);
+  return foldAttributeNameTests(expandJsonCallArrayStep(fixed));
+}
+
+const ASCII_UPPER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const ASCII_LOWER = 'abcdefghijklmnopqrstuvwxyz';
+
+/**
+ * Attribute name tests match ASCII-case-insensitively in InternetTools:
+ * the tneaAttribute step compares
+ * `striEqual(attrib.value, command.value)` (xquery.pas:9475), and name()
+ * still reports the attribute's source spelling. linkedom keeps the source
+ * spelling and fontoxpath compares names exactly, so an unprefixed
+ * `@Name` / `attribute::Name` becomes `@*[<ascii-lower>(name())="name"]`.
+ * Prefixed names, `@*` and quoted literals are left alone. Probed with the
+ * FPC oracle (corpus/fixtures/capture/attr-case-0032).
+ */
+function foldAttributeNameTests(expr: string): string {
+  let out = '';
+  let i = 0;
+  while (i < expr.length) {
+    const ch = expr[i] as string;
+    if (ch === '"' || ch === "'") {
+      const end = findQuoteEnd(expr, i);
+      out += expr.slice(i, end);
+      i = end;
+      continue;
+    }
+    const prev = i > 0 ? (expr[i - 1] as string) : '';
+    const m = ch === '@'
+      ? /^@([A-Za-z_][\w-]*)/.exec(expr.slice(i))
+      : ch === 'a' && !/[\w:-]/.test(prev)
+        ? /^attribute::([A-Za-z_][\w-]*)/.exec(expr.slice(i))
+        : null;
+    if (m !== null && m[1] !== undefined) {
+      const after = expr[i + m[0].length] ?? '';
+      if (after !== ':' && after !== '(') {
+        out += `@*[translate(name(),"${ASCII_UPPER}","${ASCII_LOWER}")="${m[1].toLowerCase()}"]`;
+        i += m[0].length;
+        continue;
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
 }
 
 function findQuoteEnd(s: string, start: number): number {

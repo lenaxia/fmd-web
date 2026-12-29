@@ -136,6 +136,10 @@ export function MangaPage(props: { route: Route }): ReactElement {
   // was opened with — never omitted just because the URL lacked &title=
   // (ux-desktop D-05, ux-mobile-a11y F08)
   const jobTitle: string = info.data !== undefined ? knownTitle(info.data.title, title) : title;
+  // the heading follows the same rule: a challenged info page (GetInfo
+  // title 'N/A' while the chapters came from an API) shows the catalog
+  // title the page was opened with; with none, the site's value stays
+  const shownTitle: string = info.data !== undefined ? jobTitle || info.data.title : title;
   const visible = visibleChapterIndices({ chapterNames: chapters, chapterLinks, downloaded, options: view });
   const enqueueExtras = {
     ...(extras.paused ? { paused: true as const } : {}),
@@ -244,14 +248,14 @@ export function MangaPage(props: { route: Route }): ReactElement {
 
       {info.data !== undefined ? (
         <article className="manga-info">
-          <PageHeader title={info.data.title} description={info.data.summary || undefined} />
+          <PageHeader title={shownTitle} description={info.data.summary || undefined} />
 
           <Card className="mb-6">
             {/* [UX-AUDIT M-4] on phones the cover stacks ABOVE the
              * metadata (max-md:flex-col) — a 128px cover + 24px gap
              * left only ~200px for the whole definition list. */}
             <CardContent className="flex max-md:flex-col flex-row gap-6 pt-6">
-              <CoverImage src={coverSrc(info.data.moduleId, info.data.coverLink) ?? ''} alt={`${info.data.title} cover`} />
+              <CoverImage src={coverSrc(info.data.moduleId, info.data.coverLink) ?? ''} alt={`${shownTitle} cover`} />
               <div className="min-w-0 flex-1">
                 {/* Null placeholders (UX audit M-2): sparse fields render
                  * words, never bare punctuation. The four data fields

@@ -1,0 +1,13 @@
+{
+  "fixtureId": "seed/WebToons/viewer",
+  "moduleId": "18f636ec7fdf47fabe95d940ad0b548f",
+  "document": "html",
+  "expressions": [
+    {
+      "id": "121#1",
+      "expression": "//div[@id=\"_imageList\"]/img[@class=\"_images\"]/@data-URL",
+      "engine": "xpath",
+      "output": "list"
+    }
+  ]
+}
