@@ -30,6 +30,7 @@ function favoriteRow(autoDownload: boolean): FavoriteT {
     status: 'Ongoing',
     currentChapter: 2,
     newChapterCount: 0,
+    unseenCount: 0,
     autoDownload,
     lastCheck: null,
     lastUpdated: null,

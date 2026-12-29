@@ -138,10 +138,19 @@ describe('Inbox row actions (D-16: more than Seen)', (): void => {
 });
 
 describe('Caught up is ONE state (D-17: Favorites no longer says "1219 new" after Caught up)', (): void => {
-  it('the Favorites badge counts unseen Inbox arrivals, and Caught up clears it', async (): Promise<void> => {
+  it('the Favorites badge is the server unseenCount, and Caught up refetches it to 0', async (): Promise<void> => {
     let caughtUp = false;
+    let favoritesFetches = 0;
     const routes: MockRoute[] = [
-      { method: 'GET', match: (url): boolean => url.pathname === '/api/favorites', respond: () => json({ favorites: [FAV] }) },
+      {
+        method: 'GET',
+        match: (url): boolean => url.pathname === '/api/favorites',
+        respond: () => {
+          favoritesFetches += 1;
+          // Story 49: the server derives unseenCount from the inbox rows.
+          return json({ favorites: [{ ...FAV, unseenCount: caughtUp ? 0 : 2 }] });
+        },
+      },
       {
         method: 'GET',
         match: (url): boolean => url.pathname === '/api/modules',
@@ -179,10 +188,13 @@ describe('Caught up is ONE state (D-17: Favorites no longer says "1219 new" afte
     expect(badge).toHaveTextContent('2 new');
     expect(screen.queryByText('1219 new')).toBeNull();
 
+    const fetchesBefore = favoritesFetches;
     await userEvent.click(screen.getByTestId('inbox-caught-up'));
     await waitFor((): void => {
       expect(screen.queryByTestId('new-chapter-badge')).toBeNull();
     });
+    // the caught-up mutation invalidated the favorites list (no stale badge)
+    expect(favoritesFetches).toBeGreaterThan(fetchesBefore);
     expect(await screen.findByTestId('inbox-empty')).toBeInTheDocument();
   });
 });

@@ -25,7 +25,6 @@ import {
   useCheckFavoriteNow,
   useCreateDownloadJob,
   useFavorites,
-  useInbox,
   useFavoritesCheckBatch,
   useModules,
   useUpdateFavorite,
@@ -34,7 +33,7 @@ import {
   type FavoriteMissingChapterT,
   type FavoriteT,
 } from '../api/hooks';
-import type { InboxEntryT, ModuleSummaryT } from '../api/hooks';
+import type { ModuleSummaryT } from '../api/hooks';
 import { EmptyState } from '@/components/patterns/EmptyState';
 import { ErrorBanner } from '@/components/patterns/ErrorBanner';
 import { ListPanel } from '@/components/patterns/ListPanel';
@@ -101,24 +100,6 @@ export function toSheetRows(results: readonly FavoriteCheckBatchItemT[]): NewCha
     }));
 }
 
-/**
- * ONE "new" counter (ux-desktop D-17; NORTHSTAR §2 INBOX "caught-up
- * once, caught-up everywhere"): a favorite's "N new" badge counts its
- * UNSEEN Inbox arrivals — the same rows the Inbox lists and its Caught
- * up / Seen actions clear — keyed by the favorite id (= the arrival's
- * mangaKey, LowerCase(ModuleID+Link)). The check's newChapterCount is
- * only the fallback while the feed is unavailable.
- */
-export function unseenArrivalsByFavorite(entries: readonly InboxEntryT[]): ReadonlyMap<string, number> {
-  const counts = new Map<string, number>();
-  for (const entry of entries) {
-    if (entry.seenAt === null) {
-      counts.set(entry.mangaKey, (counts.get(entry.mangaKey) ?? 0) + 1);
-    }
-  }
-  return counts;
-}
-
 interface RowDialogsState {
   readonly saveTo: FavoriteT | null;
   readonly transfer: FavoriteT | null;
@@ -128,7 +109,12 @@ interface RowDialogsState {
 function FavoriteListRow(props: {
   readonly favorite: FavoriteT;
   readonly website: string;
-  /** The unseen-arrivals count (see unseenArrivalsByFavorite). */
+  /**
+   * ONE "new" counter (ux-desktop D-17; NORTHSTAR §2 INBOX "caught-up
+   * once, caught-up everywhere"): the server's `unseenCount` — the
+   * favorite's unacknowledged Inbox arrivals, cleared by the Inbox's
+   * Seen / Caught up. Not `newChapterCount` (the last check only).
+   */
   readonly newCount: number;
   readonly renaming: boolean;
   readonly onStartRename: (id: string) => void;
@@ -364,14 +350,6 @@ function FavoriteListRow(props: {
 export function FavoritesPage(): ReactElement {
   const favorites = useFavorites();
   const modules = useModules();
-  const inbox = useInbox('new');
-  const unseen = useMemo(
-    (): ReadonlyMap<string, number> | undefined =>
-      inbox.data !== undefined ? unseenArrivalsByFavorite(inbox.data.entries) : undefined,
-    [inbox.data],
-  );
-  const newCountOf = (favorite: FavoriteT): number =>
-    unseen !== undefined ? (unseen.get(favorite.id) ?? 0) : favorite.newChapterCount;
   const queryClient = useQueryClient();
   const batch = useFavoritesCheckBatch();
   const cancelBatch = useCancelFavoritesCheck();
@@ -561,7 +539,7 @@ export function FavoritesPage(): ReactElement {
             <FavoriteListRow
               favorite={favorite}
               website={moduleNames.get(favorite.moduleId) ?? favorite.moduleId}
-              newCount={newCountOf(favorite)}
+              newCount={favorite.unseenCount}
               renaming={renamingId === favorite.id}
               onStartRename={setRenamingId}
               onCheckNow={runCheckNow}

@@ -1282,7 +1282,7 @@ export function useInbox(view: InboxViewT): UseQueryResult<InboxListT, ApiError>
  * POST /api/inbox/ack — acknowledge EXACTLY the named chapters (the
  * per-row seen action; unknown/already-seen keys are server-side
  * no-ops). Invalidates every inbox view (the row leaves the feed and
- * joins the archive).
+ * joins the archive) and the favorites list (its `unseenCount` badge).
  */
 export function useAckInboxChapters(): UseMutationResult<InboxAckResponseT, ApiError, readonly string[]> {
   const client = useApiClient();
@@ -1292,6 +1292,7 @@ export function useAckInboxChapters(): UseMutationResult<InboxAckResponseT, ApiE
       unwrap(client.POST('/api/inbox/ack', { body: { chapterKeys: [...chapterKeys] } })),
     onSuccess: (): void => {
       void queryClient.invalidateQueries({ queryKey: ['inbox'] });
+      void queryClient.invalidateQueries({ queryKey: ['favorites'] });
     },
   });
 }
@@ -1300,7 +1301,7 @@ export function useAckInboxChapters(): UseMutationResult<InboxAckResponseT, ApiE
  * POST /api/inbox/caught-up — the shared bulk action ("I've seen
  * everything up to here"): stamps every unacknowledged row. Server-
  * side state — caught up once, caught up everywhere (single-user
- * instance, D1 §4/R2).
+ * instance, D1 §4/R2). Also invalidates the favorites list (`unseenCount`).
  */
 export function useInboxCaughtUp(): UseMutationResult<InboxAckResponseT, ApiError, void> {
   const client = useApiClient();
@@ -1310,6 +1311,7 @@ export function useInboxCaughtUp(): UseMutationResult<InboxAckResponseT, ApiErro
       unwrap(client.POST('/api/inbox/caught-up')),
     onSuccess: (): void => {
       void queryClient.invalidateQueries({ queryKey: ['inbox'] });
+      void queryClient.invalidateQueries({ queryKey: ['favorites'] });
     },
   });
 }

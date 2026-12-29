@@ -64,6 +64,7 @@ function favoriteRow(): FavoriteT {
     lastCheck: null,
     lastUpdated: null,
     newChapterCount: 0,
+    unseenCount: 0,
   };
 }
 

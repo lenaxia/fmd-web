@@ -11,7 +11,8 @@ surface first, then the procedures.
   `sync-state.json` (module pin), `bootstrap-state.json` (first-run
   marker), `covers/` (cover cache), `downloads/` +
   `staging/` (in-flight chapters), `sync/` (batch state), `tmp/`
-  (scratch, self-cleaning). Full table: Backup / restore.
+  (scratch, self-cleaning), `secret.key` (settings-secret key when
+  `FMD_WEB_SECRET` is unset). Full table: Backup / restore.
 
 ## Health: /healthz vs /readyz (§10)
 
@@ -96,7 +97,8 @@ rehearsed path: `server/test/runtime/portable-data-dir.test.ts`).
 
 | Path | What | Lose it and… |
 |---|---|---|
-| `app.db` (+ `-wal`/`-shm` while running) | job queue, library ledger, downloaded-chapters ledger, favorites, inbox, module accounts (sealed), every setting saved from the UI (API token, proxy, webhook, module settings, retention, output defaults) | everything above is gone — this is the file that matters |
+| `app.db` (+ `-wal`/`-shm` while running) | job queue, library ledger, downloaded-chapters ledger, favorites, inbox, module accounts (sealed), every setting saved from the UI (API token, proxy, webhook, module settings, retention, output defaults). The proxy passwords (global and per site), the per-site cookie strings and the webhook signing secret are sealed (AES-256-GCM `enc1.` values) with `FMD_WEB_SECRET`, or with `secret.key` when it is unset | everything above is gone — this is the file that matters |
+| `secret.key` (0600) | only when `FMD_WEB_SECRET` is unset: the random key that seals the settings secrets above. Created the first time a secret is saved (or a pre-0.7 plaintext one is sealed at boot) | the sealed settings secrets are unreadable: the boot logs `settings_secret_unreadable` per row, the app runs with them unset (`passSet` / `secretSet` false), and you re-enter them in Settings. Back it up WITH `app.db`. It protects a leaked `app.db` alone, not a leaked data dir — set `FMD_WEB_SECRET` to keep the key out of the data dir |
 | `library/` | the packed chapters (what Komga/Kavita scan) | the files themselves |
 | `lua/` + `sync-state.json` | the synced module tree and the pin it came from | the next boot re-syncs modules (network only); without `sync-state.json` it re-syncs even if `lua/` is there |
 | `bootstrap-state.json` | the D20 first-run marker: `pending` while the first bootstrap of an empty data dir runs, `complete` once it finished (`"adopted": true` when a pre-0.6.0 dir was recorded as bootstrapped) | fail-safe: a dir without the marker but WITH modules, `sync-state.json` or catalogs counts as bootstrapped and is re-adopted on the next boot (nothing is installed). Only an interrupted first run loses its retry of the starter catalogs — install those from Settings → Sites |
@@ -111,7 +113,14 @@ NOT in the data dir — carry these yourself: the environment
 table), the compose file / reverse-proxy config, and the optional
 browser sidecar (FlareSolverr — stateless, recreated from compose).
 `FMD_WEB_SECRET` seals the module accounts stored in `app.db`: restore
-with a different secret and those accounts must be re-entered.
+with a different secret and those accounts must be re-entered. When it is
+set it also seals the settings secrets (proxy passwords, site cookies,
+webhook secret) and OVERRIDES `secret.key`; values that a `secret.key`
+sealed before the variable was set are re-sealed under it at the next boot
+(keep the key file until then). Restore without the key that sealed them
+(a different `FMD_WEB_SECRET`, or no `secret.key` when the variable is
+unset) and those settings secrets are lost: the app boots, logs
+`settings_secret_unreadable`, treats them as unset, and you re-enter them.
 
 ### Cold copy (recommended)
 
@@ -235,7 +244,7 @@ the queue writes:
 ```sh
 B=/backups/2026-11-14; mkdir -p "$B"
 sqlite3 /app/data/app.db ".backup '$B/app.db'"
-for d in catalogs lua sync-state.json bootstrap-state.json library fts covers; do
+for d in catalogs lua sync-state.json bootstrap-state.json secret.key library fts covers; do
   if [ -e "/app/data/$d" ]; then cp -a "/app/data/$d" "$B/"; fi   # fts/ etc. may not exist yet
 done
 # Here (live) NEVER copy -wal/-journal/-shm sidecars — a live sidecar is
@@ -931,7 +940,7 @@ A green run leaves no trace artifacts (retained on failure only).
 - Env surface: `FMD_WEB_DATA_DIR` (data root), `PORT`,
   `FMD_WEB_API_TOKEN` (auth — § *API token (R4)*
   below; the removed `FMD_WEB_PASSWORD` is no longer read),
-  `FMD_WEB_SECRET` (account sealing),
+  `FMD_WEB_SECRET` (account + settings-secret sealing; overrides `secret.key`),
   `FMD2_REPO` / `FMD2_LUA_SHA` / `FMD2_CODELOAD_URL` (module pin, D9),
   `FMD_DB_URL` / `FMD_DB_API_BASE` (catalog upstream override),
   `FMD_BOOTSTRAP_CATALOGS`, `FMD_BOOTSTRAP_DISABLE` (D20 disable,

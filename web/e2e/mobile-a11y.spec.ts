@@ -116,6 +116,7 @@ const FAVORITE: FavoriteT = {
   lastCheck: NOW,
   lastUpdated: NOW,
   newChapterCount: 3,
+  unseenCount: 0,
 };
 const FAVORITES: FavoriteT[] = [
   FAVORITE,

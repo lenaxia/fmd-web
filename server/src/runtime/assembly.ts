@@ -27,6 +27,14 @@ import { WsHub } from '../api/ws/hub.js';
 import { SqliteAccountService } from '../accounts/account-service.js';
 import { moduleStateSessionJar } from './account-session-jar.js';
 import { SqliteAccountStore } from '../accounts/account-store.js';
+import { SecretBoxError } from '../accounts/secret-box.js';
+import {
+  openSecretFields,
+  sealSecretFields,
+  SETTINGS_KEY_FILE,
+  SettingsSecrets,
+  type SecretFieldPath,
+} from './settings-secrets.js';
 import { BootstrapRunner } from './bootstrap.js';
 import {
   FmdMetrics,
@@ -1157,27 +1165,70 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // and the per-module enable flag / option values / proxy override
   // (`modules.settings`, one JSON map keyed by module id) persist like
   // the webhook group: seed here, write back on every PUT. The proxy
-  // password is stored plaintext in app.db exactly like the webhook
-  // secret (the accounts secret-box needs FMD_WEB_SECRET, which is
-  // optional; a rotated secret would silently drop the proxy). The PUT
-  // module `cookies` string rides the same record (plaintext, same
-  // posture); it is NOT seeded into the §5.3 engine jar — that jar is the
-  // engine module state's and stays unpersisted (its app.db adapter is a
-  // separate story). The seeded values reach the HTTP path through
-  // the unchanged settings.effectiveProxy(moduleId) merge point
+  // passwords and the module `cookies` string are sealed at rest (story
+  // 49, settings-secrets.ts: FMD_WEB_SECRET, else <dataDir>/secret.key)
+  // and opened here at boot; legacy plaintext is sealed in place. The PUT
+  // module `cookies` string is NOT seeded into the §5.3 engine jar — that
+  // jar is the engine module state's and stays unpersisted (its app.db
+  // adapter is a separate story). The seeded values reach the HTTP path
+  // through the unchanged settings.effectiveProxy(moduleId) merge point
   // (override → global → none) read by proxyFor above.
-  const proxySeedRaw = readJsonSetting(libraryStore, 'proxy.global');
+  const settingsSecrets = new SettingsSecrets({
+    dataDir: config.dataDir,
+    envSecret: (): string | undefined => process.env['FMD_WEB_SECRET'],
+  });
+  const readSealedSetting = (key: string, pathsOf: (row: Record<string, unknown>) => readonly SecretFieldPath[]): unknown => {
+    const raw = readJsonSetting(libraryStore, key);
+    if (!isObject(raw)) {
+      return raw;
+    }
+    const opened = openSecretFields(raw, pathsOf(raw), settingsSecrets);
+    if (opened.unreadable.length > 0) {
+      logger.warn(
+        `settings: ${key} has sealed secret(s) no key opens (${opened.unreadable.join(', ')}) — wrong or rotated ` +
+          `FMD_WEB_SECRET, or ${SETTINGS_KEY_FILE} missing from the data dir; treated as unset, re-enter them in Settings`,
+        { event: 'settings_secret_unreadable', key, fields: opened.unreadable },
+      );
+    }
+    if (opened.sealError !== undefined) {
+      logger.warn(`settings: ${key} legacy plaintext secret(s) left unsealed: ${opened.sealError}`, {
+        event: 'settings_secret_seal_failed',
+        key,
+      });
+    } else if (opened.migrated !== undefined) {
+      libraryStore.setSetting(key, JSON.stringify(opened.migrated));
+      log(`settings: ${key} secret(s) sealed at rest (${settingsSecrets.activeSource() === 'env' ? 'FMD_WEB_SECRET' : SETTINGS_KEY_FILE})`);
+    }
+    return opened.row;
+  };
+  const writeSealedSetting = (
+    key: string,
+    value: object,
+    pathsOf: (row: Record<string, unknown>) => readonly SecretFieldPath[],
+  ): void => {
+    let sealed: unknown;
+    try {
+      sealed = sealSecretFields(value, pathsOf(value as Record<string, unknown>), settingsSecrets);
+    } catch (err: unknown) {
+      if (err instanceof SecretBoxError) {
+        throw new ApiError(500, 'internal_error', `cannot seal the ${key} secret(s) at rest: ${err.message}`);
+      }
+      throw err;
+    }
+    libraryStore.setSetting(key, JSON.stringify(sealed));
+  };
+  const proxySeedRaw = readSealedSetting('proxy.global', PROXY_SECRET_PATHS);
   settings.setProxyLive(
     { ...settings.get().proxy, ...(isObject(proxySeedRaw) ? coerceProxy(proxySeedRaw) : {}) },
     (next): void => {
-      libraryStore.setSetting('proxy.global', JSON.stringify(next));
+      writeSealedSetting('proxy.global', next, PROXY_SECRET_PATHS);
     },
   );
-  const moduleSettingsSeedRaw = readJsonSetting(libraryStore, 'modules.settings');
+  const moduleSettingsSeedRaw = readSealedSetting('modules.settings', moduleSettingsSecretPaths);
   moduleService.settingsState.bind(
     isObject(moduleSettingsSeedRaw) ? coerceModuleSettings(moduleSettingsSeedRaw) : {},
     (all): void => {
-      libraryStore.setSetting('modules.settings', JSON.stringify(all));
+      writeSealedSetting('modules.settings', all, moduleSettingsSecretPaths);
     },
   );
 
@@ -1264,13 +1315,13 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // sweeps summarize (SweepAccumulator) — both feed the notifier's
   // digest event classes; chapter.downloaded fires individually from
   // the download lane's finalize.
-  const webhookSettingsSeedRaw = readJsonSetting(libraryStore, 'webhook.config');
+  const webhookSettingsSeedRaw = readSealedSetting('webhook.config', WEBHOOK_SECRET_PATHS);
   settings.setWebhookSettingsLive(
     isObject(webhookSettingsSeedRaw)
       ? coerceWebhook(webhookSettingsSeedRaw)
       : { url: '', secret: '', events: { ...DEFAULT_WEBHOOK_EVENT_TOGGLES } },
     (next): void => {
-      libraryStore.setSetting('webhook.config', JSON.stringify(next));
+      writeSealedSetting('webhook.config', next, WEBHOOK_SECRET_PATHS);
     },
   );
   const webhookNotifier = new WebhookNotifier({
@@ -1560,6 +1611,8 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
         log(`favorites: scheduler poke failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     },
+    // Story 49: `unseenCount` = the favorite's unacknowledged Inbox arrivals.
+    inboxService,
   );
   settings.setFavoritesSettingsLive(
     {
@@ -1995,6 +2048,15 @@ function coerceOutput(row: Record<string, unknown>): Partial<OutputDefaultsT> {
   }
   return out;
 }
+
+/** Story 49: the secret fields each sealed settings row carries. */
+const PROXY_SECRET_PATHS = (): readonly SecretFieldPath[] => [['pass']];
+const WEBHOOK_SECRET_PATHS = (): readonly SecretFieldPath[] => [['secret']];
+const moduleSettingsSecretPaths = (row: Record<string, unknown>): readonly SecretFieldPath[] =>
+  Object.keys(row).flatMap((id): SecretFieldPath[] => [
+    [id, 'proxy', 'pass'],
+    [id, 'cookies'],
+  ]);
 
 /** Webhook story: defensive decode of a stored `webhook.config` row. */
 function coerceWebhook(row: Record<string, unknown>): WebhookSettingsT {

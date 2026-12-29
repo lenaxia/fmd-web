@@ -111,7 +111,7 @@ services:
       FMD_TRUSTED_PROXIES: proxy  # required reverse proxy (docs/REVERSE-PROXY.md)
       FMD_PUBLIC_ORIGIN: http://localhost:8080   # REQUIRED with a trusted proxy: the URL people type
       # FMD_WEB_API_TOKEN: pin the script key in the environment
-      # FMD_WEB_SECRET: set in production (account encryption, §8)
+      # FMD_WEB_SECRET: set in production (seals accounts + settings secrets; unset = data/secret.key)
     volumes:
       - app-data:/app/data
     restart: unless-stopped

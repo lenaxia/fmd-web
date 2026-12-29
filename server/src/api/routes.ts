@@ -57,7 +57,7 @@ export const API_ROUTES: readonly RouteSpec[] = [
   { method: 'PUT', path: '/api/accounts/:moduleId', description: 'create/replace a module account (username + password/cookies sealed with FMD_WEB_SECRET; omitted credential fields keep the stored values)' },
   { method: 'DELETE', path: '/api/accounts/:moduleId', description: 'remove a module account' },
   { method: 'POST', path: '/api/accounts/:moduleId/login', description: 'run module OnLogin via the event runtime (account-status constants); status + cookies persisted' },
-  { method: 'GET', path: '/api/favorites', description: 'favorites listing (new-chapter badges + auto-download flags + website/saveTo/dates columns: saveTo, enabled, dateAdded); R5 arrival adds `?since=<ISO ts>` switching each row\'s additive `newsSince` flag on (check ran at/after since AND newChapterCount > 0 — the away-summary favorites half)' },
+  { method: 'GET', path: '/api/favorites', description: 'favorites listing (unseenCount = unseen Inbox arrivals, the badge; newChapterCount = new in the last check + auto-download flags + website/saveTo/dates columns: saveTo, enabled, dateAdded); R5 arrival adds `?since=<ISO ts>` switching each row\'s additive `newsSince` flag on (check ran at/after since AND newChapterCount > 0 — the away-summary favorites half)' },
   { method: 'POST', path: '/api/favorites', description: 'create a favorite (initial live check, §5.8-normalized)' },
   { method: 'POST', path: '/api/favorites/import', description: 'tag-100 transfer-favorite bulk-ingest (D4): all live chapters marked downloaded' },
   { method: 'GET', path: '/api/favorites/:id', description: 'one favorite' },

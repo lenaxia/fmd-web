@@ -6,6 +6,23 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Settings secrets sealed at rest + favorites `unseenCount` (story 49,
+  `tsk-fallow-titanium-rushes`)** — the proxy passwords (global and per
+  site), the per-site cookie strings and the webhook signing secret are no
+  longer plaintext in `app.db`: they are sealed with AES-256-GCM (the
+  accounts secret-box) under `FMD_WEB_SECRET` when it is set, else under a
+  random key in `<dataDir>/secret.key` (0600, created the first time a
+  secret is saved). Existing plaintext values are sealed in place at the
+  first boot. A key that no longer opens a value (a changed
+  `FMD_WEB_SECRET`, a restore without `secret.key`) is logged as
+  `settings_secret_unreadable` and the value is treated as unset — re-enter
+  it in Settings; the app still boots. Back up `secret.key` with `app.db`
+  (the runbook's data-dir table and live-backup loop list it). The API is
+  unchanged (still write-only). Favorites gain an additive `unseenCount`
+  (the favorite's unseen Inbox arrivals, cleared by Seen / Caught up) next
+  to `newChapterCount` (new in the last check), and the Favorites badge
+  uses it, so after Caught up the API and the badge agree.
+
 - **P3 sweep: logged review/audit follow-ups (story 46,
   `tsk-azure-rudder-generates`)** — the bootstrap banner no longer doubles
   its label on a failure or cancel (`Startup failed: …`, not `Starting up:

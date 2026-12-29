@@ -26,13 +26,14 @@ import type {
 } from '../api/schemas.js';
 import { downloadedChaptersKey } from '../jobs/library/merge.js';
 import type { FavoriteRow } from '../jobs/library/store.js';
+import type { InboxService } from './inbox.js';
 import { FavoritesEngine } from '../jobs/favorites/engine.js';
 
 function msToIso(ms: number | undefined): string | null {
   return ms === undefined ? null : new Date(ms).toISOString();
 }
 
-function toFavoriteWire(row: FavoriteRow): FavoriteT {
+function toFavoriteWire(row: FavoriteRow, unseenCount: number): FavoriteT {
   return {
     id: row.mangaKey,
     moduleId: row.moduleId,
@@ -41,6 +42,7 @@ function toFavoriteWire(row: FavoriteRow): FavoriteT {
     status: row.status ?? null,
     currentChapter: row.currentChapter ?? null,
     newChapterCount: row.newChapterCount ?? 0,
+    unseenCount,
     autoDownload: row.autoDownload === true,
     lastCheck: msToIso(row.lastCheck),
     lastUpdated: msToIso(row.lastUpdated),
@@ -68,15 +70,27 @@ export class SqliteFavoritesService implements FavoriteService {
      * a new or re-enabled favorite must be scheduled without a restart.
      */
     private readonly onChanged: () => void = (): void => undefined,
+    /**
+     * Story 49: the Inbox's unacknowledged arrivals per favorite (the
+     * `unseenCount` field). Absent (tests without an inbox) → 0.
+     */
+    private readonly unseen?: Pick<InboxService, 'unseenCounts' | 'unseenCountFor'>,
   ) {}
 
+  private wire(row: FavoriteRow): FavoriteT {
+    return toFavoriteWire(row, this.unseen?.unseenCountFor(row.mangaKey) ?? 0);
+  }
+
   list(): FavoriteT[] {
-    return this.engine.listFavorites().map(toFavoriteWire);
+    const counts = this.unseen?.unseenCounts();
+    return this.engine
+      .listFavorites()
+      .map((row): FavoriteT => toFavoriteWire(row, counts?.get(row.mangaKey) ?? 0));
   }
 
   get(id: string): FavoriteT | undefined {
     const row = this.engine.storeView().getFavorite(id);
-    return row === undefined ? undefined : toFavoriteWire(row);
+    return row === undefined ? undefined : this.wire(row);
   }
 
   async create(input: FavoriteCreateRequestT): Promise<FavoriteT> {
@@ -105,7 +119,7 @@ export class SqliteFavoritesService implements FavoriteService {
       throw new ApiError(502, 'upstream_error', `module GetInfo failed: ${err instanceof Error ? err.message : String(err)}`);
     }
     this.onChanged();
-    return toFavoriteWire(row);
+    return this.wire(row);
   }
 
   update(id: string, patch: FavoriteUpdateRequestT): FavoriteT {
@@ -122,7 +136,7 @@ export class SqliteFavoritesService implements FavoriteService {
     };
     this.engine.storeView().upsertFavorite(updated);
     this.onChanged();
-    return toFavoriteWire(updated);
+    return this.wire(updated);
   }
 
   remove(id: string): void {
@@ -139,7 +153,7 @@ export class SqliteFavoritesService implements FavoriteService {
     }
     const result = await this.engine.checkFavorite(id);
     return {
-      favorite: toFavoriteWire(result.favorite),
+      favorite: this.wire(result.favorite),
       queuedDownloads: result.queuedDownloads,
       newChapters: result.newChapters.map((chapter) => ({ ...chapter })),
     };
@@ -157,7 +171,7 @@ export class SqliteFavoritesService implements FavoriteService {
     }
     const result = await this.engine.checkMissing(id);
     return {
-      favorite: toFavoriteWire(result.favorite),
+      favorite: this.wire(result.favorite),
       missingChapters: result.missingChapters.map((link) => ({ link })),
     };
   }
@@ -193,7 +207,7 @@ export class SqliteFavoritesService implements FavoriteService {
           checked += 1;
           queuedDownloads += result.queuedDownloads;
           results.push({
-            favorite: toFavoriteWire(result.favorite),
+            favorite: this.wire(result.favorite),
             status: result.outcome === 'skipped' ? 'skipped' : 'checked',
             newChapters: result.newChapters.map((chapter) => ({ ...chapter })),
             queuedDownloads: result.queuedDownloads,
@@ -201,7 +215,7 @@ export class SqliteFavoritesService implements FavoriteService {
         } catch (error: unknown) {
           failed += 1;
           results.push({
-            favorite: toFavoriteWire(row),
+            favorite: this.wire(row),
             status: 'failed',
             newChapters: [],
             queuedDownloads: 0,
@@ -265,7 +279,7 @@ export class SqliteFavoritesService implements FavoriteService {
     }
     const row = await this.engine.transferFavorite(id, target);
     this.onChanged();
-    return { favorite: toFavoriteWire(row), reloadedFromServer: target.clearDownloadedList };
+    return { favorite: this.wire(row), reloadedFromServer: target.clearDownloadedList };
   }
 
   async import(
@@ -289,6 +303,6 @@ export class SqliteFavoritesService implements FavoriteService {
       ...(input.seed !== undefined ? { seed: input.seed } : {}),
     });
     this.onChanged();
-    return { favorite: toFavoriteWire(result.favorite), importOutcome: result.importOutcome };
+    return { favorite: this.wire(result.favorite), importOutcome: result.importOutcome };
   }
 }

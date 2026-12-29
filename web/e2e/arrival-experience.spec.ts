@@ -56,6 +56,7 @@ function newsyFavorite(title: string, chapters: number, checked: string): Favori
     status: 'Ongoing',
     currentChapter: 12,
     newChapterCount: chapters,
+    unseenCount: 0,
     autoDownload: false,
     lastCheck: checked,
     lastUpdated: checked,

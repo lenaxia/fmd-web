@@ -91,6 +91,7 @@ test('favorites grid renders the row cover off the stored coverLink', async ({ p
             status: 'Ongoing',
             currentChapter: 2,
             newChapterCount: 0,
+            unseenCount: 0,
             autoDownload: false,
             lastCheck: '2026-11-13T00:00:00Z',
             lastUpdated: null,

@@ -1687,8 +1687,14 @@ export const FavoriteSchema = z.object({
   status: z.string().nullable(),
   /** ChapterLinks.Count at the last successful check (immediate update). */
   currentChapter: z.number().int().nonnegative().nullable(),
-  /** New chapters found at the last check (the UI badge). */
+  /** New chapters found by the LAST check (reset by the next check, not by Inbox Seen / Caught up). */
   newChapterCount: z.number().int().nonnegative(),
+  /**
+   * Story 49 (additive): this favorite's UNSEEN Inbox arrivals — chapters
+   * detected and not yet acknowledged (Seen / Caught up clear them). The
+   * UI badge.
+   */
+  unseenCount: z.number().int().nonnegative(),
   /** Auto-download eligible new chapters through the pipeline. */
   autoDownload: z.boolean(),
   lastCheck: TimestampSchema.nullable(),

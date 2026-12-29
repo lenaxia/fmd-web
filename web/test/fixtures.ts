@@ -97,6 +97,7 @@ export function favoriteFixture(overrides: Partial<FavoriteT> = {}): FavoriteT {
     status: 'Ongoing',
     currentChapter: 12,
     newChapterCount: 0,
+    unseenCount: 0,
     autoDownload: false,
     lastCheck: '2026-01-01T00:00:00Z',
     lastUpdated: null,
