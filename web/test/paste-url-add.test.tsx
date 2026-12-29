@@ -220,6 +220,35 @@ describe('PasteUrlAdd — paste-URL front door', (): void => {
     });
   });
 
+  it('a just-followed title reads "Followed." even once the favorites list includes it (story 46)', async (): Promise<void> => {
+    let followed = false;
+    const statefulList = route('GET', '/api/favorites', (): MockRouteResult => ({
+      body: { favorites: followed ? [FAVORITE] : [] },
+    }));
+    const statefulCreate = route('POST', '/api/favorites', (): MockRouteResult => {
+      followed = true;
+      return { status: 201, body: { favorite: FAVORITE } };
+    });
+    const { fetch, requests } = mockFetch([infoRoute, modulesRoute, statefulList, statefulCreate]);
+    const screen = renderWithProviders(<PasteUrlAdd />, { fetch });
+    fireEvent.change(screen.getByLabelText('Add by URL'), {
+      target: { value: 'https://fixtures.example/manga/alpha' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    await waitFor((): void => {
+      expect(screen.getByTestId('paste-url-preview')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId('paste-url-follow'));
+    // the add invalidates the favorites query → the list is refetched and now holds the title
+    await waitFor((): void => {
+      expect(requests.filter((r): boolean => r.method === 'GET' && r.path === '/api/favorites').length).toBeGreaterThanOrEqual(2);
+    });
+    await waitFor((): void => {
+      expect(screen.getByTestId('paste-url-done')).toHaveTextContent('Followed.');
+    });
+    expect(screen.getByTestId('paste-url-done')).not.toHaveTextContent('Already following');
+  });
+
   it('already-favorited manga shows the done state without a second add', async (): Promise<void> => {
     const { fetch } = mockFetch([infoRoute, modulesRoute, favoritesListRoute]);
     const screen = renderWithProviders(<PasteUrlAdd />, { fetch });
