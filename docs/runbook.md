@@ -250,7 +250,7 @@ for them — the commands above are the operator procedure.)
 
 ## Release (tag push)
 
-Releases are tag pushes: pushing `v*` (e.g. `v0.5.0`) triggers
+Releases are tag pushes: pushing `v*` (e.g. `v0.6.0`) triggers
 `.github/workflows/release.yml` — a seconds-long preflight checks the
 tag against `package.json` and CHANGELOG.md
 (`scripts/release/version-check.ts`), the full gate battery (`scripts/ci.sh`)
