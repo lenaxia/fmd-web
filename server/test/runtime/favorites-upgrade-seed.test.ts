@@ -572,6 +572,16 @@ describe('[upgrade-seed] F18: the seed is applied by chapter identity, not a cou
     h.db.close();
   });
 
+  it('B1: a listing that shares no chapter with the seed (only the newest page) seeds nothing; that chapter is new on the next placeable listing', async (): Promise<void> => {
+    const h = openEngine();
+    expect(await flooded(h, chapters(BADGE, 2))).toEqual([]); // short first listing: stays pending
+    expect(await flooded(h, [chapter(BADGE, 4)])).toEqual([]); // unplaceable: nothing seeded
+    expect(storedList(BADGE)).toEqual(chapters(BADGE, 2));
+    // ch3 fills the 0.4.x count (3); ch4 appeared after the first check: new
+    expect(await flooded(h, chapters(BADGE, 4))).toEqual([chapter(BADGE, 4)]);
+    h.db.close();
+  });
+
   it('after the seed clears, a genuinely new chapter is new again', async (): Promise<void> => {
     const h = openEngine();
     expect(await flooded(h, chapters(BADGE, 3))).toEqual([]);

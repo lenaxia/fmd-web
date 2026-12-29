@@ -380,6 +380,23 @@ export class FavoritesEngine {
         lastKnown = i;
       }
     });
+    // A listing that shares no link with a non-empty seed cannot be placed
+    // (a page of only unseen chapters, a changed URL scheme): it seeds and
+    // announces nothing, until KNOWN_SEED_AGREEING_STREAK of them in a row
+    // re-seed from scratch (so a changed URL scheme cannot pin the marker).
+    const unplaced = lastKnown === -1 && known.size > 0;
+    const reseed = unplaced && (favorite.knownSeedStreak ?? 0) + 1 >= KNOWN_SEED_AGREEING_STREAK;
+    if (unplaced && !reseed) {
+      this.deps.store.recordFavoriteCheck(mangaKey, {
+        status: live.status,
+        lastCheck: this.now(),
+        newChapterCount: 0,
+        knownSeedPending: true,
+        knownSeedStreak: (favorite.knownSeedStreak ?? 0) + 1,
+        ...(live.coverLink !== '' ? { coverLink: live.coverLink } : {}),
+      });
+      return { row: this.deps.store.getFavorite(mangaKey) ?? favorite, tailNew: 0, bar };
+    }
     const seen = new Set<string>();
     const absorbed: string[] = [];
     const tail: string[] = [];
@@ -400,6 +417,7 @@ export class FavoritesEngine {
     const tailNew = Math.max(0, tail.length - fill);
     const seeded = known.size + absorbed.length;
     const quiet = lastKnown !== -1 && absorbed.length === 0;
+    // (a re-seed is not quiet: lastKnown is -1, so it resets the streak)
     const streak = quiet ? (favorite.knownSeedStreak ?? 0) + 1 : 0;
     const complete = quiet && (seeded >= bar || streak >= KNOWN_SEED_AGREEING_STREAK);
     this.deps.store.recordFavoriteCheck(mangaKey, {

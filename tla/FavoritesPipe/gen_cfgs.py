@@ -19,9 +19,9 @@ BASE = dict(
     FixFreshRow='FALSE', FixAnnounce='FALSE', FixLaneBootGate='FALSE',
     FixFinalizeIdem='FALSE', FixReAddSeed='FALSE', FixAtomicEnqueue='FALSE',
     FixLiveJobGuard='FALSE', FixUpgradeSeed='FALSE', InitUpgraded='FALSE',
-    FixSweepRound='FALSE', FixSeedCount='FALSE', FixSeedSet='FALSE', SeedStreak=3,
+    FixSweepRound='FALSE', FixSeedCount='FALSE', FixSeedSet='FALSE', SeedStreak=3, AssumeAppendOrder='FALSE',
     MutPacerCap2='FALSE', MutNoSlotCap='FALSE', MutDiffByLabel='FALSE',
-    MutInboxNoIgnore='FALSE', MutNoDualWrite='FALSE',
+    MutInboxNoIgnore='FALSE', MutNoDualWrite='FALSE', MutSeedAgreeOnly='FALSE',
 )
 
 # PRE39 = the fixes as shipped on main a276160 (stories 02, 03, 16, 12, 34;
@@ -40,7 +40,7 @@ ALLFIX = dict(PRE39, FixFinalizeIdem='TRUE', FixSweepRound='TRUE', FixSeedCount=
 # identity, engine.ts runCheck). SeedStreak=3 is the code's
 # KNOWN_SEED_AGREEING_STREAK. Used by the story-48 configs only, so every
 # earlier config (and its SUMMARY line) stays the phase-2 result.
-ALL48 = dict(ALLFIX, FixSeedSet='TRUE')
+ALL48 = dict(ALLFIX, FixSeedSet='TRUE', AssumeAppendOrder='TRUE')
 # the shipped fixes without the queue guard (story 12): shows which mutants
 # the guard masks
 NOGUARD = dict(ALLFIX, FixLiveJobGuard='FALSE')
@@ -165,6 +165,19 @@ CFGS = {
                             ['TypeOK', 'NoUpgradeFlood'], ['L_SeedClears', 'L_Inboxed', 'L_Checked']),
     'live48_upgrade_newch': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', B_Partial=1, B_Site=1),
                              ['TypeOK', 'NoUpgradeFlood'], ['L_SeedClears', 'L_Inboxed', 'L_Delivered']),
+    # story 48 review B1: a site that keeps publishing after the first seed;
+    # NoLateAbsorb = no chapter published after the first seed is ever seeded
+    'fix48_growing': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1"}', B_Site=1),
+                      ['TypeOK', 'NoUpgradeFlood', 'NoLateAbsorb'], []),
+    # (B_Partial=1: two identical truncations are the documented residual48_newch2)
+    'fix48_growing_partial': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1"}', B_Site=1,
+                                B_Partial=1, B_Crash=1, B_Manual=1, AllowMissing='TRUE'),
+                              SAFETY_ALL + ['NoUpgradeFlood', 'NoLateAbsorb'], []),
+    'live48_growing': (m(AUTO, TWOLINKS, ALL48, InitUpgraded='TRUE', InitSite='{"c1"}', B_Site=1, B_Partial=1),
+                       ['TypeOK', 'NoUpgradeFlood', 'NoLateAbsorb'], ['L_Inboxed', 'L_Delivered', 'L_SeedClears']),
+    # the pre-B1 story-48 rule (agreeing listings only) absorbs the late chapter
+    'mutant48_agree_only': (m(AUTO, TWOLINKS, ALL48, MutSeedAgreeOnly='TRUE', InitUpgraded='TRUE', InitSite='{"c1"}', B_Site=1),
+                            ['NoLateAbsorb'], []),
     # story 48 residual bounds (MUST be violated; documented in README §12):
     # F18b needs TWO identically truncated listings in a row; the shrink
     # escape needs SeedStreak+1 identical truncated listings in a row

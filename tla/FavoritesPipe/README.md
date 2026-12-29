@@ -888,36 +888,47 @@ So no traced path reaches the F9 window with `attempts` reset.
 
 **F14 stays open** (benign, §10.3).
 
-## 12. Story 48: F18 fixed, the seed by chapter identity
+## 12. Story 48: F18 fixed, the seed by chapter position (rev. 2 after review B1)
 
-Flag `FixSeedSet` (refines `FixSeedCount`; constant `SeedStreak = 3`, the code's
-`KNOWN_SEED_AGREEING_STREAK`). The story-48 configs use `ALL48 = ALLFIX + FixSeedSet`; every
-earlier config is unchanged and keeps its phase-2 result.
+Flag `FixSeedSet` (refines `FixSeedCount`), constants `SeedStreak = 3` (the code's
+`KNOWN_SEED_AGREEING_STREAK`) and `AssumeAppendOrder`. The story-48 configs use
+`ALL48 = ALLFIX + FixSeedSet + AssumeAppendOrder`; every earlier config keeps its phase-2 semantics
+(`AssumeAppendOrder = FALSE`; `fixed_safety_combo` re-run: 627,632 distinct, as before).
 
-| Model | Code (`server/src/jobs/favorites/engine.ts` runCheck / checkMissing) |
+**Revision 2 (PR #32 review B1).** The first rule (clear only on a listing that adds nothing) kept
+the marker set for a series that grows at every check, and every new chapter was seeded silently.
+The model missed it because `L_SeedClears` assumes the site eventually stops changing. Revision 2
+adds the SAFETY property `NoLateAbsorb` (ghost `lt` = links published after the favorite's first
+seed; none of them may ever be seeded), which needs no stability premise, and seeds by POSITION:
+
+| Model (`Commit1`, `FixSeedSet` branch) | Code (`engine.ts` `seedPending`) |
 |---|---|
-| `cc` (the 0.4.x count) is never written while `sp` holds, by a seed or by a missing check | `currentChapter: max(stored, live)` while pending, in both paths; the real length once the seed clears |
-| `agrees == liveL ⊆ links(li)`: the listing adds no link the merged seed lacks | `live.chapterLinks.every(link ∈ downloadedChapterList)` (case-insensitive) |
-| `complete == agrees ∧ (|links(li) ∪ liveL| ≥ cc ∨ ss' ≥ SeedStreak)` | `agrees && (mergedCount >= storedCount \|\| streak >= KNOWN_SEED_AGREEING_STREAK)` |
-| `ss` = agreeing streak (reset by a listing that adds links) | column `favorite.known_seed_streak` (additive ALTER, `store.ts`) |
+| `AssumeAppendOrder`: `SiteAdd` publishes after every listed link (`Idx`) | FMD2 lists are oldest-first (modules reverse newest-first pages; the download numbering is the list ordinal, uSilentThread.pas:338) |
+| `gap` = unknown links before the last known link → seeded (old chapters a truncation dropped, F18b) | `i < lastKnown` → `absorbed` |
+| `tail` = unknown links after it → `Diff` (inbox, downloads), except `fillS` = the first `cc − |seed ∪ gap|` of them (a tail-truncated first listing, F17) | `tail.slice(0, fill)` absorbed; the rest go through the normal diff |
+| no anchor and a non-empty seed → unchanged until `SeedStreak` such listings re-seed | `unplaced` / `reseed` |
+| `complete == quiet ∧ (|seed| ≥ cc ∨ ss' ≥ SeedStreak)`, `quiet` = the listing seeded nothing | same |
+| `cc` never written while pending except raised by a whole-listing seed; checkMissing leaves it | same (`currentChapter` is not written while pending) |
+| `MutSeedAgreeOnly`: every unknown link is seeded (the rule at `87d4c73`) | — |
 
-Results (`results/SUMMARY.txt`, one TLC at a time, metadir under `/tmp/opencode`, deleted):
+Results (`results/SUMMARY.txt`; one TLC at a time, metadir under `/tmp/opencode`, deleted; df ≤ 68%):
 
 | config | expected | result |
 |---|---|---|
-| `fix48_seed_partial2` (F18a: two identical truncated listings) | hold | PASS, 223 distinct |
-| `fix48_seed_partial_newch` (F18b: a dropped old chapter + a new one) | hold | PASS, 754 |
-| `fix48_seed_partial_combo` (2 truncations + missing check + crash + net, all 12 safety invariants) | hold | PASS, 24,630 |
-| `fix48_upgrade_seed` (all 12 safety invariants + NoUpgradeFlood) | hold | PASS, 21,000 |
-| `live48_upgrade_seed`, `live48_upgrade_newch` (`L_SeedClears`, `L_Inboxed`, `L_Checked` / `L_Delivered`) | hold | PASS, 343 / 754 |
-| `upgrade_seed_partial2`, `upgrade_seed_partial_newch` (the same with `FixSeedSet = FALSE`) | violated | violated (NoUpgradeFlood, traces 21 / 15) |
-| `witness48_seed_escape` (the never-pinned escape fires) | reachable | reached (trace 28) |
-| `residual48_newch2` (F18b with TWO identical truncations in a row) | residual | violated (trace 22) |
-| `residual48_escape` (`SeedStreak + 1` identical truncations of a listing below the count) | residual | violated (trace 35) |
+| `fix48_growing` (site keeps publishing after the first seed; NoLateAbsorb, NoUpgradeFlood) | hold | PASS, 380 |
+| `fix48_growing_partial` (+ a truncation, crash, missing check; all 12 safety + both) | hold | PASS, 50,512 |
+| `live48_growing` (L_Inboxed, L_Delivered, L_SeedClears + NoLateAbsorb) | hold | PASS, 978 |
+| `mutant48_agree_only` (the `87d4c73` rule) | violated | NoLateAbsorb violated, trace 15 |
+| `fix48_seed_partial2` (F18a) / `fix48_seed_partial_newch` (F18b) | hold | PASS, 211 / 978 |
+| `fix48_seed_partial_combo` / `fix48_upgrade_seed` (12 safety + NoUpgradeFlood) | hold | PASS, 23,262 / 24,567 |
+| `live48_upgrade_seed` / `live48_upgrade_newch` | hold | PASS, 343 / 978 |
+| `upgrade_seed_partial2` / `upgrade_seed_partial_newch` (flag off) | violated | violated (traces 21 / 15) |
+| `witness48_seed_escape` | reachable | reached (trace 28) |
+| `residual48_newch2` (F18b shape truncated TWICE in a row) | residual | violated (trace 22) |
+| `residual48_escape` (`SeedStreak + 1` identical truncations below the count) | residual | violated (trace 35) |
 
-`L_SeedClears` is `(<>[](Stable(f) ∧ SiteList(f) ≠ {})) ⇒ <>¬sp`: the marker always clears once
-the site lists anything (an empty listing keeps it by design; there is nothing to seed and nothing new
-to suppress). The two `residual48_*` configs are the documented bound of the fix: a pre-0.5 store
-holds only a chapter COUNT, so no rule can tell a truncation that repeats identically from a real
-listing. Before, ONE truncated check (F18b) or two (F18a) leaked part of the backlog; now F18b needs
-two identical truncations in a row and a listing below the old count needs four.
+Residuals (documented, not fixed): the two `residual48_*` shapes; a first listing truncated at its
+TAIL while chapters are also published fills the shortfall with some of them (at most the shortfall,
+not reachable with 2 links); a module whose list is not oldest-first breaks `AssumeAppendOrder`
+(its old dropped chapters at the far end are announced once); rows that were still pending on
+0.5/0.6 carry a bar that F17 already lowered (review S1).
