@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -521,5 +521,138 @@ describe('release pipeline: a prerelease and a final tag on package.json 0.5.0',
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// ── Expression injection: untrusted contexts never inside run: ──────
+// A `${{ … }}` in a run: block is pasted into the script text before
+// bash parses it, so a workflow_dispatch input such as
+// `v1"; curl … | sh; "` runs as code (release.yml's image job did this
+// with inputs.tag until 0.6.0). Untrusted values reach the shell only
+// through env: and are quoted there.
+type WorkflowStep = { name?: string; run?: string; uses?: string; env?: Record<string, unknown> };
+type Workflow = { jobs?: Record<string, { steps?: WorkflowStep[] }> };
+
+const UNTRUSTED_IN_RUN = /\$\{\{[^}]*\b(?:inputs\.|github\.event\.|github\.head_ref\b)/;
+
+function untrustedExpressionsInRun(workflowYaml: string): string[] {
+  const parsed = parseYaml(workflowYaml) as Workflow;
+  const hits: string[] = [];
+  for (const [jobName, job] of Object.entries(parsed.jobs ?? {})) {
+    (job.steps ?? []).forEach((step, i) => {
+      if (typeof step.run === 'string' && UNTRUSTED_IN_RUN.test(step.run)) {
+        hits.push(`${jobName} step ${i} (${step.name ?? step.uses ?? 'unnamed'})`);
+      }
+    });
+  }
+  return hits;
+}
+
+describe('workflows: no untrusted ${{ }} expression inside a run: block', () => {
+  const dir = join(REPO_ROOT, '.github', 'workflows');
+  const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f));
+
+  it('finds the workflows', () => {
+    expect(files).toEqual(expect.arrayContaining(['ci.yml', 'gates.yml', 'release.yml']));
+  });
+
+  it.each(files)('%s passes inputs.* / github.event.* / github.head_ref through env only', (file) => {
+    expect(untrustedExpressionsInRun(readFileSync(join(dir, file), 'utf8'))).toEqual([]);
+  });
+
+  it('the scanner fires on a planted inline input (and not on the env form)', () => {
+    const planted = [
+      'on: workflow_dispatch',
+      'jobs:',
+      '  a:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: bad',
+      '        run: |',
+      '          TAG="${{ inputs.tag || github.ref_name }}"',
+      '      - name: bad too',
+      '        run: echo "${{ github.event.pull_request.title }}"',
+      '      - name: good',
+      '        env:',
+      '          TAG: ${{ inputs.tag }}',
+      '        run: echo "$TAG"',
+    ].join('\n');
+    expect(untrustedExpressionsInRun(planted)).toEqual(['a step 0 (bad)', 'a step 1 (bad too)']);
+  });
+});
+
+describe('release workflow: the preflight validates the tag before any use', () => {
+  const parsed = parseYaml(readRepo('.github/workflows/release.yml')) as {
+    jobs: { preflight: { env?: Record<string, string>; steps: WorkflowStep[] } };
+  };
+  const steps = parsed.jobs.preflight.steps;
+  const index = steps.findIndex((s) => s.name === 'Validate the tag name (vX.Y.Z[-pre])');
+  const script = steps[index]?.run ?? 'exit 99';
+  const run = (tag: string): number => {
+    try {
+      execFileSync('bash', ['-e', '-c', script], {
+        cwd: REPO_ROOT,
+        env: { ...process.env, TAG: tag },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      return 0;
+    } catch (error: unknown) {
+      return (error as { status?: number }).status ?? 1;
+    }
+  };
+
+  it('is the first step, and the job takes TAG from env', () => {
+    expect(index).toBe(0);
+    expect(parsed.jobs.preflight.env?.['TAG']).toBe('${{ inputs.tag || github.ref_name }}');
+  });
+
+  it.each(['v0.6.0', 'v0.6.0-rc1', 'v1.10.3-beta.2'])('accepts %s', (tag) => {
+    expect(run(tag)).toBe(0);
+  });
+
+  it.each([
+    '',
+    '0.6.0',
+    'v0.6',
+    'v0.6.0-',
+    'main',
+    'v0.6.0"; touch /tmp/opencode/fmd-pwned; "',
+    'v0.6.0$(id)',
+    'v0.6.0\nFOO=bar',
+  ])('rejects %j', (tag) => {
+    expect(run(tag)).not.toBe(0);
+  });
+});
+
+// GitHub retires the Node 20 action runtime: every action is on a major
+// whose action.yml says `runs.using: node24` (checked upstream when
+// bumped, 2026-12-29). Pinned by major tag, the way this repo pins.
+describe('workflows: actions run on Node 24 majors', () => {
+  const MIN_MAJOR: Record<string, number> = {
+    'actions/checkout': 7,
+    'actions/setup-node': 7,
+    'actions/upload-artifact': 7,
+    'actions/download-artifact': 8,
+    'docker/login-action': 4,
+    'docker/build-push-action': 7,
+  };
+  const dir = join(REPO_ROOT, '.github', 'workflows');
+  const uses = readdirSync(dir)
+    .filter((f) => /\.ya?ml$/.test(f))
+    .flatMap((f) =>
+      [...readFileSync(join(dir, f), 'utf8').matchAll(/uses:\s*([\w.-]+\/[\w.-]+)@v(\d+)\b/g)].map(
+        (m) => ({ file: f, action: m[1] as string, major: Number(m[2]) }),
+      ),
+    );
+
+  it('every listed action is at or past its Node 24 major', () => {
+    expect(uses.length).toBeGreaterThan(0);
+    const stale = uses.filter((u) => u.action in MIN_MAJOR && u.major < (MIN_MAJOR[u.action] as number));
+    expect(stale).toEqual([]);
+  });
+
+  it('no action outside the list (a new one needs its Node 24 major checked here)', () => {
+    const known = new Set([...Object.keys(MIN_MAJOR), 'anchore/sbom-action']);
+    expect(uses.filter((u) => !known.has(u.action))).toEqual([]);
   });
 });

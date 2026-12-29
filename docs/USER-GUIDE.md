@@ -32,14 +32,19 @@ The one-liner (Docker):
 docker compose -f docker/compose.yml up --build
 ```
 
-The stack builds the image and serves the web app on `http://localhost:3000`.
-Without Docker, the process twin is the same app:
+The stack builds the image and serves the web app through its bundled Caddy
+proxy on `http://localhost:8080`, bound to 127.0.0.1 (this machine only; the
+app's own port 3000 is not published). LAN or internet access needs SSO: see
+[`docs/REVERSE-PROXY.md`](REVERSE-PROXY.md).
+Without Docker, the process twin is the same app on `http://localhost:3000`:
 
 ```sh
 npm install
 npm run build && npm run build -w @fmd/web   # web/dist-web is built, not committed
+# FMD_HTTP_ALLOW_HOSTS='*': the process twin has no egress default, so
+# without it every live site call is refused (the image and compose set it).
 PORT=3000 FMD_STATIC_DIR=web/dist-web FMD_WEB_DATA_DIR=./data \
-  node server/dist/src/runtime-entry.js
+  FMD_HTTP_ALLOW_HOSTS='*' node server/dist/src/runtime-entry.js
 ```
 
 ### First-run bootstrap (D20)

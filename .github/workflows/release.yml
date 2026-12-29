@@ -66,11 +66,23 @@ jobs:
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      # A workflow_dispatch tag is free text. It reaches shell ONLY
+      # through env (never `${{ … }}` inside a run: block, which is
+      # expression injection) and must be a release tag before any
+      # other step uses it. Every later job needs this one.
+      - name: Validate the tag name (vX.Y.Z[-pre])
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            echo "::error::not a release tag vX.Y.Z[-pre]: '$TAG'"
+            exit 1
+          fi
+          echo "tag OK: $TAG"
+
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
 
@@ -79,8 +91,8 @@ jobs:
 
       - name: Dry-run the image tags this release will push
         run: |
-          KNOWN=$(git ls-remote --refs --tags origin | sed 's|.*refs/tags/||')
-          node scripts/release/image-tags.ts "$TAG" $KNOWN
+          mapfile -t KNOWN < <(git ls-remote --refs --tags origin | sed 's|.*refs/tags/||')
+          node scripts/release/image-tags.ts "$TAG" "${KNOWN[@]}"
 
   # ── Job 1: the full gate battery at the tagged commit ─────────────
   # Defined ONCE in gates.yml (also called by ci.yml on every PR and
@@ -106,11 +118,11 @@ jobs:
     env:
       IMAGE: ghcr.io/lenaxia/fmd-web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -126,12 +138,13 @@ jobs:
         run: npm ci
 
       - name: Resolve docker tags (exact + vX.Y alias + latest-if-newest)
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          TAG="${{ inputs.tag || github.ref_name }}"
           # The authoritative remote tag set (includes the pushed tag).
-          KNOWN=$(git ls-remote --refs --tags origin | sed 's|.*refs/tags/||')
-          echo "known tags: $(echo "$KNOWN" | tr '\n' ' ')"
-          node_modules/.bin/tsx scripts/release/image-tags.ts "$TAG" $KNOWN \
+          mapfile -t KNOWN < <(git ls-remote --refs --tags origin | sed 's|.*refs/tags/||')
+          echo "known tags: ${KNOWN[*]}"
+          node_modules/.bin/tsx scripts/release/image-tags.ts "$TAG" "${KNOWN[@]}" \
             | tee image-tag-list.txt
           # Multiline GITHUB_ENV heredoc: every tag in ONE value
           # (build-push-action takes newline-separated tags).
@@ -161,14 +174,14 @@ jobs:
           node scripts/release/version-check.ts --stamp "$FMD_WEB_VERSION"
 
       - name: Log in to ghcr.io
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build + push docker/Dockerfile (digest-pinned base) at the tag
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/Dockerfile
@@ -201,11 +214,11 @@ jobs:
       # they never become the 'latest' release.
       IS_PRERELEASE: ${{ contains(inputs.tag || github.ref_name, '-') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -214,7 +227,7 @@ jobs:
         run: npm ci
 
       - name: Download SBOM artifact (job 2)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: sbom.json
           path: release-assets

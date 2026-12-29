@@ -6,75 +6,56 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
-- **v0.5.0 audit follow-ups, P3 (story 38, `tsk-fierce-igloo-seizes`)**:
-  - **Webhook deliveries use the global proxy.** They used to connect
-    directly even when a proxy was set. A dead proxy now fails the
-    delivery with `proxy request failed via …`, and nothing is sent
-    directly. The module allow-list does not apply to the webhook URL
-    (it is operator configuration).
-  - **The docs quote Caddy's real startup errors.** A bad `FMD_AUTH`
-    gives a different message depending on the value: `File to import
-    not found`, `Could not import …/: is a directory` or `Glob pattern
-    may only contain one wildcard`. `docs/REVERSE-PROXY.md` now lists
-    each case, checked against Caddy 2.11.9.
-  - **On a restart, the log no longer says "first-run bootstrap".** The
-    download-lane hold line and the `/api/info` 503 say `startup
-    bootstrap still loading the installed modules` when the lua tree is
-    already installed.
-  - **No "No entries" flash while a search re-runs.** An empty result
-    list that is being fetched again (for example when the first-run
-    bootstrap finishes, or after an install) now shows the loading
-    state, on search home, all-sites search and site browse.
-  - **Concatenated strings are a lint error in `web/src`**
-    (`prefer-template`, `no-useless-concat`). Copy split across `+`
-    could hide words from the vocabulary gate.
-  - **Release:** the image job fails if the `FMD_WEB_VERSION` or
-    `FMD_WEB_REVISION` build arg is empty, so a release can never ship
-    a `local`-labelled image. The runbook explains why a
-    `workflow_dispatch` re-run of a tag older than
-    `scripts/release/version-check.ts` fails at preflight, and how to
-    re-release such a tag.
-  - **Shutdown fits docker's stop grace.** `docker/compose.yml` now sets
-    `stop_grace_period: 30s` on `app`. Docker's default is 10 s, and the
-    SIGTERM drain is bounded at 25 s, so a long drain was SIGKILLed. With
-    plain `docker run`, pass `--stop-timeout 30` (README).
-  - **SIGTERM during boot is handled promptly.** The startup module
-    registry sweep blocked the event loop for its whole run (~3.6 s for
-    454 modules on a 4-vCPU arm64 host), so `/healthz` stalled and a
-    SIGTERM during boot took ~3 s to act. The sweep now yields between
-    module files: SIGTERM during the sweep exits in ~30-50 ms, and the
-    slowest `/healthz` during boot is ~350 ms. The ~9 s the rc1 audit saw
-    after `exiting 0` was the sandbox init reaping an orphaned zombie,
-    not the app.
-  - **Upgrade note (webhook):** with a global proxy set, a LAN webhook
-    receiver must now be reachable from that proxy.
-  - **The drain closes HTTP and WebSocket connections before it
-    flushes.** Behind a reverse proxy the drain could exit while the
-    proxy still held a socket, so `drain: stopped accepting connections`
-    never printed (main CI run 52385075544), and requests still in flight
-    ran against closed stores. Now the listener closes first and idle
-    keep-alive sockets are closed. Requests in flight and closing
-    WebSockets get 5 s. Then every socket still open is destroyed and
-    logged with its count, including WebSocket peers that never answer
-    the close frame. The flush always runs within ~5.5 s of SIGTERM.
+## [0.6.0] — 2026-12-29
 
-- **Fixed: cross-PR integration follow-ups — outbound refusals typed
-  as `policy`, `failureCause` on `job.failed` (story 41,
-  `tsk-basic-garden-rambles`)** — a module request refused because its
-  hostname resolved to a private address, or because its target was a
-  private IP literal in a non-dotted spelling (`http://167772161/`),
-  was recorded as failure cause `network` instead of `policy`: the
-  engine transport worker's two story-24 refusal points did not set the
-  story-25 `refused` flag. Both do now, so triage files them as a
-  configuration problem (page images and covers already did). The
-  `job.failed` webhook / WS notice now carries the typed source: each
-  sample has `failureCause` and the window counts them in
-  `failureCauses` (beside `failureKinds`); the structured `job_failed`
-  log line carries `failureCause` too. Rows without a recorded cause
-  omit it. The runbook's sidecar firewall example gains the four
-  PR #8 review fixes: ICMPv6 neighbour discovery exceptions, `BRIDGE`
-  set in the IPv6 block, an optional LAN/host proxy exception
-  (`PROXY`/`PROXY6`) and the LAN's IPv6 GUA prefix (`LAN6`).
+"Set and forget": durability, operability and outbound hardening on top
+of 0.5.0 (`v0.5.0..` → main `aef737b`, PRs #5, #7, #8, #10, #11, #13,
+#14, #15, #16, #18, #20, #21, #22). Upgrade steps and the full known
+issues list are in `docs/RELEASE-NOTES.md` (0.6.0). The entries below are
+grouped by kind. An entry that covered several kinds is split along its
+own sentences, and every part keeps its story reference: story 35 (v0.5
+audit follow-ups) and story 38 (v0.5.0 audit follow-ups, P3).
+
+### Added
+
+- **Headless observability: new chapters and failed downloads reach the
+  operator without the UI (story 23, `tsk-smooth-honeycomb-restricts`)** —
+  two new webhook events, each behind its own toggle (both default on):
+  `chapter.new`, one per favorites check that found new chapters, listing
+  them (sent when they enter the inbox, so each chapter is announced
+  once), and `job.failed`, terminal download failures grouped per site in
+  a 15-minute window. A dead site failing 40 chapters sends one
+  notification, not 40. Every terminal download failure also writes one
+  structured log line (`event: "job_failed"`) with its cause; before,
+  download failures were never logged. Both events are also published on
+  `/ws` as `notice` frames with the same payload. `GET /api/inbox` now
+  pages: `limit` + `cursor`, with a stable keyset `nextCursor` (no
+  `limit` serves the whole view, as before). docs/API.md documents both
+  events with examples and a signature-verification snippet. Still one
+  webhook and no channel adapters. Settings → Webhook now has a switch
+  for each of the five event classes (before, the toggles could only be
+  changed through the API).
+
+  **Upgrade note:** if you already have a webhook configured, it starts
+  receiving `chapter.new` and `job.failed` right after the upgrade (a
+  stored config without these toggles reads them as on). To turn them off,
+  untick "New chapters found by a check" and/or "Download failures,
+  grouped per site" in Settings → Webhook and save. Over the API, send
+  `PUT /api/settings/webhook` with `"events": {"chapterNew": false,
+  "jobFailed": false, …}`.
+
+  (Its known limitation is under Known issues below.)
+
+- **PR CI builds the image and runs the compose stack (story 35,
+  `tsk-pristine-pamphlet-endures`)** — `ci.yml` gains a `docker` job on
+  the VM: it builds `docker/Dockerfile`, waits for the image's own
+  HEALTHCHECK, checks `/healthz` and the in-image SPA, then runs
+  `scripts/e2e.sh --mode compose --phase3` (compose-check STRICT with the
+  real docker CLI + the full offline e2e through Caddy). The pin
+  freshness check is advisory on pull requests and strict on main
+  pushes (`COMPOSE_CHECK_PIN_FRESHNESS`). An offline test keeps the
+  FMD_AUTH value lists in the docs, the Caddyfile and the snippets in
+  agreement.
 
 - **Formal re-verification of the favorites pipe and the catalog sync on
   the 0.5.0 code (story 31, `tsk-secluded-orange-pearls`)** — the
@@ -101,48 +82,67 @@ semver (0.x = pre-1.0 development line).
   F9, F13 and F17 are fixed in the code by story 39 (PR #20, merge `4354993`);
   these model results are for the 0.5.0 code and were not re-run.
 
-- **v0.5 audit follow-ups: engine redirects keep credentials on-site,
-  web/dist-web is a build output, PR CI builds the image and runs the
-  compose stack (story 35, `tsk-pristine-pamphlet-endures`)** — a module
-  request redirected to a different registrable domain now goes out
-  without the module's cookies and without a module-written `Cookie` or
-  `Authorization` header, for that hop and the rest of the chain;
-  same-site redirects (`www.a` → `img.a`, http → https) are unchanged.
-  FMD2 forwards them to any redirect target (synapse's name-only
-  `Cookies` list + `Headers.Assign(HTTPHeader)` per hop); the deviation
-  and its citations are in `docs/COMPAT.md` (HTTP shim divergences). The
-  registrable-domain helper is shared with the cover proxy (IP literals
-  are now their own site there too). `web/dist-web` is no longer
-  committed — it went stale on main repeatedly and every consumer
-  already builds it (Dockerfile build stage, `scripts/e2e.sh`, the
-  process-mode quickstart); a process-mode start without the SPA build
-  logs `WARNING: no SPA bundle at …`. `ci.yml` gains a `docker` job on
-  the VM: it builds `docker/Dockerfile`, waits for the image's own
-  HEALTHCHECK, checks `/healthz` and the in-image SPA, then runs
-  `scripts/e2e.sh --mode compose --phase3` (compose-check STRICT with the
-  real docker CLI + the full offline e2e through Caddy). The pin
-  freshness check is advisory on pull requests and strict on main
-  pushes (`COMPOSE_CHECK_PIN_FRESHNESS`). An offline test keeps the
-  FMD_AUTH value lists in the docs, the Caddyfile and the snippets in
-  agreement.
+### Changed
 
-- **Fixed: MangaKatana chapters download their pages (story 36,
-  `tsk-subtle-reservoir-ambles`).** MangaKatana, a default starter site,
-  lists a chapter's pages as a single-quoted JavaScript array with a
-  trailing comma (`var thzq=['…','…',];`) and hands it to `json()`.
-  FMD2's `json()` parses liberally (InternetTools `DefaultJSONParser`,
-  `xquery.pas:8410`; `fastjsonscanner.pas:248-252` rejects `'` only in
-  strict mode). The engine used `JSON.parse`, so the expression failed and
-  every MangaKatana chapter downloaded zero pages. `json()` and
-  `parse-json()` now go through a port of the InternetTools JSON reader
-  (`server/src/engine/shims/internettools-json.ts`). `json()` is liberal:
-  it accepts single quotes, trailing commas, unquoted keys, several
-  top-level items, NaN/INF and case-insensitive literals. `parse-json()`
-  stays strict. In both, the first duplicate key wins, keys keep their
-  order, and numbers print in XPath canonical form. Truth was captured by
-  the FPC oracle (`fmd_capture`): a recorded MangaKatana chapter page
-  joins the seed corpus (914/914), and the 162-case batch
-  `corpus/fixtures/capture/json-liberal-0031` pins both functions.
+- **Portable data dir (story 22, `tsk-quixotic-tornado-weeds`)** —
+  library rows store paths relative to `<dataDir>/library`. A cold
+  copy of the data dir booted at another path now serves every file,
+  rescans clean, and puts new chapters in the existing series folder.
+  Before, files returned 403, the rescan showed them missing, and new
+  chapters went to a `<title> [<moduleId>]` duplicate (validated F11,
+  NEW-4). A v0.5 db converts on first boot in one transaction. A row
+  from a previous location converts only when the disk proves the move
+  for that row (size and mtime); anything unproven or ambiguous keeps its
+  absolute path and shows up in the rescan. No file is moved, and every
+  delete is realpath-clamped to the current library root. On a same-host
+  restore, move the original data dir away before the copy's first boot. Delete job + data also works for
+  jobs that finished before a move, and reports why when it removes
+  nothing (`dataNotDeletedReason`, also shown on the Downloads page). **The conversion is one-way: v0.5
+  cannot read a converted data dir. Take a cold copy before upgrading;
+  that copy is your rollback.** The docs/runbook.md backup/restore
+  section covers what is and isn't in the data dir, the cold copy (the
+  whole dir, `-wal` included, only after the process exits), and the
+  upgrade/rollback procedure.
+
+- **Engine fidelity: MaxConnectionLimit, typed failure causes, `blocked`
+  availability, chapter cancel + deadlines (story 25,
+  `tsk-basic-sitar-hauls`)** — (1) A module's `MaxConnectionLimit` is
+  now applied the way FMD2 applies it: one connection queue per module
+  (`THTTPQueue`, httpsendthread.pas:413-437; WebsiteModules.pas:309,358)
+  that every request of the module takes a slot of — the engine
+  workers' module requests and every running chapter's image downloads
+  alike — so a module that declares N never has more than N requests
+  open (17 FMD2 modules declare one; it used to be parsed and ignored,
+  tla/EngineState F11). The per-chapter thread count follows
+  `TTaskThread.GetCurrentLimit` (uDownloadsManager.pas:869-880). (2)
+  Failed jobs carry a typed `failureCause` (`module_error` | `network` |
+  `antibot` | `engine` | `storage` | `policy`), set where the failure
+  happens (the module's last HTTP hop, the image fetch, the engine thread,
+  the disk); triage groups by it and falls back to the error text only for
+  rows recorded before the new `job.failure_cause` column. `policy` is a
+  request this server's own outbound policy refused before sending it
+  (host not in `FMD_HTTP_ALLOW_HOSTS`, a private address, a proxy host not
+  on the list): on a module request it is no longer filed as "Site
+  support broken", on a page image no longer as an engine bug; both land
+  in "fmd-web faults", whose text now names the proxy and allowed-hosts
+  settings. (3) Site
+  availability gains `blocked`: an anti-bot challenge page (403/429/503 +
+  text/html + cloudflare/ddos-guard) records the site as alive-but-
+  blocked instead of `unreachable` — on downloads, GetInfo and the manual
+  Check. The `site_availability` table is migrated in place (old
+  anti-bot rows become `blocked`). The UI dims blocked sites and explains
+  them; it never hides them (Hide unavailable hides dead sites only) and
+  never gates on them. API note: `availability.status` gains the value
+  `blocked` and jobs gain `failureCause` — additive, but a client that
+  switches exhaustively on `availability.status` must handle the new value
+  (docs/API.md, "Additive enum values"). (4) Cancelling a chapter now reaches the engine
+  worker: no further module request is sent once the in-flight one
+  returns, queued calls never run, and every chapter op has a deadline
+  (armed when the worker starts it), after which it is abandoned with
+  cause `engine` (tla/EngineState F10). A chapter whose session setup
+  passes its deadline no longer leaves the session alive on the engine
+  worker. A worker that dies holding connection slots has them reclaimed.
+  (Its known limit is under Known issues below.)
 
 - **Workflow polish: one vocabulary, actionable Inbox/Attention, honest
   first run, SFW starters (story 29, `tsk-visioned-sturgeon-supports`)** —
@@ -167,6 +167,92 @@ semver (0.x = pre-1.0 development line).
   (bootstrap and onboarding) are now MangaKatana, MangaKakalot and
   MangaNato: no adult catalog by default (Hentai2Read is gone), and adult
   catalogs stay installable from Settings → Sites.
+
+- **`web/dist-web` is a build output (story 35,
+  `tsk-pristine-pamphlet-endures`)** — `web/dist-web` is no longer
+  committed — it went stale on main repeatedly and every consumer
+  already builds it (Dockerfile build stage, `scripts/e2e.sh`, the
+  process-mode quickstart); a process-mode start without the SPA build
+  logs `WARNING: no SPA bundle at …`.
+
+- **Shutdown fits docker's stop grace (story 38,
+  `tsk-fierce-igloo-seizes`).** `docker/compose.yml` now sets
+  `stop_grace_period: 30s` on `app`. Docker's default is 10 s, and the
+  SIGTERM drain is bounded at 25 s, so a long drain was SIGKILLed. With
+  plain `docker run`, pass `--stop-timeout 30` (README).
+
+- **The docs quote Caddy's real startup errors (story 38).** A bad `FMD_AUTH`
+  gives a different message depending on the value: `File to import
+  not found`, `Could not import …/: is a directory` or `Glob pattern
+  may only contain one wildcard`. `docs/REVERSE-PROXY.md` now lists
+  each case, checked against Caddy 2.11.9.
+
+- **Concatenated strings are a lint error in `web/src` (story 38)**
+  (`prefer-template`, `no-useless-concat`). Copy split across `+`
+  could hide words from the vocabulary gate.
+
+- **Release (story 38):** the image job fails if the `FMD_WEB_VERSION` or
+  `FMD_WEB_REVISION` build arg is empty, so a release can never ship
+  a `local`-labelled image. The runbook explains why a
+  `workflow_dispatch` re-run of a tag older than
+  `scripts/release/version-check.ts` fails at preflight, and how to
+  re-release such a tag.
+
+- **CI actions on Node 24 (story 42, `tsk-retro-porcupine-tramps`;
+  0.5.0 post-audit P3-3).** GitHub is retiring the Node 20 action
+  runtime, and every run annotated the old majors. All workflows now use
+  `actions/checkout@v7`, `actions/setup-node@v7`,
+  `actions/upload-artifact@v7`, `actions/download-artifact@v8`,
+  `docker/login-action@v4` and `docker/build-push-action@v7`, each
+  `runs.using: node24` (`anchore/sbom-action@v0` already was). They stay
+  pinned by major tag, as before. A release test fails on an older major
+  or on a new, unchecked action.
+
+- **Release prep: version 0.6.0, CHANGELOG cut, upgrade notes (story 42,
+  `tsk-retro-porcupine-tramps`)** — root `package.json`, the four
+  workspace mirrors, `package-lock.json` and the OpenAPI snapshot's
+  `info.version` read 0.6.0. This section was cut from [Unreleased] and
+  grouped by kind. `docs/RELEASE-NOTES.md` gains the 0.6.0 notes:
+  upgrading from 0.5.0, what changed, and the known issues, each one
+  re-checked on `aef737b`.
+
+### Fixed
+
+- **Fixed: cross-PR integration follow-ups — outbound refusals typed
+  as `policy`, `failureCause` on `job.failed` (story 41,
+  `tsk-basic-garden-rambles`)** — a module request refused because its
+  hostname resolved to a private address, or because its target was a
+  private IP literal in a non-dotted spelling (`http://167772161/`),
+  was recorded as failure cause `network` instead of `policy`: the
+  engine transport worker's two story-24 refusal points did not set the
+  story-25 `refused` flag. Both do now, so triage files them as a
+  configuration problem (page images and covers already did). The
+  `job.failed` webhook / WS notice now carries the typed source: each
+  sample has `failureCause` and the window counts them in
+  `failureCauses` (beside `failureKinds`); the structured `job_failed`
+  log line carries `failureCause` too. Rows without a recorded cause
+  omit it. The runbook's sidecar firewall example gains the four
+  PR #8 review fixes: ICMPv6 neighbour discovery exceptions, `BRIDGE`
+  set in the IPv6 block, an optional LAN/host proxy exception
+  (`PROXY`/`PROXY6`) and the LAN's IPv6 GUA prefix (`LAN6`).
+
+- **Fixed: MangaKatana chapters download their pages (story 36,
+  `tsk-subtle-reservoir-ambles`).** MangaKatana, a default starter site,
+  lists a chapter's pages as a single-quoted JavaScript array with a
+  trailing comma (`var thzq=['…','…',];`) and hands it to `json()`.
+  FMD2's `json()` parses liberally (InternetTools `DefaultJSONParser`,
+  `xquery.pas:8410`; `fastjsonscanner.pas:248-252` rejects `'` only in
+  strict mode). The engine used `JSON.parse`, so the expression failed and
+  every MangaKatana chapter downloaded zero pages. `json()` and
+  `parse-json()` now go through a port of the InternetTools JSON reader
+  (`server/src/engine/shims/internettools-json.ts`). `json()` is liberal:
+  it accepts single quotes, trailing commas, unquoted keys, several
+  top-level items, NaN/INF and case-insensitive literals. `parse-json()`
+  stays strict. In both, the first duplicate key wins, keys keep their
+  order, and numbers print in XPath canonical form. Truth was captured by
+  the FPC oracle (`fmd_capture`): a recorded MangaKatana chapter page
+  joins the seed corpus (914/914), and the 162-case batch
+  `corpus/fixtures/capture/json-liberal-0031` pins both functions.
 
 - **Fixed: favorites pipeline gaps found by the formal re-verification
   (story 39, `tsk-pristine-snorkel-drills`)** — three real gaps the
@@ -200,9 +286,8 @@ semver (0.x = pre-1.0 development line).
     so the next check seeds again. Each check stores its count, so a
     series that really lost chapters clears the marker on the next
     listing that agrees. An empty list leaves the stored count alone.
-    The log says when a seed is still pending. Known cost: a chapter
-    released while a seed is pending is absorbed into the seed, so it
-    is not announced in the inbox and not auto-downloaded.
+    The log says when a seed is still pending. (Its known cost is under
+    Known issues below.)
   - **Flake: hover-card timer after teardown.** A row click is a
     pointer-enter plus a focus. Radix HoverCard scheduled two open
     timers but kept only the second one's id, so the first was never
@@ -273,6 +358,47 @@ semver (0.x = pre-1.0 development line).
   pure Lua is unaffected. No retry was added. docs/runbook.md has the
   census, the exit criterion and the production setting.
 
+- **On a restart, the log no longer says "first-run bootstrap" (story
+  38).** The
+  download-lane hold line and the `/api/info` 503 say `startup
+  bootstrap still loading the installed modules` when the lua tree is
+  already installed.
+
+- **No "No entries" flash while a search re-runs (story 38).** An empty result
+  list that is being fetched again (for example when the first-run
+  bootstrap finishes, or after an install) now shows the loading
+  state, on search home, all-sites search and site browse.
+
+- **SIGTERM during boot is handled promptly (story 38).** The startup module
+  registry sweep blocked the event loop for its whole run (~3.6 s for
+  454 modules on a 4-vCPU arm64 host), so `/healthz` stalled and a
+  SIGTERM during boot took ~3 s to act. The sweep now yields between
+  module files: SIGTERM during the sweep exits in ~30-50 ms, and the
+  slowest `/healthz` during boot is ~350 ms. The ~9 s the rc1 audit saw
+  after `exiting 0` was the sandbox init reaping an orphaned zombie,
+  not the app.
+
+- **The drain closes HTTP and WebSocket connections before it
+  flushes (story 38).** Behind a reverse proxy the drain could exit while the
+  proxy still held a socket, so `drain: stopped accepting connections`
+  never printed (main CI run 52385075544), and requests still in flight
+  ran against closed stores. Now the listener closes first and idle
+  keep-alive sockets are closed. Requests in flight and closing
+  WebSockets get 5 s. Then every socket still open is destroyed and
+  logged with its count, including WebSocket peers that never answer
+  the close frame. The flush always runs within ~5.5 s of SIGTERM.
+
+- **USER-GUIDE quickstart matches the shipped stack (story 42,
+  `tsk-retro-porcupine-tramps`; 0.5.0 post-audit P2-1).** The guide said
+  `docker compose -f docker/compose.yml up --build` serves
+  `http://localhost:3000`. Since 0.5.0 the compose stack publishes only
+  the bundled Caddy proxy, on `127.0.0.1:8080`, so `:3000` answered
+  nothing. Its no-Docker snippet also left out `FMD_HTTP_ALLOW_HOSTS='*'`,
+  which the process twin needs for any live site call. Both are fixed,
+  and the snippet as written boots to a working search.
+
+### Security
+
 - **Security: outbound hardening II — DNS-resolved private addresses,
   platform sync and FlareSolverr through the policy
   (story 24, `tsk-ethereal-spangle-mows`)** — under
@@ -309,100 +435,60 @@ semver (0.x = pre-1.0 development line).
   follow-up). It is an unauthenticated fetch-anything API and is now
   reachable only on the compose network.
 
-- **Headless observability: new chapters and failed downloads reach the
-  operator without the UI (story 23, `tsk-smooth-honeycomb-restricts`)** —
-  two new webhook events, each behind its own toggle (both default on):
-  `chapter.new`, one per favorites check that found new chapters, listing
-  them (sent when they enter the inbox, so each chapter is announced
-  once), and `job.failed`, terminal download failures grouped per site in
-  a 15-minute window. A dead site failing 40 chapters sends one
-  notification, not 40. Every terminal download failure also writes one
-  structured log line (`event: "job_failed"`) with its cause; before,
-  download failures were never logged. Both events are also published on
-  `/ws` as `notice` frames with the same payload. `GET /api/inbox` now
-  pages: `limit` + `cursor`, with a stable keyset `nextCursor` (no
-  `limit` serves the whole view, as before). docs/API.md documents both
-  events with examples and a signature-verification snippet. Still one
-  webhook and no channel adapters. Settings → Webhook now has a switch
-  for each of the five event classes (before, the toggles could only be
-  changed through the API).
+- **Engine redirects keep credentials on-site (story 35,
+  `tsk-pristine-pamphlet-endures`)** — a module
+  request redirected to a different registrable domain now goes out
+  without the module's cookies and without a module-written `Cookie` or
+  `Authorization` header, for that hop and the rest of the chain;
+  same-site redirects (`www.a` → `img.a`, http → https) are unchanged.
+  FMD2 forwards them to any redirect target (synapse's name-only
+  `Cookies` list + `Headers.Assign(HTTPHeader)` per hop); the deviation
+  and its citations are in `docs/COMPAT.md` (HTTP shim divergences). The
+  registrable-domain helper is shared with the cover proxy (IP literals
+  are now their own site there too).
 
-  **Upgrade note:** if you already have a webhook configured, it starts
-  receiving `chapter.new` and `job.failed` right after the upgrade (a
-  stored config without these toggles reads them as on). To turn them off,
-  untick "New chapters found by a check" and/or "Download failures,
-  grouped per site" in Settings → Webhook and save. Over the API, send
-  `PUT /api/settings/webhook` with `"events": {"chapterNew": false,
-  "jobFailed": false, …}`.
+- **Webhook deliveries use the global proxy (story 38,
+  `tsk-fierce-igloo-seizes`).** They used to connect
+  directly even when a proxy was set. A dead proxy now fails the
+  delivery with `proxy request failed via …`, and nothing is sent
+  directly. The module allow-list does not apply to the webhook URL
+  (it is operator configuration).
+  **Upgrade note (webhook):** with a global proxy set, a LAN webhook
+  receiver must now be reachable from that proxy.
 
-  **Known limitation:** a `job.failed` window that is still open when the
+- **Release workflow: no expression injection through the
+  `workflow_dispatch` tag (story 42, `tsk-retro-porcupine-tramps`;
+  0.5.0 post-audit P3-4).** The image job pasted `${{ inputs.tag }}`
+  straight into a shell script, so a crafted tag ran as code with
+  `packages: write`. Untrusted values now reach the shell only through
+  `env:` and are quoted. The preflight's first step refuses any tag that
+  is not `vX.Y.Z[-pre]`, and every later job needs the preflight.
+  `gates.yml` passes its `keep-going` input the same way. A release test
+  fails on any `${{ inputs.* }}`, `${{ github.event.* }}` or
+  `${{ github.head_ref }}` inside a `run:` block in `.github/workflows`.
+
+### Known issues
+
+The full list, each item re-checked on `aef737b`, is in
+`docs/RELEASE-NOTES.md` (0.6.0, Known issues). These are the ones this
+release's own entries introduced:
+
+- **`job.failed` window at shutdown (story 23).** A `job.failed` window that is still open when the
   app shuts down is dropped without being sent. This is the same accepted
   loss as `failure.digest`. The failed jobs stay in Downloads and in
   `GET /api/jobs?state=failed`, and each one already wrote its
   `job_failed` log line.
-
-- **Portable data dir (story 22, `tsk-quixotic-tornado-weeds`)** —
-  library rows store paths relative to `<dataDir>/library`. A cold
-  copy of the data dir booted at another path now serves every file,
-  rescans clean, and puts new chapters in the existing series folder.
-  Before, files returned 403, the rescan showed them missing, and new
-  chapters went to a `<title> [<moduleId>]` duplicate (validated F11,
-  NEW-4). A v0.5 db converts on first boot in one transaction. A row
-  from a previous location converts only when the disk proves the move
-  for that row (size and mtime); anything unproven or ambiguous keeps its
-  absolute path and shows up in the rescan. No file is moved, and every
-  delete is realpath-clamped to the current library root. On a same-host
-  restore, move the original data dir away before the copy's first boot. Delete job + data also works for
-  jobs that finished before a move, and reports why when it removes
-  nothing (`dataNotDeletedReason`, also shown on the Downloads page). **The conversion is one-way: v0.5
-  cannot read a converted data dir. Take a cold copy before upgrading;
-  that copy is your rollback.** The docs/runbook.md backup/restore
-  section covers what is and isn't in the data dir, the cold copy (the
-  whole dir, `-wal` included, only after the process exits), and the
-  upgrade/rollback procedure.
-
-- **Engine fidelity: MaxConnectionLimit, typed failure causes, `blocked`
-  availability, chapter cancel + deadlines (story 25,
-  `tsk-basic-sitar-hauls`)** — (1) A module's `MaxConnectionLimit` is
-  now applied the way FMD2 applies it: one connection queue per module
-  (`THTTPQueue`, httpsendthread.pas:413-437; WebsiteModules.pas:309,358)
-  that every request of the module takes a slot of — the engine
-  workers' module requests and every running chapter's image downloads
-  alike — so a module that declares N never has more than N requests
-  open (17 FMD2 modules declare one; it used to be parsed and ignored,
-  tla/EngineState F11). The per-chapter thread count follows
-  `TTaskThread.GetCurrentLimit` (uDownloadsManager.pas:869-880). (2)
-  Failed jobs carry a typed `failureCause` (`module_error` | `network` |
-  `antibot` | `engine` | `storage` | `policy`), set where the failure
-  happens (the module's last HTTP hop, the image fetch, the engine thread,
-  the disk); triage groups by it and falls back to the error text only for
-  rows recorded before the new `job.failure_cause` column. `policy` is a
-  request this server's own outbound policy refused before sending it
-  (host not in `FMD_HTTP_ALLOW_HOSTS`, a private address, a proxy host not
-  on the list): on a module request it is no longer filed as "Site
-  support broken", on a page image no longer as an engine bug; both land
-  in "fmd-web faults", whose text now names the proxy and allowed-hosts
-  settings. (3) Site
-  availability gains `blocked`: an anti-bot challenge page (403/429/503 +
-  text/html + cloudflare/ddos-guard) records the site as alive-but-
-  blocked instead of `unreachable` — on downloads, GetInfo and the manual
-  Check. The `site_availability` table is migrated in place (old
-  anti-bot rows become `blocked`). The UI dims blocked sites and explains
-  them; it never hides them (Hide unavailable hides dead sites only) and
-  never gates on them. API note: `availability.status` gains the value
-  `blocked` and jobs gain `failureCause` — additive, but a client that
-  switches exhaustively on `availability.status` must handle the new value
-  (docs/API.md, "Additive enum values"). (4) Cancelling a chapter now reaches the engine
-  worker: no further module request is sent once the in-flight one
-  returns, queued calls never run, and every chapter op has a deadline
-  (armed when the worker starts it), after which it is abandoned with
-  cause `engine` (tla/EngineState F10). A chapter whose session setup
-  passes its deadline no longer leaves the session alive on the engine
-  worker. A worker that dies holding connection slots has them reclaimed.
-  Known limit: a module request waiting for a free connection holds the
+- **A connection wait holds an engine thread (story 25).** A module request
+  waiting for a free connection holds the
   engine thread it runs on, so with a low limit other sites' info and
   search requests can wait behind it (the module's Lua HTTP calls are
   synchronous).
+- **A chapter released during a pending seed is absorbed (story 39).** A
+  chapter released while a seed is pending is absorbed into the seed, so it
+  is not announced in the inbox and not auto-downloaded.
+- **Check-missing is not single-flighted (story 31, FavoritesPipe F14,
+  benign).** A manual missing-chapter check can fetch alongside a
+  scheduled check of the same favorite.
 
 ## [0.5.0] — 2026-12-28
 
