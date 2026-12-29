@@ -97,6 +97,17 @@ function startOrigin(): Promise<{
       res.end(PNG_BYTES);
       return;
     }
+    if (url === '/octet.jpg') {
+      // MangaKatana i7 posture: a JPEG served as application/octet-stream
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      res.end(JPEG_BYTES);
+      return;
+    }
+    if (url === '/octet-garbage') {
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      res.end('<html>not an image</html>');
+      return;
+    }
     if (url === '/text.html') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end('<!doctype html>');
@@ -257,6 +268,17 @@ describe('cover proxy contract', (): void => {
     });
     expect(res.statusCode).toBe(404);
     expectEnvelope(res.json(), 'not_found');
+  });
+
+  it('an application/octet-stream cover is judged by its bytes (FMD2 GetImageStreamExt): a JPEG is served as image/jpeg, garbage is a 502', async (): Promise<void> => {
+    const { app } = harness(rootUrl);
+    const jpeg = await app.inject({ method: 'GET', url: coverUrl(originUrl, MODULE_ID, `${originUrl}/octet.jpg`) });
+    expect(jpeg.statusCode).toBe(200);
+    expect(jpeg.headers['content-type']).toBe('image/jpeg');
+    expect(new Uint8Array(jpeg.rawPayload)).toEqual(JPEG_BYTES);
+    const garbage = await app.inject({ method: 'GET', url: coverUrl(originUrl, MODULE_ID, `${originUrl}/octet-garbage`) });
+    expect(garbage.statusCode).toBe(502);
+    expectEnvelope(garbage.json(), 'upstream_error');
   });
 
   it('answers the typed 502 envelope for non-image content and failed origin hops', async (): Promise<void> => {

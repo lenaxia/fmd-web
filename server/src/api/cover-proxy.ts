@@ -33,6 +33,7 @@ import type { Dirent } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import type { fetch as undiciFetch } from 'undici';
+import { getImageStreamExt, imageMediaTypeForExt } from '../jobs/download/image-files.js';
 import { ApiError, notFound } from './errors.js';
 import type { ModuleService } from './services.js';
 import {
@@ -59,6 +60,9 @@ const KNOWN_IMAGE_CDN_SUFFIXES: readonly string[] = ['mfcdn.net'];
 /** Rotating-signature query params stripped from the cache key —
  * tokened urls re-issue with fresh tokens but identical bytes. */
 const SIGNATURE_PARAMS: ReadonlySet<string> = new Set(['token', 'ttl']);
+
+/** Content types that say nothing about the format: the bytes decide. */
+const GENERIC_BINARY_TYPES: ReadonlySet<string> = new Set(['application/octet-stream', 'binary/octet-stream']);
 
 export const COVER_MAX_AGE_FLOOR_SECONDS = 3600;
 export const COVER_MAX_AGE_CAP_SECONDS = 86_400;
@@ -357,19 +361,30 @@ export class CoverProxyService {
           `cover origin answered HTTP ${response.status} for ${target.protocol}//${target.host}`,
         );
       }
-      const contentType = (response.headers.get('content-type') ?? '').split(';', 1)[0]?.trim() ?? '';
-      if (!contentType.startsWith('image/')) {
-        throw new ApiError(
-          502,
-          'upstream_error',
-          `cover origin returned non-image content-type ${contentType === '' ? '(none)' : contentType}`,
-        );
+      const declared = (response.headers.get('content-type') ?? '').split(';', 1)[0]?.trim() ?? '';
+      // A generic binary type (MangaKatana's i7 CDN serves JPEGs as
+      // application/octet-stream) is judged by the bytes, like FMD2's
+      // GetImageStreamExt; any other non-image type is refused unread.
+      const generic = declared === '' || GENERIC_BINARY_TYPES.has(declared.toLowerCase());
+      if (!declared.startsWith('image/') && !generic) {
+        throw new ApiError(502, 'upstream_error', `cover origin returned non-image content-type ${declared}`);
       }
       const bytes = new Uint8Array(await response.arrayBuffer());
       if (bytes.byteLength > this.maxImageBytes) {
         throw new ApiError(502, 'upstream_error', 'cover image exceeds the size cap');
       }
-      return { bytes, contentType };
+      if (declared.startsWith('image/')) {
+        return { bytes, contentType: declared };
+      }
+      const sniffed = imageMediaTypeForExt(getImageStreamExt(bytes));
+      if (sniffed === '') {
+        throw new ApiError(
+          502,
+          'upstream_error',
+          `cover origin returned non-image content-type ${declared === '' ? '(none)' : declared}`,
+        );
+      }
+      return { bytes, contentType: sniffed };
     };
 
     const withEscalation = async (

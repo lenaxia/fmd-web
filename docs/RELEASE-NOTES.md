@@ -243,7 +243,8 @@ page, one chapter page list and one image per starter site):
     either). **A fresh 0.6.0 install defaults MangaKatana to Server 2**
     (seeded once as a normal user setting on the first run; you can
     change it under Settings → Sites → MangaKatana → **Configure** →
-    *Server preference*). Verified: a chapter downloads end to end. **A
+    *Server preference*). Checked live on a fresh data dir: a 50-page
+    chapter downloaded to a `.cbz` (50 JPEG pages + ComicInfo.xml). **A
     data dir upgraded from 0.5.x keeps Server 1** (upgrades are never
     changed): switch it to **Server 2** there by hand. Before 0.6.0 this
     setting offered one entry and had no effect.
@@ -260,6 +261,13 @@ page, one chapter page list and one image per starter site):
   - A changed module option applies to the next module request; a manga
     page fetched in the last minute is served from the 60 s info cache
     and does not reflect it yet.
+
+- **AVIF pages are not saved (low, FMD2 parity).** Saved pages are now
+  named by their bytes like FMD2 (JPEG, PNG, WebP, GIF, BMP, TIFF), which
+  fixed MangaKatana's Server 2 (JPEGs served as
+  `application/octet-stream`). A page whose bytes are AVIF matches none
+  of these and fails with "not an image", as it does in FMD2; 0.5.x saved
+  it from an `image/avif` Content-Type.
 
 The items below were re-checked on `aef737b` (code read or live check on
 a process twin; the evidence lists how).

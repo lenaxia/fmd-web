@@ -249,8 +249,26 @@ audit follow-ups) and story 38 (v0.5.0 audit follow-ups, P3).
     there and can be changed. It is a user setting, not a module edit,
     and no Referer is added. Only a fresh data dir's first run seeds it
     (a value the user already stored is kept); a data dir upgraded from
-    0.5.x keeps Server 1 and needs the manual switch. Verified live: a
-    MangaKatana chapter downloads end to end on a fresh install.
+    0.5.x keeps Server 1 and needs the manual switch. Live check on
+    2026-12-29 (fresh data dir, the seeded default, with the page-save
+    fix below): MangaKatana "Romance Dawn" chapter 1 downloaded to a
+    `.cbz` with ComicInfo.xml and 50 JPEG pages (7.3 MB, archive test
+    clean).
+  - **Saved pages are named by their bytes, like FMD2.** FMD2 picks a
+    page's file extension from the image data (`SaveImageStreamToFile` →
+    `GetImageStreamExt`, uBaseUnit.pas:2411 / ImgInfos.pas: JPEG, PNG,
+    WebP, GIF, BMP, TIFF signatures, first match wins; no match = the
+    save fails). fmd-web used the response Content-Type and failed every
+    page that was not served as `image/*` — MangaKatana's Server 2
+    serves its JPEGs as `application/octet-stream`, so every page failed
+    "save failed" (since 0.1.0). Now the bytes decide; a response that
+    is no image fails with "not an image: …" instead of "save failed".
+    AVIF has no FMD2 handler, so a page served as AVIF is no longer
+    saved (FMD2 does not save it either). The cover proxy accepts an
+    `application/octet-stream` cover whose bytes are an image. A
+    download attempt also publishes its page count before the first
+    image and moves its progress on every failed page, so a retry whose
+    pages fail no longer sits at "prepare 0/0".
   - **The process twin's non-root check is numeric.** `scripts/e2e.sh`
     compared the space-padded `ps -o uid=` output with `"0"`, so a root
     server passed and the gates log printed `server uid=    0
