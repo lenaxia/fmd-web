@@ -8,7 +8,8 @@ surface first, then the procedures.
   Layout: `app.db` (queue + library, WAL), `lua/` (synced module tree),
   `catalogs/<ID>.db` + `catalogs/<ID>.meta.json` (install receipts),
   `fts/<ID>.db` (FTS sidecars), `library/` (packed chapter artifacts),
-  `sync-state.json` (module pin), `covers/` (cover cache), `downloads/` +
+  `sync-state.json` (module pin), `bootstrap-state.json` (first-run
+  marker), `covers/` (cover cache), `downloads/` +
   `staging/` (in-flight chapters), `sync/` (batch state), `tmp/`
   (scratch, self-cleaning). Full table: Backup / restore.
 

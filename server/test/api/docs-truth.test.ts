@@ -42,4 +42,16 @@ describe('docs tell the truth', (): void => {
     const webhook = api.slice(api.indexOf('### Webhook'));
     expect(webhook).toMatch(/ignore fields they do not know/);
   });
+
+  it('the webhook route + OpenAPI name all five classes and say digests are scheduled-only (story 30)', (): void => {
+    const route = API_ROUTES.find((r): boolean => r.method === 'PUT' && r.path === '/api/settings/webhook');
+    const op = snapshot.paths['/api/settings/webhook']?.['put'];
+    for (const text of [route?.description ?? '', op?.description ?? '']) {
+      for (const cls of ['chapter.downloaded', 'chapter.new', 'favorites.digest', 'failure.digest', 'job.failed']) {
+        expect(text).toContain(cls);
+      }
+      expect(text).toMatch(/favorites\.digest[^)]*SCHEDULED/);
+      expect(text).toMatch(/never emits? a digest/);
+    }
+  });
 });

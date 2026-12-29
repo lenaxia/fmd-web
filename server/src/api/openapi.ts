@@ -524,7 +524,9 @@ const OPERATIONS: readonly RouteOperation[] = [
       'the exact request body. `events` toggles the five runtime classes independently: ' +
       'chapter.downloaded (individual, per finalized chapter), chapter.new (ONE per favorites ' +
       'check that found new chapters, listing them), favorites.digest (ONE summary per ' +
-      'completed check sweep), failure.digest (per-SITE coalesced check failures — a dead site ' +
+      'completed SCHEDULED check sweep — a manual check-now or batch check answers with its own ' +
+      'results and never emits a digest), failure.digest (per-SITE coalesced failures of ' +
+      'scheduled checks — a dead site ' +
       'with 50 favorites produces ONE entry per 15-minute digest window, never 50) and ' +
       'job.failed (terminal download failures, per-SITE coalesced in the same 15-minute window, ' +
       'counted per `failureKinds` and per typed source `failureCauses`, each sample carrying its ' +
