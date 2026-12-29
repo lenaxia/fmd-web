@@ -37,7 +37,7 @@ const CHAPTER_PAGE = readFileSync(join(SEED_DIR, 'chapter.html'), 'utf8');
 function registration(): RegistrationRecord {
   return {
     ...fmd2Registration(MANGAKATANA_ID, 'MangaKatana', 'https://mangakatana.com'),
-    options: [{ name: 'svrpref', kind: 'combobox', defaultValue: 0, items: ['Server 1', 'Server 2', 'Server 3'] }],
+    options: [{ name: 'svrpref', caption: 'Server preference:', kind: 'combobox', defaultValue: 0, items: ['Server 1', 'Server 2', 'Server 3'] }],
   };
 }
 
@@ -155,10 +155,10 @@ describe('withOptionValues', () => {
     category: 'English',
     accountSupport: false,
     options: [
-      { name: 'dark_mode', kind: 'checkbox', defaultValue: true },
-      { name: 'session', kind: 'edit', defaultValue: 'abc123' },
-      { name: 'concurrency', kind: 'spinedit', defaultValue: 3 },
-      { name: 'quality', kind: 'combobox', defaultValue: 2, items: ['Low', 'Medium', 'High'] },
+      { name: 'dark_mode', caption: '', kind: 'checkbox', defaultValue: true },
+      { name: 'session', caption: '', kind: 'edit', defaultValue: 'abc123' },
+      { name: 'concurrency', caption: '', kind: 'spinedit', defaultValue: 3 },
+      { name: 'quality', caption: '', kind: 'combobox', defaultValue: 2, items: ['Low', 'Medium', 'High'] },
     ],
     eventHandlers: {},
   } as unknown as LuaModuleDescriptor;

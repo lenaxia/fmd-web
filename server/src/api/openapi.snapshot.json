@@ -6902,6 +6902,9 @@
           "name": {
             "type": "string"
           },
+          "caption": {
+            "type": "string"
+          },
           "kind": {
             "type": "string",
             "enum": [
@@ -6927,6 +6930,7 @@
         },
         "required": [
           "name",
+          "caption",
           "kind",
           "defaultValue"
         ]

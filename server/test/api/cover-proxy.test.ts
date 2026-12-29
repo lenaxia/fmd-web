@@ -103,6 +103,11 @@ function startOrigin(): Promise<{
       res.end(JPEG_BYTES);
       return;
     }
+    if (url === '/octet.avif') {
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      res.end(Buffer.concat([Buffer.from([0, 0, 0, 0x1c]), Buffer.from('ftypavif\0\0\0\0avifmif1miaf', 'latin1')]));
+      return;
+    }
     if (url === '/octet-garbage') {
       res.writeHead(200, { 'content-type': 'application/octet-stream' });
       res.end('<html>not an image</html>');
@@ -279,6 +284,13 @@ describe('cover proxy contract', (): void => {
     const garbage = await app.inject({ method: 'GET', url: coverUrl(originUrl, MODULE_ID, `${originUrl}/octet-garbage`) });
     expect(garbage.statusCode).toBe(502);
     expectEnvelope(garbage.json(), 'upstream_error');
+  });
+
+  it('an application/octet-stream AVIF cover is served as image/avif (fmd-web AVIF extension, story 52)', async (): Promise<void> => {
+    const { app } = harness(rootUrl);
+    const avif = await app.inject({ method: 'GET', url: coverUrl(originUrl, MODULE_ID, `${originUrl}/octet.avif`) });
+    expect(avif.statusCode).toBe(200);
+    expect(avif.headers['content-type']).toBe('image/avif');
   });
 
   it('answers the typed 502 envelope for non-image content and failed origin hops', async (): Promise<void> => {

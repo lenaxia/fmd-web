@@ -49,6 +49,10 @@ export function imageMediaTypeFor(fileName: string): string {
       return 'image/gif';
     case '.webp':
       return 'image/webp';
+    // AVIF pages (fmd-web extension, docs/COMPAT.md) — not an EPUB core
+    // media type, but readers that decode AVIF need the real type
+    case '.avif':
+      return 'image/avif';
     default:
       return 'application/octet-stream';
   }

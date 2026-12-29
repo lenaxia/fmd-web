@@ -435,7 +435,7 @@ export class DownloadChapterRunner {
       if (this.deps.module.saveImage === undefined && getImageStreamExt(fetched.bytes) === '') {
         fail(
           `not an image: the response (${fetched.contentType === '' ? 'no content-type' : fetched.contentType}, ` +
-            `${String(fetched.bytes.length)} bytes) matches no image format FMD2 saves (jpg/png/webp/gif/bmp/tif)`,
+            `${String(fetched.bytes.length)} bytes) matches no image format fmd-web saves (jpg/png/webp/gif/bmp/tif/avif)`,
           'network',
         );
         return;

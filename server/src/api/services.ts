@@ -156,8 +156,8 @@ function toSummary(
     enabled,
     options: row.options.map((o) =>
       o.items === undefined
-        ? { name: o.name, kind: o.kind, defaultValue: o.defaultValue }
-        : { name: o.name, kind: o.kind, defaultValue: o.defaultValue, items: [...o.items] },
+        ? { name: o.name, caption: o.caption, kind: o.kind, defaultValue: o.defaultValue }
+        : { name: o.name, caption: o.caption, kind: o.kind, defaultValue: o.defaultValue, items: [...o.items] },
     ),
     ...(Object.keys(optionValues).length > 0 ? { optionValues } : {}),
     // Write-only password on the wire (story 20): `passSet`, never the value.

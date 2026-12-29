@@ -10,6 +10,7 @@ import {
   validatePdf,
   validateZipArchive,
 } from '../../../src/jobs/packers/index.js';
+import { readZipEntry } from '../../../src/jobs/packers/validate/zip-validator.js';
 import { writeSmallChapter } from './fixtures.js';
 
 /**
@@ -190,6 +191,54 @@ describe('packers — PDF structural validation (incremental writer)', () => {
     ]);
     expect(validation.errors).toEqual([]);
     expect(validation.ok).toBe(true);
+  });
+});
+
+/**
+ * AVIF pages (fmd-web extension beyond FMD2, docs/COMPAT.md): the
+ * download path now saves them as `.avif`; the archive formats carry
+ * the bytes as-is, and PDF refuses them like WebP/GIF/BMP (no decode).
+ */
+describe('packers — AVIF pages', () => {
+  it('ZIP and CBZ store an AVIF page byte-for-byte', async () => {
+    const fixture = await writeSmallChapter(await parent(), [...SMALL_CHAPTER, { kind: 'avif' }]);
+    for (const format of ['zip', 'cbz'] as const) {
+      const result = await createPacker(format).pack(fixture.pages, {
+        outputDir: join(await parent(), `${format}-avif-out`),
+      });
+      const validation = await validateZipArchive(result.filePath, [...EXPECTED_ZIP_ENTRIES, '0007.avif']);
+      expect(validation.errors, format).toEqual([]);
+      expect(validation.ok, format).toBe(true);
+      const entry = await readZipEntry(result.filePath, '0007.avif');
+      expect(entry.subarray(4, 12).toString('latin1'), format).toBe('ftypavif');
+    }
+  });
+
+  it('EPUB lists an AVIF page as image/avif in the manifest and keeps it in the spine', async () => {
+    const fixture = await writeSmallChapter(await parent(), [...SMALL_CHAPTER, { kind: 'avif' }]);
+    const result = await createPacker('epub').pack(fixture.pages, {
+      outputDir: join(await parent(), 'epub-avif-out'),
+    });
+    const validation = await validateEpub(result.filePath, [...EXPECTED_SPINE_HREFS, 'text/p0007.xhtml']);
+    expect(validation.errors).toEqual([]);
+    expect(validation.ok).toBe(true);
+    expect(validation.imageCount).toBe(7);
+    const opf = (await readZipEntry(result.filePath, 'OEBPS/content.opf')).toString('utf8');
+    expect(opf).toContain('href="images/p0007.avif" media-type="image/avif"');
+  });
+
+  it('PDF refuses an AVIF page with the re-encode hint (no decoder, like WebP/GIF)', async () => {
+    const fixture = await writeSmallChapter(await parent(), [...SMALL_CHAPTER, { kind: 'avif' }]);
+    const packError = await createPacker('pdf')
+      .pack(fixture.pages, { outputDir: join(await parent(), 'pdf-avif-out') })
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(packError).toBeInstanceOf(PackError);
+    expect((packError as PackError).kind).toBe('pack-unsupported-image');
+    expect((packError as PackError).recoveryHint).toBe('re-encode-pages');
+    expect((packError as PackError).message).toContain('AVIF');
   });
 });
 

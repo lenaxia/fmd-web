@@ -12,6 +12,7 @@
     "options": [
       {
         "name": "showpaidchapters",
+        "caption": "Show paid chapters",
         "kind": "checkbox",
         "defaultValue": false
       }

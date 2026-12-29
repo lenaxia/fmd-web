@@ -52,8 +52,8 @@ export const module: ModuleSummaryT = {
   preferred: false,
   availability: { status: 'unknown', checkedAt: null, reason: null },
   options: [
-    { name: 'Auto-skip pages', kind: 'checkbox', defaultValue: false },
-    { name: 'Quality', kind: 'combobox', defaultValue: 1, items: ['low', 'medium', 'high'] },
+    { name: 'Auto-skip pages', caption: '', kind: 'checkbox', defaultValue: false },
+    { name: 'Quality', caption: '', kind: 'combobox', defaultValue: 1, items: ['low', 'medium', 'high'] },
   ],
   capabilities: {
     requires_subprocess: false,

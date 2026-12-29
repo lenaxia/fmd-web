@@ -229,6 +229,49 @@ describe('§5.10 capability flags — named special cases', () => {
     expect(byKey.get('MangaLib/svr')).toEqual(['Main', 'Secondary', 'Compress', 'Download']);
   });
 
+  it('every option in the tree carries the module\'s own caption (AddOption* 2nd argument, LuaWebsiteModules.pas:757-766)', () => {
+    // Static scan: every AddOption*('<name>', … call in the real tree.
+    const declared = new Map<string, Set<string>>();
+    for (const file of sync.discoverFiles()) {
+      const names = [...sync.readSource(file).matchAll(/AddOption(?:CheckBox|Edit|SpinEdit|ComboBox)\(\s*'([^']+)'/g)].map(
+        (m) => m[1] ?? '',
+      );
+      if (names.length > 0) declared.set(file, new Set(names));
+    }
+    const failed = new Set(sweep.summary.failures.map((f) => f.file));
+    // 61 option-declaring files; MangaPlus fails Init (its .proto file)
+    expect(declared.size).toBe(61);
+    expect([...declared.keys()].filter((f) => failed.has(f))).toEqual(['MangaPlus.lua']);
+    let checked = 0;
+    for (const [file, names] of declared) {
+      if (failed.has(file)) continue;
+      const regs = sweep.registrations.filter((r) => r.file === file);
+      expect(regs.length, file).toBeGreaterThan(0);
+      // multi-module files (FanFox.lua: only MangaFox declares options)
+      expect(new Set(regs.flatMap((r) => r.options.map((o) => o.name))), file).toEqual(names);
+      for (const reg of regs) {
+        for (const option of reg.options) {
+          const label = `${reg.name}/${option.name}`;
+          // the Init-evaluated caption (mostly a per-language lookup):
+          // never blank and never just the key — the UI shows it, FMD2's
+          // name fallback (frmWebsiteOptionCustom.pas:262-263) stays unused
+          expect(option.caption.trim(), label).not.toBe('');
+          expect(option.caption.trim(), label).not.toBe(option.name);
+          checked += 1;
+        }
+      }
+    }
+    expect(checked).toBe(93);
+    const caption = (module: string, name: string): string | undefined =>
+      sweep.registrations.find((r) => r.name === module)?.options.find((o) => o.name === name)?.caption;
+    // MangaKatana.lua:35 lang:get('svrpref') → the `en` table (:20-23)
+    expect(caption('MangaKatana', 'svrpref')).toBe('Server preference:');
+    // literal captions (Comicaso.lua:18, Manta.lua:15, Zenko.lua:17)
+    expect(caption('Comicaso', 'session')).toBe('Session ID:');
+    expect(caption('Manta', 'auth')).toBe('Authorization:');
+    expect(caption('Zenko', 'showscangroup')).toBe('Show scanlation group');
+  });
+
   it('event coverage: Init-declared On* props captured per module', () => {
     const coverage = sweep.summary.eventCoverage;
     expect(Object.keys(coverage).every((e) => e.startsWith('On'))).toBe(true);

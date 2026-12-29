@@ -23,6 +23,8 @@ import { mkTmpDir, rmDir } from '../helpers.js';
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+// libavif still-image head: ftyp box, major brand 'avif'
+const AVIF = Buffer.concat([Buffer.from([0, 0, 0, 0x20]), Buffer.from('ftypavif\0\0\0\0avifmif1miafMA1B', 'latin1')]);
 
 let server: Server;
 let base = '';
@@ -36,6 +38,11 @@ beforeAll(async (): Promise<void> => {
     if (url.startsWith('/octet/')) {
       res.writeHead(200, { 'content-type': 'application/octet-stream' });
       res.end(url.endsWith('.png') ? PNG : JPEG);
+      return;
+    }
+    if (url.startsWith('/avif/')) {
+      res.writeHead(200, { 'content-type': url.endsWith('-octet') ? 'application/octet-stream' : 'image/avif' });
+      res.end(AVIF);
       return;
     }
     if (url.startsWith('/html/')) {
@@ -102,6 +109,13 @@ describe('DownloadChapterRunner saves by the image bytes (FMD2 GetImageStreamExt
     const outcome = await result;
     expect(outcome.state).toBe('done');
     expect(readdirSync(dir).filter((f) => !f.endsWith('.json')).sort()).toEqual(['001.jpg', '002.png', '003.jpg']);
+  });
+
+  it('AVIF pages (typed image/avif or octet-stream) land as .avif — fmd-web extension beyond FMD2, story 52', async (): Promise<void> => {
+    const { dir, result } = run(['/avif/1', '/avif/2-octet', '/octet/3.jpg']);
+    const outcome = await result;
+    expect(outcome.state).toBe('done');
+    expect(readdirSync(dir).filter((f) => !f.endsWith('.json')).sort()).toEqual(['001.avif', '002.avif', '003.jpg']);
   });
 
   it('bytes that are no image fail with a reason naming it, not "save failed"', async (): Promise<void> => {

@@ -33,6 +33,12 @@ const GIF89 = bytes('GIF89a', [0x01, 0x00, 0x01, 0x00]);
 const BMP = bytes('BM', [0x36, 0x00, 0x0c, 0x00, 0x00, 0x00]);
 const TIFF_LE = bytes('II', [0x2a, 0x00, 0x08, 0x00, 0x00, 0x00]);
 const TIFF_BE = bytes('MM', [0x00, 0x2a, 0x00, 0x00, 0x00, 0x08]);
+// libavif still image / image sequence; a 'mif1'-major AVIF; HEIC; MP4
+const AVIF = bytes([0x00, 0x00, 0x00, 0x20], 'ftypavif', [0, 0, 0, 0], 'avifmif1miafMA1B');
+const AVIS = bytes([0x00, 0x00, 0x00, 0x20], 'ftypavis', [0, 0, 0, 0], 'avifavismsf1iso8');
+const AVIF_MIF1 = bytes([0x00, 0x00, 0x00, 0x1c], 'ftypmif1', [0, 0, 0, 0], 'mif1avifmiaf');
+const HEIC = bytes([0x00, 0x00, 0x00, 0x18], 'ftypheic', [0, 0, 0, 0], 'mif1heic');
+const MP4 = bytes([0x00, 0x00, 0x00, 0x18], 'ftypisom', [0, 0, 0x02, 0], 'isomiso2');
 
 describe('getImageStreamExt (ImgInfos.pas GetImageStreamExt)', () => {
   it('detects every FMD2 handler from real byte prefixes', () => {
@@ -58,8 +64,29 @@ describe('getImageStreamExt (ImgInfos.pas GetImageStreamExt)', () => {
     expect(getImageStreamExt(bytes('RIFF', [0, 0, 0, 0], 'WAVE'))).toBe('');
     expect(getImageStreamExt(bytes('GIF88a'))).toBe('');
     expect(getImageStreamExt(bytes('II', [0x2b, 0x00]))).toBe('');
-    // AVIF (ISOBMFF 'ftypavif') — no ImgInfos handler
-    expect(getImageStreamExt(bytes([0, 0, 0, 0x1c], 'ftypavif'))).toBe('');
+    // ISOBMFF that is not AVIF: HEIC, MP4
+    expect(getImageStreamExt(HEIC)).toBe('');
+    expect(getImageStreamExt(MP4)).toBe('');
+  });
+
+  /**
+   * fmd-web extension beyond FMD2 (docs/COMPAT.md "AVIF pages"): ImgInfos
+   * has no AVIF handler, but sites in FMD2's own tree serve AVIF
+   * (InkStory.lua:63 sniffs 'ftypavi', RaijinScans.lua:135 matches
+   * `.avif` URLs) and 0.5.x saved them. AVIF is checked AFTER FMD2's six
+   * handlers, so FMD2's order and results are unchanged.
+   */
+  it('detects AVIF by its ftyp box (avif / avis brand) as an extension after FMD2\'s table', () => {
+    expect(getImageStreamExt(AVIF)).toBe('avif');
+    expect(getImageStreamExt(AVIS)).toBe('avif');
+    // brand only in the compatible list (major 'mif1')
+    expect(getImageStreamExt(AVIF_MIF1)).toBe('avif');
+    expect(imageMediaTypeForExt('avif')).toBe('image/avif');
+    // truncated before the major brand / a compatible brand past the box end
+    expect(getImageStreamExt(bytes([0, 0, 0, 0x18], 'ftypav'))).toBe('');
+    expect(getImageStreamExt(bytes([0, 0, 0, 0x10], 'ftypmif1', [0, 0, 0, 0], 'avif'))).toBe('');
+    // FMD2's handlers keep precedence over the extension
+    expect(getImageStreamExt(bytes([0xff, 0xd8, 0, 0], 'ftypavif'))).toBe('jpg');
   });
 
   it('first match wins in registration order', () => {
@@ -94,10 +121,17 @@ describe('saveImageStreamToFile / findImageFile (uBaseUnit.pas:2391-2528)', () =
 
   it('names each format by its bytes', () => {
     const dir = workDir();
-    const cases: [Uint8Array, string][] = [[PNG, 'png'], [WEBP, 'webp'], [GIF89, 'gif'], [BMP, 'bmp'], [TIFF_LE, 'tif']];
+    const cases: [Uint8Array, string][] = [[PNG, 'png'], [WEBP, 'webp'], [GIF89, 'gif'], [BMP, 'bmp'], [TIFF_LE, 'tif'], [AVIF, 'avif']];
     cases.forEach(([b, ext], i) => {
       expect(path.basename(saveImageStreamToFile(dir, `p${String(i)}`, b))).toBe(`p${String(i)}.${ext}`);
     });
+  });
+
+  it('an AVIF page saves as .avif and the resume probe finds it', () => {
+    const dir = workDir();
+    const saved = saveImageStreamToFile(dir, '007', AVIS);
+    expect(path.basename(saved)).toBe('007.avif');
+    expect(findImageFile(dir, '007')).toBe(saved);
   });
 
   it('garbage and empty bytes fail the save and write nothing (FMD2 empty Result)', () => {

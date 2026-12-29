@@ -66,7 +66,7 @@ function stubRegistration(): RegistrationRecord {
     rootURL: 'https://stub-swap.example',
     category: 'Manga',
     accountSupport: true,
-    options: [{ name: 'Language', kind: 'combobox', defaultValue: 0, items: ['en', 'ja'] }],
+    options: [{ name: 'Language', caption: '', kind: 'combobox', defaultValue: 0, items: ['en', 'ja'] }],
     file: 'StubSwapSite.lua',
     capabilities: {
       requires_subprocess: false,

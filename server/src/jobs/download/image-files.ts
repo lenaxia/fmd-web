@@ -49,20 +49,53 @@ const IMAGE_HANDLERS: readonly { readonly ext: string; readonly check: ImageChec
   },
 ];
 
-/** The handler extensions, in FMD2's order (FindImageFile probes these). */
-const IMAGE_EXTS: readonly string[] = IMAGE_HANDLERS.map((h) => h.ext);
+const u32be = (b: Uint8Array, at: number): number =>
+  ((b[at] ?? 0) * 0x1000000) + (((b[at + 1] ?? 0) << 16) | ((b[at + 2] ?? 0) << 8) | (b[at + 3] ?? 0));
+
+/**
+ * fmd-web extension beyond FMD2 (docs/COMPAT.md "AVIF pages"): ImgInfos
+ * has no AVIF handler, yet sites in FMD2's own tree serve AVIF
+ * (InkStory.lua:63 sniffs 'ftypavi', RaijinScans.lua:135 matches `.avif`
+ * page URLs) and fmd-web 0.5.x saved them. An ISOBMFF `ftyp` box (size,
+ * 'ftyp', major brand, minor version, compatible brands) whose major or
+ * a compatible brand is 'avif' (still image) or 'avis' (sequence) is an
+ * AVIF; brands are read only inside the box. HEIC/MP4 stay unmatched.
+ */
+const isAvif: ImageCheck = (b) => {
+  if (b.length < 12 || !ascii(b, 4, 'ftyp')) return false;
+  const brand = (at: number): boolean => ascii(b, at, 'avif') || ascii(b, at, 'avis');
+  if (brand(8)) return true;
+  const boxEnd = Math.min(u32be(b, 0), b.length);
+  for (let at = 16; at + 4 <= boxEnd; at += 4) {
+    if (brand(at)) return true;
+  }
+  return false;
+};
+
+/**
+ * The detection table: FMD2's handlers first, unchanged and in their
+ * order, then the fmd-web extensions (AVIF) — so every stream FMD2
+ * recognizes still gets FMD2's extension.
+ */
+const DETECTORS: readonly { readonly ext: string; readonly check: ImageCheck }[] = [
+  ...IMAGE_HANDLERS,
+  { ext: 'avif', check: isAvif },
+];
+
+/** The detectable extensions, FMD2's order first (FindImageFile probes these). */
+const IMAGE_EXTS: readonly string[] = DETECTORS.map((h) => h.ext);
 
 /**
  * `GetImageStreamExt` (ImgInfos.pas:124/269): the first registered
- * handler whose check matches the bytes; '' for an empty stream or an
- * unknown format (the caller then fails the save — FMD2's empty-Result
- * contract, uBaseUnit.pas:2440-2443).
+ * handler whose check matches the bytes, then the AVIF extension; '' for
+ * an empty stream or an unknown format (the caller then fails the save —
+ * FMD2's empty-Result contract, uBaseUnit.pas:2440-2443).
  */
 export function getImageStreamExt(bytes: Uint8Array): string {
   if (bytes.length === 0) {
     return '';
   }
-  return IMAGE_HANDLERS.find((h) => h.check(bytes))?.ext ?? '';
+  return DETECTORS.find((h) => h.check(bytes))?.ext ?? '';
 }
 
 const EXT_MEDIA_TYPES: Readonly<Record<string, string>> = {
@@ -72,6 +105,7 @@ const EXT_MEDIA_TYPES: Readonly<Record<string, string>> = {
   gif: 'image/gif',
   bmp: 'image/bmp',
   tif: 'image/tiff',
+  avif: 'image/avif',
 };
 
 /** The media type of a {@link getImageStreamExt} result ('' when unknown). */

@@ -28,6 +28,8 @@ describe('GET /api/modules', (): void => {
     // Combobox semantics surfaced: items listed; the stored value is the INDEX.
     const sort = beta.options.find((o) => o.name === 'SortOrder');
     expect(sort?.items).toEqual(['latest', 'oldest']);
+    // the module's own AddOption* caption rides the wire (story 52)
+    expect(sort).toMatchObject({ caption: 'Sort order:' });
     void makeRegistration; // fixture factory exercised by helpers
   });
 

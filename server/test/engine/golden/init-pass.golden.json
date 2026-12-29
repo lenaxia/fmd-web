@@ -95,6 +95,7 @@
         "options": [
           {
             "name": "session",
+            "caption": "Session ID:",
             "kind": "edit",
             "defaultValue": ""
           }
@@ -270,6 +271,7 @@
         "options": [
           {
             "name": "auth",
+            "caption": "Authorization:",
             "kind": "edit",
             "defaultValue": ""
           }
@@ -359,21 +361,25 @@
         "options": [
           {
             "name": "dark_mode",
+            "caption": "Dark mode:",
             "kind": "checkbox",
             "defaultValue": true
           },
           {
             "name": "session",
+            "caption": "Session ID:",
             "kind": "edit",
             "defaultValue": "abc123"
           },
           {
             "name": "concurrency",
+            "caption": "Concurrency:",
             "kind": "spinedit",
             "defaultValue": 3
           },
           {
             "name": "quality",
+            "caption": "Quality:",
             "kind": "combobox",
             "defaultValue": 2,
             "items": [

@@ -10,6 +10,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   collectOptionValues,
+  optionLabel,
   OptionsEditor,
   seedOptionDrafts,
 } from '../src/components/OptionsEditor';
@@ -20,10 +21,10 @@ import type { ModuleOptionDescriptorT } from '../src/api/hooks';
 autoCleanup();
 
 const DESCRIPTORS: ModuleOptionDescriptorT[] = [
-  { name: 'Auto-skip pages', kind: 'checkbox', defaultValue: false },
-  { name: 'Custom UA', kind: 'edit', defaultValue: '' },
-  { name: 'Delay', kind: 'spinedit', defaultValue: 0 },
-  { name: 'Quality', kind: 'combobox', defaultValue: 1, items: ['low', 'medium', 'high'] },
+  { name: 'Auto-skip pages', caption: '', kind: 'checkbox', defaultValue: false },
+  { name: 'Custom UA', caption: '', kind: 'edit', defaultValue: '' },
+  { name: 'Delay', caption: '', kind: 'spinedit', defaultValue: 0 },
+  { name: 'Quality', caption: '', kind: 'combobox', defaultValue: 1, items: ['low', 'medium', 'high'] },
 ];
 
 const MODULE = moduleFixture({ options: DESCRIPTORS });
@@ -142,5 +143,49 @@ describe('OptionsEditor UI', (): void => {
     expect(screen.getByLabelText(/Quality/)).toHaveFocus();
     await user.tab();
     expect(screen.getByRole('button', { name: 'Save options' })).toHaveFocus();
+  });
+});
+
+/**
+ * FMD2 labels each option with the module's own caption
+ * (AddOption*(name, caption, …), LuaWebsiteModules.pas:757-766) and
+ * falls back to the trimmed name only when the caption is blank
+ * (frmWebsiteOptionCustom.pas:255, :262-263). Before story 52 the
+ * editor showed the raw key (`svrpref`).
+ */
+describe('option labels — the module caption (FMD2 parity)', (): void => {
+  // MangaKatana.lua:35 + its `en` lang table (:20-23)
+  const KATANA = moduleFixture({
+    name: 'MangaKatana',
+    options: [
+      {
+        name: 'svrpref',
+        caption: 'Server preference:',
+        kind: 'combobox',
+        defaultValue: 0,
+        items: ['Server 1', 'Server 2', 'Server 3'],
+      },
+      { name: 'showgroup', caption: 'Show scanlation group', kind: 'checkbox', defaultValue: false },
+      { name: 'session', caption: '  Session ID:  ', kind: 'edit', defaultValue: '' },
+      { name: 'mdx_delay', caption: '   ', kind: 'spinedit', defaultValue: 1 },
+    ],
+  });
+
+  it('optionLabel: trimmed caption, else the trimmed key', (): void => {
+    expect(optionLabel({ name: 'svrpref', caption: 'Server preference:' })).toBe('Server preference:');
+    expect(optionLabel({ name: 'session', caption: '  Session ID:  ' })).toBe('Session ID:');
+    expect(optionLabel({ name: ' mdx_delay ', caption: '   ' })).toBe('mdx_delay');
+    expect(optionLabel({ name: 'lang', caption: '' })).toBe('lang');
+  });
+
+  it('every control is labeled by the caption, not the raw key', (): void => {
+    render(<OptionsEditor module={KATANA} onSave={(): void => {}} />);
+    expect(screen.getByLabelText(/^Server preference:/)).toHaveValue('0');
+    expect(screen.getByLabelText('Show scanlation group')).not.toBeChecked();
+    expect(screen.getByLabelText('Session ID:')).toHaveValue('');
+    // blank caption → the key, like FMD2
+    expect(screen.getByLabelText('mdx_delay')).toHaveValue(1);
+    expect(screen.queryByText(/svrpref/)).toBeNull();
+    expect(screen.queryByText(/showgroup/)).toBeNull();
   });
 });

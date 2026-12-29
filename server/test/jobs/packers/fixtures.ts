@@ -150,6 +150,17 @@ export function makeSolidJpeg(width: number, height: number): Buffer {
   ]);
 }
 
+/** The head of a libavif still image: `ftyp` (major 'avif') + a `meta` box header. */
+export const AVIF_HEAD: Buffer = Buffer.concat([
+  Buffer.from([0x00, 0x00, 0x00, 0x20]),
+  Buffer.from('ftypavif', 'latin1'),
+  Buffer.from([0, 0, 0, 0]),
+  Buffer.from('avifmif1miafMA1B', 'latin1'),
+  Buffer.from([0x00, 0x00, 0x00, 0x0c]),
+  Buffer.from('meta', 'latin1'),
+  Buffer.from([0, 0, 0, 0]),
+]);
+
 export interface ChapterFixture {
   readonly dir: string;
   readonly pages: PackPageInput[];
@@ -158,8 +169,12 @@ export interface ChapterFixture {
 }
 
 export interface PageSpec {
-  /** 'png' → makeNoisyPng(64, 64); 'jpeg' → makeSolidJpeg(48, 32). */
-  readonly kind: 'png' | 'jpeg' | 'gif';
+  /**
+   * 'png' → makeNoisyPng(64, 64); 'jpeg' → makeSolidJpeg(48, 32);
+   * 'gif' → a 1×1 GIF89a; 'avif' → {@link AVIF_HEAD} (packers store
+   * AVIF bytes as-is, so the ISOBMFF ftyp + meta box heads suffice).
+   */
+  readonly kind: 'png' | 'jpeg' | 'gif' | 'avif';
 }
 
 /** Write a small synthetic chapter (structural/order tests). */
@@ -183,6 +198,9 @@ export async function writeSmallChapter(parentDir: string, specs: readonly PageS
       const image = makeSolidJpeg(48, 32);
       await writeFile(filePath, image);
       total += image.length;
+    } else if (spec.kind === 'avif') {
+      await writeFile(filePath, AVIF_HEAD);
+      total += AVIF_HEAD.length;
     } else {
       const image = Buffer.concat([
         Buffer.from('GIF89a', 'latin1'),

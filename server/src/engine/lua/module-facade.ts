@@ -439,11 +439,12 @@ export class ModuleBacking {
     for (const option of descriptor.options) {
       backing.options.set(option.name, {
         kind: option.kind,
-        caption: option.name,
+        caption: option.caption,
         defaultValue: option.defaultValue,
         items: option.items,
       });
-    }    for (const [event, handler] of Object.entries(descriptor.eventHandlers)) {
+    }
+    for (const [event, handler] of Object.entries(descriptor.eventHandlers)) {
       backing.eventHandlers[`On${event}`] = handler;
     }
     return backing;
@@ -455,8 +456,8 @@ export class ModuleBacking {
     for (const [name, option] of this.options) {
       const descriptor: ModuleOptionDescriptor =
         option.items !== undefined
-          ? { name, kind: option.kind, defaultValue: option.defaultValue, items: option.items }
-          : { name, kind: option.kind, defaultValue: option.defaultValue };
+          ? { name, caption: option.caption, kind: option.kind, defaultValue: option.defaultValue, items: option.items }
+          : { name, caption: option.caption, kind: option.kind, defaultValue: option.defaultValue };
       options.push(descriptor);
     }
     const eventHandlers: Record<string, string> = {};

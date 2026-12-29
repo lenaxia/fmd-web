@@ -1306,6 +1306,7 @@ export interface components {
         };
         ModuleOptionDescriptor: {
             name: string;
+            caption: string;
             /** @enum {string} */
             kind: "checkbox" | "edit" | "spinedit" | "combobox";
             defaultValue: boolean | string | number;
