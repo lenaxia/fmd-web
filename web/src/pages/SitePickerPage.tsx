@@ -64,9 +64,17 @@ export function parseCatsParam(query: Record<string, string>, valid: readonly st
   const raw = query['cats'];
   if (raw === undefined || raw === '') return [];
   const allowed = new Set(valid);
-  return [...new Set(raw.split(',').map((part): string => part.trim()).filter((part): boolean => part !== ''))].filter(
-    (category): boolean => allowed.has(category),
-  );
+  // Facets are keyed by display label, so a raw FMD2 id from an older
+  // link (`cats=H-Sites`) maps to its label ('Adult') instead of being dropped.
+  return [
+    ...new Set(
+      raw
+        .split(',')
+        .map((part): string => part.trim())
+        .filter((part): boolean => part !== '')
+        .map((part): string => categoryLabel(part)),
+    ),
+  ].filter((category): boolean => allowed.has(category));
 }
 
 /** Serialize the selection back to `?cats=` (omitted when All). */
