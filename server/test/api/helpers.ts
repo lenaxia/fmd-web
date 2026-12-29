@@ -5,6 +5,7 @@
  * info service, and the real in-memory job service (idempotency +
  * keyset cursors exercised through the API).
  */
+import { createHash } from 'node:crypto';
 import { expect } from 'vitest';
 import type {
   CatalogBrowseQuery,
@@ -128,9 +129,20 @@ export class InMemoryCatalogStore implements CatalogStore {
     }
   }
 
+  private installRevision = 0;
+
+  /** Real-store parity: bumped on every install (the search cache epoch). */
+  revision(): number {
+    return this.installRevision;
+  }
+
   install(id: ModuleId, entries: CatalogEntry[]): void {
+    this.installRevision += 1;
     this.entries.set(id, [...entries]);
-    const meta: CatalogMeta = { id, dbSha: '9'.repeat(64), fetchedAt: '2026-01-01T00:00:00Z', bytes: 1024 };
+    // The install's identity follows its content (a re-install with other
+    // rows is a new catalog — the union cursor binds to it).
+    const dbSha = createHash('sha256').update(JSON.stringify(entries)).digest('hex');
+    const meta: CatalogMeta = { id, dbSha, fetchedAt: '2026-01-01T00:00:00Z', bytes: 1024 };
     this.metas.set(id, meta);
   }
 

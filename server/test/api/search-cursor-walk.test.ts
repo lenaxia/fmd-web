@@ -27,8 +27,12 @@ import {
   InMemorySettingsService,
 } from '../../src/api/services.js';
 import { InMemoryCatalogStore, FakeInfoService, TEST_VERSION, makeRegistration } from './helpers.js';
+import { UnionSearchService, UnionWalkStore } from '../../src/api/search-service.js';
 
-const SITES = ['a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32)] as const;
+/** 24 site ids (32 hex each); the first three are the classic fixture. */
+const SITES: readonly string[] = Array.from({ length: 24 }, (_, i) =>
+  i < 3 ? (['a', 'b', 'c'][i] as string).repeat(32) : i.toString(16).padStart(2, '0').repeat(16),
+);
 
 function entry(link: string, title: string, chapters: number, summary = ''): CatalogEntry {
   return {
@@ -79,8 +83,7 @@ function siteEntries(site: number, n: number, seed: number): CatalogEntry[] {
   return rows;
 }
 
-function buildHarness(catalogs: readonly CatalogEntry[][]): FastifyInstance {
-  const store = new InMemoryCatalogStore();
+function buildHarness(catalogs: readonly CatalogEntry[][], store = new InMemoryCatalogStore()): FastifyInstance {
   catalogs.forEach((rows, i): void => {
     store.install(SITES[i] as string, rows);
   });
@@ -94,7 +97,7 @@ function buildHarness(catalogs: readonly CatalogEntry[][]): FastifyInstance {
       modules,
       settings: new InMemorySettingsService(modules),
       catalogs: store,
-      info: new FakeInfoService([...SITES]),
+      info: new FakeInfoService(SITES),
       jobs: new InMemoryJobService(),
       sync: {
         syncModules: async () => {
@@ -119,6 +122,7 @@ interface WalkRow {
 
 interface Walk {
   readonly rows: WalkRow[];
+  readonly maxCursorBytes: number;
   readonly cursors: string[];
   readonly pages: number;
   readonly ended: boolean;
@@ -145,7 +149,8 @@ async function walk(app: FastifyInstance, q: string, limit: number, maxPages: nu
     }
     pages += 1;
   } while (cursor !== undefined && pages < maxPages);
-  return { rows, cursors, pages, ended: cursor === undefined };
+  const maxCursorBytes = Math.max(0, ...cursors.map((c) => Buffer.byteLength(c)));
+  return { rows, cursors, pages, ended: cursor === undefined, maxCursorBytes };
 }
 
 function expectCompleteWalk(result: Walk, catalogs: readonly CatalogEntry[][], limit: number): void {
@@ -185,5 +190,105 @@ describe('GET /api/search — cursor walk contract (A-P1-1)', () => {
       const result = await walk(buildHarness(catalogs), 'one piece', limit, 500);
       expectCompleteWalk(result, catalogs, limit);
     }
+  });
+
+  it('the cursor stays a few bytes however many catalogs take part (24 catalogs, limit 100 and 20)', async () => {
+    // Review of PR #39: the inline v3 state was ~5 KB per catalog at
+    // limit=100 — 4 catalogs crossed the 16 KiB cap (HTTP 431).
+    const catalogs = SITES.map((_, site) => siteEntries(site, 150, 100 + site));
+    for (const limit of [100, 20]) {
+      const result = await walk(buildHarness(catalogs), 'one piece', limit, 1000);
+      expectCompleteWalk(result, catalogs, limit);
+      expect(result.maxCursorBytes).toBeLessThanOrEqual(32);
+    }
+  });
+});
+
+describe('GET /api/search — a cursor never outlives its catalogs (A-P1-1 review)', () => {
+  async function page(app: FastifyInstance, cursor?: string): Promise<{ status: number; body: Record<string, unknown> }> {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/search?q=one%20piece&limit=5${cursor !== undefined ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+    });
+    return { status: res.statusCode, body: JSON.parse(res.body) as Record<string, unknown> };
+  }
+
+  it('a catalog re-installed mid-walk answers the typed restart signal; the restarted walk serves every row once', async () => {
+    const store = new InMemoryCatalogStore();
+    const catalogs = [siteEntries(0, 40, 7), siteEntries(1, 30, 8), siteEntries(2, 20, 9)];
+    const app = buildHarness(catalogs, store);
+    let cursor: string | undefined;
+    for (let i = 0; i < 3; i += 1) {
+      const res = await page(app, cursor);
+      expect(res.status).toBe(200);
+      cursor = res.body['nextCursor'] as string;
+    }
+    // sync re-installs site 0 with 40 more matching rows
+    const grown = [...(catalogs[0] as CatalogEntry[]), ...siteEntries(0, 40, 77).slice(1).map((e, i) => ({ ...e, link: `/s0/new-${String(i)}`, title: `${e.title} New` }))];
+    store.install(SITES[0] as string, grown);
+    const stale = await page(app, cursor);
+    expect(stale.status).toBe(409);
+    expect(stale.body['error']).toMatchObject({
+      code: 'conflict',
+      details: { reason: 'restart_search', cause: 'catalog_changed', siteId: SITES[0] },
+    });
+    const restarted = await walk(app, 'one piece', 5, 500);
+    expectCompleteWalk(restarted, [grown, catalogs[1] as CatalogEntry[], catalogs[2] as CatalogEntry[]], 5);
+  });
+
+  it('an unrelated catalog installed mid-walk joins from its first row (no restart, nothing twice)', async () => {
+    const store = new InMemoryCatalogStore();
+    const catalogs = [siteEntries(0, 30, 3), siteEntries(1, 30, 4)];
+    const app = buildHarness([...catalogs, []], store);
+    const first = await page(app);
+    store.install(SITES[2] as string, siteEntries(2, 12, 5));
+    const rows = (first.body['entries'] as WalkRow[]).map((e) => `${e.site}:${e.link}`);
+    let cursor = first.body['nextCursor'] as string | undefined;
+    while (cursor !== undefined) {
+      const res = await page(app, cursor);
+      expect(res.status).toBe(200);
+      rows.push(...(res.body['entries'] as WalkRow[]).map((e) => `${e.site}:${e.link}`));
+      cursor = res.body['nextCursor'] as string | undefined;
+    }
+    expect(new Set(rows).size).toBe(rows.length);
+    expect(rows.length).toBe(31 + 31 + 13);
+  });
+
+  it('an expired or evicted walk position is the restart signal, never a wrong page', async () => {
+    let now = 0;
+    const store = new InMemoryCatalogStore();
+    store.install(SITES[0] as string, siteEntries(0, 30, 11));
+    const modules = new InMemoryModuleService([makeRegistration({ id: SITES[0] as string, name: 'Site 0' })], false, (id) =>
+      store.getMeta(id) !== undefined,
+    );
+    const walks = new UnionWalkStore({ ttlMs: 1000, maxEntries: 2, now: () => now });
+    const service = new UnionSearchService(modules, store, walks);
+    const first = await service.search({ q: 'one piece', limit: 5 });
+    now = 1001;
+    await expect(service.search({ q: 'one piece', limit: 5, cursor: first.nextCursor as string })).rejects.toMatchObject({
+      status: 409,
+      details: { reason: 'restart_search', cause: 'cursor_expired' },
+    });
+    // eviction: three live positions in a 2-entry store drop the oldest
+    const a = await service.search({ q: 'one piece', limit: 5 });
+    const b = await service.search({ q: 'one piece', limit: 5, cursor: a.nextCursor as string });
+    await service.search({ q: 'one piece', limit: 5, cursor: b.nextCursor as string });
+    expect(walks.size).toBe(2);
+    await expect(service.search({ q: 'one piece', limit: 5, cursor: a.nextCursor as string })).rejects.toMatchObject({
+      status: 409,
+    });
+    // the same position is the same cursor (deterministic bytes)
+    const again = await service.search({ q: 'one piece', limit: 5, cursor: b.nextCursor as string });
+    expect(again.entries.map((e) => e.link)).toEqual(
+      (await service.search({ q: 'one piece', limit: 5, cursor: b.nextCursor as string })).entries.map((e) => e.link),
+    );
+  });
+
+  it('pre-0.7 inline cursors are a typed 400 (start again)', async () => {
+    const app = buildHarness([siteEntries(0, 10, 1)]);
+    const v3 = Buffer.from(JSON.stringify({ v: 3, k: 'x', s: [] }), 'utf8').toString('base64url');
+    const res = await page(app, v3);
+    expect(res.status).toBe(400);
+    expect((res.body['error'] as { message: string }).message).toContain('cursor predates');
   });
 });

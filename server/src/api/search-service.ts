@@ -58,16 +58,20 @@
  *   ladder; FMD2's own all-sites list is site-APPENDED, i.e. even
  *   less ordered). Each page is ladder-ordered, and the whole stream
  *   is a deterministic function of the per-site scan state.
- * - Union cursor v3: base64url JSON `{ v: 3, k, s }` where `k` binds
- *   the FULL issued filter state and `s` is the per-lane scan state —
- *   `[siteId, scanStart, [offset, …], [titleDigest, …]]` (sorted by
- *   siteId — canonical bytes under permutation): the offsets (relative
- *   to scanStart, ascending) are the consumed positions ahead of the
- *   scan start, the digests the bounded sibling ledger. `limit` is
- *   deliberately NOT bound: positions are page-size-independent, so a
- *   client may change `limit` between pages. v1 and v2 cursors are
- *   rejected with a typed 400 — a stale walk position is a lie.
+ * - Union cursor: a FIXED-SIZE opaque id (`w1.` + 22 base64url chars)
+ *   naming walk state kept server-side ({@link UnionWalkStore}, 30 min
+ *   TTL, bounded) — `{ k, s }` where `k` binds the FULL issued filter
+ *   state and `s` is the per-lane state `[siteId, dbSha, scanStart,
+ *   [offset, …], [titleDigest, …]]` (sorted by siteId — the id is a
+ *   digest of it, so bytes are canonical under permutation). The state
+ *   grows with the number of catalogs; inline (v3) it reached HTTP 431
+ *   at 4 catalogs × limit=100. `dbSha` binds each lane to the catalog
+ *   its positions index into: a re-installed catalog (sync) is the
+ *   typed restart signal, as is an expired position. `limit` is NOT
+ *   bound: positions are page-size-independent. Inline v1–v3 cursors
+ *   are a typed 400.
  */
+import { createHash } from 'node:crypto';
 import type { CatalogEntry, CatalogMeta, CatalogStore } from '@fmd/contract';
 import type { ModuleService } from './services.js';
 import { ApiError } from './errors.js';
@@ -135,25 +139,25 @@ export interface RankedSearchEntry extends CatalogEntry {
   readonly deprioritized: boolean;
 }
 
-// ── union cursor (opaque, query-bound) ───────────────────────────────
+// ── union cursor (opaque, query-bound, server-side walk state) ──────
 
-/** One lane in the wire cursor: [siteId, scanStart, consumed offsets, digests]. */
-type UnionCursorLane = readonly [string, number, readonly number[], readonly string[]];
+/**
+ * One lane of the walk state: [siteId, catalog dbSha, scanStart,
+ * consumed offsets, digests]. The offsets (ascending, relative to
+ * scanStart, each < the window width) are the positions already emitted
+ * or consumed ahead of the scan start; the digest ledger is the FIFO of
+ * EMITTED families (most recent last), capped at the window width per
+ * lane (sibling suppression only — never the duplicate guard). The
+ * dbSha is the catalog the positions index into.
+ */
+type WalkLane = readonly [string, string, number, readonly number[], readonly string[]];
 
-interface UnionCursor {
-  v: 3;
+/** The walk state a cursor names (kept server-side, see UnionWalkStore). */
+interface WalkState {
   /** Canonical filter fingerprint the cursor was issued for. */
-  k: string;
-  /**
-   * Per-lane scan state, sorted by siteId (canonical bytes):
-   * [siteId, scanStart, [offset, …], [titleDigest, …]] — the offsets
-   * (ascending, relative to scanStart, each < the window width) are the
-   * positions already emitted or consumed ahead of the scan start; the
-   * digest ledger is the FIFO of EMITTED families (most recent last),
-   * capped at the window width per lane (sibling suppression only
-   * — never the duplicate guard).
-   */
-  s: readonly UnionCursorLane[];
+  readonly k: string;
+  /** Per-lane state, sorted by siteId (canonical bytes). */
+  readonly s: readonly WalkLane[];
 }
 
 /** Genres join separator (a char that never occurs in a genre name). */
@@ -181,75 +185,168 @@ export function unionCursorKey(input: Omit<UnionSearchInput, 'cursor' | 'limit'>
 /** The store's page-size cap — the widest window a lane ever reads. */
 const MAX_WINDOW = 200;
 
-function encodeUnionCursor(cursor: UnionCursor): string {
-  return Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
+/** Wire form of a union cursor: `w1.` + 22 base64url chars (fixed size). */
+const WALK_CURSOR = /^w1\.([A-Za-z0-9_-]{22})$/;
+
+/** How long a walk position stays resumable, and the store's bounds. */
+export const UNION_WALK_TTL_MS = 30 * 60 * 1000;
+export const UNION_WALK_MAX_ENTRIES = 2048;
+export const UNION_WALK_MAX_BYTES = 32 * 1024 * 1024;
+
+export interface UnionWalkStoreOptions {
+  readonly ttlMs?: number;
+  readonly maxEntries?: number;
+  readonly maxBytes?: number;
+  readonly now?: () => number;
+}
+
+/**
+ * Server-side walk state behind the opaque cursor (A-P1-1 review): the
+ * exact state grows with the number of catalogs (a v3 cursor carrying it
+ * reached HTTP 431 at 4 catalogs × limit=100), so the cursor is a FIXED
+ * 25-byte id and the state lives here — bounded by entries, bytes and a
+ * TTL (oldest evicted first). The id is a digest of the state, so the
+ * same position always has the same cursor (deterministic bytes; a
+ * re-request of a page re-issues the same next cursor). A cursor whose
+ * state expired, was evicted, or predates a restart answers the typed
+ * restart signal (409 `restart_search`), never a wrong page.
+ */
+export class UnionWalkStore {
+  private readonly entries = new Map<string, { readonly payload: string; expiresAt: number }>();
+  private bytes = 0;
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+  private readonly maxBytes: number;
+  private readonly now: () => number;
+
+  constructor(options: UnionWalkStoreOptions = {}) {
+    this.ttlMs = options.ttlMs ?? UNION_WALK_TTL_MS;
+    this.maxEntries = options.maxEntries ?? UNION_WALK_MAX_ENTRIES;
+    this.maxBytes = options.maxBytes ?? UNION_WALK_MAX_BYTES;
+    this.now = options.now ?? ((): number => Date.now());
+  }
+
+  put(payload: string): string {
+    const id = createHash('sha256').update(payload).digest('base64url').slice(0, 22);
+    this.remove(id);
+    this.entries.set(id, { payload, expiresAt: this.now() + this.ttlMs });
+    this.bytes += payload.length;
+    this.evict();
+    return `w1.${id}`;
+  }
+
+  get(cursor: string): string | undefined {
+    const id = WALK_CURSOR.exec(cursor)?.[1];
+    if (id === undefined) {
+      return undefined;
+    }
+    const entry = this.entries.get(id);
+    if (entry === undefined) {
+      return undefined;
+    }
+    if (entry.expiresAt <= this.now()) {
+      this.remove(id);
+      return undefined;
+    }
+    return entry.payload;
+  }
+
+  /** Entries currently held (tests, metrics). */
+  get size(): number {
+    return this.entries.size;
+  }
+
+  private remove(id: string): void {
+    const entry = this.entries.get(id);
+    if (entry !== undefined) {
+      this.bytes -= entry.payload.length;
+      this.entries.delete(id);
+    }
+  }
+
+  private evict(): void {
+    const now = this.now();
+    for (const [id, entry] of this.entries) {
+      if (entry.expiresAt <= now) {
+        this.remove(id);
+      }
+    }
+    // Map iteration is insertion order: the first key is the oldest.
+    while (this.entries.size > this.maxEntries || this.bytes > this.maxBytes) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.remove(oldest);
+    }
+  }
+}
+
+/** The typed "start the search again" signal (details.reason `restart_search`). */
+function restartSearch(cause: 'cursor_expired' | 'catalog_changed', siteId?: string): ApiError {
+  return new ApiError(
+    409,
+    'conflict',
+    cause === 'catalog_changed'
+      ? 'a site catalog changed since this search started; start the search again'
+      : 'this search position expired; start the search again',
+    { reason: 'restart_search', cause, ...(siteId !== undefined ? { siteId } : {}) },
+  );
 }
 
 interface LaneScanState {
+  /** The catalog (dbSha) the positions index into. */
+  readonly dbSha: string;
   /** Monotone scan start: the first position not emitted-or-consumed. */
   readonly scanStart: number;
   /** Absolute positions ahead of scanStart already emitted or consumed. */
   readonly consumed: readonly number[];
   /**
-   * FIFO of EMITTED family digests (the re-scan guard): rows whose
-   * family digest is in this ledger are consumed SILENTLY — already
-   * emitted (the v1 walk's overlap re-serve) or a sibling of an
-   * emitted family (catalog-internal duplicates).
+   * FIFO of EMITTED family digests: rows whose family digest is in this
+   * ledger are siblings of an emitted family (catalog-internal
+   * duplicates) and are consumed SILENTLY.
    */
   readonly ledger: readonly string[];
 }
 
-function decodeUnionCursor(cursor: string, expectedKey: string): Map<string, LaneScanState> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
-  } catch {
+function decodeUnionCursor(
+  cursor: string,
+  expectedKey: string,
+  store: UnionWalkStore,
+): Map<string, LaneScanState> {
+  if (!WALK_CURSOR.test(cursor)) {
+    // Pre-0.7 cursors carried the state inline (base64url JSON v1–v3).
+    let legacy: unknown;
+    try {
+      legacy = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
+    } catch {
+      legacy = undefined;
+    }
+    const v = typeof legacy === 'object' && legacy !== null ? (legacy as { v?: unknown }).v : undefined;
+    if (v === 1 || v === 2 || v === 3) {
+      throw new ApiError(
+        400,
+        'bad_request',
+        'cursor predates the ranked union search; start the search again',
+      );
+    }
     throw new ApiError(400, 'bad_request', 'invalid all-sites search cursor');
   }
-  if (typeof parsed !== 'object' || parsed === null) {
-    throw new ApiError(400, 'bad_request', 'invalid all-sites search cursor');
+  const payload = store.get(cursor);
+  if (payload === undefined) {
+    throw restartSearch('cursor_expired');
   }
-  const payload = parsed as { v?: unknown; k?: unknown; s?: unknown };
-  if (payload.v === 1 || payload.v === 2) {
-    // v1 (comparator order, count-based offsets) and v2 (a bounded
-    // digest ledger as the duplicate guard) both re-served rows; their
-    // positions cannot be honored under the exact walk. Typed 400.
-    throw new ApiError(
-      400,
-      'bad_request',
-      'cursor predates the ranked union search; start the search again',
-    );
-  }
-  if (payload.v !== 3 || typeof payload.k !== 'string' || !Array.isArray(payload.s)) {
-    throw new ApiError(400, 'bad_request', 'invalid all-sites search cursor');
-  }
-  if (payload.k !== expectedKey) {
+  const state = JSON.parse(payload) as WalkState;
+  if (state.k !== expectedKey) {
     throw new ApiError(400, 'bad_request', 'cursor does not match the issued query');
   }
   const lanes = new Map<string, LaneScanState>();
-  for (const lane of payload.s) {
-    if (
-      !Array.isArray(lane) ||
-      lane.length !== 4 ||
-      typeof lane[0] !== 'string' ||
-      typeof lane[1] !== 'number' ||
-      !Number.isInteger(lane[1]) ||
-      lane[1] < 0 ||
-      !Array.isArray(lane[2]) ||
-      lane[2].some(
-        (offset): boolean =>
-          typeof offset !== 'number' || !Number.isInteger(offset) || offset <= 0 || offset > MAX_WINDOW,
-      ) ||
-      !Array.isArray(lane[3]) ||
-      lane[3].some((digest): boolean => typeof digest !== 'string')
-    ) {
-      throw new ApiError(400, 'bad_request', 'invalid all-sites search cursor');
-    }
-    const scanStart: number = lane[1];
-    lanes.set(lane[0], {
+  for (const [siteId, dbSha, scanStart, offsets, ledger] of state.s) {
+    lanes.set(siteId, {
+      dbSha,
       scanStart,
-      consumed: (lane[2] as number[]).map((offset): number => scanStart + offset),
-      ledger: lane[3] as string[],
+      consumed: offsets.map((offset): number => scanStart + offset),
+      ledger,
     });
   }
   return lanes;
@@ -316,6 +413,7 @@ export class UnionSearchService {
   constructor(
     private readonly modules: ModuleService,
     private readonly catalogs: CatalogStore,
+    private readonly walks: UnionWalkStore = new UnionWalkStore(),
   ) {}
 
   async search(input: UnionSearchInput): Promise<UnionSearchPage> {
@@ -327,7 +425,7 @@ export class UnionSearchService {
     const filterKey: string = unionCursorKey(input);
     const scanState: Map<string, LaneScanState> =
       input.cursor !== undefined && input.cursor !== ''
-        ? decodeUnionCursor(input.cursor, filterKey)
+        ? decodeUnionCursor(input.cursor, filterKey, this.walks)
         : new Map<string, LaneScanState>();
     const queryText: string = input.q ?? '';
 
@@ -378,6 +476,19 @@ export class UnionSearchService {
       .filter((m): boolean => metaFor(m) === undefined)
       .sort(byScopeThenId)
       .map((m): ExcludedSiteT => ({ siteId: m.id, siteName: m.name, reason: 'no-catalog' }));
+
+    // A cursor's positions index into the catalogs it was issued over:
+    // a re-installed catalog (sync) shifts them, so resuming would serve
+    // rows twice and skip others — the typed restart signal instead.
+    const dbShaOf = new Map<string, string>(
+      participating.map((m): readonly [string, string] => [m.id, (metaFor(m) as CatalogMeta).dbSha]),
+    );
+    for (const [siteId, state] of scanState) {
+      const current = dbShaOf.get(siteId);
+      if (current !== undefined && current !== state.dbSha) {
+        throw restartSearch('catalog_changed', siteId);
+      }
+    }
 
     const lanes: SiteLane[] = participating.map((m): SiteLane => {
       const state: LaneScanState | undefined = scanState.get(m.id);
@@ -611,13 +722,14 @@ export class UnionSearchService {
     // A lane that failed THIS request keeps the scan state it arrived
     // with — dropping it would restart that site at position 0 on the
     // next page and re-serve everything it already emitted.
-    const laneState = (lane: SiteLane): UnionCursorLane | undefined => {
+    const laneState = (lane: SiteLane): WalkLane | undefined => {
       if (lane.failure !== undefined) {
         const prior: LaneScanState | undefined = scanState.get(lane.siteId);
         return prior === undefined
           ? undefined
           : [
               lane.siteId,
+              prior.dbSha,
               prior.scanStart,
               prior.consumed.map((pos): number => pos - prior.scanStart),
               [...prior.ledger],
@@ -628,6 +740,7 @@ export class UnionSearchService {
       }
       return [
         lane.siteId,
+        dbShaOf.get(lane.siteId) ?? '',
         lane.scanStart,
         [...lane.consumed].sort((a, b): number => a - b).map((pos): number => pos - lane.scanStart),
         [...lane.ledger],
@@ -635,14 +748,15 @@ export class UnionSearchService {
     };
     const nextCursor: string | undefined =
       more && entries.length === limit
-        ? encodeUnionCursor({
-            v: 3,
-            k: filterKey,
-            s: [...lanes]
-              .sort((a, b): number => (a.siteId < b.siteId ? -1 : a.siteId > b.siteId ? 1 : 0))
-              .map(laneState)
-              .filter((lane): lane is UnionCursorLane => lane !== undefined),
-          })
+        ? this.walks.put(
+            JSON.stringify({
+              k: filterKey,
+              s: [...lanes]
+                .sort((a, b): number => (a.siteId < b.siteId ? -1 : a.siteId > b.siteId ? 1 : 0))
+                .map(laneState)
+                .filter((lane): lane is WalkLane => lane !== undefined),
+            } satisfies WalkState),
+          )
         : undefined;
 
     // Facets cover the sites that ANSWERED (a failed site is surfaced

@@ -791,13 +791,17 @@ const OPERATIONS: readonly RouteOperation[] = [
       'covers render through the same-origin cover proxy. DEDUP at the union boundary, ' +
       'keyed (siteId, canonical title): one row per family (the ladder-best occurrence) — ' +
       'duplicate catalog rows under different links collapse; the union walk NEVER ' +
-      're-serves an emitted row and always TERMINATES (the v3 cursor carries, per site, ' +
-      'the first stream position not yet served plus the exact positions already served ' +
-      'ahead of it — bounded by the window width — and a bounded sibling-family ledger; ' +
-      'every page that returns a `nextCursor` served `limit` new rows, so following ' +
-      '`nextCursor` ends after at most ⌈matches / limit⌉ + 1 pages; page-size ' +
-      'independent; bound to the issued filter state INCLUDING the scope; older v1/v2 ' +
-      'cursors are a typed 400 — start the search again). Cross-page ' +
+      're-serves an emitted row and always TERMINATES: `nextCursor` is a fixed-size opaque ' +
+      'id (`w1.` + 22 chars, whatever the number of catalogs) naming the exact walk state ' +
+      'the server keeps for 30 minutes (per site: the first stream position not yet served, ' +
+      'the positions already served ahead of it, and the catalog it indexes into). Every ' +
+      'page that returns a `nextCursor` served `limit` new rows, so following `nextCursor` ' +
+      'ends after at most ⌈matches / limit⌉ + 1 pages; page-size independent; bound to the ' +
+      'issued filter state INCLUDING the scope (another filter is a typed 400). A cursor ' +
+      'whose state expired (30 min, a restart, store eviction) or whose site catalog was ' +
+      're-installed since is the RESTART signal: 409 `conflict` with `details.reason: ' +
+      '"restart_search"` (`details.cause`: `cursor_expired` | `catalog_changed`) — run the ' +
+      'search again from its first page. Inline pre-0.7 cursors are a typed 400. Cross-page ' +
       'global order is documented best-effort (per-site store order need not agree with ' +
       'the ladder; each page is fully ladder-ordered). Partial failure is TYPED, never ' +
       'silent: a broken catalog yields the rest of the union plus a `warnings[]` entry ' +
@@ -817,7 +821,12 @@ const OPERATIONS: readonly RouteOperation[] = [
     query: AllSitesSearchQuerySchema,
     responses: {
       200: { description: 'Ranked, deduped page of site-tagged entries (relevance contract on every row) + facets/warnings/excluded + scope echo', schema: AllSitesSearchResponseSchema },
-      ...errors(validation(), malformedCursor(), internal()),
+      ...errors(
+        validation(),
+        malformedCursor(),
+        errorResponse(409, 'Restart the search: the cursor expired or a site catalog changed (`details.reason: "restart_search"`)'),
+        internal(),
+      ),
     },
   },
   {
