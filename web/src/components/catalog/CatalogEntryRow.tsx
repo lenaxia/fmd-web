@@ -25,6 +25,7 @@ import { EntryRow } from '@/components/patterns/EntryRow';
 import { EntryMetadataPopover } from '@/components/catalog/EntryMetadataPopover';
 import { EntryRowMenu } from '@/components/catalog/EntryRowMenu';
 import { cn } from 'cn';
+import { DIMMED } from '@/components/patterns/dim';
 
 /** The catalog-carried fields the composed row needs (CatalogEntry shape). */
 export interface CatalogEntryRowEntry {
@@ -138,7 +139,7 @@ export function CatalogEntryRow(props: CatalogEntryRowProps): ReactElement {
           accent === 'completed' && 'bg-success/5',
           // De-prioritized rows (zero chapters / "Updating") render
           // MUTED — sunk by the ranking, never hidden, still clickable.
-          props.relevance?.deprioritized === true && 'opacity-60',
+          props.relevance?.deprioritized === true && DIMMED,
         )}
         data={{
           'data-entry-link': entry.link,

@@ -32,6 +32,7 @@ import { CatalogStateChip } from './CatalogStateChip';
 import { categoryLabel } from '../state/module-facets';
 import { InstallCatalogButton, InstallCatalogCore } from './settings/InstallCatalogButton';
 import { cn } from 'cn';
+import { DIMMED } from '@/components/patterns/dim';
 
 export function siteRowDisabledReason(module: ModuleSummaryT): string | undefined {
   if (module.capabilities.known_broken_flags.length === 0) return undefined;
@@ -142,8 +143,11 @@ export function SiteRow(props: {
         // layout is byte-identical; only overflowing rows wrap the
         // cluster below the identity.
         'site-row flex w-full flex-wrap items-stretch gap-1',
-        disabled ? 'opacity-60' : '',
-        unavailable ? 'site-row-unavailable opacity-70' : '',
+        // Dimmed by COLOR, never opacity (patterns/dim.ts): the name goes
+        // muted, the badges keep full contrast. The dashed rule marks the
+        // row as dimmed beyond color alone.
+        disabled || unavailable ? cn(DIMMED, 'site-row-dimmed rounded-md border border-dashed') : '',
+        unavailable ? 'site-row-unavailable' : '',
       )}
     >
       {props.onPick !== undefined ? (

@@ -67,7 +67,9 @@ describe('AppliedFilterChips — genre excludes render distinctly (audit (b)2)',
     const badge = exclude.closest('[data-excluded="true"]');
     expect(badge).not.toBeNull();
     expect(badge?.className).toContain('line-through');
-    expect(badge?.className).toContain('opacity-60');
+    // Dimmed by color, not opacity (patterns/dim.ts — opacity broke AA).
+    expect(badge?.className).toContain('text-muted-foreground');
+    expect(badge?.className).not.toContain('opacity-');
   });
 
   it('removing the exclude chip clears only the exclude list', (): void => {

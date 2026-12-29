@@ -23,7 +23,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import {
-  CATALOG_ID,
   MODULE_ID,
   entries,
   info as infoFixture,
@@ -39,16 +38,68 @@ const LONG_TITLE =
   'One Piece - Johnny & Yosaku Become Pirate Hunters Again (Doujinshi) Extended Edition Volume Collection';
 const LONG_TOKEN = 'Supercalifragilisticexpialidocious_Unbroken_Title_Without_Any_Spaces_At_All';
 
-const longEntries = [
-  { ...entries[0], title: LONG_TITLE, authors: 'An Author With A Very Long Pen Name Indeed' },
-  { ...entries[1], title: LONG_TOKEN },
-];
-
 function json(body: unknown, status = 200): { status: number; contentType: string; body: string } {
   return { status, contentType: 'application/json', body: JSON.stringify(body) };
 }
 
-const CLEAN_MODULE = { ...moduleFixture, capabilities: { ...moduleFixture.capabilities, known_broken_flags: [] } };
+const NOW = '2026-11-13T00:00:00Z';
+
+/*
+ * REALISTIC data (round 2, PR #23 review): never sanitized to make axe
+ * pass. The registry carries every row state the UI renders — known
+ * broken (dimmed, with the destructive badge), unreachable and blocked
+ * (dimmed), catalog missing (Install), disabled, a same-name mirror
+ * pair, and every capability badge. Lists carry long titles, unbroken
+ * tokens and every status/state/chip variant.
+ */
+const CAPS = moduleFixture.capabilities;
+/** The browsable site the entries / manga routes open (the fixture site itself is known broken). */
+const SITE_ID = 'c'.repeat(32);
+const MODULES = [
+  // FixtureSite: known broken (cloudflare-loop) + needs browser + account.
+  { ...moduleFixture },
+  {
+    ...moduleFixture,
+    id: SITE_ID,
+    name: 'CleanReader',
+    category: 'English',
+    preferred: true,
+    availability: { status: 'reachable', checkedAt: NOW, reason: null },
+    capabilities: { ...CAPS, known_broken_flags: [], requires_browser: false, requires_subprocess: true, bypass_python_gated: true, live_scrape_fallback: true },
+  },
+  { ...moduleFixture, id: 'd'.repeat(32), name: 'MissingCatalog', category: 'English', catalogInstalled: false, capabilities: { ...CAPS, known_broken_flags: [] } },
+  {
+    ...moduleFixture,
+    id: 'e'.repeat(32),
+    name: 'DeadSite',
+    category: 'Raw',
+    availability: { status: 'unreachable', checkedAt: NOW, reason: 'connect ECONNREFUSED 203.0.113.9:443' },
+    capabilities: { ...CAPS, known_broken_flags: [] },
+  },
+  {
+    ...moduleFixture,
+    id: 'b'.repeat(32),
+    name: 'ShieldedSite',
+    category: 'Spanish',
+    availability: { status: 'blocked', checkedAt: NOW, reason: 'HTTP 403 cf-mitigated: challenge' },
+    capabilities: { ...CAPS, known_broken_flags: [] },
+  },
+  { ...moduleFixture, id: '9'.repeat(32), name: 'SwitchedOff', category: 'English', enabled: false, capabilities: { ...CAPS, known_broken_flags: [] } },
+  { ...moduleFixture, id: 'a'.repeat(32), name: 'MangaPark', category: 'English', capabilities: { ...CAPS, known_broken_flags: [] } },
+  { ...moduleFixture, id: '8'.repeat(32), name: 'MangaPark', category: 'English', rootURL: 'https://mangapark-mirror.example', catalogInstalled: false, capabilities: { ...CAPS, known_broken_flags: ['madara.run_html_load'] } },
+];
+
+const ENTRIES = [
+  { ...entries[0], title: LONG_TITLE, authors: 'An Author With A Very Long Pen Name Indeed', status: 'Ongoing', jdn: 99_999_999 },
+  { ...entries[1], title: LONG_TOKEN, status: 'Completed' },
+  { ...entries[0], link: '/manga/empty', title: 'Zero Chapter Placeholder', numChapter: 0, status: 'Updating', authors: '' },
+];
+
+const UNION = [
+  { ...ENTRIES[0], site: SITE_ID, siteName: 'CleanReader', relevance: { tier: 'exact', deprioritized: false } },
+  { ...ENTRIES[1], site: MODULE_ID, siteName: 'FixtureSite', relevance: { tier: 'prefix', deprioritized: false }, cover: 'https://cdn.example/c.jpg' },
+  { ...ENTRIES[2], site: 'e'.repeat(32), siteName: 'DeadSite', relevance: { tier: 'substring', deprioritized: true } },
+];
 
 const FAVORITE: FavoriteT = {
   id: `${MODULE_ID}/manga/alpha`,
@@ -57,19 +108,53 @@ const FAVORITE: FavoriteT = {
   title: LONG_TITLE,
   status: 'Ongoing',
   enabled: true,
-  autoDownload: false,
-  currentChapter: null,
-  saveTo: '',
+  autoDownload: true,
+  currentChapter: 12,
+  saveTo: `custom/${LONG_TOKEN}`,
   dateAdded: '2026-11-12T00:00:00Z',
   coverLink: null,
-  lastCheck: null,
-  lastUpdated: null,
-  newChapterCount: 0,
+  lastCheck: NOW,
+  lastUpdated: NOW,
+  newChapterCount: 3,
 };
+const FAVORITES: FavoriteT[] = [
+  FAVORITE,
+  { ...FAVORITE, id: `${SITE_ID}/manga/b`, moduleId: SITE_ID, url: '/manga/b', title: LONG_TOKEN, enabled: false, autoDownload: false, status: 'Completed', newChapterCount: 0 },
+  { ...FAVORITE, id: `${SITE_ID}/manga/c`, moduleId: SITE_ID, url: '/manga/c', title: null, status: null, currentChapter: null, lastCheck: null, saveTo: null, newChapterCount: 0 },
+];
 
-const NOW = '2026-11-13T00:00:00Z';
+const JOBS = [
+  { ...jobFixture, state: 'running', progress: { stage: 'download', done: 3, total: 40 }, payload: { mangaTitle: LONG_TITLE, chapterName: `Chapter 1: ${LONG_TOKEN}` } },
+  { ...jobFixture, id: 'f'.repeat(32), state: 'failed', failureKind: 'net', error: `GetPageNumber produced no pages for https://fixtures.example/${LONG_TOKEN}`, payload: { mangaTitle: LONG_TOKEN, chapterName: 'Chapter 2' } },
+  { ...jobFixture, id: '1'.repeat(32), state: 'queued', paused: true, payload: { mangaTitle: 'Held Series', chapterName: 'Chapter 3' } },
+  { ...jobFixture, id: '2'.repeat(32), state: 'retry', payload: { mangaTitle: 'Retrying Series', chapterName: 'Chapter 4' } },
+  { ...jobFixture, id: '3'.repeat(32), state: 'done', progress: { stage: 'finalize', done: 2, total: 2, libraryPath: '/library/x/0001.cbz' }, payload: { mangaTitle: 'Done Series', chapterName: 'Chapter 5' } },
+  { ...jobFixture, id: '4'.repeat(32), state: 'cancelled', payload: { mangaTitle: 'Stopped Series', chapterName: 'Chapter 6' } },
+  { ...jobFixture, id: '5'.repeat(32), state: 'queued', payload: { mangaTitle: 'Waiting Series', chapterName: 'Chapter 7' } },
+];
 
-async function installLongTitleApi(page: Page): Promise<void> {
+const INBOX = [
+  { chapterKey: 'k1', moduleId: MODULE_ID, mangaKey: FAVORITE.id, mangaUrl: '/manga/alpha', mangaTitle: LONG_TITLE, coverLink: null, chapterLink: '/manga/alpha/ch-9', chapterLabel: `Ch. 9 ${LONG_TOKEN}`, detectedAt: NOW, seenAt: null },
+  { chapterKey: 'k2', moduleId: SITE_ID, mangaKey: 'm2', mangaUrl: '/manga/b', mangaTitle: null, coverLink: null, chapterLink: '/manga/b/ch-1', chapterLabel: '', detectedAt: NOW, seenAt: null },
+];
+
+function triage(): unknown {
+  const job = (id: string, error: string, kind: string): unknown => ({ id, mangaTitle: LONG_TITLE, chapterName: LONG_TOKEN, error, failureKind: kind, updatedAt: NOW });
+  return {
+    failedTotal: 4,
+    generatedAt: NOW,
+    groups: [
+      { cause: 'site_dead', count: 1, sites: [{ moduleId: 'e'.repeat(32), siteName: 'DeadSite', availability: MODULES[3]?.availability, jobs: [job('11', 'connect ECONNREFUSED', 'net')] }] },
+      { cause: 'antibot', count: 1, sites: [{ moduleId: 'b'.repeat(32), siteName: 'ShieldedSite', availability: MODULES[4]?.availability, jobs: [job('12', 'HTTP 403 challenge', 'net')] }] },
+      { cause: 'throttled', count: 0, sites: [] },
+      { cause: 'module_broken', count: 1, sites: [{ moduleId: MODULE_ID, siteName: 'FixtureSite', availability: { status: 'unknown', checkedAt: null, reason: null }, jobs: [job('13', `GetPageNumber produced no pages for https://fixtures.example/${LONG_TOKEN}`, 'net')] }] },
+      { cause: 'engine_fault', count: 0, sites: [] },
+      { cause: 'other', count: 1, sites: [{ moduleId: SITE_ID, siteName: null, availability: { status: 'unknown', checkedAt: null, reason: null }, jobs: [job('14', 'unknown failure', 'net')] }] },
+    ],
+  };
+}
+
+async function installRealisticApi(page: Page): Promise<void> {
   await page.route(/^https?:\/\/[^/]+\/api\/readyz$/, (route: Route): void => {
     void route.fulfill(json({ ready: true, reason: 'ready' }));
   });
@@ -77,109 +162,71 @@ async function installLongTitleApi(page: Page): Promise<void> {
     ws.onMessage((): void => {});
   });
   await page.route(/^https?:\/\/[^/]+\/api\/modules$/, (route: Route): void => {
-    void route.fulfill(json({ modules: [CLEAN_MODULE], count: 1 }));
+    void route.fulfill(json({ modules: MODULES, count: MODULES.length }));
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/preferred-sites$/, (route: Route): void => {
+    void route.fulfill(json({ sites: [SITE_ID, 'e'.repeat(32)] }));
   });
   await page.route(/^https?:\/\/[^/]+\/api\/search/, (route: Route): void => {
-    const matched = longEntries.map((entry): unknown => ({ ...entry, site: MODULE_ID, siteName: 'FixtureSite' }));
     void route.fulfill(
       json({
-        entries: matched,
-        facets: [{ siteId: MODULE_ID, siteName: 'FixtureSite', count: matched.length }],
-        warnings: [],
+        entries: UNION,
+        facets: [
+          { siteId: SITE_ID, siteName: 'CleanReader', count: 1 },
+          { siteId: MODULE_ID, siteName: 'FixtureSite', count: 1 },
+          { siteId: 'e'.repeat(32), siteName: 'DeadSite', count: 1 },
+        ],
+        warnings: [{ siteId: 'b'.repeat(32), siteName: 'ShieldedSite', code: 'antibot', message: 'blocked by an anti-bot challenge' }],
         excluded: [],
       }),
     );
   });
   await page.route(/^https?:\/\/[^/]+\/api\/catalog\/[^/]+\/latest/, (route: Route): void => {
-    void route.fulfill(json({ entries: longEntries, total: 2 }));
+    void route.fulfill(json({ entries: ENTRIES, total: ENTRIES.length, source: 'catalog' }));
   });
   await page.route(/^https?:\/\/[^/]+\/api\/info$/, (route: Route): void => {
     void route.fulfill(
       json({
         ...infoFixture,
+        moduleId: SITE_ID,
         title: LONG_TITLE,
-        chapterNames: [`Chapter 1: ${LONG_TOKEN}`, 'Chapter 2: The Middle'],
+        chapterNames: [`Chapter 1: ${LONG_TOKEN}`, 'Chapter 2: The Middle', 'Chapter 3'],
+        chapterLinks: ['/manga/alpha/ch-1', '/manga/alpha/ch-2', '/manga/alpha/ch-3'],
+        numChapter: 3,
+        downloaded: ['/manga/alpha/ch-2'],
       }),
     );
   });
   await page.route(/^https?:\/\/[^/]+\/api\/jobs\?/, (route: Route): void => {
-    void route.fulfill(
-      json({
-        jobs: [
-          { ...jobFixture, payload: { mangaTitle: LONG_TITLE, chapterName: `Chapter 1: ${LONG_TOKEN}` } },
-          {
-            ...jobFixture,
-            id: 'f'.repeat(32),
-            state: 'failed',
-            error: `GetPageNumber produced no pages for https://fixtures.example/${LONG_TOKEN}`,
-            payload: { mangaTitle: LONG_TOKEN, chapterName: 'Chapter 2' },
-          },
-        ],
-      }),
-    );
+    void route.fulfill(json({ jobs: JOBS }));
   });
   await page.route(/^https?:\/\/[^/]+\/api\/favorites(\?|$)/, (route: Route): void => {
     if (route.request().method() === 'GET') {
-      void route.fulfill(json({ favorites: [FAVORITE] }));
+      void route.fulfill(json({ favorites: FAVORITES }));
       return;
     }
     void route.fallback();
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/inbox/, (route: Route): void => {
+    const view = new URL(route.request().url()).searchParams.get('view') ?? 'new';
+    void route.fulfill(json({ view, newCount: INBOX.length, entries: INBOX }));
   });
   await page.route(/^https?:\/\/[^/]+\/api\/library(\?|$)/, (route: Route): void => {
     void route.fulfill(
       json({
         files: [
-          {
-            id: '7',
-            moduleId: MODULE_ID,
-            manga: LONG_TITLE,
-            fileName: `${LONG_TOKEN} Chapter 1 The Beginning.zip`,
-            bytes: 1258291,
-            createdAt: NOW,
-          },
+          { id: '7', moduleId: MODULE_ID, manga: LONG_TITLE, fileName: `${LONG_TOKEN} Chapter 1 The Beginning.zip`, bytes: 1258291, createdAt: NOW, state: 'downloaded', verifiedAt: NOW, path: `library/${LONG_TOKEN}/0001.zip` },
+          { id: '8', moduleId: SITE_ID, manga: 'Missing File Series', fileName: 'Chapter 2.cbz', bytes: 1024, createdAt: NOW, state: 'missing', verifiedAt: NOW, path: 'library/Missing/0002.cbz' },
         ],
       }),
     );
   });
   await page.route(/^https?:\/\/[^/]+\/api\/triage$/, (route: Route): void => {
-    void route.fulfill(
-      json({
-        failedTotal: 1,
-        generatedAt: NOW,
-        groups: [
-          { cause: 'site_dead', count: 0, sites: [] },
-          { cause: 'antibot', count: 0, sites: [] },
-          { cause: 'throttled', count: 0, sites: [] },
-          {
-            cause: 'module_broken',
-            count: 1,
-            sites: [
-              {
-                moduleId: MODULE_ID,
-                siteName: 'FixtureSite',
-                availability: { status: 'unknown', checkedAt: null, reason: null },
-                jobs: [
-                  {
-                    id: '11',
-                    mangaTitle: LONG_TITLE,
-                    chapterName: LONG_TOKEN,
-                    error: `GetPageNumber produced no pages for https://fixtures.example/${LONG_TOKEN}`,
-                    failureKind: 'net',
-                    updatedAt: NOW,
-                  },
-                ],
-              },
-            ],
-          },
-          { cause: 'engine_fault', count: 0, sites: [] },
-          { cause: 'other', count: 0, sites: [] },
-        ],
-      }),
-    );
+    void route.fulfill(json(triage()));
   });
 }
 
-const MANGA_ROUTE = `/#/manga?catalog=${CATALOG_ID}&module=${MODULE_ID}&url=${encodeURIComponent(
+const MANGA_ROUTE = `/#/manga?catalog=${SITE_ID}&module=${SITE_ID}&url=${encodeURIComponent(
   'https://fixtures.example/manga/alpha',
 )}&title=${encodeURIComponent(LONG_TITLE)}`;
 
@@ -211,6 +258,22 @@ const PAGES: readonly PageCase[] = [
     },
   },
   {
+    name: 'browse home (recents, no query)',
+    route: '/#/browse',
+    h1: 'Browse',
+    ready: async (page): Promise<void> => {
+      await expect(page.getByLabel('Add by URL')).toBeVisible();
+    },
+  },
+  {
+    name: 'all-sites union (covers, exact + de-prioritized rows)',
+    route: '/#/browse?allsites=1&q=one',
+    h1: 'Search',
+    ready: async (page): Promise<void> => {
+      await expect(page.locator('[data-deprioritized="true"]').first()).toBeVisible();
+    },
+  },
+  {
     name: 'site picker',
     route: '/#/browse?sites=1',
     h1: 'Browse sites',
@@ -220,9 +283,9 @@ const PAGES: readonly PageCase[] = [
   },
   {
     name: 'site entries',
-    route: `/#/browse?site=${MODULE_ID}`,
+    route: `/#/browse?site=${SITE_ID}`,
     h1: 'Browse',
-    tab: 'FixtureSite · Browse',
+    tab: 'CleanReader · Browse',
     ready: async (page): Promise<void> => {
       await expect(page.getByRole('button', { name: new RegExp(`^${LONG_TITLE.slice(0, 20)}`) }).first()).toBeVisible();
     },
@@ -232,7 +295,7 @@ const PAGES: readonly PageCase[] = [
     route: MANGA_ROUTE,
     h1: LONG_TITLE,
     ready: async (page): Promise<void> => {
-      await expect(page.getByText(/Chapters \(2\)/)).toBeVisible();
+      await expect(page.getByText(/Chapters \(3\)/)).toBeVisible();
     },
   },
   {
@@ -272,15 +335,44 @@ const PAGES: readonly PageCase[] = [
     route: '/#/settings',
     h1: 'Settings',
     ready: async (page): Promise<void> => {
-      await expect(page.getByRole('list', { name: 'Sites' }).getByText('FixtureSite', { exact: true })).toBeVisible();
+      const sites = page.getByRole('list', { name: 'Sites' });
+      await expect(sites.getByText('FixtureSite', { exact: true })).toBeVisible();
+      // The dimmed state is ON the page: the known-broken badge renders.
+      await expect(sites.getByText('known broken: cloudflare-loop')).toBeVisible();
     },
   },
 ];
 
 test.beforeEach(async ({ page }: { page: Page }): Promise<void> => {
   await installMockApi(page);
-  await installLongTitleApi(page);
+  await installRealisticApi(page);
+  await page.addInitScript(
+    ([siteId, title]): void => {
+      window.localStorage.setItem('fmd.recent-sites', JSON.stringify([{ id: siteId, name: 'CleanReader' }]));
+      window.localStorage.setItem(
+        'fmd.recent-manga',
+        JSON.stringify([{ moduleId: siteId, url: 'https://fixtures.example/manga/alpha', title }]),
+      );
+    },
+    [SITE_ID, LONG_TITLE] as const,
+  );
 });
+
+/** axe's default rule set (every WCAG 2.0–2.2 A/AA rule plus best
+ * practices; experimental rules off, as axe ships them), reduced to the
+ * serious/critical findings with enough context to act on. */
+async function axeBlocking(page: Page): Promise<string[]> {
+  const results = await new AxeBuilder({ page }).analyze();
+  return results.violations
+    .filter((v): boolean => v.impact === 'serious' || v.impact === 'critical')
+    .map(
+      (v): string =>
+        `${v.id} (${v.impact ?? ''}): ${v.nodes
+          .slice(0, 4)
+          .map((n): string => `${n.target.join(' ')} → ${n.html.slice(0, 160)} [${(n.failureSummary ?? '').replace(/\s+/g, ' ').slice(0, 200)}]`)
+          .join(' ;; ')}`,
+    );
+}
 
 /** Width of the widest element that sticks out past the viewport, for a
  * readable failure message (the assertion itself is scrollWidth). */
@@ -348,18 +440,7 @@ for (const theme of ['dark', 'light'] as const) {
           await check(h1).toHaveText(pageCase.h1);
           await check(page, `${at}: page-specific document title`).toHaveTitle(`${pageCase.tab ?? pageCase.h1} · FMD Web`);
 
-          // axe's default rule set: every WCAG 2.0–2.2 A/AA rule plus best
-          // practices (experimental rules stay off, as axe ships them).
-          const results = await new AxeBuilder({ page }).analyze();
-          const blocking = results.violations
-            .filter((v): boolean => v.impact === 'serious' || v.impact === 'critical')
-            .map(
-              (v): string =>
-                `${v.id} (${v.impact ?? ''}): ${v.nodes
-                  .slice(0, 4)
-                  .map((n): string => `${n.target.join(' ')} → ${n.html.slice(0, 160)} [${(n.failureSummary ?? '').replace(/\s+/g, ' ').slice(0, 200)}]`)
-                  .join(' ;; ')}`,
-            );
+          const blocking = await axeBlocking(page);
           check(blocking, `${at}: axe serious/critical violations`).toEqual([]);
 
           // Skip link: the FIRST tab stop, visible when focused, and it
@@ -376,6 +457,179 @@ for (const theme of ['dark', 'light'] as const) {
             .toBe(true);
           check(await page.evaluate((): string => location.hash)).toBe(hashBefore);
         }
+      });
+    }
+  });
+}
+
+/**
+ * OVERLAYS (round 2, PR #23 review): every dialog, menu, sheet and
+ * popover the app opens, axe-checked WHILE OPEN, in both themes, at the
+ * project's first width (390 touch / 1280 desktop). The live review found
+ * a critical violation in the palette and a label-in-name failure in the
+ * Favorites menu that page-at-rest scans never see.
+ */
+interface OverlayCase {
+  readonly name: string;
+  readonly route: string;
+  /** Touch-only or hover-only surfaces. */
+  readonly only?: 'mobile' | 'desktop';
+  readonly open: (page: Page) => Promise<void>;
+  readonly content: (page: Page) => ReturnType<Page['getByRole']>;
+}
+
+const SITE_ROUTE = `/#/browse?site=${SITE_ID}`;
+const DONE_JOB = JOBS[4]?.id ?? '';
+const FAILED_JOB = JOBS[1]?.id ?? '';
+
+const OVERLAYS: readonly OverlayCase[] = [
+  {
+    name: 'command palette (recents + site hits + actions)',
+    route: '/#/browse',
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: /open command palette/i }).click();
+      await page.getByTestId('palette-input').fill('e');
+    },
+    content: (page) => page.getByRole('dialog'),
+  },
+  {
+    name: 'favorites row menu',
+    route: '/#/favorites',
+    open: async (page): Promise<void> => {
+      await page.getByTestId(`favorite-menu-${FAVORITE.id}`).click();
+    },
+    content: (page) => page.getByTestId(`favorite-menu-content-${FAVORITE.id}`),
+  },
+  {
+    name: 'favorites check-scope menu',
+    route: '/#/favorites',
+    open: async (page): Promise<void> => {
+      await page.getByTestId('check-scope-trigger').click();
+    },
+    content: (page) => page.getByTestId('check-scope-menu'),
+  },
+  {
+    name: 'Transfer site dialog',
+    route: '/#/favorites',
+    open: async (page): Promise<void> => {
+      await page.getByTestId(`favorite-menu-${FAVORITE.id}`).click();
+      await page.getByTestId(`favorite-menu-transfer-${FAVORITE.id}`).click();
+    },
+    content: (page) => page.getByRole('dialog').filter({ hasText: 'Transfer site' }),
+  },
+  {
+    name: 'Change save-to dialog',
+    route: '/#/favorites',
+    open: async (page): Promise<void> => {
+      await page.getByTestId(`favorite-menu-${FAVORITE.id}`).click();
+      await page.getByTestId(`favorite-menu-saveto-${FAVORITE.id}`).click();
+    },
+    content: (page) => page.getByRole('dialog').filter({ hasText: 'Change save-to' }),
+  },
+  {
+    name: 'Unfollow confirm dialog',
+    route: '/#/favorites',
+    open: async (page): Promise<void> => {
+      await page.getByTestId(`favorite-menu-${FAVORITE.id}`).click();
+      await page.getByTestId(`favorite-menu-delete-${FAVORITE.id}`).click();
+    },
+    content: (page) => page.getByRole('alertdialog').or(page.getByRole('dialog')),
+  },
+  {
+    name: 'Import list dialog',
+    route: '/#/favorites',
+    open: async (page): Promise<void> => {
+      await page.getByTestId('import-list-button').click();
+    },
+    content: (page) => page.getByRole('dialog'),
+  },
+  {
+    name: 'catalog row menu',
+    route: SITE_ROUTE,
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: `Actions for ${LONG_TITLE}` }).click();
+    },
+    content: (page) => page.getByTestId('entry-row-menu'),
+  },
+  {
+    name: 'metadata popover (touch: row menu → Details)',
+    route: SITE_ROUTE,
+    only: 'mobile',
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: `Actions for ${LONG_TITLE}` }).tap();
+      await page.getByTestId('menu-show-details').tap();
+    },
+    content: (page) => page.getByTestId('entry-metadata'),
+  },
+  {
+    name: 'metadata hover card (desktop: row hover)',
+    route: SITE_ROUTE,
+    only: 'desktop',
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: new RegExp(`^${LONG_TITLE.slice(0, 20)}`) }).first().hover();
+    },
+    content: (page) => page.getByTestId('entry-metadata'),
+  },
+  {
+    name: 'site picker Filters sheet',
+    route: '/#/browse?sites=1',
+    only: 'mobile',
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: 'Filters' }).tap();
+    },
+    content: (page) => page.getByRole('dialog'),
+  },
+  {
+    name: 'catalog Filters sheet',
+    route: SITE_ROUTE,
+    only: 'mobile',
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: 'Filters' }).tap();
+    },
+    content: (page) => page.getByRole('dialog'),
+  },
+  {
+    name: 'job row menu (done job)',
+    route: '/#/downloads',
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: `Actions for job ${DONE_JOB}` }).click();
+    },
+    content: (page) => page.getByTestId(`job-menu-${DONE_JOB}`),
+  },
+  {
+    name: 'job row menu (failed job)',
+    route: '/#/downloads',
+    open: async (page): Promise<void> => {
+      await page.getByRole('button', { name: `Actions for job ${FAILED_JOB}` }).click();
+    },
+    content: (page) => page.getByTestId(`job-menu-${FAILED_JOB}`),
+  },
+  {
+    name: 'delete-completed confirm dialog',
+    route: '/#/downloads',
+    open: async (page): Promise<void> => {
+      await page.getByTestId('delete-completed').click();
+    },
+    content: (page) => page.getByTestId('delete-completed-dialog'),
+  },
+];
+
+for (const theme of ['dark', 'light'] as const) {
+  test.describe(`overlays theme=${theme}`, (): void => {
+    for (const overlay of OVERLAYS) {
+      test(`${overlay.name}: axe clean while open`, async ({ page, isMobile }): Promise<void> => {
+        test.skip(overlay.only === 'mobile' && !isMobile, 'touch-only surface');
+        test.skip(overlay.only === 'desktop' && isMobile, 'hover-only surface');
+        await page.addInitScript((t): void => {
+          window.localStorage.setItem('fmd-web-theme', t);
+        }, theme);
+        await page.goto(overlay.route);
+        await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`));
+        await expect(page.locator('h1')).toBeVisible();
+        await overlay.open(page);
+        await expect(overlay.content(page).first()).toBeVisible();
+        await page.waitForTimeout(450); // enter animations settle
+        expect(await axeBlocking(page), `${overlay.name} (${theme}): axe serious/critical violations`).toEqual([]);
       });
     }
   });

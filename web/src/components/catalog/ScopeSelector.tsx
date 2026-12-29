@@ -40,6 +40,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from 'cn';
+import { DIMMED } from '@/components/patterns/dim';
 
 /** Max checkbox rows rendered in the specific-picker panel (454-site
  * registry: type-to-narrow keeps the DOM bounded). */
@@ -139,10 +140,13 @@ export function ScopeSelector(props: {
           >
             {props.preferred.map(
               (row): ReactElement => (
-                <li key={row.id} className={row.unreachable || row.blocked === true ? 'opacity-70' : ''}>
+                <li key={row.id}>
                   <Badge
                     variant="secondary"
-                    className="preferred-chip h-6 gap-1 rounded-full px-2 text-xs"
+                    className={cn(
+                      'preferred-chip h-6 gap-1 rounded-full px-2 text-xs',
+                      row.unreachable || row.blocked === true ? cn(DIMMED, 'border-dashed border-border') : '',
+                    )}
                     data-testid={`preferred-chip-${row.id}`}
                     data-unavailable={row.unreachable || row.blocked === true ? 'true' : undefined}
                     title={

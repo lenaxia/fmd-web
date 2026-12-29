@@ -263,11 +263,12 @@ function FavoriteListRow(props: {
           <DropdownMenuItem
             data-testid={`favorite-menu-check-${favorite.id}`}
             disabled={pending}
-            aria-label={`Check ${label} for new chapters now`}
             onSelect={(): void => props.onCheckNow(favorite)}
           >
             <RefreshCw aria-hidden="true" />
             Check now
+            {/* The series rides after the visible label (WCAG 2.5.3). */}
+            <span className="sr-only">{`: ${label}`}</span>
           </DropdownMenuItem>
           <DropdownMenuCheckboxItem
             data-testid={`favorite-menu-autodownload-${favorite.id}`}
@@ -293,10 +294,10 @@ function FavoriteListRow(props: {
           <DropdownMenuItem
             data-testid={`favorite-menu-check-missing-${favorite.id}`}
             disabled={pending}
-            aria-label={`Check ${label} for missing chapters`}
             onSelect={(): void => props.onCheckMissing(favorite)}
           >
             Check missing chapters
+            <span className="sr-only">{`: ${label}`}</span>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem

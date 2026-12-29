@@ -165,9 +165,22 @@ audit follow-ups) and story 38 (v0.5.0 audit follow-ups, P3).
   44 px tap targets, the **Add by URL** field spans the screen (was 95 px)
   and its preview offers **Open manga page** before following. Accessible
   names now include the visible label (bottom-nav badges, site rows,
-  catalog-state chips, the palette button). A new Playwright gate
-  (`web/e2e/mobile-a11y.spec.ts`, axe-core) checks every page in both
-  themes at 390, 360 and 1280 px.
+  catalog-state chips, the palette button, the Favorites menu's checks,
+  the Inbox **Seen** button). Dimmed rows (known-broken or unreachable
+  sites, de-prioritized results, dead-site Attention rows, excluded
+  filter chips) are dimmed with the muted text color and a dashed
+  outline instead of opacity, which had pushed their text and the
+  "known broken" badge as low as 2.21:1. In the light theme, muted text,
+  the accent and the red are a step darker so every token pair reaches
+  4.5:1 (the "from catalog" badge was 4.39:1). Row menus no longer hide
+  the rest of the page from screen readers while open, and the command
+  palette's group dividers are no longer invalid list children. A new
+  Playwright gate (`web/e2e/mobile-a11y.spec.ts`, axe-core) checks every
+  page in both themes at 390, 360 and 1280 px, plus every menu, dialog,
+  sheet and popover while it is open, on realistic data (known-broken and
+  unreachable sites, every job state, long titles). A unit gate
+  (`web/test/token-contrast.test.ts`) computes every text/background
+  token pair in both themes, including opacity-dimmed containers.
 
 - **Workflow polish: one vocabulary, actionable Inbox/Attention, honest
   first run, SFW starters (story 29, `tsk-visioned-sturgeon-supports`)** —
