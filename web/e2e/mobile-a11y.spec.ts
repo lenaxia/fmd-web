@@ -352,7 +352,7 @@ const PAGES: readonly PageCase[] = [
       const sites = page.getByRole('list', { name: 'Sites' });
       await expect(sites.getByText('FixtureSite', { exact: true })).toBeVisible();
       // The dimmed state is ON the page: the known-broken badge renders.
-      await expect(sites.getByText('known broken: cloudflare-loop')).toBeVisible();
+      await expect(sites.getByText('not working', { exact: true }).first()).toBeVisible();
     },
   },
 ];
@@ -622,6 +622,11 @@ const OVERLAYS: readonly OverlayCase[] = [
     name: 'delete-completed confirm dialog',
     route: '/#/downloads',
     open: async (page): Promise<void> => {
+      // Story 56: on a phone the toolbar folds behind one toggle.
+      const fold = page.getByTestId('downloads-controls-toggle');
+      if (await fold.isVisible()) {
+        await fold.click();
+      }
       await page.getByTestId('delete-completed').click();
     },
     content: (page) => page.getByTestId('delete-completed-dialog'),

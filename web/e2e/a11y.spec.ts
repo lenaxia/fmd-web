@@ -111,7 +111,7 @@ test('Full Browse interaction without a mouse: search → submit → open entry'
 
 test('Theme toggle is keyboard-operable and persists the choice', async ({ page }: { page: Page }): Promise<void> => {
   await page.goto(`/#/downloads`);
-  await expect(page.getByText(/Event stream:/)).toBeVisible();
+  await expect(page.getByText(/Live updates:/)).toBeVisible();
 
   const initial = await page.evaluate((): string => document.documentElement.className);
   const reachedToggle = await tabUntil(page, 'toggle-theme');

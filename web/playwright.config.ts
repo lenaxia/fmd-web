@@ -91,7 +91,7 @@ export default defineConfig({
       // site-install-handoff: the W3 round trip is the owner's daily
       // surface on mobile too (the spec's "runs under BOTH projects").
       testMatch:
-        /(search-home|mobile-parity|mobile-a11y|touch-audit|perf-mobile|arrival-experience|site-install-handoff|onboarding|install-progress-parity)\.spec\.ts/,
+        /(search-home|mobile-parity|mobile-a11y|touch-audit|perf-mobile|arrival-experience|site-install-handoff|onboarding|install-progress-parity|first-screen)\.spec\.ts/,
     },
   ],
 });

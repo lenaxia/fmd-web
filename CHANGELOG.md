@@ -6,6 +6,28 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Mobile/API dry-run polish (story 56, `tsk-lunar-henna-orders`)** — on a
+  phone the content you came for is on the first screen: with results
+  showing, Browse drops its helper line and folds the scope controls and
+  per-site chips behind one **Search options** toggle (the Add-by-URL box
+  moves below the results), and Downloads folds its search, bulk actions
+  and filters behind one **Search and filters** toggle. Settings on a phone
+  shows one section at a time (the section chips switch it; Sites is the
+  default), a site with no stored account is one line until you tap **Add
+  account**, and every Settings control is a 44 px target (the touch audit
+  now checks every section whole, not just the top of the page). Plain
+  words replace developer jargon: **Live updates** instead of "event
+  stream", one **not working** badge instead of `known broken:
+  madara.…` (the flags are in its tooltip), and a vocabulary gate keeps
+  them out. The onboarding's inline links are underlined (they measured
+  1.11:1 against the text around them; the token-contrast test now checks
+  every accent link). The bottom nav shows "Downloads" whole, and a
+  landscape phone gets every top tab and no `Ctrl K` hint. The all-sites
+  search keeps one relevance order across pages (docs/API.md "Order"):
+  each site's catalog streams in the ranking order and the union merges
+  them, so an exact-title match is no longer several pages in. The
+  first-run starters show whether each site actually answered (checked
+  once on that step) instead of "ready" for all three.
 - **Mobile/API dry-run P1s: search pagination, duplicate downloads via an
   absolute link, the install-catalog hand-off, plus key P2s (story 55,
   `tsk-fragrant-steeple-shines`)** — following `nextCursor` on

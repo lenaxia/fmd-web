@@ -251,7 +251,9 @@ function PaletteButton(props: { readonly onOpen: () => void }): ReactElement {
     >
       <Search aria-hidden="true" />
       <span className="hidden text-muted-foreground sm:inline">Search</span>{' '}
-      <kbd className="hidden rounded border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground md:inline-flex">
+      {/* Story 56: a key hint only where a keyboard is the likely
+       * input — never on a touch screen (landscape phones are >= md). */}
+      <kbd className="hidden rounded border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground md:pointer-fine:inline-flex">
         {shortcut}
       </kbd>
     </Button>
@@ -381,7 +383,10 @@ function AppShell(): ReactElement {
             className="flex items-center gap-2 rounded-md py-1 text-sm font-semibold whitespace-nowrap max-md:min-h-touch-target max-md:min-w-touch-target md:py-1"
           >
             <BookOpenText aria-hidden="true" className="size-5 text-primary" />
-            <span className="hidden text-base font-semibold md:block">FMD Web</span>
+            {/* Story 56: the wordmark returns at lg — between md and lg
+             * (landscape phones, small tablets) the six tabs need the
+             * room ("Settings" was clipped to "Set" at 844 px). */}
+            <span className="hidden text-base font-semibold lg:block">FMD Web</span>
           </a>
           <div className="mx-1 hidden h-5 w-px bg-border sm:block" />
           {/* Top tab nav is the >=md surface; below md the shell mounts the

@@ -196,6 +196,8 @@ const TRIGGER_CASES: readonly TriggerCase[] = [
       await installJobs(page, [doneJob()]);
     },
     open: async (page): Promise<void> => {
+      // Story 56: on a phone the toolbar folds behind one toggle.
+      await page.getByTestId('downloads-controls-toggle').tap();
       await page.getByTestId('delete-completed').tap();
     },
     content: (page): Locator => page.getByTestId('delete-completed-dialog'),
@@ -268,8 +270,11 @@ test.beforeEach(async ({ page }: { page: Page }): Promise<void> => {
 });
 
 /** The visible interactive inventory of the CURRENT page state. */
-async function collectTargets(page: Page): Promise<{ selector: string; text: string; w: number; h: number }[]> {
-  return await page.evaluate((): { selector: string; text: string; w: number; h: number }[] => {
+async function collectTargets(
+  page: Page,
+  fullPage = false,
+): Promise<{ selector: string; text: string; w: number; h: number }[]> {
+  return await page.evaluate((wholePage: boolean): { selector: string; text: string; w: number; h: number }[] => {
     const SELECTOR = [
       'button',
       'a[href]',
@@ -311,7 +316,7 @@ async function collectTargets(page: Page): Promise<{ selector: string; text: str
       }
       // Only elements actually inside the viewport band (fixed bottom
       // nav + rendered virtual rows are the real touch surface).
-      if (rect.bottom < 0 || rect.top > window.innerHeight) {
+      if (!wholePage && (rect.bottom < 0 || rect.top > window.innerHeight)) {
         continue;
       }
       out.push({
@@ -322,14 +327,14 @@ async function collectTargets(page: Page): Promise<{ selector: string; text: str
       });
     }
     return out;
-  });
+  }, fullPage);
 }
 
 const TOUCH_MIN = 44;
 const TOLERANCE = 0.5;
 
-async function auditTouchTargets(page: Page, state: string): Promise<void> {
-  const targets = await collectTargets(page);
+async function auditTouchTargets(page: Page, state: string, fullPage = false): Promise<void> {
+  const targets = await collectTargets(page, fullPage);
   expect(
     targets.length,
     `${state}: the audit must actually see interactive elements`,
@@ -381,6 +386,43 @@ test.describe('R3b touch-target audit — 44px floor on every interactive elemen
       await auditTouchTargets(page, routeCase.route);
     });
   }
+});
+
+/**
+ * Story 56 (mobile lens P2-3): the viewport-band audit above only ever
+ * saw the TOP of Settings — the 25 bare 16 px checkboxes and the 16 px
+ * buttons lived further down the 12,000 px page. On a phone Settings now
+ * shows one section at a time, so every section is audited WHOLE (no
+ * viewport band), each opened through its own chip.
+ */
+test.describe('R3b touch-target audit — every Settings section, whole', (): void => {
+  const SECTIONS: readonly string[] = [
+    'websites', 'proxy', 'api-token', 'performance', 'retention', 'filename-policy',
+    'output', 'favorites', 'webhook', 'accounts', 'diagnostics', 'about', 'import',
+  ];
+  for (const section of SECTIONS) {
+    test(`/#/settings?section=${section} — every control in the section >= 44px`, async ({ page }: { page: Page }): Promise<void> => {
+      await page.goto(`/#/settings?section=${section}`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(150);
+      const anchor = page.locator(`#settings-section-${section}`);
+      await expect(anchor).toBeVisible();
+      // ONE section on screen (progressive disclosure): every other
+      // section anchor is hidden.
+      await expect(page.locator('[id^="settings-section-"]:visible')).toHaveCount(1);
+      await auditTouchTargets(page, `settings section ${section}`, true);
+    });
+  }
+
+  test('Settings on a phone is one section long, not one 12,000 px scroll', async ({ page }: { page: Page }): Promise<void> => {
+    await page.goto('/#/settings', { waitUntil: 'networkidle' });
+    await expect(page.locator('#settings-section-websites')).toBeVisible();
+    await expect(page.locator('#settings-section-accounts')).toBeHidden();
+    await page.getByTestId('settings-section-link-accounts').tap();
+    await expect(page).toHaveURL(/section=accounts/);
+    await expect(page.locator('#settings-section-accounts')).toBeVisible();
+    await expect(page.locator('#settings-section-websites')).toBeHidden();
+    await expect(page.getByTestId('settings-section-link-accounts')).toHaveAttribute('aria-current', 'true');
+  });
 });
 
 test.describe('R3 responsive shell — bottom nav <768, top tabs >=768, identical routes', (): void => {

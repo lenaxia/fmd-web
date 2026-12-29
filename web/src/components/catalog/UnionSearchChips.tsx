@@ -135,8 +135,10 @@ export function FacetChips(props: {
     return null;
   }
   return (
+    // Story 56 (first screen): on phones the per-site chips are ONE
+    // swipeable row, never a wall of wrapped rows above the results.
     <div
-      className="mb-2 flex flex-wrap items-center gap-1.5"
+      className="mb-2 flex flex-wrap items-center gap-1.5 max-md:-mx-4 max-md:flex-nowrap max-md:overflow-x-auto max-md:px-4"
       aria-label="Per-site result counts"
       data-testid="search-facets"
     >

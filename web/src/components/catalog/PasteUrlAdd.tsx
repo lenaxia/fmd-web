@@ -395,7 +395,7 @@ export function PasteUrlAdd(): ReactElement {
                     Open manga page
                   </Button>
                   <span className="text-xs text-muted-foreground">
-                    one decision — the scheduler checks for new chapters from here on
+                    Following checks for new chapters automatically
                   </span>
                 </div>
               )}

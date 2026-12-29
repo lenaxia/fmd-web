@@ -18,6 +18,7 @@ import type {
 } from '@fmd/contract';
 import type { FastifyInstance } from 'fastify';
 import type { RegistrationRecord } from '../../src/engine/registry/capabilities.js';
+import { compareRankedEntries, titleMatchTier } from '../../src/api/search-ranking.js';
 import { encodeCursor } from '../../src/api/cursor.js';
 import { dateToJdn } from '../../src/sync/db/jdn.js';
 import { buildApp } from '../../src/api/app.js';
@@ -285,7 +286,18 @@ export class InMemoryCatalogStore implements CatalogStore {
       }
       return genre === '' || entry.genres.toLowerCase().includes(genre);
     });
-    const ordered = [...filtered].sort((a, b): number => (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
+    // Real-store parity (story 56): `order: 'relevance'` streams in the
+    // union's ladder order; the default stays title order here (a store
+    // order that disagrees with the ladder, like FTS rank does).
+    const ordered =
+      query.order === 'relevance'
+        ? [...filtered].sort((a, b): number =>
+            compareRankedEntries(
+              { ...a, site: '', siteName: '', tier: titleMatchTier(query.query ?? '', a.title) },
+              { ...b, site: '', siteName: '', tier: titleMatchTier(query.query ?? '', b.title) },
+            ),
+          )
+        : [...filtered].sort((a, b): number => (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 200);
     const slice = ordered.slice(offset, offset + limit + 1);
     const hasMore = slice.length > limit;

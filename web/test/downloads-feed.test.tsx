@@ -78,7 +78,7 @@ describe('DownloadsPage', (): void => {
       renderWithProviders(<DownloadsPage />, { fetch });
 
       expect(await screen.findByText('Fixture Manga · Chapter 1')).toBeInTheDocument();
-      expect(screen.getByText(/Event stream:/)).toBeInTheDocument();
+      expect(screen.getByText(/Live updates:/)).toBeInTheDocument();
 
       await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
       expect(await screen.findAllByText('Fixture Manga · Chapter 1')).toHaveLength(2);

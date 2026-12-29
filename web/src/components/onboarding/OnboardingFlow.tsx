@@ -37,9 +37,11 @@ import {
 import { SiteRow } from '../SiteRow';
 import { dedupeModulesByName } from '../../state/site-management';
 import { exampleChapterFileName, starterSetSites } from './example-filename';
+import { STARTER_READINESS_LABEL, starterReadiness, useStarterCheck, type StarterReadiness } from './starter-check';
 import { WebhookNotifyForm } from './WebhookNotifyForm';
 import { requestPasteUrlFocus } from '../../state/paste-url-arm';
 import { navigate, replaceRoute, routeToHash, type Route } from '../../router';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from 'cn';
@@ -65,6 +67,20 @@ export function parseOnboardingStep(raw: string | undefined): OnboardingStep {
  * 'Installing the <site> site catalog…' toast, WS phase progress and
  * terminal states as everywhere else; the step never batches installs
  * behind its own UI. */
+/** The starter row's state chip: real reachability in words. */
+function StarterReadinessChip(props: { readonly readiness: StarterReadiness }): ReactElement {
+  const failed = props.readiness === 'blocked' || props.readiness === 'unreachable';
+  return (
+    <Badge
+      variant={failed ? 'destructive' : 'secondary'}
+      className="starter-readiness"
+      data-testid="starter-readiness"
+    >
+      {STARTER_READINESS_LABEL[props.readiness]}
+    </Badge>
+  );
+}
+
 function SitesStep(props: { readonly onDone: () => void }): ReactElement {
   const modules = useModules();
   const preferred = usePreferredSites();
@@ -77,10 +93,20 @@ function SitesStep(props: { readonly onDone: () => void }): ReactElement {
     [modules.data],
   );
   const starter = useMemo((): readonly ModuleSummaryT[] => starterSetSites(registry), [registry]);
-  // The intro states what the rows below actually show (ux-desktop D-11):
-  // the first-run bootstrap usually installed the starters already, so
-  // their rows read 'ready' and carry no Install button.
-  const startersReady: boolean = starter.length > 0 && starter.every((module): boolean => module.catalogInstalled);
+  // The intro states what the rows below actually show (ux-desktop D-11).
+  // Story 56: 'ready' is a SITE fact, not just a catalog one — each
+  // never-checked starter is checked once (starter-check.ts), and a
+  // starter reads 'ready' only when its catalog is installed AND it
+  // answered; blocked / unreachable starters say so.
+  const checking = useStarterCheck(starter);
+  const readiness = new Map(
+    starter.map((module): [string, StarterReadiness] => [module.id, starterReadiness(module, checking.has(module.id))]),
+  );
+  const readyCount: number = [...readiness.values()].filter((r): boolean => r === 'ready').length;
+  const failedCount: number = [...readiness.values()].filter(
+    (r): boolean => r === 'blocked' || r === 'unreachable',
+  ).length;
+  const startersReady: boolean = starter.length > 0 && readyCount === starter.length;
 
   const lowered = needle.trim().toLowerCase();
   const matches = useMemo(
@@ -120,8 +146,12 @@ function SitesStep(props: { readonly onDone: () => void }): ReactElement {
       <h3 className="text-lg font-semibold">Pick your sites</h3>
       <p className="mt-1 text-sm text-muted-foreground" data-testid="onboarding-sites-intro">
         {startersReady
-          ? 'The popular starters below were installed during first-run setup and are ready to search. To add another site, search for it below and use its Install catalog button; searches cover the site as soon as its catalog lands.'
-          : 'Sites without a catalog show an Install catalog button: it runs the same install you get everywhere else, and searches cover the site as soon as its catalog lands.'}{' '}
+          ? 'The popular starters below were installed during first-run setup and answered a check, so they are ready to search. To add another site, search for it below and use its Install catalog button; searches cover the site as soon as its catalog lands.'
+          : failedCount > 0
+            ? `${String(readyCount)} of ${String(starter.length)} starters answered a check from this server; the others are marked below (a site blocked by an anti-bot challenge needs a bypass, an unreachable one may need a proxy — Settings → Proxy). Search for another site below and use its Install catalog button.`
+            : starter.length > 0 && starter.every((module): boolean => module.catalogInstalled)
+              ? 'The popular starters below were installed during first-run setup; the label next to a starter says whether that site answers from this server. To add another site, search for it below and use its Install catalog button.'
+              : 'Sites without a catalog show an Install catalog button: it runs the same install you get everywhere else, and searches cover the site as soon as its catalog lands.'}{' '}
         Star the sites you follow most; those become your preferred sites (prune them any time from Browse).
       </p>
 
@@ -147,11 +177,16 @@ function SitesStep(props: { readonly onDone: () => void }): ReactElement {
               </li>
             ) : (
               starter.map((module): ReactElement => (
-                <li key={module.id} data-testid={`onboarding-site-${module.id}`}>
+                <li
+                  key={module.id}
+                  data-testid={`onboarding-site-${module.id}`}
+                  data-readiness={readiness.get(module.id)}
+                >
                   <SiteRow
                     module={module}
                     isPreferred={preferredIds.has(module.id)}
                     {...(setPreferred.isPending ? {} : { onTogglePreferred })}
+                    stateChip={<StarterReadinessChip readiness={readiness.get(module.id) ?? 'not-checked'} />}
                   />
                 </li>
               ))
@@ -235,7 +270,7 @@ function SitesStep(props: { readonly onDone: () => void }): ReactElement {
       </div>
       <p className="mt-3 text-sm">
         <a
-          className="text-primary underline-offset-2 hover:underline"
+          className="text-primary underline underline-offset-2"
           href={routeToHash('settings', { section: 'import' })}
           data-testid="onboarding-import-escape"
         >
@@ -322,7 +357,7 @@ function FilesStep(props: { readonly onDone: () => void }): ReactElement {
         <FolderTree aria-hidden="true" className="mr-1 inline size-4" />
         {checkCadenceText(settings.data?.favorites)} Change it in{' '}
         <a
-          className="text-primary underline-offset-2 hover:underline"
+          className="text-primary underline underline-offset-2"
           href={routeToHash('settings', { section: 'favorites' })}
           data-testid="onboarding-cadence-link"
         >

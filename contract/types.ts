@@ -791,6 +791,15 @@ export interface CatalogSearchQuery {
   readonly page?: number;
   /** Page size (default 20, clamped to a bounded maximum). */
   readonly limit?: number;
+  /**
+   * Row order (story 56). Absent = the store's FTS rank order (bm25;
+   * jdn DESC without a free-text query). `'relevance'` = the all-sites
+   * union's ranking ladder (exact → prefix → word → substring → filter
+   * tier, de-prioritized rows last, chapter count DESC, canonical
+   * title, link), so a site's stream agrees with the order the union
+   * merges by and the union's pages stay in relevance order.
+   */
+  readonly order?: 'relevance';
   /** Filter on the exact `status` column value (§10 search params). */
   readonly status?: string;
   /** Filter: `genres` must contain this token (FTS secondary match). */

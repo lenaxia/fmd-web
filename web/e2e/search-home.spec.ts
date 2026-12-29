@@ -168,7 +168,12 @@ test('typing yields union results with Website badges; a facet chip narrows into
   // The URL carries q (shareable, replace-not-push while typing).
   await expect(page).toHaveURL(/#\/browse\?q=que$/);
 
-  // Facet chip narrows into that site's browse context carrying q.
+  // Facet chip narrows into that site's browse context carrying q (on
+  // a phone the chips ride inside the folded search options, story 56).
+  const fold = page.getByTestId('search-options-toggle');
+  if (await fold.isVisible()) {
+    await fold.click();
+  }
   await page.getByRole('button', { name: /FixtureSite\s*2/ }).click();
   await expect(page).toHaveURL(new RegExp(`site=${MODULE_ID}`));
   await expect(page).toHaveURL(/q=que/);

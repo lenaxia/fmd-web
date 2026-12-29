@@ -68,8 +68,12 @@ export function BottomTabNav(props: {
                 data-testid={`bottom-nav-${destination.name}`}
                 aria-current={props.current === destination.name ? 'page' : undefined}
                 className={cn(
-                  'flex min-h-touch-target flex-col items-center justify-center gap-0.5 px-1 py-1.5',
-                  'text-[11px] font-medium text-muted-foreground transition-colors',
+                  // Story 56: the label owns the whole column (px-0,
+                  // tight tracking) — "Downloads" was truncated to
+                  // "Downlo…" at 360 and 390 px; below 380 px the label
+                  // steps down to 10 px so the full word always fits.
+                  'flex min-h-touch-target min-w-0 flex-col items-center justify-center gap-0.5 px-0 py-1.5',
+                  'text-[11px] font-medium tracking-tight text-muted-foreground transition-colors max-[379px]:text-[10px]',
                   'aria-[current=page]:text-primary',
                 )}
               >
@@ -91,7 +95,7 @@ export function BottomTabNav(props: {
                     />
                   ) : null}
                 </span>
-                <span className="max-w-full truncate">{destination.label}</span>
+                <span className="max-w-full truncate" data-testid="bottom-nav-label">{destination.label}</span>
                 {/* The count rides the name as hidden text AFTER the
                  * visible label (WCAG 2.5.3 label-in-name), not as an
                  * aria-label that would replace it. */}

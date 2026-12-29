@@ -188,7 +188,7 @@ describe('Settings page: proxy section + module capability badges + override', (
 
     // the §5.10 badge surface: requires browser + known-broken flag
     expect(await screen.findByTitle(/browser\/antibot sidecar profile/)).toHaveTextContent('needs browser');
-    expect(screen.getByTitle(/madara\.run_html_load/)).toHaveTextContent('known broken: madara.run_html_load');
+    expect(screen.getByTitle(/madara\.run_html_load/)).toHaveTextContent('not working');
     // the proxy section is on the page
     expect(screen.getByRole('region', { name: 'Proxy settings' })).toBeInTheDocument();
 

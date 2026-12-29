@@ -210,6 +210,17 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/search?q=alpha&scope=prefer
 curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/search?q=alpha&sites=<id1>&sites=<id2>" | jq '.scope'
 ```
 
+**Order** — one relevance order over the whole walk, not just within a page.
+Rows are ranked by: how the title matches `q` (`relevance.tier`: `exact`, then
+`prefix`, `word-boundary`, `substring`, and `filter` for rows matched only through
+summary, genres or alternative titles), healthy rows before de-prioritized ones
+(`relevance.deprioritized`: no chapters, or status "Updating"), more chapters
+first, then site name, site id, title and link. Concatenating every page gives
+that order: a later page never serves a row that outranks one on an earlier page,
+and the same query and filters always give the same sequence. Through 0.6.0 each
+page was ordered but the walk was not, so an exact-title match on one site could
+first appear several pages in, behind summary-only matches from the others.
+
 ### Preferred sites — the global allowlist
 
 ```bash

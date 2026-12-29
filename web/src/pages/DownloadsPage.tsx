@@ -40,6 +40,8 @@ import { useRoute } from '../state/use-route';
 import { EmptyState } from '@/components/patterns/EmptyState';
 import { ErrorBanner } from '@/components/patterns/ErrorBanner';
 import { ListPanel } from '@/components/patterns/ListPanel';
+import { MOBILE_QUERY, MobileDisclosure } from '@/components/patterns/MobileDisclosure';
+import { useMediaQuery } from '@/state/use-media-query';
 import { PageHeader } from '@/components/patterns/PageHeader';
 import { StatPill } from '@/components/patterns/StatPill';
 import { Button } from '@/components/ui/button';
@@ -64,21 +66,23 @@ function WsStatusLine(props: {
   reconnectAttempt: number;
   resyncCount: number;
 }): ReactElement {
+  // Story 56 (plain words): the transport is not the user's concern —
+  // "live updates", never "event stream" / "missed-event window".
   const label =
     props.status === 'open'
-      ? 'Live'
+      ? 'On'
       : props.status === 'backfilling'
-        ? 'Backfilling missed events…'
+        ? 'Catching up…'
         : props.status === 'reconnecting'
           ? `Reconnecting (attempt ${props.reconnectAttempt + 1})…`
           : props.status === 'connecting'
             ? 'Connecting…'
             : 'Offline';
   return (
-    <p className="ws-status mb-4 text-sm text-muted-foreground" aria-live="polite">
+    <p className="ws-status mb-4 max-md:mb-0 text-sm text-muted-foreground" aria-live="polite">
       <StatPill className="mb-0">
-        Event stream: <strong className="font-semibold text-foreground">{label}</strong>
-        {props.resyncCount > 0 ? ' · resynced after missed-event window' : ''}
+        Live updates: <strong className="font-semibold text-foreground">{label}</strong>
+        {props.resyncCount > 0 ? ' · caught up after a connection gap' : ''}
       </StatPill>
     </p>
   );
@@ -155,6 +159,13 @@ export function DownloadsPage(): ReactElement {
   // [UX-AUDIT D-3] the bulk-delete confirm names the exact row count.
   const completedCount = rows.filter((job): boolean => job.state === 'done').length;
 
+  const isMobile = useMediaQuery(MOBILE_QUERY);
+  const wsStatus = (
+    <WsStatusLine status={feed.status} reconnectAttempt={feed.reconnectAttempt} resyncCount={feed.resyncCount} />
+  );
+  const activeFilterCount: number =
+    filters.states.length + (filters.q !== '' ? 1 : 0) + (filters.window !== '' ? 1 : 0);
+
   const onAction = (jobId: string, type: Parameters<typeof action.mutate>[0]['type']): void => {
     void action
       .mutateAsync({ jobId, type })
@@ -172,27 +183,38 @@ export function DownloadsPage(): ReactElement {
     <section aria-label="Downloads">
       <PageHeader
         title="Downloads"
-        description="Job queue with live progress over the event stream."
+        description="Your downloads, with live progress."
+        descriptionDesktopOnly
       />
 
       <div className="mb-4">
         <DownloadsViewTabs view="queue" />
       </div>
 
-      <WsStatusLine status={feed.status} reconnectAttempt={feed.reconnectAttempt} resyncCount={feed.resyncCount} />
+      {isMobile ? null : wsStatus}
 
-      <JobsToolbar
-        q={qDraft}
-        onQ={setQDraft}
-        onBulk={onBulk}
-        bulkPending={bulk.isPending}
-        hasCompleted={hasCompleted}
-        completedCount={completedCount}
-        confirmOpen={confirmBulkDelete}
-        onConfirmOpen={setConfirmBulkDelete}
-      />
+      {/* Story 56 (first screen): on phones the search, bulk actions and
+       * filter chips fold behind one toggle so the first job row sits
+       * high on the first screen, not at its bottom edge. */}
+      <MobileDisclosure
+        label="Search and filters"
+        summary={activeFilterCount > 0 ? `${String(activeFilterCount)} on` : undefined}
+        testId="downloads-controls"
+        aside={isMobile ? wsStatus : undefined}
+      >
+        <JobsToolbar
+          q={qDraft}
+          onQ={setQDraft}
+          onBulk={onBulk}
+          bulkPending={bulk.isPending}
+          hasCompleted={hasCompleted}
+          completedCount={completedCount}
+          confirmOpen={confirmBulkDelete}
+          onConfirmOpen={setConfirmBulkDelete}
+        />
 
-      <JobFilters filters={filters} onChange={setFilters} />
+        <JobFilters filters={filters} onChange={setFilters} />
+      </MobileDisclosure>
 
       {jobs.isError ? <ErrorBanner error={jobs.error} /> : null}
       {action.isError ? <ErrorBanner error={action.error} /> : null}

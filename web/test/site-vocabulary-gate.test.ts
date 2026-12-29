@@ -471,6 +471,73 @@ describe('workflow-vocabulary gate (I1 pairs: follow · download · adult)', ():
   });
 });
 
+/**
+ * Developer-jargon gate (story 56, mobile lens P2-5 — extends story 29's
+ * pair scan): words for the plumbing, not the user's task, must not
+ * reach rendered copy. Each rule names what the screen says instead.
+ * The same AST walk as the pair scan (comments, machine attributes and
+ * URL vocabulary are invisible; template literals match as one text).
+ */
+const JARGON_RULES: readonly { readonly say: string; readonly re: RegExp }[] = [
+  { say: "'Live updates' (the transport is not the user's concern)", re: /\bevent[ -]stream\b/i },
+  { say: "'caught up after a connection gap'", re: /\bmissed[- ]event\b/i },
+  { say: "'not working' (the raw registry flag belongs in the tooltip)", re: /\bknown broken:/i },
+  { say: 'what the user gets (no internal design vocabulary)', re: /\bone decision\b/i },
+];
+
+function jargonViolations(file: string, source: string): string[] {
+  const out: string[] = [];
+  for (const visible of visibleTextsOfSource(file, source, 'pairs')) {
+    for (const rule of JARGON_RULES) {
+      if (rule.re.test(visible.text)) {
+        out.push(
+          `${visible.file.replace(srcRoot, 'src')}:${String(visible.line)}: ${JSON.stringify(visible.text.trim().slice(0, 90))} — say ${rule.say}.`,
+        );
+      }
+    }
+  }
+  return out;
+}
+
+describe('developer-jargon gate (story 56: plain words on user screens)', (): void => {
+  it('no user-visible string uses plumbing vocabulary', (): void => {
+    const violations: string[] = [];
+    for (const file of sourceFiles(srcRoot)) {
+      violations.push(...jargonViolations(file, readFileSync(file, 'utf8')));
+    }
+    expect(violations, `developer jargon in user-visible copy:\n${violations.join('\n')}`).toEqual([]);
+  });
+
+  it('the rules bite on the lens quotes, and leave the plain replacements alone', (): void => {
+    const quotes: readonly string[] = [
+      'Job queue with live progress over the event stream.',
+      'Event stream: Live · resynced after missed-event window',
+      'known broken: madara.run_html_load',
+      'one decision — the scheduler checks for new chapters from here on',
+    ];
+    for (const quote of quotes) {
+      expect(JARGON_RULES.some((rule): boolean => rule.re.test(quote)), quote).toBe(true);
+    }
+    const plain: readonly string[] = [
+      'Your downloads, with live progress.',
+      'Live updates: On · caught up after a connection gap',
+      'not working',
+      'Following checks for new chapters automatically',
+      'Known broken upstream; opening it is disabled until an upstream fix lands.',
+    ];
+    for (const text of plain) {
+      expect(JARGON_RULES.some((rule): boolean => rule.re.test(text)), text).toBe(false);
+    }
+  });
+
+  it('a planted jargon label is caught; comments are not copy', (): void => {
+    const bad = "export const X = (): JSX.Element => <p>Event stream: {label}</p>;";
+    const good = "// the event stream feeds this\nexport const X = (): JSX.Element => <p>Live updates: {label}</p>;";
+    expect(jargonViolations('planted.tsx', bad).length).toBeGreaterThan(0);
+    expect(jargonViolations('planted.tsx', good)).toEqual([]);
+  });
+});
+
 describe('site-vocabulary gate (I1: one concept one word — the word is site)', (): void => {
   it('no user-visible string says website/module/source where the concept is a site', (): void => {
     const violations: string[] = [];

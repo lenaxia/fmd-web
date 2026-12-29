@@ -36,8 +36,10 @@ describe('CapabilityBadges component', (): void => {
         })}
       />,
     );
-    expect(screen.getByTitle('Known upstream regression: ehentai-image')).toHaveTextContent('known broken: ehentai-image');
-    expect(screen.getByTitle('Known upstream regression: tapas-cloudflare')).toHaveTextContent('known broken: tapas-cloudflare');
+    // Story 56: ONE plain-words badge; the raw flags ride the tooltip.
+    expect(screen.getAllByText('not working')).toHaveLength(1);
+    expect(screen.getByTitle(/ehentai-image, tapas-cloudflare/)).toHaveTextContent('not working');
+    expect(screen.queryByText(/known broken:/)).toBeNull();
     expect(screen.getByTitle(/browser\/antibot sidecar profile/)).toHaveTextContent('needs browser');
     expect(screen.getByTitle(/shells out to a subprocess/)).toHaveTextContent('subprocess');
     expect(screen.getByTitle(/python-gated bypass/)).toHaveTextContent('bypass-gated');
@@ -88,7 +90,7 @@ describe('Settings page module list (badges over the API)', (): void => {
     renderWithProviders(<SettingsPage />, { fetch });
 
     expect(await screen.findByText('BrowserSite')).toBeInTheDocument();
-    expect(screen.getByText('known broken: cloudflare-loop')).toBeInTheDocument();
+    expect(screen.getByTitle(/cloudflare-loop/)).toHaveTextContent('not working');
     expect(screen.getByText('needs browser')).toBeInTheDocument();
     expect(screen.queryByText('subprocess')).not.toBeInTheDocument();
 

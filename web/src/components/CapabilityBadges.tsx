@@ -10,15 +10,25 @@ import type { ReactElement } from 'react';
 import type { ModuleSummaryT } from '../api/hooks';
 import { Badge } from '@/components/ui/badge';
 
+/** The known-broken badge's tooltip: what it means, then the raw flags. */
+export function knownBrokenTitle(flags: readonly string[]): string {
+  return `Known problem in this site's adapter, so it fails until an upstream fix lands (${flags.join(', ')})`;
+}
+
 export function CapabilityBadges(props: { module: ModuleSummaryT }): ReactElement {
   const caps = props.module.capabilities;
   return (
     <ul className="badge-list flex list-none flex-wrap items-center gap-1 p-0" aria-label={`Capability flags for ${props.module.name}`}>
-      {caps.known_broken_flags.map((flag): ReactElement => (
-        <li key={`broken-${flag}`}>
-          <Badge variant="destructive" className="badge-broken" title={`Known upstream regression: ${flag}`}>known broken: {flag}</Badge>
+      {/* Story 56 (plain words): ONE "not working" badge; the raw
+       * registry flags (madara.run_html_load…) are the detail, in the
+       * tooltip — never the label. */}
+      {caps.known_broken_flags.length > 0 ? (
+        <li>
+          <Badge variant="destructive" className="badge-broken" title={knownBrokenTitle(caps.known_broken_flags)}>
+            not working
+          </Badge>
         </li>
-      ))}
+      ) : null}
       {caps.requires_browser ? (
         <li>
           <Badge variant="secondary" className="badge-capability" title="Site requires the browser/antibot sidecar profile">needs browser</Badge>

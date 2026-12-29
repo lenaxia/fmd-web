@@ -35,10 +35,15 @@ import type {
 } from '@fmd/contract';
 import { probeCatalogFile, type CatalogProbe } from './integrity.js';
 import { dateToJdn } from './jdn.js';
+// The union's ranking ladder (pure functions): the relevance stream
+// must sort by EXACTLY the comparator the union merges by.
+import { canonicalTitle, compareRankedEntries, titleMatchTier } from '../../api/search-ranking.js';
 
 /** Page bounds (§10 `page=` / FTS cursors). */
 export const CATALOG_PAGE_DEFAULT = 20;
 export const CATALOG_PAGE_MAX = 200;
+/** Relevance-order cache entries (one per recent catalog × query). */
+const RELEVANCE_ORDER_CACHE = 32;
 
 /** Module IDs are 32-hex (§5); anything else is refused (path safety). */
 export function isValidCatalogId(id: string): boolean {
@@ -145,6 +150,8 @@ export class CatalogFileStore implements CatalogStore {
   private readonly dataDir: string;
   private readonly catalogHandles: Map<ModuleId, CatalogHandle> = new Map();
   private readonly sidecarHandles: Map<ModuleId, SidecarHandle> = new Map();
+  /** Story 56: sorted relevance rowids per (catalog sha, query) — insertion-ordered LRU. */
+  private readonly relevanceOrders: Map<string, readonly number[]> = new Map();
   private readonly verified: Map<ModuleId, string> = new Map();
   /** Bumped on every install receipt and every invalidation (see revision()). */
   private installRevision = 0;
@@ -388,7 +395,7 @@ export class CatalogFileStore implements CatalogStore {
     // rejected, never silently re-paged (pagination stays
     // deterministic).
     const { limit, offset, cursor } = decodeSearchCursor(query);
-    if (cursor !== undefined && !searchCursorMatches(cursor, match, genre, filters)) {
+    if (cursor !== undefined && !searchCursorMatches(cursor, match, genre, filters, query.order === 'relevance' ? 'relevance' : undefined)) {
       throw new Error('cursor does not match the issued query');
     }
     const genreFilter: string =
@@ -399,6 +406,18 @@ export class CatalogFileStore implements CatalogStore {
     const rowFilters: { sql: string; params: readonly (string | number)[] } =
       composeRowFilters(filters);
     const withMatch: boolean = fullMatch !== undefined;
+    const relevance: boolean = query.order === 'relevance';
+    if (relevance) {
+      return this.searchByRelevance(catalogId, sidecar, {
+        rawQ,
+        fullMatch,
+        rowFilters,
+        limit,
+        offset,
+        cursorFor: (next: number): string =>
+          encodeSearchCursor(match ?? '', next, genre ?? '', filters, 'relevance'),
+      });
+    }
     const sql: string = `
       SELECT e."link" AS link, e."title" AS title, e."alttitles" AS alttitles,
              e."authors" AS authors, e."artists" AS artists, e."genres" AS genres,
@@ -425,6 +444,104 @@ export class CatalogFileStore implements CatalogStore {
       };
     }
     return page;
+  }
+
+  /**
+   * Story 56 — the RELEVANCE stream (`order: 'relevance'`): the matched
+   * rows in the all-sites union's ladder order (search-ranking.ts —
+   * tier, de-prioritized last, chapter count, canonical title, link),
+   * so every site's stream agrees with the comparator the union merges
+   * by. That agreement is what makes the union's cross-page order a
+   * true merge: a row a later page serves can never outrank a row an
+   * earlier page served (FTS bm25 rank, the default order, put an
+   * exact-title "One Piece" behind pages of summary-only matches).
+   *
+   * The ladder is a JS comparator (Unicode punctuation stripping, the
+   * same tier rules), so the order is computed here over the matched
+   * rows' SORT FIELDS only — never their summaries — and the page's
+   * full rows are then read by rowid. Bounded: O(matches) small tuples,
+   * the sorted rowids cached per (catalog sha, query) so a cursor walk
+   * sorts once, not once per page.
+   */
+  private searchByRelevance(
+    catalogId: ModuleId,
+    sidecar: SidecarHandle,
+    req: {
+      readonly rawQ: string;
+      readonly fullMatch: string | undefined;
+      readonly rowFilters: { sql: string; params: readonly (string | number)[] };
+      readonly limit: number;
+      readonly offset: number;
+      readonly cursorFor: (next: number) => string;
+    },
+  ): CatalogPage {
+    const withMatch: boolean = req.fullMatch !== undefined;
+    const params: (string | number)[] = withMatch ? [req.fullMatch as string] : [];
+    params.push(...req.rowFilters.params);
+    const key: string = JSON.stringify([catalogId, sidecar.dbSha, req.rawQ, req.fullMatch ?? null, req.rowFilters.sql, params]);
+    let order: readonly number[] | undefined = this.relevanceOrders.get(key);
+    if (order !== undefined) {
+      // LRU touch: re-insert as the newest entry.
+      this.relevanceOrders.delete(key);
+      this.relevanceOrders.set(key, order);
+    } else {
+      const keys = sidecar.db
+        .prepare(
+          `SELECT e.rowid AS rid, e."title" AS title, e."numchapter" AS numchapter,
+                  e."status" AS status, e."link" AS link
+           ${withMatch ? 'FROM search_index s JOIN entry e ON e.rowid = s.rowid' : 'FROM entry e'}
+           ${withMatch ? 'WHERE search_index MATCH ?' : 'WHERE 1=1'}${req.rowFilters.sql}`,
+        )
+        .all(...params) as { rid: number; title: string | null; numchapter: number | null; status: string | null; link: string }[];
+      const ranked = keys.map((row) => {
+        const title: string = row.title ?? '';
+        return {
+          rid: row.rid,
+          entry: {
+            title,
+            numChapter: row.numchapter ?? 0,
+            status: row.status ?? '',
+            site: '',
+            siteName: '',
+            link: row.link,
+            tier: titleMatchTier(req.rawQ, title),
+            canonical: canonicalTitle(title),
+          },
+        };
+      });
+      ranked.sort((a, b): number => compareRankedEntries(a.entry, b.entry));
+      order = ranked.map((row): number => row.rid);
+      this.relevanceOrders.set(key, order);
+      while (this.relevanceOrders.size > RELEVANCE_ORDER_CACHE) {
+        const oldest: string | undefined = this.relevanceOrders.keys().next().value;
+        if (oldest === undefined) {
+          break;
+        }
+        this.relevanceOrders.delete(oldest);
+      }
+    }
+    const slice: readonly number[] = order.slice(req.offset, req.offset + req.limit);
+    const rows: CatalogRow[] =
+      slice.length === 0
+        ? []
+        : (sidecar.db
+            .prepare(
+              `SELECT e.rowid AS rid, e."link" AS link, e."title" AS title, e."alttitles" AS alttitles,
+                      e."authors" AS authors, e."artists" AS artists, e."genres" AS genres,
+                      e."status" AS status, e."summary" AS summary,
+                      e."numchapter" AS numchapter, e."jdn" AS jdn
+               FROM entry e WHERE e.rowid IN (${slice.map((): string => '?').join(',')})`,
+            )
+            .all(...slice) as (CatalogRow & { rid: number })[]);
+    const byRowid = new Map<number, CatalogRow>(
+      (rows as (CatalogRow & { rid: number })[]).map((row): [number, CatalogRow] => [row.rid, row]),
+    );
+    const entries: CatalogEntry[] = slice
+      .map((rid): CatalogRow | undefined => byRowid.get(rid))
+      .filter((row): row is CatalogRow => row !== undefined)
+      .map(toEntry);
+    const page: CatalogPage = { entries, total: order.length };
+    return req.offset + req.limit < order.length ? { ...page, nextCursor: req.cursorFor(req.offset + req.limit) } : page;
   }
 
   /** Open the FTS sidecar for `catalogId`, rebuilding it (atomically,
@@ -818,6 +935,8 @@ interface OffsetCursor {
 interface SearchCursor {
   q: string;
   o: number;
+  /** Story 56: the relevance stream (absent = the default FTS rank order). */
+  or?: 'relevance';
   g?: string;
   st?: string;
   a?: string;
@@ -846,8 +965,12 @@ function encodeSearchCursor(
   offset: number,
   genre: string,
   filters: SearchRowFilters,
+  order?: 'relevance',
 ): string {
   const payload: SearchCursor = { q: match, o: offset };
+  if (order !== undefined) {
+    payload.or = order;
+  }
   if (genre !== '') {
     payload.g = genre;
   }
@@ -912,6 +1035,7 @@ function searchCursorMatches(
   match: string | undefined,
   genre: string | undefined,
   filters: SearchRowFilters,
+  order: 'relevance' | undefined,
 ): boolean {
   if (cursor.q !== (match ?? '')) {
     return false;
@@ -948,6 +1072,9 @@ function searchCursorMatches(
     return false;
   }
   if ((cursor.nd ?? undefined) !== filters.newDays) {
+    return false;
+  }
+  if ((cursor.or ?? undefined) !== order) {
     return false;
   }
   return true;

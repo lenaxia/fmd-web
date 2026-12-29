@@ -71,11 +71,11 @@ test('Downloads: job list, cursor load-more, WS progress updates live', async ({
   });
 
   await page.goto('/#/downloads');
-  await expect(page.getByText(/Event stream:/)).toBeVisible();
+  await expect(page.getByText(/Live updates:/)).toBeVisible();
 
   // REST list renders first
   await expect(page.getByText('Alpha Quest · Chapter 1: The Beginning')).toBeVisible();
-  await expect(page.getByText('Event stream: Live')).toBeVisible();
+  await expect(page.getByText('Live updates: On')).toBeVisible();
 
   // WS event patches the row live (D19)
   holder.ws?.send(
@@ -104,7 +104,7 @@ test('Settings: module list with capability/known-broken badges + options editor
   // same module name.
   const moduleList = page.getByRole('list', { name: 'Sites' });
   await expect(moduleList.getByText('FixtureSite', { exact: true })).toBeVisible();
-  await expect(moduleList.getByText('known broken: cloudflare-loop')).toBeVisible();
+  await expect(moduleList.getByText('not working', { exact: true })).toBeVisible();
   await expect(moduleList.getByText('needs browser')).toBeVisible();
   await expect(moduleList.getByText('account', { exact: true })).toBeVisible();
 
