@@ -107,6 +107,24 @@ export interface FavoriteRow {
    * {@link knownSeedPending} holds (column `known_seed_checks`).
    */
   readonly knownSeedChecks?: number;
+  /**
+   * [check-failure] (lens L-02) The LAST check of this favorite failed:
+   * when, why (the typed cause the info path set, when it set one) and
+   * the error text. Cleared by the next successful check. Engine-owned
+   * (written through {@link FavoriteCheckUpdate}, never by the whole-row
+   * upsert), so a user edit neither clears nor fakes it.
+   */
+  readonly checkFailure?: FavoriteCheckFailure;
+}
+
+/** [check-failure] One failed favorites check, as stored. */
+export interface FavoriteCheckFailure {
+  /** Epoch ms of the failed check. */
+  readonly at: number;
+  /** The typed failure cause (JobFailureCause vocabulary), when known. */
+  readonly cause?: string;
+  /** The error text (capped). */
+  readonly message: string;
 }
 
 /**
@@ -124,6 +142,8 @@ export interface FavoriteCheckUpdate {
   readonly coverLink?: string;
   /** Replace the stored list (the tag-100 transfer and upgrade-seed branches). */
   readonly downloadedChapterList?: string;
+  /** [check-failure] Record a failed check, or `null` to clear it (a check succeeded). */
+  readonly checkFailure?: FavoriteCheckFailure | null;
   /** [upgrade-seed] Set (transfer carry-over) or clear (seeded) the marker. */
   readonly knownSeedPending?: boolean;
   /**
@@ -418,6 +438,12 @@ export function ensureLibrarySchema(db: Database.Database): void {
   // existence is the migration record: later boots never mark again, so
   // a favorite seeded (or created) on 0.5+ is never silenced. Same
   // transaction as the ALTER — a crash cannot add the column unmarked.
+  // [check-failure] the last failed check (lens L-02), engine-owned.
+  if (!favoriteColumns.has('check_failed_at')) {
+    db.exec('ALTER TABLE favorite ADD COLUMN check_failed_at INTEGER');
+    db.exec('ALTER TABLE favorite ADD COLUMN check_error TEXT');
+    db.exec('ALTER TABLE favorite ADD COLUMN check_error_cause TEXT');
+  }
   if (!favoriteColumns.has('known_seed_pending')) {
     db.transaction((): void => {
       db.exec('ALTER TABLE favorite ADD COLUMN known_seed_pending INTEGER NOT NULL DEFAULT 0');
@@ -627,7 +653,8 @@ export class SqliteLibraryStore implements LibraryStore {
         `SELECT manga_key, module_id, url, title, status, current_chapter, last_check,
                 last_updated, auto_download, new_chapter_count, downloaded_chapter_list,
                 save_to, enabled, date_added, cover_link, library_folder, known_seed_pending,
-                known_seed_checks
+                known_seed_checks,
+                check_failed_at, check_error, check_error_cause
            FROM favorite WHERE manga_key = ?`,
       )
       .get(mangaKey) as FavoriteDbRow | undefined;
@@ -640,7 +667,8 @@ export class SqliteLibraryStore implements LibraryStore {
         `SELECT manga_key, module_id, url, title, status, current_chapter, last_check,
                 last_updated, auto_download, new_chapter_count, downloaded_chapter_list,
                 save_to, enabled, date_added, cover_link, library_folder, known_seed_pending,
-                known_seed_checks
+                known_seed_checks,
+                check_failed_at, check_error, check_error_cause
            FROM favorite ORDER BY rowid`,
       )
       .all() as FavoriteDbRow[];
@@ -652,7 +680,7 @@ export class SqliteLibraryStore implements LibraryStore {
   }
 
   public recordFavoriteCheck(mangaKey: string, update: FavoriteCheckUpdate): boolean {
-    const columns: Array<[string, string | number]> = [];
+    const columns: Array<[string, string | number | null]> = [];
     if (update.status !== undefined) columns.push(['status', update.status]);
     if (update.currentChapter !== undefined) columns.push(['current_chapter', update.currentChapter]);
     if (update.lastCheck !== undefined) columns.push(['last_check', update.lastCheck]);
@@ -668,6 +696,12 @@ export class SqliteLibraryStore implements LibraryStore {
         'known_seed_checks',
         update.knownSeedPending ? Math.max(0, Math.trunc(update.knownSeedChecks ?? 0)) : 0,
       ]);
+    }
+    if (update.checkFailure !== undefined) {
+      const failure = update.checkFailure;
+      columns.push(['check_failed_at', failure === null ? null : failure.at]);
+      columns.push(['check_error', failure === null ? null : failure.message]);
+      columns.push(['check_error_cause', failure?.cause ?? null]);
     }
     if (columns.length === 0) {
       return this.getFavorite(mangaKey) !== undefined;
@@ -1438,6 +1472,9 @@ interface FavoriteDbRow {
   readonly library_folder: string | null;
   readonly known_seed_pending: number | null;
   readonly known_seed_checks: number | null;
+  readonly check_failed_at: number | null;
+  readonly check_error: string | null;
+  readonly check_error_cause: string | null;
 }
 
 function toFavoriteRow(row: FavoriteDbRow): FavoriteRow {
@@ -1466,6 +1503,15 @@ function toFavoriteRow(row: FavoriteDbRow): FavoriteRow {
           ...(row.known_seed_checks !== null && row.known_seed_checks > 0
             ? { knownSeedChecks: row.known_seed_checks }
             : {}),
+        }
+      : {}),
+    ...(row.check_failed_at !== null
+      ? {
+          checkFailure: {
+            at: row.check_failed_at,
+            message: row.check_error ?? '',
+            ...(row.check_error_cause !== null ? { cause: row.check_error_cause } : {}),
+          },
         }
       : {}),
   };

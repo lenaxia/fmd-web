@@ -300,7 +300,9 @@ export function MangaPage(props: { route: Route }): ReactElement {
           </CardContent>
         </Card>
       ) : null}
-      {info.isError ? <ErrorBanner error={info.error} /> : null}
+      {info.isError ? (
+        <ErrorBanner error={info.error} onRetry={(): void => void info.refetch()} retrying={info.isFetching} />
+      ) : null}
 
       {info.data !== undefined ? (
         <article className="manga-info">

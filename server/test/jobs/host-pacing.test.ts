@@ -252,7 +252,14 @@ class MapStore implements Pick<
     if (row === undefined) {
       return false;
     }
-    this.rows.set(key, { ...row, ...update });
+    const { checkFailure, ...rest } = update;
+    const next: FavoriteRow = { ...row, ...rest };
+    if (checkFailure === null) {
+      const { checkFailure: _cleared, ...cleared } = next;
+      this.rows.set(key, cleared);
+    } else {
+      this.rows.set(key, checkFailure === undefined ? next : { ...next, checkFailure });
+    }
     return true;
   }
 

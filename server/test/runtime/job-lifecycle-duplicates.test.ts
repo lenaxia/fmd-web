@@ -404,13 +404,21 @@ describe('job lifecycle (HTTP): Enqueue twice, Retry all, download-all, key on r
     expect(redo.job.id).not.toBe(first[0]!.job.id);
     expect((await post(1, { redownload: true })).job.id).toBe(redo.job.id); // double-press: replay
     await until(async () => (await jobs()).every((job) => job.state === 'done'), 8000);
-    expect((await jobs()).length).toBe(3);
+    // 3 rows; the listing shows one per chapter ([one-row], lens L-03):
+    // the redownload superseded ch-1's first done row
+    expect((await jobs()).length).toBe(2);
+    expect((await boot!.runtime.app.inject({ method: 'GET', url: `/api/jobs/${first[0]!.job.id}` })).statusCode).toBe(200);
 
     // The lane's finalize provenance is what the probe reads: with every
     // ch-1 row deleted (job only — the file stays), the chapter is still
-    // finished and a plain create is the typed 409.
-    for (const job of (await jobs()).filter((row) => row.payload.chapterLink === link(1))) {
-      expect((await boot!.runtime.app.inject({ method: 'DELETE', url: `/api/jobs/${job.id}` })).statusCode).toBe(200);
+    // finished and a plain create is the typed 409. (Deleting the listed
+    // row lists the older attempt next — repeat until none is left.)
+    for (let round = 0; round < 5; round += 1) {
+      const rows = (await jobs()).filter((row) => row.payload.chapterLink === link(1));
+      if (rows.length === 0) break;
+      for (const job of rows) {
+        expect((await boot!.runtime.app.inject({ method: 'DELETE', url: `/api/jobs/${job.id}` })).statusCode).toBe(200);
+      }
     }
     const gone = await boot!.runtime.app.inject({
       method: 'POST',

@@ -11,7 +11,7 @@
  * - classifyFailedJob precedence: availability record (site_dead) →
  *   typed non-site kinds (other) → narrow 429 / anti-bot vocabulary →
  *   other;
- * - the snapshot: all six groups ALWAYS present in the fixed order,
+ * - the snapshot: all seven groups ALWAYS present in the fixed order,
  *   counts, per-site buckets with the availability + registry-name
  *   joins, cursor-paginated walks, and the live-successor exclusion
  *   (a failed row whose `<key>#<n>` chain is back in the pipe drops
@@ -268,10 +268,10 @@ function makeService(
 }
 
 describe('TriageService.snapshot', (): void => {
-  it('ALL SIX groups always present, fixed order, with counts + failedTotal', (): void => {
+  it('ALL SEVEN groups always present (proxy first — [proxy-blame]), fixed order, with counts + failedTotal', (): void => {
     const jobs = new FakeJobSeam();
     const snap = makeService(jobs, availabilityOf({})).snapshot();
-    expect(snap.groups.map((group): string => group.cause)).toEqual(['site_dead', 'antibot', 'throttled', 'module_broken', 'engine_fault', 'other']);
+    expect(snap.groups.map((group): string => group.cause)).toEqual(['proxy', 'site_dead', 'antibot', 'throttled', 'module_broken', 'engine_fault', 'other']);
     expect(snap.groups.every((group): boolean => group.count === 0 && group.sites.length === 0)).toBe(true);
     expect(snap.failedTotal).toBe(0);
     expect(snap.generatedAt).toBe('2026-01-04T00:00:00.000Z');

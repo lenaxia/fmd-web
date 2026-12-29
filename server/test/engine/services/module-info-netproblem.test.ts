@@ -101,23 +101,79 @@ async function withService(
 }
 
 describe('module-info net_problem diagnosability', () => {
-  it('transport timeout: the upstream_error names the hop (HTTP 500: timeout …)', async (): Promise<void> => {
+  // [plain-errors] lens L-08: a transport failure is NOT an HTTP 500 —
+  // the pipeline's synthetic 500 never reaches the message; the typed
+  // details say why and carry no status (no HTTP exchange happened).
+  it('transport timeout: the upstream_error names the hop, with no invented HTTP 500', async (): Promise<void> => {
     await withService(failingTransport(TIMEOUT_RESULT), async (service) => {
       await expect(service.getInfo(MODULE_ID, MANGA_URL)).rejects.toMatchObject({
         status: 502,
         code: 'upstream_error',
-        message: `GetInfo returned net_problem for ${MANGA_URL} (HTTP 500: timeout after 15000ms)`,
+        message: `GetInfo returned net_problem for ${MANGA_URL} (timeout after 15000ms)`,
+        details: { cause: 'network' },
       });
     });
   }, 60_000);
 
-  it('parked-domain 405 with empty body: the upstream_error carries the status line', async (): Promise<void> => {
+  it('parked-domain 405 with empty body: the upstream_error carries the REAL status line', async (): Promise<void> => {
     await withService(failingTransport(EMPTY_405_RESULT), async (service) => {
       await expect(service.getInfo(MODULE_ID, MANGA_URL)).rejects.toMatchObject({
         status: 502,
         code: 'upstream_error',
         message: `GetInfo returned net_problem for ${MANGA_URL} (HTTP 405: Method Not Allowed)`,
+        details: { cause: 'network', httpStatus: 405 },
       });
+    });
+  }, 60_000);
+});
+
+describe('lens L-05/L-08: DNS vs dead proxy (availability + typed cause)', () => {
+  const failure = (error: string): RawHttpResult => ({ ...TIMEOUT_RESULT, error });
+
+  async function withRecordingService(
+    transport: HttpTransportPort,
+    run: (service: EngineInfoService, verdicts: string[]) => Promise<void>,
+  ): Promise<void> {
+    const verdicts: string[] = [];
+    const service = new EngineInfoService({
+      luaRoot: LUA_ROOT,
+      modules: () => [registration()],
+      transport,
+      egress: new EgressPolicy({ allow: ['*'] }),
+      hostFactory: createLuaHostFactory(),
+      availabilitySink: (_moduleId, outcome): void => {
+        verdicts.push(outcome.verdict);
+      },
+    });
+    try {
+      await run(service, verdicts);
+    } finally {
+      await service.dispose();
+    }
+  }
+
+  it('a DNS failure: plain transport text, cause network, the site recorded unreachable', async (): Promise<void> => {
+    await withRecordingService(failingTransport(failure('getaddrinfo EAI_AGAIN www.11toon.com')), async (service, verdicts) => {
+      const error: unknown = await service.getInfo(MODULE_ID, MANGA_URL).catch((e: unknown) => e);
+      expect(error).toMatchObject({
+        code: 'upstream_error',
+        message: `GetInfo returned net_problem for ${MANGA_URL} (getaddrinfo EAI_AGAIN www.11toon.com)`,
+        details: { cause: 'network' },
+      });
+      expect((error as Error).message).not.toMatch(/HTTP 500/);
+      expect(verdicts).toEqual(['unreachable']);
+    });
+  }, 60_000);
+
+  it('a dead global proxy: cause proxy, and the SITE is not marked down', async (): Promise<void> => {
+    const text = 'proxy unreachable (HTTP 127.0.0.1:3522): connect ECONNREFUSED 127.0.0.1:3522';
+    await withRecordingService(failingTransport(failure(text)), async (service, verdicts) => {
+      await expect(service.getInfo(MODULE_ID, MANGA_URL)).rejects.toMatchObject({
+        code: 'upstream_error',
+        message: `GetInfo returned net_problem for ${MANGA_URL} (${text})`,
+        details: { cause: 'proxy' },
+      });
+      expect(verdicts).toEqual([]);
     });
   }, 60_000);
 });

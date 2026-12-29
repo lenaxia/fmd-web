@@ -24,7 +24,7 @@ import { ApiError } from './errors.js';
 
 // Import for local composition + re-export for existing import paths:
 // ONE definition, both surfaces.
-import { JobSchema, JobStateSchema, TimestampSchema, JobFailureKindSchema, JobFailureCauseSchema } from '@fmd/contract';
+import { JobSchema, JobStateSchema, TimestampSchema, JobFailureKindSchema, JobFailureCauseSchema, ErrorCauseSchema } from '@fmd/contract';
 import type { TimestampT, JobStateT, JobT } from '@fmd/contract';
 import { DEFAULT_CHAPTER_NAME_TEMPLATE } from '../jobs/library/filenames.js';
 import { SAVE_TO_RULE, saveToProblem } from '../jobs/library/save-to.js';
@@ -1397,12 +1397,17 @@ export type JobDeletedResponseT = z.infer<typeof JobDeletedResponseSchema>;
  *   worker_stalled kinds, engine-thread / local-filesystem text):
  *   NORTHSTAR §2 TRIAGE "engine faults". Never `site_dead`.
  * - `other` — everything else (unclassified net failures).
+ * - `proxy` — [proxy-blame] (lens L-05) the operator's global proxy
+ *   failed (its error text names the proxy hop): nothing reached the
+ *   site; the fix is Settings → Proxy. Listed first — one dead proxy
+ *   fails every site at once.
  */
-export const TriageCauseSchema = z.enum(['site_dead', 'antibot', 'throttled', 'module_broken', 'engine_fault', 'other']);
+export const TriageCauseSchema = z.enum(['proxy', 'site_dead', 'antibot', 'throttled', 'module_broken', 'engine_fault', 'other']);
 export type TriageCauseT = z.infer<typeof TriageCauseSchema>;
 
 /** All causes, the fixed presentation order of the attention surface. */
 export const TRIAGE_CAUSES: readonly TriageCauseT[] = [
+  'proxy',
   'site_dead',
   'antibot',
   'throttled',
@@ -1459,9 +1464,35 @@ export type TriageGroupT = z.infer<typeof TriageGroupSchema>;
  * present (empty ones carry count 0 + no sites) so the surface's shape
  * is stable; `failedTotal: 0` is the healthy state the UI celebrates.
  */
+/**
+ * [check-failure] (lens L-02) One favorite whose LAST check failed — the
+ * Attention surface's "Check failures" list (not a job: nothing to
+ * retry in the download lane; the action is the favorite's check).
+ */
+export const TriageCheckFailureSchema = z.object({
+  /** The favorite id (POST /api/favorites/:id/check retries it). */
+  favoriteId: z.string().min(1),
+  title: z.string().nullable(),
+  moduleId: z.string().min(1),
+  /** Registry name join (null when the module is no longer installed). */
+  siteName: z.string().nullable(),
+  failedAt: TimestampSchema,
+  cause: ErrorCauseSchema.nullable(),
+  error: z.string(),
+  /** The last SUCCESSFUL check (null = never). */
+  lastCheck: TimestampSchema.nullable(),
+});
+export type TriageCheckFailureT = z.infer<typeof TriageCheckFailureSchema>;
+
 export const TriageSnapshotResponseSchema = z.object({
   groups: z.array(TriageGroupSchema),
   failedTotal: z.number().int().nonnegative(),
+  /**
+   * [check-failure] (additive) Favorites whose last check failed, newest
+   * failure first. `failedTotal` stays the failed-JOB count; the badge
+   * adds these.
+   */
+  checkFailures: z.array(TriageCheckFailureSchema).optional(),
   generatedAt: TimestampSchema,
 });
 export type TriageSnapshotResponseT = z.infer<typeof TriageSnapshotResponseSchema>;
@@ -1742,6 +1773,14 @@ export const FavoriteIdSchema = z.string().min(1);
 
 /** One favorite (§9 `favorite` projection): `id` =
  * `LowerCase(ModuleID+Link)` (the downloaded_chapters join key). */
+/** [check-failure] One failed favorites check (the row's last). */
+export const FavoriteCheckFailureSchema = z.object({
+  at: TimestampSchema,
+  cause: ErrorCauseSchema.nullable(),
+  message: z.string(),
+});
+export type FavoriteCheckFailureT = z.infer<typeof FavoriteCheckFailureSchema>;
+
 export const FavoriteSchema = z.object({
   id: z.string().min(1),
   moduleId: z.string().min(1),
@@ -1783,6 +1822,14 @@ export const FavoriteSchema = z.object({
    * single-favorite route) → undefined.
    */
   newsSince: z.boolean().optional(),
+  /**
+   * [check-failure] (lens L-02, additive) Present only while this
+   * favorite's LAST check failed — when, why (`cause`: the site
+   * request's typed cause, `proxy` when the global proxy failed; null
+   * when unknown) and the error text. The next successful check clears
+   * it; `lastCheck` keeps the last SUCCESSFUL check.
+   */
+  lastCheckFailure: FavoriteCheckFailureSchema.optional(),
 });
 export type FavoriteT = z.infer<typeof FavoriteSchema>;
 

@@ -6,7 +6,14 @@
  */
 import type { HostLogRecord } from '@fmd/contract';
 import type { LuaHost, LuaHostFactory } from '../contract.js';
-import { ApiError, MANGAINFO_TITLE_PLACEHOLDER, type NormalizedInfo } from '@fmd/contract';
+import {
+  ApiError,
+  MANGAINFO_TITLE_PLACEHOLDER,
+  isProxyFailureText,
+  type NormalizedInfo,
+  type UpstreamErrorDetails,
+} from '@fmd/contract';
+import { causeOfLastHop, detailOfLastHop } from './failure-cause.js';
 import { DeadlineAbortHandle, createDeadlineCells } from '../lua/abort.js';
 import { createMemoryLogger, TeeMemoryLogger, type MemoryLogger } from '../lua/logger.js';
 import { initShimsHook, installShims, loadRealModuleFile } from '../shims/install.js';
@@ -211,7 +218,8 @@ export class EngineInfoService implements ModuleInfoPort {
           url,
           mangaInfo: { url: fillHost(descriptor.rootURL, url) },
         });
-        const antiBot = antiBotCause(shimKit.lastHttpHandle()?.pipeline);
+        const lastPipeline = shimKit.lastHttpHandle()?.pipeline;
+        const antiBot = antiBotCause(lastPipeline);
         let failure: ApiError | undefined;
         let info: NormalizedInfo | undefined;
         if (result.kind === 'failed') {
@@ -219,13 +227,15 @@ export class EngineInfoService implements ModuleInfoPort {
             502,
             'upstream_error',
             `GetInfo failed: ${result.reason}${result.timedOut ? ' (deadline)' : ''}`,
+            upstreamDetails(lastPipeline, 'module_error'),
           );
         } else if (result.kind !== 'code' || result.value !== NO_ERROR) {
           failure = new ApiError(
             502,
             'upstream_error',
-            `GetInfo returned net_problem for ${url}${this.httpFailureDetail(engine)}${
+            `GetInfo returned net_problem for ${url}${this.httpFailureDetail(engine, lastPipeline)}${
               antiBot !== undefined ? ` — blocked by ${antiBot}` : ''}`,
+            upstreamDetails(lastPipeline, 'network'),
           );
         } else {
           info = this.readNormalizedInfo(engine.doStringSync.bind(engine));
@@ -268,12 +278,22 @@ export class EngineInfoService implements ModuleInfoPort {
    * silent). Reads are best-effort — a cleared env keeps the bare
    * message.
    */
-  private httpFailureDetail(engine: { doStringSync: (code: string) => unknown }): string {
+  private httpFailureDetail(
+    engine: { doStringSync: (code: string) => unknown },
+    pipeline: HttpPipeline | undefined,
+  ): string {
+    // [plain-errors] (lens L-08) the pipeline's synthetic 500 is NOT an
+    // HTTP status: with no response on record the transport's own text
+    // stands alone ("getaddrinfo EAI_AGAIN …"), never "HTTP 500: …".
+    if (pipeline !== undefined) {
+      const detail = detailOfLastHop(pipeline);
+      return detail === undefined ? '' : ` (${detail})`;
+    }
     const read = readHttpOutcome(engine.doStringSync.bind(engine));
     if (read === undefined || read.resultString === '') {
       return '';
     }
-    return ` (HTTP ${String(read.resultCode)}: ${read.resultString.slice(0, 200)})`;
+    return ` (${read.resultString.slice(0, 200)})`;
   }
 
   /**
@@ -343,12 +363,13 @@ export class EngineInfoService implements ModuleInfoPort {
     if (antiBot === undefined && (!untitled || code < 400)) {
       return undefined;
     }
-    const status = `HTTP ${String(code)}${pipeline.resultString !== '' ? `: ${pipeline.resultString.slice(0, 200)}` : ''}`;
+    const status = detailOfLastHop(pipeline) ?? `HTTP ${String(code)}`;
     return new ApiError(
       502,
       'upstream_error',
       `GetInfo found ${untitled ? 'no title and no chapters' : 'no chapters'} for ${url} (${status})${
         antiBot !== undefined ? ` — blocked by ${antiBot}` : ''}`,
+      upstreamDetails(pipeline, 'network'),
     );
   }
 
@@ -403,6 +424,26 @@ export class EngineInfoService implements ModuleInfoPort {
 /** The anti-bot verdict on the dispatch's last hop (the shared
  * availability helper; read from the pipeline snapshot that survives a
  * module Reset). */
+/**
+ * [plain-errors] (lens L-05/L-08) The typed `details` of a GetInfo
+ * `upstream_error`: WHY the site request failed — the operator's proxy,
+ * our own outbound policy, an anti-bot page, the network/origin — and
+ * the REAL HTTP status, only when the site actually answered (the
+ * pipeline's synthetic 500 for a transport failure is not one).
+ */
+export function upstreamDetails(
+  pipeline: HttpPipeline | undefined,
+  fallback: UpstreamErrorDetails['cause'],
+): UpstreamErrorDetails {
+  const status = pipeline?.lastResponse?.resultCode;
+  const httpStatus = status !== undefined && Number.isFinite(status) && status > 0 ? { httpStatus: Math.trunc(status) } : {};
+  if (pipeline !== undefined && pipeline.lastResponse === undefined && isProxyFailureText(pipeline.resultString)) {
+    return { cause: 'proxy' };
+  }
+  const hop = causeOfLastHop(pipeline);
+  return { cause: hop ?? fallback, ...httpStatus };
+}
+
 function antiBotCause(pipeline: HttpPipeline | undefined): string | undefined {
   return antiBotCauseOf(pipeline?.lastResponse);
 }

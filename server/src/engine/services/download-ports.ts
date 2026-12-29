@@ -67,6 +67,12 @@ export interface ChapterModuleHooks {
    * nothing). Undefined = the last call's last hop was clean / unknown.
    */
   lastFailureCause?(): JobFailureCause | undefined;
+  /**
+   * [plain-errors] The same call's last-hop failure in words (the
+   * transport text, or the real error status) — rides the job's error
+   * text. Undefined = nothing to add.
+   */
+  lastFailureDetail?(): string | undefined;
 }
 
 /**

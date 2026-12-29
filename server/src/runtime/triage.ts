@@ -60,12 +60,14 @@
  * the pipe and no longer awaits attention (the terminal row lingers
  * until retention pruning — it must not linger in the triage groups).
  */
-import { ApiError } from '@fmd/contract';
+import { ApiError, isProxyFailureText } from '@fmd/contract';
 import type { JobFailureCause, JobFailureKind } from '@fmd/contract';
 import {
   TRIAGE_CAUSES,
+  type FavoriteT,
   type JobActionTypeT,
   type TriageCauseT,
+  type TriageCheckFailureT,
   type TriageGroupT,
   type TriageJobT,
   type TriageSnapshotResponseT,
@@ -179,6 +181,13 @@ export function classifyFailedJob(input: TriageClassificationInput): TriageCause
   const error = input.error ?? '';
   if (input.failureKind !== undefined && NON_SITE_FAILURE_KINDS.includes(input.failureKind)) {
     return 'engine_fault';
+  }
+  // [proxy-blame] (lens L-05) the operator's global proxy failed: nothing
+  // reached the site, so neither the site nor its module is to blame —
+  // the one fix is Settings → Proxy. Read off the error text (the job
+  // cause column keeps its six values; a proxy hop is typed `network`).
+  if (input.failureCause !== 'antibot' && input.failureCause !== 'module_error' && isProxyFailureText(error)) {
+    return 'proxy';
   }
   // [story 25] The typed cause, set where the failure happened, is the
   // authority — no text is read to decide the family. Only the network
@@ -306,6 +315,11 @@ export interface TriageDeps {
    * for module + manga url; absent/unknown → mangaTitle stays null).
    */
   readonly mangaTitle?: (moduleId: string, mangaUrl: string) => string | undefined;
+  /**
+   * [check-failure] (lens L-02) The favorites, for the "Check failures"
+   * list (rows carrying `lastCheckFailure`). Absent → no list.
+   */
+  readonly favorites?: () => readonly FavoriteT[];
   /** Clock seam (tests); default wall clock. */
   readonly now?: () => Date;
 }
@@ -322,8 +336,10 @@ export class TriageService {
   private readonly moduleName: ((moduleId: string) => string | undefined) | undefined;
   private readonly mangaTitle: TriageDeps['mangaTitle'];
   private readonly now: () => Date;
+  private readonly favorites: TriageDeps['favorites'];
 
   public constructor(deps: TriageDeps) {
+    this.favorites = deps.favorites;
     this.jobs = deps.jobs;
     this.availability = deps.availability;
     this.moduleName = deps.moduleName;
@@ -345,8 +361,31 @@ export class TriageService {
     return {
       groups,
       failedTotal: classified.length,
+      ...(this.favorites !== undefined ? { checkFailures: this.checkFailures(this.favorites()) } : {}),
       generatedAt: this.now().toISOString(),
     };
+  }
+
+  /** [check-failure] Favorites whose last check failed, newest first. */
+  private checkFailures(favorites: readonly FavoriteT[]): TriageCheckFailureT[] {
+    const out: TriageCheckFailureT[] = [];
+    for (const favorite of favorites) {
+      const failure = favorite.lastCheckFailure;
+      if (failure === undefined) {
+        continue;
+      }
+      out.push({
+        favoriteId: favorite.id,
+        title: favorite.title,
+        moduleId: favorite.moduleId,
+        siteName: this.moduleName?.(favorite.moduleId) ?? null,
+        failedAt: failure.at,
+        cause: failure.cause,
+        error: failure.message,
+        lastCheck: favorite.lastCheck,
+      });
+    }
+    return out.sort((a, b): number => (a.failedAt < b.failedAt ? 1 : a.failedAt > b.failedAt ? -1 : 0));
   }
 
   /**

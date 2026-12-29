@@ -29,7 +29,7 @@ import {
   type JobT,
 } from '../api/hooks';
 import { useJobsActivity } from '../state/jobs-activity';
-import { dedupeJobsById, sortJobsForDisplay } from '../state/jobs-order';
+import { collapseSupersededAttempts, dedupeJobsById, sortJobsForDisplay } from '../state/jobs-order';
 import {
   dateWindowToRange,
   downloadsFiltersToQuery,
@@ -149,7 +149,7 @@ export function DownloadsPage(): ReactElement {
   // `queued` event prepends the row to every loaded page, and a state
   // flip can re-tier a row across a page boundary mid-pagination.
   const rows = sortJobsForDisplay(
-    dedupeJobsById(jobs.data?.pages.flatMap((page): JobT[] => [...page.jobs]) ?? []),
+    collapseSupersededAttempts(dedupeJobsById(jobs.data?.pages.flatMap((page): JobT[] => [...page.jobs]) ?? [])),
   );
   const hasCompleted = rows.some((job): boolean => job.state === 'done');
   // [UX-AUDIT D-3] the bulk-delete confirm names the exact row count.

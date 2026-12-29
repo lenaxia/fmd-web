@@ -1666,6 +1666,8 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
     // a failed row whose create carried no title is named by the series it belongs to
     mangaTitle: (moduleId: string, mangaUrl: string): string | undefined =>
       services.favorites.get(downloadedChaptersKey(moduleId, mangaUrl))?.title ?? undefined,
+    // [check-failure] (lens L-02) favorites whose last check failed
+    favorites: (): readonly FavoriteT[] => services.favorites.list(),
   });
   app.get('/api/triage', async (): Promise<TriageSnapshotResponseT> =>
     TriageSnapshotResponseSchema.parse(triage.snapshot()),

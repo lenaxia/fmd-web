@@ -248,20 +248,23 @@ function searchMany(target: string, haystack: string): boolean {
   if (!target.includes('|')) {
     return haystack.includes(target);
   }
-  return target.split('|').some((part) => haystack.includes(part));
+  // Pos('', s) = 0 in Pascal: an empty alternative ("a||b") never matches
+  return target.split('|').some((part) => part !== '' && haystack.includes(part));
 }
 
 /**
  * uBaseUnit.pas:2793-2852 MangaInfoStatusIfPos port: case-insensitive
  * keyword search ( '|'-alternatives), priority ongoing → completed →
- * hiatus → cancelled, exact output constants.
+ * hiatus → cancelled, exact output constants. The keyword parameters
+ * default like the Pascal declaration (uBaseUnit.pas:626-628).
  */
 export function mangaInfoStatusIfPos(
   searchStr: string,
-  ongoingStr = '',
-  completedStr = '',
-  hiatusStr = '',
-  cancelledStr = '',
+  // uBaseUnit.pas:626-628 default parameters (lens L-06)
+  ongoingStr = 'ongoing',
+  completedStr = 'complete',
+  hiatusStr = 'hiatus',
+  cancelledStr = 'cancel',
 ): string {
   if (searchStr === '') {
     return '';

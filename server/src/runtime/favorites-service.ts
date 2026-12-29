@@ -9,6 +9,7 @@
  * epoch ms and projected as RFC 3339 — the §10 wire shape.
  */
 import { ApiError } from '../api/errors.js';
+import { ErrorCauseSchema, type ErrorCauseT } from '@fmd/contract';
 import type {
   CatalogService,
   FavoriteService,
@@ -50,7 +51,21 @@ function toFavoriteWire(row: FavoriteRow, unseenCount: number): FavoriteT {
     enabled: row.enabled !== false,
     dateAdded: msToIso(row.dateAdded),
     coverLink: row.coverLink ?? null,
+    ...(row.checkFailure !== undefined
+      ? {
+          lastCheckFailure: {
+            at: new Date(row.checkFailure.at).toISOString(),
+            cause: parseErrorCause(row.checkFailure.cause),
+            message: row.checkFailure.message,
+          },
+        }
+      : {}),
   };
+}
+
+function parseErrorCause(raw: string | undefined): ErrorCauseT | null {
+  const parsed = ErrorCauseSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
 }
 
 export class SqliteFavoritesService implements FavoriteService {
@@ -215,7 +230,9 @@ export class SqliteFavoritesService implements FavoriteService {
         } catch (error: unknown) {
           failed += 1;
           results.push({
-            favorite: this.wire(row),
+            // [check-failure] the row as the failed check left it (its
+            // lastCheckFailure says why), not the pre-check snapshot
+            favorite: this.wire(this.engine.storeView().getFavorite(row.mangaKey) ?? row),
             status: 'failed',
             newChapters: [],
             queuedDownloads: 0,

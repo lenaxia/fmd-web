@@ -134,6 +134,7 @@ import { runRootUrlProbe, type AvailabilitySink } from '../engine/facade.js';
 import { SqliteFavoritesService } from './favorites-service.js';
 import { SqliteInboxService } from './inbox.js';
 import { FavoritesEngine } from '../jobs/favorites/engine.js';
+import { chapterLabelOfFileName } from '../jobs/favorites/transfer-match.js';
 import {
   DEFAULT_INTERVAL_MS,
   DEFAULT_JITTER_MS,
@@ -1411,6 +1412,14 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
         { event: 'webhook_drop', webhookEvent: line.event, attempts: line.attempts },
       );
     },
+    // [proxy-blame] (lens L-05) a delivery that failed on the proxy waits
+    // for it instead of being dropped.
+    onPark: (line): void => {
+      logger.warn(
+        `webhook: ${line.event} held until the proxy answers (${String(line.parked)} waiting): ${line.error}`,
+        { event: 'webhook_parked', webhookEvent: line.event, parked: line.parked },
+      );
+    },
   });
   // ── first-run onboarding flag ([salted-pintail-shines]) ───────────
   // app_settings `onboarding.completed` (a JSON boolean) seeds the
@@ -1592,8 +1601,21 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     onKnownSeed: (favorite, chapters, pending): void => {
       log(
         pending === undefined
-          ? `favorites: known-chapter seed for ${favorite.mangaKey} (favorite from before 0.5.0): ${String(chapters)} chapter(s) marked known, none reported as new`
-          : `favorites: known-chapter seed for ${favorite.mangaKey} (favorite from before 0.5.0): ${String(chapters)} chapter(s) marked known (${String(pending.known)} seeded of the ${String(pending.bar)} stored${pending.agrees ? '' : ', the listing added chapters'}) — the next check seeds again`,
+          ? `favorites: known-chapter seed for ${favorite.mangaKey} (favorite from before 0.5.0, or transferred while its new site was unreachable): ${String(chapters)} chapter(s) marked known, none reported as new`
+          : `favorites: known-chapter seed for ${favorite.mangaKey} (favorite from before 0.5.0, or transferred while its new site was unreachable): ${String(chapters)} chapter(s) marked known (${String(pending.known)} seeded of the ${String(pending.bar)} stored${pending.agrees ? '' : ', the listing added chapters'}) — the next check seeds again`,
+      );
+    },
+    // [transfer-seed] the old site's downloads, as chapter labels (the
+    // library files recorded for the series) — a transfer matches them
+    // onto the target site's chapter list.
+    downloadedChapterLabels: (moduleId, url): readonly string[] =>
+      libraryStore
+        .listLibraryRowsForTitle(moduleId, url, [])
+        .filter((row): boolean => row.state !== 'missing')
+        .map((row): string => chapterLabelOfFileName(row.fileName)),
+    onTransferSeed: (favorite, known, downloaded): void => {
+      log(
+        `favorites: transfer to ${favorite.mangaKey}: ${String(known)} chapter(s) on the new site marked known (none reported as new), ${String(downloaded)} matched to chapters already downloaded`,
       );
     },
     // [pipe-health] every live favorites fetch (scheduler sweep, manual
@@ -1983,6 +2005,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       // boot delivers them (operator dry run P2-1).
       failureCoalescer.dispose();
       headlessNotices.dispose();
+      webhookNotifier.dispose();
       // SIGTERM drain (operator F6): stop claiming, then interrupt every
       // in-flight download IN THE SAME TICK (no claim can slip between)
       // — each requeues its row resumable (running → retry, attempt

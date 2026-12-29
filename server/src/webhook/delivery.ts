@@ -13,8 +13,14 @@
  *   envelope synchronously, then delivers on a floating promise.
  * - Each delivery gets the FULL retry budget (initial attempt + 2
  *   retries = 3 attempts max); after that the event is DROPPED with a
- *   structured log line. There is no queue, no persistence, no
- *   redelivery machinery — a dropped webhook is a dropped log line.
+ *   structured log line — except when every attempt failed ON THE
+ *   PROXY (lens L-05: a dead global proxy used to drop the very
+ *   failure digest that would have told the operator): such an event is
+ *   PARKED in a small in-memory queue and redelivered on a backoff
+ *   timer until the proxy is back (bounded: {@link PARKED_MAX} events,
+ *   {@link PARKED_MAX_AGE_MS} old; overflow and expiry drop with the
+ *   same log line). Not persisted — a restart loses the parked events,
+ *   as it loses an open digest window.
  * - With a secret configured, every attempt carries
  *   {@link WEBHOOK_SIGNATURE_HEADER}: `sha256=<hex>` — the HMAC-SHA256
  *   of the EXACT serialized body string under the secret, so a receiver
@@ -32,7 +38,7 @@
 
 import { createHmac } from 'node:crypto';
 import type { WebhookEnvelope, WebhookEventClass } from '@fmd/contract';
-import { WEBHOOK_SIGNATURE_HEADER } from '@fmd/contract';
+import { WEBHOOK_SIGNATURE_HEADER, isProxyFailureText } from '@fmd/contract';
 import type { WebhookSettingsT } from '../api/schemas.js';
 import type { PlatformFetch } from '../engine/facade.js';
 
@@ -94,6 +100,8 @@ export interface WebhookDeliveryReport {
   readonly status?: number;
   /** Last failure message (absent when delivered). */
   readonly error?: string;
+  /** [proxy-blame] Parked for redelivery (every attempt failed on the proxy). */
+  readonly parked?: boolean;
 }
 
 export interface WebhookNotifierDeps {
@@ -109,6 +117,26 @@ export interface WebhookNotifierDeps {
   readonly now?: () => number;
   /** Drop/failure log line sink (the structured logger, event-scoped). */
   readonly onDrop?: (line: { event: WebhookEventClass; attempts: number; error: string }) => void;
+  /** [proxy-blame] An event parked because the proxy failed (log line sink). */
+  readonly onPark?: (line: { event: WebhookEventClass; parked: number; error: string }) => void;
+  /** [proxy-blame] Parked-queue retry delay for the n-th retry round (default 30 s doubling to 15 min). */
+  readonly parkedRetryMs?: (round: number) => number;
+}
+
+/** [proxy-blame] Parked-event cap (oldest dropped first). */
+export const PARKED_MAX = 100;
+/** [proxy-blame] A parked event older than this is dropped (24 h). */
+export const PARKED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+function defaultParkedRetry(round: number): number {
+  return Math.min(30_000 * 2 ** Math.min(round, 5), 15 * 60_000);
+}
+
+interface ParkedEvent {
+  readonly event: WebhookEventClass;
+  readonly data: unknown;
+  /** The original emit time (the envelope's `sentAt` stays the event's). */
+  readonly sentAt: number;
 }
 
 /** Total attempts per event: the initial POST + 2 retries (charter). */
@@ -171,12 +199,33 @@ export class WebhookNotifier {
   private readonly timeoutMs: number;
   private readonly backoffMs: (attempt: number) => number;
   private readonly now: () => number;
+  private readonly parkedRetryMs: (round: number) => number;
+  private readonly parked: ParkedEvent[] = [];
+  private parkedTimer: ReturnType<typeof setTimeout> | undefined;
+  private parkedRound = 0;
+  private flushing = false;
+  private disposed = false;
 
   public constructor(private readonly deps: WebhookNotifierDeps) {
     this.post = deps.post ?? fetchWebhookPost;
     this.timeoutMs = deps.timeoutMs ?? 10_000;
     this.backoffMs = deps.backoffMs ?? defaultBackoff;
     this.now = deps.now ?? ((): number => Date.now());
+    this.parkedRetryMs = deps.parkedRetryMs ?? defaultParkedRetry;
+  }
+
+  /** [proxy-blame] Events waiting for the proxy (diagnostics/tests). */
+  public parkedCount(): number {
+    return this.parked.length;
+  }
+
+  /** Stop the parked-queue timer (shutdown); parked events are dropped. */
+  public dispose(): void {
+    this.disposed = true;
+    if (this.parkedTimer !== undefined) {
+      clearTimeout(this.parkedTimer);
+      this.parkedTimer = undefined;
+    }
   }
 
   /**
@@ -190,10 +239,85 @@ export class WebhookNotifier {
     if (settings.url === '' || !eventEnabled(settings, event)) {
       return;
     }
-    void this.deliver(event, data, settings).catch((): void => {
+    const sentAt = this.now();
+    void this.deliver(event, data, settings, sentAt, 'emit').catch((): void => {
       // deliver() already swallows everything; this belt-and-braces
       // clause keeps emit's never-throws contract total.
     });
+  }
+
+  /** [proxy-blame] Park one event whose every attempt failed on the proxy. */
+  private park(entry: ParkedEvent, error: string): void {
+    if (this.disposed) {
+      return;
+    }
+    this.parked.push(entry);
+    while (this.parked.length > PARKED_MAX) {
+      const dropped = this.parked.shift();
+      if (dropped !== undefined) {
+        this.deps.onDrop?.({ event: dropped.event, attempts: 0, error: 'parked-queue overflow while the proxy is down' });
+      }
+    }
+    this.deps.onPark?.({ event: entry.event, parked: this.parked.length, error });
+    this.armParked();
+  }
+
+  private armParked(): void {
+    if (this.parkedTimer !== undefined || this.disposed || this.parked.length === 0) {
+      return;
+    }
+    const timer = setTimeout((): void => {
+      this.parkedTimer = undefined;
+      void this.flushParked();
+    }, this.parkedRetryMs(this.parkedRound));
+    timer.unref?.();
+    this.parkedTimer = timer;
+  }
+
+  /**
+   * One redelivery round, oldest first: a delivered event leaves the
+   * queue; the proxy still failing stops the round (the rest wait for
+   * the next one, on a longer delay); any other failure drops that one
+   * event with the usual log line.
+   */
+  public async flushParked(): Promise<void> {
+    if (this.flushing || this.disposed) {
+      return;
+    }
+    this.flushing = true;
+    try {
+      while (this.parked.length > 0 && !this.disposed) {
+        const head = this.parked[0];
+        if (head === undefined) {
+          break;
+        }
+        const settings = this.deps.settings();
+        if (settings.url === '' || !eventEnabled(settings, head.event)) {
+          this.parked.shift();
+          continue;
+        }
+        if (this.now() - head.sentAt > PARKED_MAX_AGE_MS) {
+          this.parked.shift();
+          this.deps.onDrop?.({ event: head.event, attempts: 0, error: 'parked past 24 h while the proxy was down' });
+          continue;
+        }
+        const report = await this.deliver(head.event, head.data, settings, head.sentAt, 'redeliver');
+        if (report.delivered) {
+          this.parked.shift();
+          this.parkedRound = 0;
+          continue;
+        }
+        if (isProxyFailureText(report.error)) {
+          this.parkedRound += 1;
+          break;
+        }
+        this.parked.shift();
+        this.deps.onDrop?.({ event: head.event, attempts: report.attempts, error: report.error ?? 'unknown' });
+      }
+    } finally {
+      this.flushing = false;
+      this.armParked();
+    }
   }
 
   /**
@@ -212,17 +336,25 @@ export class WebhookNotifier {
     if (!eventEnabled(settings, event)) {
       return { delivered: false, attempts: 0, error: `event class ${event} is disabled` };
     }
-    return this.deliver(event, data, settings);
+    return this.deliver(event, data, settings, this.now(), 'send');
   }
 
+  /**
+   * One delivery cycle. `mode`: an `emit` (fire-and-forget) event whose
+   * every attempt failed on the proxy is parked instead of dropped; the
+   * awaited test `send` reports honestly and never parks; a `redeliver`
+   * round keeps a still-proxy-failing event at the queue head itself.
+   */
   private async deliver(
     event: WebhookEventClass,
     data: unknown,
     settings: WebhookSettingsT,
+    sentAt: number,
+    mode: 'emit' | 'send' | 'redeliver',
   ): Promise<WebhookDeliveryReport> {
     const { body, headers } = serializeEnvelope(settings.secret, {
       event,
-      sentAt: new Date(this.now()).toISOString(),
+      sentAt: new Date(sentAt).toISOString(),
       data,
     });
     let lastStatus: number | undefined;
@@ -251,6 +383,17 @@ export class WebhookNotifier {
           setTimeout(resolve, this.backoffMs(attempt));
         });
       }
+    }
+    // [proxy-blame] every attempt died on the operator's proxy: park it
+    // for redelivery instead of losing it (lens L-05).
+    const proxyDown = lastStatus === undefined && isProxyFailureText(lastError);
+    if (proxyDown && mode === 'emit') {
+      this.park({ event, data, sentAt }, lastError ?? 'proxy');
+      return { delivered: false, attempts: maxAttempts, error: lastError ?? 'proxy', parked: true };
+    }
+    if (proxyDown && mode === 'redeliver') {
+      // still parked: the redelivery round decides (no drop line)
+      return { delivered: false, attempts: maxAttempts, error: lastError ?? 'proxy' };
     }
     // Budget exhausted: DROP with a log line — lossy-tolerated by
     // contract; the inbox (and TRIAGE) remain the source of truth.

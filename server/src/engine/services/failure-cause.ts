@@ -113,3 +113,28 @@ export function isStorageError(error: unknown): boolean {
   }
   return typeof code === 'string' && typeof syscall === 'string' && FS_SYSCALLS.has(syscall);
 }
+
+/**
+ * [plain-errors] The last hop's failure in words, for a job's error text
+ * (lens L-05/L-08: "GetPageNumber failed" alone hid the DNS / proxy
+ * reason): the transport's own text when no HTTP exchange happened
+ * ("getaddrinfo EAI_AGAIN …", "proxy unreachable (…): connect
+ * ECONNREFUSED …") — never a made-up "HTTP 500" — else the real status
+ * of an error answer. Undefined for a clean, absent or cancelled hop.
+ */
+export function detailOfLastHop(
+  hop: LastHopView | undefined,
+): string | undefined {
+  if (hop === undefined || hop.resultString.trim() === 'Terminated') {
+    return undefined;
+  }
+  const text = hop.resultString.trim().replace(/\s+/g, ' ').slice(0, 200);
+  if (hop.lastResponse === undefined) {
+    return text === '' ? undefined : text;
+  }
+  const code = Math.trunc(hop.lastResponse.resultCode);
+  if (code < 400) {
+    return undefined;
+  }
+  return text === '' ? `HTTP ${String(code)}` : `HTTP ${String(code)}: ${text}`;
+}

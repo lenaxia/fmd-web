@@ -15,7 +15,7 @@
  */
 import { useMemo, useState, type ReactElement } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, MoreVertical, RefreshCw, Trash2 } from 'lucide-react';
+import { ChevronDown, CircleAlert, MoreVertical, RefreshCw, RotateCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { coverSrc } from '../api/cover';
 import { CoverImage } from '@/components/manga/CoverImage';
@@ -29,6 +29,7 @@ import {
   useModules,
   useUpdateFavorite,
   type FavoriteCheckBatchItemT,
+  type FavoriteCheckBatchT,
   type FavoriteCheckScopeT,
   type FavoriteMissingChapterT,
   type FavoriteT,
@@ -60,6 +61,7 @@ import {
   FavoriteColumnHeader,
   FavoriteColumnMeta,
   FavoriteGridRow,
+  formatFavoriteDate,
 } from '../components/favorites/FavoritesColumns';
 import {
   NewChaptersSheet,
@@ -70,6 +72,7 @@ import { ImportFavoritesDialog } from '../components/favorites/ImportFavoritesDi
 import { SaveToDialog } from '../components/favorites/SaveToDialog';
 import { DeleteFavoriteDialog } from '../components/favorites/DeleteFavoriteDialog';
 import { routeToHash } from '../router';
+import { causeCopy, plainError } from '../api/error-copy';
 import { userGuideHref } from '../docs-links';
 import { mangaStatusLabel } from '../state/manga-status';
 
@@ -82,6 +85,36 @@ function NewChapterBadge(props: { count: number }): ReactElement | null {
       {props.count} new
     </Badge>
   );
+}
+
+/**
+ * [check-failure] (lens L-02) The manual batch check's outcome as one
+ * toast: failures first (how many, and the first one's cause in plain
+ * words — `{checked: 0, failed: 1}` used to show nothing at all), then
+ * the quiet "no new chapters" (new chapters open the sheet instead).
+ */
+function announceBatchResult(result: FavoriteCheckBatchT): void {
+  const failures = result.results.filter((item): boolean => item.status === 'failed');
+  if (failures.length > 0) {
+    const first = failures[0];
+    const name = first?.favorite.title ?? first?.favorite.url ?? '';
+    const why = first?.favorite.lastCheckFailure !== undefined
+      ? causeCopy(first.favorite.lastCheckFailure.cause).title
+      : first?.error ?? 'the check failed';
+    const total = result.checked + result.failed;
+    toast.error(
+      `${String(failures.length)} of ${String(total)} ${total === 1 ? 'check' : 'checks'} failed — ${name}: ${why}`,
+      { id: 'favorites-check-result' },
+    );
+    return;
+  }
+  const found = result.results.some((item): boolean => item.newChapters.length > 0);
+  if (!found && !result.cancelled) {
+    toast.success(
+      `Checked ${String(result.checked)} ${result.checked === 1 ? 'favorite' : 'favorites'} — no new chapters.`,
+      { id: 'favorites-check-result' },
+    );
+  }
 }
 
 /** One batch/single check result row translated for the sheet. */
@@ -99,6 +132,57 @@ export function toSheetRows(results: readonly FavoriteCheckBatchItemT[]): NewCha
         ...chapter,
       })),
     }));
+}
+
+/**
+ * [check-failure] (lens L-02) The title cell, plus — only while the
+ * favorite's LAST check failed — the failure line under it: when, the
+ * cause in plain words, the server's text, and a Retry (the check
+ * again). Without a failure the cell is the bare link, unchanged.
+ */
+function FavoriteTitleBlock(props: {
+  readonly favorite: FavoriteT;
+  readonly label: string;
+  readonly pending: boolean;
+  readonly onRetry: () => void;
+  readonly children: ReactElement;
+}): ReactElement {
+  const failure = props.favorite.lastCheckFailure;
+  if (failure === undefined) {
+    return props.children;
+  }
+  const copy = causeCopy(failure.cause);
+  return (
+    <div className="flex min-w-0 flex-1 flex-col">
+      {props.children}
+      <div
+        role="status"
+        className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs md:pl-15"
+        data-testid={`favorite-check-failed-${props.favorite.id}`}
+      >
+        <CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-destructive" />
+        <span className="font-medium text-destructive">
+          Check failed {formatFavoriteDate(failure.at)}: {copy.title}
+        </span>
+        <span className="min-w-0 truncate text-muted-foreground" title={failure.message}>
+          {failure.message}
+        </span>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-6 px-2 text-xs max-md:min-h-touch-target"
+          disabled={props.pending}
+          aria-label={`Retry check: ${props.label}`}
+          data-testid={`favorite-check-retry-${props.favorite.id}`}
+          onClick={props.onRetry}
+        >
+          <RotateCw aria-hidden="true" />
+          Retry check
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 interface RowDialogsState {
@@ -190,9 +274,10 @@ function FavoriteListRow(props: {
       </span>
     </span>
   ) : (
-    // The cover + title block IS the row's tap target (story 28: a
-    // tap on the title did nothing; the manga page sat at item 9 of the
-    // row menu). A real link: long-press / open-in-new-tab work too.
+    <FavoriteTitleBlock favorite={favorite} label={label} pending={pending} onRetry={(): void => props.onCheckNow(favorite)}>
+    {/* The cover + title block IS the row's tap target (story 28: a
+     * tap on the title did nothing; the manga page sat at item 9 of the
+     * row menu). A real link: long-press / open-in-new-tab work too. */}
     <a
       href={mangaHref}
       className="group flex min-h-touch-target min-w-0 flex-1 items-center gap-x-3 rounded-md"
@@ -227,6 +312,7 @@ function FavoriteListRow(props: {
       <FavoriteColumnMeta favorite={favorite} website={website} />
       </span>
     </a>
+    </FavoriteTitleBlock>
   );
 
   // ONE narrow right-aligned icon column: every row action (check now,
@@ -388,6 +474,8 @@ export function FavoritesPage(): ReactElement {
 
   const refreshFavorites = (): void => {
     void queryClient.invalidateQueries({ queryKey: ['favorites'] });
+    // [check-failure] a check's failure (or its recovery) shows in Attention
+    void queryClient.invalidateQueries({ queryKey: ['triage'] });
     // a check's new chapters land in the Inbox — the "N new" badges count those
     void queryClient.invalidateQueries({ queryKey: ['inbox'] });
   };
@@ -400,9 +488,11 @@ export function FavoritesPage(): ReactElement {
         refreshFavorites();
         const sheet = toSheetRows(result.results);
         setSheetRows(sheet.length > 0 ? sheet : null);
+        announceBatchResult(result);
       },
-      onError: (): void => {
-        toast.error('Checking favorites for new chapters failed; try again in a moment.');
+      onError: (error): void => {
+        refreshFavorites();
+        toast.error(`Checking favorites for new chapters failed: ${plainError(error).title}`);
       },
     });
   };
@@ -446,10 +536,14 @@ export function FavoritesPage(): ReactElement {
             },
           ]);
           setSheetRows(sheet.length > 0 ? sheet : null);
+        } else {
+          toast.success(`${favorite.title ?? favorite.url}: no new chapters.`);
         }
       },
-      onError: (): void => {
-        toast.error(`Checking ${favorite.title ?? favorite.url} for new chapters failed; try again in a moment.`);
+      onError: (error): void => {
+        // [check-failure] the failure is on the row now, and the toast says why
+        refreshFavorites();
+        toast.error(`Checking ${favorite.title ?? favorite.url} failed: ${plainError(error).title}`);
       },
     });
   };
@@ -471,8 +565,9 @@ export function FavoritesPage(): ReactElement {
           );
         }
       },
-      onError: (): void => {
-        toast.error(`Checking ${favorite.title ?? favorite.url} for new chapters failed; try again in a moment.`);
+      onError: (error): void => {
+        refreshFavorites();
+        toast.error(`Checking ${favorite.title ?? favorite.url} failed: ${plainError(error).title}`);
       },
     });
   };

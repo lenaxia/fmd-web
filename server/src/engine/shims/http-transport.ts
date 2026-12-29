@@ -535,6 +535,23 @@ const LOOPBACK_WORKER_SCRIPT = `
       setCookie: [],
       bodyB64: '',
     });
+    // [proxy-blame] (lens L-05) a failure on the leg to the operator's
+    // proxy (refused, unreachable, timed out, protocol/auth) is the
+    // proxy's, not the site's: its text carries the 'proxy unreachable'
+    // prefix (PROXY_FAILURE_PREFIX in the contract) that availability,
+    // triage and the error copy read, so a dead proxy never marks the
+    // sites down.
+    const proxyFailure = (what) => {
+      const base = transportFailure(what);
+      const where = proxy === null ? '' : ' (' + proxy.type + ' ' + proxy.host + ':' + (Number(proxy.port) || (proxy.type === 'HTTP' ? 8080 : 1080)) + ')';
+      return { ...base, error: 'proxy unreachable' + where + ': ' + base.error };
+    };
+    const isSocksProxyLeg = (message) =>
+      message.startsWith('proxy connect failed') ||
+      message.startsWith('proxy timeout: connect') ||
+      message.startsWith('proxy timeout: socks5 greeting') ||
+      message.startsWith('proxy timeout: socks5 auth') ||
+      message.startsWith('socks5: ');
     const wrapTls = (socket, onSecure) => {
       const tlsSock = tls.connect({
         socket,
@@ -561,8 +578,11 @@ const LOOPBACK_WORKER_SCRIPT = `
     // guardTarget: a DIRECT hop to the origin (the socket resolves the
     // origin's name → the guarded lookup). A forward-proxy hop connects
     // to the operator's proxy, which is configuration, not site input.
-    const issueRequest = (targetHost, targetPort, requestPath, requestHeaders, tunnel, secureHop, guardTarget) => {
+    const issueRequest = (targetHost, targetPort, requestPath, requestHeaders, tunnel, secureHop, guardTarget, proxyHop) => {
       const lib = secureHop ? https : http;
+      // proxyHop: this socket goes to the forward proxy itself — an error
+      // before it connects is the proxy's (see proxyFailure).
+      let socketConnected = false;
       const upstream = lib.request(
         {
           host: targetHost,
@@ -613,7 +633,17 @@ const LOOPBACK_WORKER_SCRIPT = `
       upstream.setTimeout(req.timeoutMs > 0 ? req.timeoutMs : 0, () => {
         upstream.destroy(new Error('timeout'));
       });
+      if (proxyHop) {
+        upstream.on('socket', (sock) => {
+          if (!sock.connecting) socketConnected = true;
+          else sock.once('connect', () => { socketConnected = true; });
+        });
+      }
       upstream.on('error', (e) => {
+        if (proxyHop && !socketConnected) {
+          finish(proxyFailure(e));
+          return;
+        }
         finish({
           ok: false,
           error: String((e && e.message) || e),
@@ -647,7 +677,7 @@ const LOOPBACK_WORKER_SCRIPT = `
           pheaders['Proxy-Authorization'] = 'Basic ' +
             Buffer.from(proxy.user + ':' + proxy.pass, 'utf8').toString('base64');
         }
-        issueRequest(proxy.host, proxyPort, req.url, pheaders, null, false, false);
+        issueRequest(proxy.host, proxyPort, req.url, pheaders, null, false, false, true);
         return;
       }
       // https through an HTTP forward proxy: CONNECT tunnel, then TLS
@@ -670,7 +700,11 @@ const LOOPBACK_WORKER_SCRIPT = `
       connectReq.on('connect', (res, socket) => {
         if (res.statusCode !== 200) {
           socket.destroy();
-          finish(transportFailure('proxy CONNECT refused: ' + res.statusCode));
+          // 407: the proxy wants credentials — the proxy's problem; any
+          // other refusal is the proxy reporting on the origin.
+          finish(res.statusCode === 407
+            ? proxyFailure('proxy demands authentication (HTTP 407)')
+            : transportFailure('proxy CONNECT refused: ' + res.statusCode));
           return;
         }
         if (body.length > 0) headers['Content-Length'] = body.length;
@@ -678,7 +712,7 @@ const LOOPBACK_WORKER_SCRIPT = `
           issueRequest(u.hostname, originPort, u.pathname + u.search, headers, tlsSock, true);
         });
       });
-      connectReq.on('error', (e) => finish(transportFailure(e)));
+      connectReq.on('error', (e) => finish(proxyFailure(e)));
       connectReq.end();
       return;
     }
@@ -695,7 +729,8 @@ const LOOPBACK_WORKER_SCRIPT = `
         });
       })
       .catch((e) => {
-        finish(transportFailure(e));
+        const message = String((e && e.message) || e);
+        finish(isSocksProxyLeg(message) ? proxyFailure(e) : transportFailure(e));
       });
   }
 

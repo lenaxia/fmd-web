@@ -93,18 +93,19 @@ export function installBaseEnvironment(
   engine.global.set('MaybeFillHost', (host: unknown, url: unknown) => {
     return maybeFillHost(toStr(host), toStr(url));
   });
-  engine.global.set(
-    'MangaInfoStatusIfPos',
-    (s: unknown, ongoing?: unknown, completed?: unknown, hiatus?: unknown, cancelled?: unknown) => {
-      return mangaInfoStatusIfPos(
-        toStr(s),
-        toStr(ongoing),
-        toStr(completed),
-        toStr(hiatus),
-        toStr(cancelled),
-      );
-    },
-  );
+  // [status-defaults] (lens L-06) LuaBaseUnit.pas:43-58 dispatches on
+  // lua_gettop: the arguments a module leaves out take the Pascal
+  // defaults (uBaseUnit.pas:626-628 'ongoing','complete','hiatus',
+  // 'cancel'); a PASSED argument — nil included — is luaToString'd
+  // (nil → ''). Passing toStr(undefined) = '' for every missing one made
+  // the 68+ one-argument calls (MangaKatana.lua:83 …) always 'Unknown'.
+  engine.global.set('MangaInfoStatusIfPos', (...args: unknown[]) => {
+    if (args.length === 0) {
+      return undefined; // lua_gettop 0 → Exit(0): no result
+    }
+    const passed = args.slice(1, 5).map((arg): string => toStr(arg));
+    return mangaInfoStatusIfPos(toStr(args[0]), ...passed);
+  });
   engine.global.set('GetBetween', (pairBegin: unknown, pairEnd: unknown, value: unknown) => {
     return getBetween(toStr(pairBegin), toStr(pairEnd), toStr(value));
   });

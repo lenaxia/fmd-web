@@ -803,7 +803,12 @@ const OPERATIONS: readonly RouteOperation[] = [
       'body resolves the module by RootURL host match (registry lookup). Unknown host ' +
       '→ 400 `no_site_match` ("no site matches this URL"); multiple sites on one host → ' +
       '400 `ambiguous_site` naming the candidates. The response embeds the serving ' +
-      '`moduleId` so the client can navigate to the manga page.',
+      '`moduleId` so the client can navigate to the manga page. [plain-errors] A failed GetInfo ' +
+      'is a 502 `upstream_error` whose `details` are `{cause, httpStatus?}`: `cause` is why the ' +
+      'site request failed (network | proxy | antibot | policy | module_error | engine | storage; ' +
+      '`proxy` = the operator\'s global proxy failed, the site was not reached and is not marked ' +
+      'down), `httpStatus` the REAL status the site answered with — absent when no HTTP exchange ' +
+      'happened (DNS, connect, TLS, proxy, policy); the message never names a synthetic HTTP 500.',
     tags: ['info'],
     body: InfoRequestSchema,
     responses: {
@@ -1070,7 +1075,10 @@ const OPERATIONS: readonly RouteOperation[] = [
       'availability record and the HTTP status vocabulary; rows recorded before the cause ' +
       'existed are classified by their error text as described here), joined with the ' +
       '[site-availability] record. Groups (fixed order, all ' +
-      'six ALWAYS present so the shape is stable): `site_dead` — the module\'s availability ' +
+      'seven ALWAYS present so the shape is stable): `proxy` — [proxy-blame] the failure text ' +
+      'names the operator\'s global proxy (`proxy unreachable …` / `proxy request failed via …`): ' +
+      'nothing reached the site, the fix is Settings → Proxy, and the site is never filed as dead; ' +
+      '`site_dead` — the module\'s availability ' +
       'record says unreachable for an origin-trouble reason (transport-class failures and 5xx ' +
       'answers, written by the ONE shared classifier, so this group is exactly "the pipe already ' +
       'observed origin trouble"; rows dim and cross-link to the registry availability column ' +
@@ -1091,7 +1099,10 @@ const OPERATIONS: readonly RouteOperation[] = [
       'must tolerate cause values they do not know. Every row\'s site carries the ' +
       'registry display name (`siteName`, null only when the module is no longer installed). Failed rows superseded by a LIVE retry-chain successor ' +
       '(`<key>#<n>`) drop out — they are back in the pipe, not awaiting attention. ' +
-      '`failedTotal: 0` is the healthy state the UI celebrates.',
+      '`failedTotal: 0` is the healthy state the UI celebrates. [check-failure] `checkFailures` ' +
+      '(additive) lists the favorites whose LAST check failed (newest first: favorite id, title, ' +
+      'site, when, typed cause incl. `proxy`, the error text, the last successful check) — they ' +
+      'are not jobs and do not count in `failedTotal`; the retry is POST /api/favorites/{id}/check.',
     tags: ['jobs'],
     responses: {
       200: { description: 'All six cause groups with counts, per-site buckets and availability joins', schema: TriageSnapshotResponseSchema },
@@ -1494,10 +1505,16 @@ const OPERATIONS: readonly RouteOperation[] = [
     operationId: 'transferFavorite',
     summary: 'Apply the website transfer',
     description:
-      'Remaps the favorite onto the target module+link under a new id (title/status/' +
-      'currentChapter/saveTo carry over); the old row is deleted (its downloaded_chapters ' +
-      'ledger row is NOT touched). `clearDownloadedList: true` runs the tag-100 reload — the ' +
-      'stored list resets and the live target-site chapter list is re-ingested as downloaded. ' +
+      'Remaps the favorite onto the target module+link under a new id (title/saveTo/' +
+      'auto-download carry over); the old row is deleted (its downloaded_chapters ' +
+      'ledger row is NOT touched). [transfer-seed] The target site\'s live chapter list is ' +
+      'fetched and seeded as KNOWN either way, so the next check reports 0 new and queues ' +
+      'nothing; only chapters the target adds later are new. Chapters already downloaded from ' +
+      'the old site are matched onto the target\'s list by title or chapter number and recorded ' +
+      'as downloaded under the new key. `clearDownloadedList: true` (the tag-100 reload) replaces ' +
+      'the stored list with the target\'s list instead of merging, and fails (502, old favorite ' +
+      'kept) when the target cannot be fetched; without it an unreachable target still moves ' +
+      'the favorite, and its first successful check seeds the list instead of diffing it. ' +
       'A mapping is validated first (transfer/preview semantics); invalid targets are a 409.',
     tags: ['favorites'],
     body: FavoriteTransferRequestSchema,

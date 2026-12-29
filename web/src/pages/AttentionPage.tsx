@@ -16,13 +16,15 @@
  * hands-off; the UI exists for exceptions and oversight only).
  */
 import type { ReactElement } from 'react';
-import { CircleAlert, Coffee, Cpu, Gauge, LibraryBig, Puzzle, RotateCw, ShieldAlert, WifiOff } from 'lucide-react';
+import { CircleAlert, Coffee, Cpu, Gauge, Heart, LibraryBig, Puzzle, RotateCw, ShieldAlert, Unplug, WifiOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { AvailabilityChip, formatCheckedAgo as formatAgo } from '../components/AvailabilityChip';
 import { PageHeader } from '../components/patterns/PageHeader';
 import { Button } from '@/components/ui/button';
 import { cn } from 'cn';
-import { useTriage, useTriageRetry, type TriageCauseT, type TriageSnapshotT } from '../api/hooks';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCheckFavoriteNow, useTriage, useTriageRetry, type TriageCauseT, type TriageSnapshotT } from '../api/hooks';
+import { causeCopy, plainError } from '../api/error-copy';
 import { routeToHash } from '../router';
 import { UNKNOWN_SITE_LABEL } from '../state/site-management';
 import { DIMMED } from '@/components/patterns/dim';
@@ -38,6 +40,12 @@ const CAUSE_SHAPES: Readonly<Record<TriageCauseT, {
   /** The dead-site explanation: dim + explain, never block (D1 §3). */
   readonly hint: string;
 }>> = {
+  proxy: {
+    label: 'Proxy unreachable',
+    icon: <Unplug aria-hidden="true" />,
+    blurb: 'The global proxy is not answering, so these requests never reached the sites — the sites are not marked down.',
+    hint: 'Fix or clear the proxy in Settings → Proxy, then retry.',
+  },
   site_dead: {
     label: 'Site down',
     icon: <WifiOff aria-hidden="true" />,
@@ -169,6 +177,89 @@ function CauseGroup(props: {
   );
 }
 
+/** [check-failure] One favorite whose last check failed — with its retry. */
+type CheckFailureT = NonNullable<TriageSnapshotT['checkFailures']>[number];
+
+/**
+ * [check-failure] (lens L-02) Favorites whose LAST check failed: a
+ * scheduled check that fails forever used to look healthy (no row
+ * state, nothing here). Each row: the series, the site, the cause in
+ * plain words, when, and a Retry that runs the check again.
+ */
+function CheckFailuresGroup(props: { readonly failures: readonly CheckFailureT[] }): ReactElement {
+  const check = useCheckFavoriteNow();
+  const queryClient = useQueryClient();
+  const retry = (row: CheckFailureT): void => {
+    const name = row.title ?? row.favoriteId;
+    check.mutate(row.favoriteId, {
+      onSuccess: (result): void => {
+        toast.success(
+          result.newChapters.length > 0
+            ? `${name}: checked — ${String(result.newChapters.length)} new.`
+            : `${name}: checked — no new chapters.`,
+        );
+      },
+      onError: (error): void => {
+        toast.error(`Checking ${name} failed again: ${plainError(error).title}`);
+      },
+      onSettled: (): void => {
+        void queryClient.invalidateQueries({ queryKey: ['triage'] });
+        void queryClient.invalidateQueries({ queryKey: ['favorites'] });
+      },
+    });
+  };
+  return (
+    <section
+      className="rounded-lg border border-border bg-surface p-4 sm:p-5"
+      aria-labelledby="attention-heading-check-failures"
+      data-testid="attention-check-failures"
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <span className="text-muted-foreground" aria-hidden="true"><Heart aria-hidden="true" /></span>
+        <h3 id="attention-heading-check-failures" className="text-base font-semibold">
+          Favorite checks failing
+        </h3>
+        <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground">
+          {String(props.failures.length)} series
+        </span>
+      </div>
+      <p className="mt-1.5 text-sm text-muted-foreground">
+        The last check for new chapters failed — nothing new can arrive for these until a check succeeds.
+      </p>
+      <ul className="mt-2 list-none p-0">
+        {props.failures.map((row): ReactElement => (
+          <li
+            key={row.favoriteId}
+            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/60 py-2 text-sm first:border-t-0"
+            data-testid={`attention-check-failure-${row.favoriteId}`}
+          >
+            <span className="min-w-0 truncate font-medium">{row.title ?? row.favoriteId}</span>
+            <span className="text-muted-foreground">·</span>
+            <span className="min-w-0 truncate text-muted-foreground">{row.siteName ?? UNKNOWN_SITE_LABEL}</span>
+            <span className="basis-full text-xs text-destructive sm:basis-auto">{causeCopy(row.cause).title}</span>
+            <span className="min-w-0 max-w-full text-xs text-muted-foreground [overflow-wrap:anywhere]" title={row.error}>
+              {`${row.error.slice(0, 120)} · ${formatAgo(row.failedAt)}`}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="ml-auto max-md:min-h-touch-target"
+              disabled={check.isPending}
+              aria-label={`Retry check: ${row.title ?? row.favoriteId}`}
+              data-testid={`attention-check-retry-${row.favoriteId}`}
+              onClick={(): void => retry(row)}
+            >
+              <RotateCw aria-hidden="true" />
+              Retry check
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** The healthy state: explicit, and it celebrates doing nothing (§1). */
 function HealthyEmpty(): ReactElement {
   return (
@@ -222,7 +313,7 @@ export function AttentionPage(): ReactElement {
     <>
       <PageHeader
         title="Attention"
-        description="What needs you — failed downloads grouped by cause, each group with a paced retry-all."
+        description="What needs you — failed favorite checks, and failed downloads grouped by cause, each with a retry."
       />
       {triage.isPending ? (
         <p className="text-sm text-muted-foreground" data-testid="attention-loading">Checking the pipe…</p>
@@ -236,10 +327,13 @@ export function AttentionPage(): ReactElement {
             Try again
           </Button>
         </div>
-      ) : triage.data !== undefined && triage.data.failedTotal === 0 ? (
+      ) : triage.data !== undefined && triage.data.failedTotal === 0 && (triage.data.checkFailures ?? []).length === 0 ? (
         <HealthyEmpty />
       ) : (
         <div className="flex flex-col gap-4">
+          {(triage.data?.checkFailures ?? []).length > 0 ? (
+            <CheckFailuresGroup failures={triage.data?.checkFailures ?? []} />
+          ) : null}
           {triage.data?.groups
             .filter((group): boolean => group.count > 0)
             .map((group): ReactElement => (

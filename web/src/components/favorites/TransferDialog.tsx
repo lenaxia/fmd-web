@@ -4,7 +4,9 @@
  * valid/invalid mapping preview (catalog title match + GetInfo dry-run
  * — reasons: no-catalog / not-found / get-info-failed) and the
  * clear-downloaded-chapter-list-and-reload checkbox (tag-100 re-ingest
- * of the live target-site list).
+ * of the live target-site list). Either way the target's live list is
+ * seeded as known server-side ([transfer-seed], lens L-01) and the
+ * dialog says so.
  */
 import { useState, type ReactElement } from 'react';
 import { ArrowRightLeft, Search } from 'lucide-react';
@@ -179,6 +181,15 @@ export function TransferDialog(props: {
             />
             Clear downloaded chapter list and reload from server
           </label>
+          {/* [transfer-seed] lens L-01: say what the move does to "new". */}
+          <p className="text-xs text-muted-foreground" data-testid="transfer-seed-note">
+            Every chapter the new site lists right now counts as already
+            known, so the move adds nothing to the Inbox and downloads
+            nothing; only chapters the site adds later are new. Chapters
+            you already downloaded stay marked as downloaded where the new
+            site has the same chapter number or title. Clearing the list
+            only drops the old site&apos;s chapter links.
+          </p>
           {transfer.isError ? <ErrorBanner error={transfer.error} /> : null}
         </div>
 
