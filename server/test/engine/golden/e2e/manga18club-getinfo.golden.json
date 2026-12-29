@@ -1,0 +1,37 @@
+{
+  "module": "Manga18Club",
+  "moduleId": "719b7acfe3d847ab9e6b4f5661d8bbf0",
+  "event": "GetInfo",
+  "url": "https://manga18.club/manhwa/sample-title",
+  "fixtureProvenance": "corpus/fixtures/capture/module-sample-0034.html (hand-written, no live traffic); truth = module-sample-0034.triples.json#Manga18Club-56 (fmd_capture), reversed by the module",
+  "result": {
+    "kind": "code",
+    "value": 0,
+    "readBack": {}
+  },
+  "chapterLinks": [
+    "/ch-1",
+    "/ch-3"
+  ],
+  "chapterNames": [
+    "Chapter 1",
+    "Chapter 3"
+  ],
+  "httpRequests": [
+    {
+      "method": "GET",
+      "url": "https://manga18.club/manhwa/sample-title",
+      "body": "",
+      "mimeType": "",
+      "headers": {
+        "Accept-Encoding": "gzip, deflate, br",
+        "DNT": "1",
+        "Upgrade-Insecure-Requests": "1",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.5",
+        "Accept-Charset": "utf-8",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
+      }
+    }
+  ]
+}

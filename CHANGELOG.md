@@ -117,6 +117,27 @@ semver (0.x = pre-1.0 development line).
   Cloudflare challenge while its chapters come from an API), the manga
   page heading and cover now show the catalog title the page was opened
   with. Modules are unchanged.
+- **XPath compares strings like FMD2: case-insensitively, by the
+  InternetTools default collation (story 47, `tsk-golden-octave-hauls`)** —
+  FMD2 never changes InternetTools' default collation,
+  `case-insensitive-clever` (`xquery.pas:10507`): ASCII-only case folding,
+  with digit runs compared as numbers. fmd-web now applies it, like FMD2,
+  to `=`, `!=`, `<`, `<=`, `>`, `>=` and `eq` … `ge`, to `contains`,
+  `starts-with`, `ends-with`, `substring-before`/`-after`, `compare`,
+  `contains-token`, `index-of`, `distinct-values`, `deep-equal`, `min`,
+  `max` and `sort`. It also applies InternetTools' comparison typing: `"05"
+  = 5` is true, and node text is trimmed. Element name tests now match any
+  case (`//IMG`), and `name()`/`local-name()` report the source spelling.
+  `not(@x)`, `string(@x)` and `json(@data-x)` no longer fail: fontoxpath
+  refuses attribute nodes as custom-function arguments, so those
+  expressions used to return nothing. That cost Manga18Club and MangaGo
+  every chapter, and Pururin and MangaPlusCreators every page. Other
+  modules with such expressions: ManhwaTo, MangaTown, Wnacg, MangaDenizi,
+  TheBlank, and the GroupLe, WPComics and SPA templates. Oracle batches
+  `corpus/fixtures/capture/collation-0033` (182 cases) and
+  `module-sample-0034` (17 real module expressions); the corpus gate stays
+  at 915/915. Still different from FMD2: the order of `@*` (fontoxpath
+  sorts attributes by name), `node-name()`, and `name()` over JSON values.
 
 ## [0.6.0] — 2026-12-29
 

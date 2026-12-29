@@ -1,0 +1,1100 @@
+{
+  "fixtureId": "capture/collation-0033",
+  "moduleId": "00000000000000000000000000000000",
+  "document": "html",
+  "documentNote": "Story 47: InternetTools default collation case-insensitive-clever (xquery.pas:10507; striCompareClever bbutils.pas:4559-4605) in comparisons and collation-aware functions, comparison typing (compareCommon xquery.pas:7145), element name tests (xquery.pas:9424 nodeCollation.equal), name()/local-name() source spelling, attribute nodes as function arguments. Replayed by server/test/engine/shims/txquery-collation.test.ts. Non-ASCII literals are built with codepoints-to-string() so the manifest stays ASCII.",
+  "expressions": [
+    {
+      "id": "c-attr-eq",
+      "expression": "//div[@class=\"foo\"]/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "c-str-eq",
+      "expression": "\"abc\" = \"ABC\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-str-eqv",
+      "expression": "\"abc\" eq \"ABC\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-str-ne",
+      "expression": "\"abc\" != \"ABC\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-str-nev",
+      "expression": "\"abc\" ne \"ABC\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-lt-case",
+      "expression": "\"a\" < \"B\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-lower-vs-upper",
+      "expression": "\"_\" < \"a\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-lower-vs-upper2",
+      "expression": "\"_\" < \"A\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-clever-gt",
+      "expression": "\"a10\" > \"a9\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-clever-ltv",
+      "expression": "\"a10\" lt \"a9\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-zero-eq",
+      "expression": "\"a01\" = \"a1\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-zero-gt",
+      "expression": "\"a01\" > \"a1\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-zero-lt",
+      "expression": "\"a01\" < \"a1\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-zero-cont",
+      "expression": "\"a01c\" < \"a1b\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-zero-cont2",
+      "expression": "\"a01b\" < \"a1c\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-00",
+      "expression": "\"00\" > \"0\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-prefix",
+      "expression": "\"ab\" < \"abc\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-nonascii",
+      "expression": "codepoints-to-string(233) = codepoints-to-string(201)",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-strasse",
+      "expression": "(\"Stra\" || codepoints-to-string(223) || \"e\") = \"STRASSE\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-contains",
+      "expression": "contains(\"Hello World\", \"WORLD\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-contains-attr",
+      "expression": "//div[contains(@class, \"chapter\")]/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "c-starts",
+      "expression": "starts-with(\"Chapter 1\", \"chapter\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-starts-node",
+      "expression": "//div[starts-with(., \"chapter\")]/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "c-ends",
+      "expression": "ends-with(\"file.JPG\", \".jpg\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-before",
+      "expression": "substring-before(\"aXb\", \"x\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-after",
+      "expression": "substring-after(\"aXb\", \"x\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-after-node",
+      "expression": "substring-after(//div[@id=\"sp\"], \"chapter \")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-compare",
+      "expression": "compare(\"abc\", \"ABD\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-compare-eq",
+      "expression": "compare(\"abc\", \"ABC\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-compare-clever",
+      "expression": "compare(\"a10\", \"a9\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-index-of",
+      "expression": "index-of((\"a\",\"B\",\"b\"), \"b\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "c-distinct",
+      "expression": "distinct-values((\"a\",\"A\",\"b\"))",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "c-deep-equal",
+      "expression": "deep-equal((\"a\"), (\"A\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-max",
+      "expression": "max((\"a\",\"B\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-min-clever",
+      "expression": "min((\"a10\",\"a9\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-sort",
+      "expression": "sort((\"b\",\"A\",\"c\",\"a10\",\"a9\"))",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "c-contains-token",
+      "expression": "contains-token(\"Foo bar\", \"foo\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-matches",
+      "expression": "matches(\"ABC\", \"abc\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-replace",
+      "expression": "replace(\"ABC\",\"b\",\"x\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-trim-eq",
+      "expression": "//div[.=\"Chapter 12\"]/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "c-trim-attr",
+      "expression": "//span[@data-n=\"7\"]/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "c-lit-case",
+      "expression": "//p[@id = \"J\"]/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "c-seq",
+      "expression": "(\"a\",\"b\") = (\"B\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-empty",
+      "expression": "\"a\" = ()",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-emptyv",
+      "expression": "\"a\" eq ()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "c-in-seq",
+      "expression": "//div[@class = (\"FOO\",\"x\")]/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "c-node-node",
+      "expression": "//div[@id = //div[@id=\"x\"]/@class]",
+      "engine": "xpath",
+      "output": "count"
+    },
+    {
+      "id": "n-str-int",
+      "expression": "\"10\" = 10",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "n-zero-int",
+      "expression": "\"05\" = 5",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "n-zero-intv",
+      "expression": "\"05\" eq 5",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "n-intv",
+      "expression": "\"5\" eq 5",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "n-attr-int",
+      "expression": "//span[@data-n = 5]/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "n-attr-space",
+      "expression": "//span[@data-n = 7]/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "n-bad",
+      "expression": "\"abc\" = 5",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "n-bad-node",
+      "expression": "//span[@data-n > 1]/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "n-text-gt",
+      "expression": "//span[. > 6]/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "n-dbl",
+      "expression": "\"1.5\" = 1.5",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "n-nan",
+      "expression": "\"NaN\" = 1",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "n-nan-ne",
+      "expression": "number(\"x\") != 1",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "n-nan-nev",
+      "expression": "number(\"x\") ne 1",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "b-true",
+      "expression": "true() = \"true\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "b-TRUE",
+      "expression": "true() = \"TRUE\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "b-one",
+      "expression": "true() = 1",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "b-int",
+      "expression": "1 = true()",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-num-str",
+      "expression": "json(//p[@id=\"j\"]).n = \"05\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-num-strv",
+      "expression": "json(//p[@id=\"j\"]).n eq \"05\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-str-untrim",
+      "expression": "json(//p[@id=\"j\"]).s = \"x\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-str-sp",
+      "expression": "json(//p[@id=\"j\"]).s = \" x \"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-arr",
+      "expression": "json(//p[@id=\"j\"]).a = \"q\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-bool",
+      "expression": "json(//p[@id=\"j\"]).b = \"TRUE\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-bool2",
+      "expression": "json(//p[@id=\"j\"]).b = true()",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-obj",
+      "expression": "json(//p[@id=\"j\"]).o = \"x\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-null",
+      "expression": "json(//p[@id=\"j\"]).z = \"\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-key-case",
+      "expression": "json(//p[@id=\"j\"]).key",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-key-exact",
+      "expression": "json(//p[@id=\"j\"]).Key",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-contains",
+      "expression": "contains(json(//p[@id=\"j\"]).Key, \"V\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "e-upper",
+      "expression": "//IMG/@data-url",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "e-mixed-count",
+      "expression": "count(//Div)",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "e-li",
+      "expression": "//LI/@class",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "e-li-lower",
+      "expression": "//li/@class",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "e-axis",
+      "expression": "//img[1]/ancestor::DIV/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "e-child-axis",
+      "expression": "//ul/child::Li/@class",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "e-name-upper",
+      "expression": "//div[@id=\"main\"]/name()",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "e-name-list",
+      "expression": "//img/name()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "e-local-name",
+      "expression": "local-name(//div[@id=\"main\"])",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "e-name-arg",
+      "expression": "name(//LI)",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "e-name-eq",
+      "expression": "//*[name()=\"div\"]/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "e-name-li",
+      "expression": "//ul/*/name()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "e-a-name",
+      "expression": "//a/name()",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "s-string-attr",
+      "expression": "string(//div[@id=\"x\"]/@class)",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "s-string-join",
+      "expression": "string-join(//img/@data-url, \",\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "s-not-attr",
+      "expression": "not(//img/@alt)",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "s-json-attr",
+      "expression": "json(//a/@data-json).t",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "s-string-sp",
+      "expression": "string(//span[@id=\"n3\"]/@data-n)",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "o-attr-order",
+      "expression": "//img[1]/@*/name()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "o-attr-order2",
+      "expression": "//a/@*/name()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "n-attr-int-ok",
+      "expression": "//span[@id=\"n1\"][@data-n = 5]/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "n-attr-space-ok",
+      "expression": "//span[@id=\"n3\"][@data-n = 7]/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "n-text-zero",
+      "expression": "count(//span[@id=\"n1\"][. = 5])",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "n-dec",
+      "expression": "\"5\" = 5.0",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "n-exp",
+      "expression": "\"1e1\" = 10",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "n-empty-str",
+      "expression": "\"\" = 0",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "n-space-v",
+      "expression": "\" 5\" eq 5",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "n-space-g",
+      "expression": "\" 5 \" = 5",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "n-dbl-v",
+      "expression": "\"5\" eq 5.0e0",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "n-int-int",
+      "expression": "5 = 5.0",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "u-umlaut",
+      "expression": "codepoints-to-string(196) = codepoints-to-string(228)",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "u-contains",
+      "expression": "contains((codepoints-to-string(196) || \"B\"),(codepoints-to-string(228) || \"b\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "u-contains2",
+      "expression": "contains((\"x\" || codepoints-to-string(196) || \"By\"),(codepoints-to-string(196) || \"b\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "f-contains-empty",
+      "expression": "contains(\"abc\", \"\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "f-contains-emptyseq",
+      "expression": "contains((), \"x\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "f-before-empty",
+      "expression": "substring-before(\"abc\",\"\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "f-after-empty",
+      "expression": "substring-after(\"abc\",\"\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "f-after-miss",
+      "expression": "substring-after(\"abc\",\"z\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "f-index-zero",
+      "expression": "index-of((\"a01\",\"a1\",\"A1\"), \"a1\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "f-distinct-zero",
+      "expression": "distinct-values((\"a01\",\"a1\",\"A1\"))",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "f-max-clever",
+      "expression": "max((\"a10\",\"a9\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "f-max-num",
+      "expression": "max((3, 10))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "f-max-mixed",
+      "expression": "max((\"3\", \"10\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "f-compare-empty",
+      "expression": "compare((), \"a\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "f-ends-node",
+      "expression": "//div[ends-with(@class, \"LIST\")]/@id",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "f-distinct-attr",
+      "expression": "distinct-values(//li/@class)",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "f-index-attr",
+      "expression": "index-of(//li/@class, \"a\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "v-seq-err",
+      "expression": "(\"a\",\"b\") eq \"a\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "g-li",
+      "expression": "//li[@class = \"a\"]/text()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "a-name-eq",
+      "expression": "//a/@*[name()=\"href\"]",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "a-local-eq",
+      "expression": "//a/@*[local-name()=\"HREF\"]",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "j-starts",
+      "expression": "starts-with(json(//p[@id=\"j\"]).Key, \"V\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-n-gt",
+      "expression": "json(//p[@id=\"j\"]).n > 10",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-n-gt-str",
+      "expression": "json(//p[@id=\"j\"]).n > \"10\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-s-lt",
+      "expression": "json(//p[@id=\"j\"]).Key < \"W\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "e-pos",
+      "expression": "//LI[1]/@class",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "e-path",
+      "expression": "//DIV[@ID=\"main\"]/IMG[2]/@DATA-URL",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "e-last",
+      "expression": "//ul/LI[last()]/@class",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "e-self",
+      "expression": "//*[self::LI]/@class",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "e-localname-eq",
+      "expression": "count(//*[local-name()=\"DIV\"])",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "e-attr-eq",
+      "expression": "//div[@id=\"x\"]/@class = \"FOO\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "e-desc",
+      "expression": "count(//BODY//Span)",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "e-union",
+      "expression": "count(//LI | //li)",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "e-name-text",
+      "expression": "//li[1]/text()/name()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "e-name-ctx",
+      "expression": "//ul/*[name() = \"LI\"]/@class",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "e-name-json",
+      "expression": "json(//p[@id=\"j\"])/*/name()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "e-node-name",
+      "expression": "node-name(//div[@id=\"main\"])",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "s-string-ctx",
+      "expression": "//li/string()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "s-string-ctx-attr",
+      "expression": "//li/@class/string()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "s-string-join-ctx",
+      "expression": "string-join(//li/@class)",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "g-ne-seq",
+      "expression": "(\"a\",\"b\") != \"A\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "g-le",
+      "expression": "\"A\" <= \"a\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "g-ge",
+      "expression": "\"b\" >= \"A\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "v-le",
+      "expression": "\"A\" le \"a\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "v-ge",
+      "expression": "\"a\" ge \"B\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "v-gt",
+      "expression": "\"b\" gt \"A\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "v-node",
+      "expression": "//div[@id=\"x\"]/@class eq \"foo\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "v-node-int",
+      "expression": "//span[@id=\"n1\"]/@data-n eq 5",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-null-null",
+      "expression": "json(//p[@id=\"j\"]).z = json(//p[@id=\"j\"]).z",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "j-null-num",
+      "expression": "json(//p[@id=\"j\"]).z < 1",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "l-contains-num",
+      "expression": "contains(12345, \"23\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "l-starts-num",
+      "expression": "starts-with(5, \"5\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "l-contains-seq",
+      "expression": "contains(//li, \"o\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "d-distinct-trim",
+      "expression": "distinct-values(//span/@data-n)",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "d-distinct-num",
+      "expression": "distinct-values((1, \"1\", 1.0, \"a\", \"A\"))",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "d-index-num",
+      "expression": "index-of((\"5\", 5), 5)",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "d-index-node",
+      "expression": "index-of(//span/@data-n, \"7\")",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "d-deep-num",
+      "expression": "deep-equal((1,\"a\"),(1,\"A\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "d-deep-node",
+      "expression": "deep-equal(//li[1], //li[1])",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "s-sort-num",
+      "expression": "sort((3,1,2))",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "s-sort-attr",
+      "expression": "sort(//li/@class)",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "s-sort-text",
+      "expression": "sort(//li/text())",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "m-max-attr",
+      "expression": "max(//span[@id != \"n2\"]/@data-n)",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "m-min-str",
+      "expression": "min((\"b\",\"A\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "m-max-eq",
+      "expression": "max((\"a\",\"A\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "m-min-eq",
+      "expression": "min((\"a\",\"A\"))",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "f-substr-node",
+      "expression": "substring-before(//div[@id=\"sp\"], \"12\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "f-compare-node",
+      "expression": "compare(//div[@id=\"x\"]/@class, \"foo\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "f-contains-token-sp",
+      "expression": "contains-token(\"a  B c\", \"b\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-op-paren",
+      "expression": "(//li/@class) = (\"B\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-nested",
+      "expression": "//ul[li[@class=\"B\"] = \"TWO\"]/li[1]/@class",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "c-filter",
+      "expression": "(//li)[@class=\"a\"]/text()",
+      "engine": "xpath",
+      "output": "list"
+    },
+    {
+      "id": "c-if",
+      "expression": "if (\"A\" = \"a\") then \"y\" else \"n\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-not",
+      "expression": "not(\"A\" != \"a\")",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-quant",
+      "expression": "some $x in //li/@class satisfies $x = \"B\"",
+      "engine": "xpath",
+      "output": "scalar"
+    },
+    {
+      "id": "c-arith",
+      "expression": "count(//li[@class = \"a\"]) + 1",
+      "engine": "xpath",
+      "output": "scalar"
+    }
+  ]
+}

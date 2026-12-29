@@ -1,0 +1,127 @@
+{
+  "fixtureId": "capture/module-sample-0034",
+  "moduleId": "00000000000000000000000000000000",
+  "document": "html",
+  "documentNote": "Story 47: real FMD2 module expressions (file:line in each id) whose result changes under the collation/attribute-argument port, on a hand-written page shaped like those sites. Replayed by server/test/engine/shims/txquery-collation.test.ts.",
+  "expressions": [
+    {
+      "id": "ManhwaTo-54",
+      "expression": "//div[@class=\"other-name\"]/span[not(@class)]",
+      "engine": "xpath",
+      "output": "scalar",
+      "note": "ManhwaTo.lua:54 AltTitles"
+    },
+    {
+      "id": "MangaTown-55",
+      "expression": "//ul[@class=\"chlist\"]/li/string-join((a/text(), span[not(@class)]), \" - \")",
+      "engine": "xpath",
+      "output": "list",
+      "note": "MangaTown.lua:55 ChapterNames (per-li context mapped to a path)"
+    },
+    {
+      "id": "Manga18Club-56",
+      "expression": "//div[@class=\"chapter_box\"]//a[not(@title)]/@href",
+      "engine": "xpath",
+      "output": "list",
+      "note": "Manga18Club.lua:56 ChapterLinks (XPathHREFAll)"
+    },
+    {
+      "id": "MangaGo-182",
+      "expression": "//table[@id=\"chapter_table\"]//a[not(@style)]/@href",
+      "engine": "xpath",
+      "output": "list",
+      "note": "MangaGo.lua:182 ChapterLinks (XPathHREFAll)"
+    },
+    {
+      "id": "Pururin-134",
+      "expression": "json(//div[@class=\"img-viewer\"]/@data-img).directory",
+      "engine": "xpath",
+      "output": "scalar",
+      "note": "Pururin.lua:134"
+    },
+    {
+      "id": "Pururin-135",
+      "expression": "json(//div[@class=\"img-viewer\"]/@data-img).images().filename",
+      "engine": "xpath",
+      "output": "list",
+      "note": "Pururin.lua:135"
+    },
+    {
+      "id": "MangaPlusCreators-65",
+      "expression": "json(//div[@data-pages]/@data-pages).pc().image_url",
+      "engine": "xpath",
+      "output": "list",
+      "note": "MangaPlusCreators.lua:65 PageLinks"
+    },
+    {
+      "id": "OniSaga-81",
+      "expression": "parse-json(//div[contains(@*[name()=\"snapshot\"], \"post-filter\")]/@*[name()=\"snapshot\"]).name",
+      "engine": "xpath",
+      "output": "scalar",
+      "note": "OniSaga.lua:81 (name() = \"snapshot\" matches Snapshot under the default collation)"
+    },
+    {
+      "id": "OniSaga-127",
+      "expression": "//div[contains(@*[name()=\"snapshot\"], \"manga.chapter-list\")]/@*[name()=\"snapshot\"]",
+      "engine": "xpath",
+      "output": "scalar",
+      "note": "OniSaga.lua:127"
+    },
+    {
+      "id": "NewToki-75",
+      "expression": "//img[@src=\"/img/loading-image.gif\"]/@*[contains(name(), \"data-\")]",
+      "engine": "xpath",
+      "output": "list",
+      "note": "NewToki.lua:75 PageLinks"
+    },
+    {
+      "id": "genre-class-ci",
+      "expression": "//div[@class=\"genres\"]/a[@class=\"tag\"]/text()",
+      "engine": "xpath",
+      "output": "list",
+      "note": "class compare under the default collation"
+    },
+    {
+      "id": "next-text-ci",
+      "expression": "//ul[@class=\"pagination\"]//a[.=\"Next\"]/@href",
+      "engine": "xpath",
+      "output": "scalar",
+      "note": "text compare under the default collation"
+    },
+    {
+      "id": "contains-ci",
+      "expression": "//span[contains(., \"CHAPTER\")]",
+      "engine": "xpath",
+      "output": "list",
+      "note": "contains() under the default collation"
+    },
+    {
+      "id": "starts-with-node",
+      "expression": "//div[starts-with(., \"description\")]/@class",
+      "engine": "xpath",
+      "output": "scalar",
+      "note": "starts-with() over a trimmed node string"
+    },
+    {
+      "id": "substring-after-ci",
+      "expression": "//span[@class=\"chapter-num\"]/substring-after(., \"CHAPTER \")",
+      "engine": "xpath",
+      "output": "list",
+      "note": "substring-after() under the default collation"
+    },
+    {
+      "id": "string-attr",
+      "expression": "string(//div[@data-pages]/@data-pages)",
+      "engine": "xpath",
+      "output": "scalar",
+      "note": "string(@attr)"
+    },
+    {
+      "id": "not-attr-scalar",
+      "expression": "not(//img/@title)",
+      "engine": "xpath",
+      "output": "scalar",
+      "note": "not(@attr)"
+    }
+  ]
+}

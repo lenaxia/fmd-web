@@ -206,7 +206,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: م\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: م\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -820,7 +820,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: م\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: م\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         }
       ]
@@ -856,7 +856,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -1048,7 +1048,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -1542,7 +1542,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -1568,7 +1568,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -1594,7 +1594,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -1620,7 +1620,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -1646,7 +1646,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -1836,7 +1836,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -2183,9 +2183,7 @@
           },
           "status": "pass",
           "expected": "",
-          "actual": {
-            "error": "XPTY0004: Multiplicity of function argument of type xs:string? for contains is incorrect. Expected \"?\", but got \"+\"."
-          }
+          "actual": ""
         }
       ]
     },
@@ -2444,7 +2442,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -2778,7 +2776,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         }
       ]
@@ -2814,7 +2812,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 735\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 735\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -3308,7 +3306,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: (\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: (\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -3716,7 +3714,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -4116,7 +4114,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -5018,7 +5016,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -5174,7 +5172,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: Ч\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at dr (node_modules/fontoxpath/dist/fontoxpath.js:472:196)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: Ч\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at dr (node_modules/fontoxpath/dist/fontoxpath.js:472:196)"
           }
         },
         {
@@ -5200,7 +5198,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: Ч\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: Ч\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -5226,7 +5224,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: Ч\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: Ч\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -5252,7 +5250,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: Ч\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: Ч\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -5396,7 +5394,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -5946,7 +5944,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -6092,7 +6090,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -6416,7 +6414,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -6904,7 +6902,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -7130,7 +7128,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -7322,7 +7320,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -7836,7 +7834,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -8572,7 +8570,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -8978,7 +8976,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at dr (node_modules/fontoxpath/dist/fontoxpath.js:472:196)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at dr (node_modules/fontoxpath/dist/fontoxpath.js:472:196)"
           }
         },
         {
@@ -9004,7 +9002,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -9030,7 +9028,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -9056,7 +9054,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -9082,7 +9080,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -9108,7 +9106,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -9134,7 +9132,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -9160,7 +9158,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at dr (node_modules/fontoxpath/dist/fontoxpath.js:472:196)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at dr (node_modules/fontoxpath/dist/fontoxpath.js:472:196)"
           }
         },
         {
@@ -9186,7 +9184,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -9212,7 +9210,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -9238,7 +9236,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -9264,7 +9262,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -9290,7 +9288,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -9316,7 +9314,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -9342,7 +9340,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -9772,7 +9770,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -10036,7 +10034,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -10062,7 +10060,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -10260,7 +10258,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -10474,7 +10472,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -13364,7 +13362,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -13378,7 +13376,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         }
       ]
@@ -13496,7 +13494,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -13522,7 +13520,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -13548,7 +13546,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -13574,7 +13572,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -13658,7 +13656,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14138,7 +14136,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14348,7 +14346,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14672,7 +14670,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14698,7 +14696,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14724,7 +14722,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14750,7 +14748,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: identifier at offset 0\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14822,7 +14820,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14836,7 +14834,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14850,7 +14848,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14864,7 +14862,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14878,7 +14876,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14892,7 +14890,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14906,7 +14904,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14920,7 +14918,7 @@
           "status": "pass",
           "expected": [],
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14934,7 +14932,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14948,7 +14946,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14962,7 +14960,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         },
         {
@@ -14976,7 +14974,7 @@
           "status": "pass",
           "expected": "",
           "actual": {
-            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:204:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:244:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:246:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
+            "error": "Custom XPath function Q{https://fmd-web.dev/ns}json raised:\npxp:JSON JSON parse error: Invalid character at offset 0: З\n    at parseJsonOf (server/src/engine/shims/txquery-shim.ts:206:11)\n    at jsonNodes (server/src/engine/shims/txquery-shim.ts:246:12)\n    at jsonAdapter (server/src/engine/shims/txquery-shim.ts:248:66)\n    at Va.value (node_modules/fontoxpath/dist/fontoxpath.js:566:269)\n    at node_modules/fontoxpath/dist/fontoxpath.js:156:73\n    at Df (node_modules/fontoxpath/dist/fontoxpath.js:154:124)\n    at Ff.A (node_modules/fontoxpath/dist/fontoxpath.js:156:42)\n    at Ff.h (node_modules/fontoxpath/dist/fontoxpath.js:153:482)\n    at C (node_modules/fontoxpath/dist/fontoxpath.js:142:686)\n    at Object.next (node_modules/fontoxpath/dist/fontoxpath.js:269:491)"
           }
         }
       ]

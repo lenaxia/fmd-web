@@ -32,15 +32,13 @@ const triples = (
 const html = readFileSync(join(CAPTURE_DIR, 'attr-case-0032.html'), 'utf8');
 
 /**
- * Oracle cases the shim still diverges on, out of this story's scope.
- * Asserted to diverge so that fixing one forces this list to be updated.
+ * Oracle cases the shim still diverges on. Asserted to diverge so that
+ * fixing one forces this list to be updated. Story 47 turned gap-element-name,
+ * gap-collation-value, gap-element-name-out and string-scalar into parity
+ * cases (txquery-collation.test.ts covers them in depth).
  */
 const KNOWN_GAPS: Readonly<Record<string, string>> = {
-  'gap-element-name': 'element name tests are case-sensitive in fontoxpath (InternetTools matches //IMG to <img>)',
-  'gap-collation-value': 'InternetTools compares strings with a case-insensitive default collation; fontoxpath uses codepoints',
-  'gap-element-name-out': 'linkedom element names are lowercased; InternetTools name() keeps the source spelling (DIV)',
-  'string-scalar': 'fontoxpath refuses attribute nodes as arguments to the fmd:string custom function (string(@x) swallows to empty)',
-  'names-all': 'linkedom reorders attributes (sorted by name); InternetTools keeps source order',
+  'names-all': 'fontoxpath orders attributes by name (its attribute pointers use nodeName as the document-order key); InternetTools keeps source order',
 };
 
 describe('attribute-name case vs the FPC oracle (capture/attr-case-0032)', () => {
@@ -88,7 +86,8 @@ describe('attribute-name case vs the FPC oracle (capture/attr-case-0032)', () =>
 
 describe('foldAttributeNameTests (dialect transform)', () => {
   it('leaves quoted literals, @* and prefixed names alone', () => {
-    expect(transformExpression('//p[.="@data-URL"]')).toBe('//p[.="@data-URL"]');
+    expect(transformExpression('//p[.="@data-URL"]')).toContain('"@data-URL"');
+    expect(transformExpression('//p[.="@data-URL"]')).not.toContain('translate(');
     expect(transformExpression('//img/@*')).toBe('//img/@*');
     expect(transformExpression('//x/@xml:lang')).toBe('//x/@xml:lang');
   });
