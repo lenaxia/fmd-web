@@ -584,7 +584,6 @@ function CatalogEntries(props: {
           variant="outline"
           size="sm"
           aria-expanded={filtersOpen}
-          aria-label={filterCount > 0 ? `Filters, ${String(filterCount)} active` : 'Filters'}
           data-testid="filters-toggle"
           onClick={(): void => {
             setFiltersOpen((open): boolean => !open);
@@ -597,13 +596,16 @@ function CatalogEntries(props: {
           {filterCount > 0 ? (
             <Badge
               variant="secondary"
-              aria-hidden="true"
               data-testid="filters-count"
               className="ml-1 px-1.5 py-0 text-[11px] leading-none font-semibold"
             >
               {filterCount}
             </Badge>
           ) : null}
+          {/* Name from content: "Filters 1 active". The visible label and
+           * count lead (WCAG 2.5.3 label-in-name; an aria-label of
+           * "Filters, 1 active" failed axe against the visible "Filters 1"). */}
+          {filterCount > 0 ? <span className="sr-only"> active</span> : null}
         </Button>
 
         <HighlightNewToggle />

@@ -291,6 +291,19 @@ const PAGES: readonly PageCase[] = [
     },
   },
   {
+    // Round 3 (PR #23 review): an ACTIVE filter — an excluded genre — so
+    // the Filters toggle carries its count and the chip row its
+    // line-through excluded chip. The toggle's old aria-label ("Filters,
+    // 1 active") failed label-in-name against the visible "Filters 1".
+    name: 'site entries with an active (excluded-genre) filter',
+    route: `/#/browse?site=${SITE_ID}&cgenres=-Action`,
+    h1: 'Browse',
+    tab: 'CleanReader · Browse',
+    ready: async (page): Promise<void> => {
+      await expect(page.locator('[data-excluded="true"]').first()).toBeVisible();
+    },
+  },
+  {
     name: 'manga',
     route: MANGA_ROUTE,
     h1: LONG_TITLE,

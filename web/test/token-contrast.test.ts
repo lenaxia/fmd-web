@@ -243,3 +243,47 @@ describe('the dim state keeps AA (composited, both themes)', (): void => {
     expect(failing).toEqual([]);
   });
 });
+
+/**
+ * FORBIDDEN fills: token pairs that are below AA by design and must never
+ * be rendered as text-on-fill. `--success` and `--warning` are tint and
+ * text colors only (bg-success/5, text-success). Their *-foreground on
+ * the solid fill measures 2.36:1 (dark success) and lower for warning.
+ * Pinned here so nobody reaches for `bg-success text-success-foreground`
+ * later (PR #23 review, round 2).
+ */
+const FORBIDDEN_FILLS = ['success', 'warning'] as const;
+
+function tsxSources(): { file: string; text: string }[] {
+  const srcRoot = join(webRoot, 'src');
+  const out: { file: string; text: string }[] = [];
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) {
+        walk(path);
+      } else if (name.endsWith('.tsx') || name.endsWith('.ts')) {
+        out.push({ file: path.slice(srcRoot.length + 1), text: readFileSync(path, 'utf8') });
+      }
+    }
+  };
+  walk(srcRoot);
+  return out;
+}
+
+describe('forbidden fills stay unused', (): void => {
+  for (const fill of FORBIDDEN_FILLS) {
+    it(`${fill}-foreground on solid ${fill} is below AA (why it is forbidden), and web/src never paints it`, (): void => {
+      const worst = Math.min(
+        measure('dark', { fg: `${fill}-foreground`, bg: fill }),
+        measure('light', { fg: `${fill}-foreground`, bg: fill }),
+      );
+      expect(worst).toBeLessThan(AA);
+      const solid = new RegExp(`(?<![\\w-])bg-${fill}(?![\\w/-])|text-${fill}-foreground`);
+      const hits = tsxSources()
+        .filter((f): boolean => solid.test(f.text))
+        .map((f): string => f.file);
+      expect(hits).toEqual([]);
+    });
+  }
+});

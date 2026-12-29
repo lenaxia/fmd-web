@@ -6,6 +6,44 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Mobile + accessibility: no sideways scroll, readable contrast, one
+  h1 per page, skip link, reduced motion, one-tap rows (story 28,
+  `tsk-upland-pamphlet-restricts`)** — long titles and unbroken file
+  names no longer widen the page on phones: search and site rows, Library
+  rows, Attention errors and the Settings header actions wrap or truncate
+  within 390 and 360 px (search rows were 130 px too wide). Dark-mode
+  accent buttons and links pass WCAG AA: the dark accent is a lighter
+  violet with dark text on buttons (was white on violet, 4.22:1), and the
+  dark red is lighter for the same reason (red text was 4.09:1). Each page
+  title is the page's one `<h1>` (the header brand is no longer a heading,
+  and on phones there was none), the browser tab names the page ("Settings
+  · FMD Web", the manga title, "MangaPark · Browse"), and a **Skip to
+  content** link is the first Tab stop. With the OS "reduce motion" setting
+  on, overlays and scrolls no longer animate. On touch screens one tap on
+  a search or site result opens the manga (the metadata preview moved to
+  the row menu's **Details**), the cover and title of a favorite open its
+  manga page, row menus stay above the bottom nav, the chapter list's
+  **Download** bar stays pinned under the header, whole chapter rows are
+  44 px tap targets, the **Add by URL** field spans the screen (was 95 px)
+  and its preview offers **Open manga page** before following. Accessible
+  names now include the visible label (bottom-nav badges, site rows,
+  catalog-state chips, the palette button, the Favorites menu's checks,
+  the Inbox **Seen** button). Dimmed rows (known-broken or unreachable
+  sites, de-prioritized results, dead-site Attention rows, excluded
+  filter chips) are dimmed with the muted text color and a dashed
+  outline instead of opacity, which had pushed their text and the
+  "known broken" badge as low as 2.21:1. In the light theme, muted text,
+  the accent and the red are a step darker so every token pair reaches
+  4.5:1 (the "from catalog" badge was 4.39:1). Row menus no longer hide
+  the rest of the page from screen readers while open, and the command
+  palette's group dividers are no longer invalid list children. A new
+  Playwright gate (`web/e2e/mobile-a11y.spec.ts`, axe-core) checks every
+  page in both themes at 390, 360 and 1280 px, plus every menu, dialog,
+  sheet and popover while it is open, on realistic data (known-broken and
+  unreachable sites, every job state, long titles). A unit gate
+  (`web/test/token-contrast.test.ts`) computes every text/background
+  token pair in both themes, including opacity-dimmed containers.
+
 ## [0.6.0] — 2026-12-29
 
 "Set and forget": durability, operability and outbound hardening on top
@@ -143,44 +181,6 @@ audit follow-ups) and story 38 (v0.5.0 audit follow-ups, P3).
   passes its deadline no longer leaves the session alive on the engine
   worker. A worker that dies holding connection slots has them reclaimed.
   (Its known limit is under Known issues below.)
-
-- **Mobile + accessibility: no sideways scroll, readable contrast, one
-  h1 per page, skip link, reduced motion, one-tap rows (story 28,
-  `tsk-upland-pamphlet-restricts`)** — long titles and unbroken file
-  names no longer widen the page on phones: search and site rows, Library
-  rows, Attention errors and the Settings header actions wrap or truncate
-  within 390 and 360 px (search rows were 130 px too wide). Dark-mode
-  accent buttons and links pass WCAG AA: the dark accent is a lighter
-  violet with dark text on buttons (was white on violet, 4.22:1), and the
-  dark red is lighter for the same reason (red text was 4.09:1). Each page
-  title is the page's one `<h1>` (the header brand is no longer a heading,
-  and on phones there was none), the browser tab names the page ("Settings
-  · FMD Web", the manga title, "MangaPark · Browse"), and a **Skip to
-  content** link is the first Tab stop. With the OS "reduce motion" setting
-  on, overlays and scrolls no longer animate. On touch screens one tap on
-  a search or site result opens the manga (the metadata preview moved to
-  the row menu's **Details**), the cover and title of a favorite open its
-  manga page, row menus stay above the bottom nav, the chapter list's
-  **Download** bar stays pinned under the header, whole chapter rows are
-  44 px tap targets, the **Add by URL** field spans the screen (was 95 px)
-  and its preview offers **Open manga page** before following. Accessible
-  names now include the visible label (bottom-nav badges, site rows,
-  catalog-state chips, the palette button, the Favorites menu's checks,
-  the Inbox **Seen** button). Dimmed rows (known-broken or unreachable
-  sites, de-prioritized results, dead-site Attention rows, excluded
-  filter chips) are dimmed with the muted text color and a dashed
-  outline instead of opacity, which had pushed their text and the
-  "known broken" badge as low as 2.21:1. In the light theme, muted text,
-  the accent and the red are a step darker so every token pair reaches
-  4.5:1 (the "from catalog" badge was 4.39:1). Row menus no longer hide
-  the rest of the page from screen readers while open, and the command
-  palette's group dividers are no longer invalid list children. A new
-  Playwright gate (`web/e2e/mobile-a11y.spec.ts`, axe-core) checks every
-  page in both themes at 390, 360 and 1280 px, plus every menu, dialog,
-  sheet and popover while it is open, on realistic data (known-broken and
-  unreachable sites, every job state, long titles). A unit gate
-  (`web/test/token-contrast.test.ts`) computes every text/background
-  token pair in both themes, including opacity-dimmed containers.
 
 - **Workflow polish: one vocabulary, actionable Inbox/Attention, honest
   first run, SFW starters (story 29, `tsk-visioned-sturgeon-supports`)** —
