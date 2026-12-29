@@ -623,3 +623,36 @@ describe('release workflow: the preflight validates the tag before any use', () 
     expect(run(tag)).not.toBe(0);
   });
 });
+
+// GitHub retires the Node 20 action runtime: every action is on a major
+// whose action.yml says `runs.using: node24` (checked upstream when
+// bumped, 2026-12-29). Pinned by major tag, the way this repo pins.
+describe('workflows: actions run on Node 24 majors', () => {
+  const MIN_MAJOR: Record<string, number> = {
+    'actions/checkout': 7,
+    'actions/setup-node': 7,
+    'actions/upload-artifact': 7,
+    'actions/download-artifact': 8,
+    'docker/login-action': 4,
+    'docker/build-push-action': 7,
+  };
+  const dir = join(REPO_ROOT, '.github', 'workflows');
+  const uses = readdirSync(dir)
+    .filter((f) => /\.ya?ml$/.test(f))
+    .flatMap((f) =>
+      [...readFileSync(join(dir, f), 'utf8').matchAll(/uses:\s*([\w.-]+\/[\w.-]+)@v(\d+)\b/g)].map(
+        (m) => ({ file: f, action: m[1] as string, major: Number(m[2]) }),
+      ),
+    );
+
+  it('every listed action is at or past its Node 24 major', () => {
+    expect(uses.length).toBeGreaterThan(0);
+    const stale = uses.filter((u) => u.action in MIN_MAJOR && u.major < (MIN_MAJOR[u.action] as number));
+    expect(stale).toEqual([]);
+  });
+
+  it('no action outside the list (a new one needs its Node 24 major checked here)', () => {
+    const known = new Set([...Object.keys(MIN_MAJOR), 'anchore/sbom-action']);
+    expect(uses.filter((u) => !known.has(u.action))).toEqual([]);
+  });
+});

@@ -78,11 +78,11 @@ jobs:
           fi
           echo "tag OK: $TAG"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
 
@@ -118,11 +118,11 @@ jobs:
     env:
       IMAGE: ghcr.io/lenaxia/fmd-web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -174,14 +174,14 @@ jobs:
           node scripts/release/version-check.ts --stamp "$FMD_WEB_VERSION"
 
       - name: Log in to ghcr.io
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build + push docker/Dockerfile (digest-pinned base) at the tag
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/Dockerfile
@@ -214,11 +214,11 @@ jobs:
       # they never become the 'latest' release.
       IS_PRERELEASE: ${{ contains(inputs.tag || github.ref_name, '-') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -227,7 +227,7 @@ jobs:
         run: npm ci
 
       - name: Download SBOM artifact (job 2)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: sbom.json
           path: release-assets

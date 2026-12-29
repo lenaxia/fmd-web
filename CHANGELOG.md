@@ -198,6 +198,16 @@ audit follow-ups) and story 38 (v0.5.0 audit follow-ups, P3).
   `scripts/release/version-check.ts` fails at preflight, and how to
   re-release such a tag.
 
+- **CI actions on Node 24 (story 42, `tsk-retro-porcupine-tramps`;
+  0.5.0 post-audit P3-3).** GitHub is retiring the Node 20 action
+  runtime, and every run annotated the old majors. All workflows now use
+  `actions/checkout@v7`, `actions/setup-node@v7`,
+  `actions/upload-artifact@v7`, `actions/download-artifact@v8`,
+  `docker/login-action@v4` and `docker/build-push-action@v7`, each
+  `runs.using: node24` (`anchore/sbom-action@v0` already was). They stay
+  pinned by major tag, as before. A release test fails on an older major
+  or on a new, unchecked action.
+
 - **Release prep: version 0.6.0, CHANGELOG cut, upgrade notes (story 42,
   `tsk-retro-porcupine-tramps`)** — root `package.json`, the four
   workspace mirrors, `package-lock.json` and the OpenAPI snapshot's
