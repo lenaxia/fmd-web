@@ -91,11 +91,23 @@ export function massageUrl(url: string): string {
   if (out === '') {
     return '';
   }
-  out = maybeEncodeURL(out);
+  out = restoreBracketedHost(maybeEncodeURL(out));
   if (!out.includes('://')) {
     out = `https://${out}`;
   }
   return out;
+}
+
+/**
+ * DIVERGENCE from FMD2 (story 46; PR #22 review N2): EncodeURL also
+ * escapes '[' and ']', which turns an IPv6 literal host (`http://[::1]/`)
+ * into `http://%5B::1%5D/` — an unparsable URL, so the outbound policy
+ * check never saw the literal and the request failed as "bad URL". The
+ * brackets of the AUTHORITY's IPv6 literal (RFC 3986 §3.2.2) are put
+ * back; brackets anywhere else (path, query) stay encoded.
+ */
+function restoreBracketedHost(url: string): string {
+  return url.replace(/^((?:[A-Za-z][A-Za-z0-9+.-]*:\/\/)?(?:[^/?#@]*@)?)%5B([0-9A-Fa-f:.]+)%5D/, '$1[$2]');
 }
 
 /** SplitURL result (httpsendthread.pas:152-281): origin (+port) and path. */

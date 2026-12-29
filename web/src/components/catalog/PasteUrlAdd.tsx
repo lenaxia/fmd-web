@@ -300,9 +300,9 @@ export function PasteUrlAdd(): ReactElement {
                   <p role="status" className="text-sm font-medium text-success">
                     {outcome === 'added-auto'
                       ? 'Followed — new chapters will download automatically.'
-                      : outcome === 'exists' || favorite.isFavorited
-                        ? 'Already following.'
-                        : 'Followed.'}
+                      : outcome === 'added'
+                        ? 'Followed.'
+                        : 'Already following.'}
                   </p>
                   <Button
                     type="button"

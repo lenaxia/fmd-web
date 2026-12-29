@@ -73,6 +73,16 @@ describe('http-url: MaybeEncodeURL (:394-400, R-URL2)', () => {
 });
 
 describe('http-url: massageUrl (:612-616, R-URL1/R-URL3/R-URL5)', () => {
+  it('keeps the brackets of an IPv6 literal host (story 46 divergence; PR #22 review N2)', () => {
+    expect(massageUrl('http://[::1]:8080/x')).toBe('http://[::1]:8080/x');
+    expect(massageUrl('https://user@[fd00::1]/a b')).toBe('https://user@[fd00::1]/a%20b');
+    expect(massageUrl('[2001:db8::1]/x')).toBe('https://[2001:db8::1]/x');
+    // brackets outside the authority stay encoded (EncodeURL parity)
+    expect(massageUrl('http://[::1]/a[b]?q=[1]')).toBe('http://[::1]/a%5Bb%5D?q=%5B1%5D');
+    expect(massageUrl('http://example.com/[::1]')).toBe('http://example.com/%5B::1%5D');
+    expect(new URL(massageUrl('http://[::1]/x')).hostname).toBe('[::1]');
+  });
+
   it('strips leading ":", "/" and control/space chars (:612)', () => {
     expect(massageUrl('://example.com/manga')).toBe('https://example.com/manga');
     expect(massageUrl('//example.com/manga')).toBe('https://example.com/manga');

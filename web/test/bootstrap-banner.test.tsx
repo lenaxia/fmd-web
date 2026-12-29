@@ -94,4 +94,26 @@ describe('App bootstrap banner (D20 progress)', (): void => {
     expect(banner).toHaveTextContent('Starting up: registry…');
     expect(banner).not.toHaveTextContent('First-run');
   });
+
+  it.each([
+    [
+      'bootstrap failed (attempt 2): boom — retrying in 5s (capped backoff; retries until it succeeds)',
+      'First-run bootstrap failed (attempt 2): boom — retrying in 5s',
+    ],
+    ['startup failed: boom', 'Startup failed: boom'],
+    ['startup cancelled (shutdown)', 'Startup cancelled (shutdown)'],
+    ['bootstrap cancelled (shutdown)', 'First-run bootstrap cancelled (shutdown)'],
+  ])('a failure/cancel reason %j is not prefixed with a second label', async (reason, shown): Promise<void> => {
+    const { fetch } = mockFetch([
+      {
+        method: 'GET',
+        match: (url): boolean => url.pathname === '/readyz',
+        respond: (): { status: number; body: object } => ({ status: 503, body: { ready: false, reason } }),
+      },
+    ]);
+    renderWithProviders(<App />, { fetch });
+
+    const banner = await screen.findByText((_c, el): boolean => el?.getAttribute('data-testid') === 'bootstrap-status' && (el.textContent ?? '').includes(shown));
+    expect(banner.textContent).not.toMatch(/running: bootstrap|Starting up: startup/);
+  });
 });

@@ -418,7 +418,7 @@ status tells the truth (through 0.5.0 a failed sync answered `200 {"ok":true}`):
 | --- | --- | --- |
 | `sync/modules` | the sweep summary (broken upstream files are tolerated and listed in `summary.failures`) | `502 upstream_error` — the fetch or validation failed |
 | `sync/catalog/<id>` | `result.state` is `updated` or `unchanged` | `404 not_found` (`details.reason: "no_catalog"`) when FMD2-DB has no catalog for the site; `502 upstream_error` for any other failure. Both carry the outcome in `details.result` |
-| `sync/catalog/all` | every catalog `updated`/`unchanged` | `502 upstream_error` when ANY catalog failed; `details.results` lists every outcome (the successful ones are installed) |
+| `sync/catalog/all` (re-syncs the catalogs already installed; it never installs new ones) | every installed catalog `updated`/`unchanged` | `502 upstream_error` when ANY catalog failed; `details.results` lists every outcome (the successful ones are installed) |
 
 ### Errors
 
@@ -572,6 +572,10 @@ on `/ws` at the same moment, with the same payload:
 Notice frames share the event-id space and the backfill rules of job
 events (ring key `notice:<event>`). The toggles only choose what the
 webhook delivers; the WS stream always carries both.
+
+Payloads are additive: later versions may add fields to `data` (and to the
+envelope), so consumers must ignore fields they do not know. A field is never
+removed or renamed without a release-note entry.
 
 Delivery contract: fire-and-forget POST, `content-type:
 application/json`, 2 retries then drop (logged, never queued — the

@@ -85,6 +85,13 @@ export interface StagedValidationOptions {
 
 const MODULES_DIR = 'modules';
 
+/** A macrotask boundary (timers, I/O and signal handlers get to run). */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve): void => {
+    setImmediate(resolve);
+  });
+}
+
 export async function validateStagedLuaTree(
   stagedDir: string,
   logger: HostLogger,
@@ -110,6 +117,7 @@ export async function validateStagedLuaTree(
     } catch (error) {
       failures.push({ file, errors: [parseErrorMessage(error)] });
     }
+    await yieldToEventLoop();
   }
 
   // 2. Real Init pass over modules/*.lua — the SAME shim wiring the
@@ -124,6 +132,10 @@ export async function validateStagedLuaTree(
   const host = options.hostFactory.createHost(logger);
   try {
     for (const file of moduleFiles) {
+      // One event-loop turn per file, like the registry sweep (story 38):
+      // ~450 synchronous Init passes otherwise held /healthz and a
+      // SIGTERM for the whole first-run validation (~3.4 s).
+      await yieldToEventLoop();
       const before = logger.records.length;
       const abort = new DeadlineAbortHandle(createDeadlineCells());
       const hook = initShimsHook({

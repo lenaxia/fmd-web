@@ -624,9 +624,11 @@ const OPERATIONS: readonly RouteOperation[] = [
     method: 'post',
     path: '/api/sync/catalog/all',
     operationId: 'syncAllCatalogs',
-    summary: 'Sync all known FMD2-DB catalogs (§6.1–§6.3)',
+    summary: 'Re-sync every INSTALLED FMD2-DB catalog (§6.1–§6.3)',
     description:
-      'Resumable batch: per-catalog outcomes (unchanged/updated). Blocks until every catalog settles. ' +
+      'Re-syncs only the catalogs already installed in the data dir (never installs new ones — use ' +
+      '`/api/sync/catalog/{id}` for that). Resumable batch: per-catalog outcomes (unchanged/updated). ' +
+      'Blocks until every catalog settles. ' +
       'When ANY catalog fails the response is 502 `upstream_error` whose `details.results` lists every ' +
       'outcome (the successful ones stay installed; failures stay pending).',
     tags: ['sync'],

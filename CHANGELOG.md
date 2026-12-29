@@ -6,6 +6,24 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **P3 sweep: logged review/audit follow-ups (story 46,
+  `tsk-azure-rudder-generates`)** — the bootstrap banner no longer doubles
+  its label on a failure or cancel (`Startup failed: …`, not `Starting up:
+  startup failed: …`); the API docs and OpenAPI say `POST
+  /api/sync/catalog/all` re-syncs the installed catalogs only; the runbook
+  lists the `startup:` readiness reasons; the webhook docs say payloads may
+  gain fields. First-run module validation yields to the event loop per
+  file, so `/healthz` no longer stalls for seconds on a first boot. A
+  bracketed IPv6 host (`http://[::1]/`) keeps its brackets, so the
+  outbound policy checks it instead of a mangled URL. A title you just
+  followed by URL reads "Followed.", not "Already following.". Inbox
+  Download says "already downloaded" only for that 409 reason, and says a
+  replayed held job is paused. Old `?cats=H-Sites` picker links select
+  Adult. CI: the image-run step no longer syncs live GitHub
+  (`FMD_BOOTSTRAP_DISABLE=1`), the e2e drain is timed on a monotonic
+  clock, and an http-drain test waits on an event instead of a fixed
+  sleep.
+
 - **Mobile + accessibility: no sideways scroll, readable contrast, one
   h1 per page, skip link, reduced motion, one-tap rows (story 28,
   `tsk-upland-pamphlet-restricts`)** — long titles and unbroken file
