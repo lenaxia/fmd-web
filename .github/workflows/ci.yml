@@ -100,7 +100,10 @@ jobs:
 
       - name: Run the image; its own HEALTHCHECK must report healthy
         run: |
-          docker run -d --name fmd-ci -p 127.0.0.1:3300:3000 fmd-web:ci
+          # Hermetic (PR #13 review): the D20 bootstrap would sync live
+          # GitHub modules + catalogs on every PR. The bootstrap itself is
+          # covered against the mock upstream by the compose e2e below.
+          docker run -d --name fmd-ci -p 127.0.0.1:3300:3000 -e FMD_BOOTSTRAP_DISABLE=1 fmd-web:ci
           want=$(node -p "require('./package.json').version")
           status=starting
           # HEALTHCHECK: interval 30s, start-period 10s, retries 3 → the
@@ -121,6 +124,8 @@ jobs:
           [ "$(docker exec fmd-ci id -u)" != 0 ] || { echo "::error::image runs as root"; exit 1; }
           grep -q 'serving SPA from /app/web/dist-web' < <(docker logs fmd-ci 2>&1) \
             || { echo "::error::the image did not serve its SPA bundle"; docker logs fmd-ci; exit 1; }
+          grep -q 'bootstrap: disabled (FMD_BOOTSTRAP_DISABLE=1)' < <(docker logs fmd-ci 2>&1) \
+            || { echo "::error::the image-run step reached upstream (bootstrap not disabled)"; docker logs fmd-ci; exit 1; }
 
       - name: Stop the image (SIGTERM drain)
         if: always()
