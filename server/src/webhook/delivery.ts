@@ -19,8 +19,13 @@
  *   PARKED in a small in-memory queue and redelivered on a backoff
  *   timer until the proxy is back (bounded: {@link PARKED_MAX} events,
  *   {@link PARKED_MAX_AGE_MS} old; overflow and expiry drop with the
- *   same log line). Not persisted — a restart loses the parked events,
- *   as it loses an open digest window.
+ *   same log line). The queue is PERSISTED through {@link ParkedStore}
+ *   (app_settings `webhook.parked` in the assembly) on every change and
+ *   reloaded at boot, so a restart during a proxy outage keeps it.
+ *   Redelivery is AT MOST ONCE: an event leaves the persisted queue
+ *   before its redelivery attempt and goes back only if that attempt
+ *   failed on the proxy again — a crash in the middle of an attempt can
+ *   lose that one event, never send it twice.
  * - With a secret configured, every attempt carries
  *   {@link WEBHOOK_SIGNATURE_HEADER}: `sha256=<hex>` — the HMAC-SHA256
  *   of the EXACT serialized body string under the secret, so a receiver
@@ -121,6 +126,50 @@ export interface WebhookNotifierDeps {
   readonly onPark?: (line: { event: WebhookEventClass; parked: number; error: string }) => void;
   /** [proxy-blame] Parked-queue retry delay for the n-th retry round (default 30 s doubling to 15 min). */
   readonly parkedRetryMs?: (round: number) => number;
+  /** [proxy-blame] Durable home of the parked queue (absent = memory only). */
+  readonly parkedStore?: ParkedStore;
+}
+
+/**
+ * [proxy-blame] Where the parked queue lives across restarts. `load` runs
+ * once at construction; `save` gets the WHOLE queue after every change
+ * (bounded by {@link PARKED_MAX}, so a whole-value write is cheap).
+ * Neither may throw into delivery — failures are swallowed.
+ */
+export interface ParkedStore {
+  load(): readonly ParkedEvent[];
+  save(events: readonly ParkedEvent[]): void;
+}
+
+/** [proxy-blame] The app_settings key the assembly persists the parked queue under. */
+export const WEBHOOK_PARKED_SETTING = 'webhook.parked';
+
+/**
+ * [proxy-blame] The parked queue over a key/value settings store (the
+ * app_settings table — the assembly's wiring, exported so the restart
+ * tests use the same one). A malformed stored value reads as empty.
+ */
+export function settingsParkedStore(settings: {
+  getSetting(key: string): string | undefined;
+  setSetting(key: string, value: string): void;
+}): ParkedStore {
+  return {
+    load: (): readonly ParkedEvent[] => {
+      const raw = settings.getSetting(WEBHOOK_PARKED_SETTING);
+      if (raw === undefined) {
+        return [];
+      }
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        return Array.isArray(parsed) ? (parsed as ParkedEvent[]) : [];
+      } catch {
+        return [];
+      }
+    },
+    save: (events): void => {
+      settings.setSetting(WEBHOOK_PARKED_SETTING, JSON.stringify(events));
+    },
+  };
 }
 
 /** [proxy-blame] Parked-event cap (oldest dropped first). */
@@ -132,7 +181,7 @@ function defaultParkedRetry(round: number): number {
   return Math.min(30_000 * 2 ** Math.min(round, 5), 15 * 60_000);
 }
 
-interface ParkedEvent {
+export interface ParkedEvent {
   readonly event: WebhookEventClass;
   readonly data: unknown;
   /** The original emit time (the envelope's `sentAt` stays the event's). */
@@ -212,6 +261,28 @@ export class WebhookNotifier {
     this.backoffMs = deps.backoffMs ?? defaultBackoff;
     this.now = deps.now ?? ((): number => Date.now());
     this.parkedRetryMs = deps.parkedRetryMs ?? defaultParkedRetry;
+    // a restart during a proxy outage: the persisted queue comes back
+    // (malformed entries skipped) and its redelivery timer is armed
+    let restored: readonly ParkedEvent[] = [];
+    try {
+      restored = deps.parkedStore?.load() ?? [];
+    } catch {
+      restored = [];
+    }
+    for (const entry of restored.slice(-PARKED_MAX)) {
+      if (typeof entry.event === 'string' && typeof entry.sentAt === 'number' && Number.isFinite(entry.sentAt)) {
+        this.parked.push({ event: entry.event, data: entry.data, sentAt: entry.sentAt });
+      }
+    }
+    this.armParked();
+  }
+
+  private persistParked(): void {
+    try {
+      this.deps.parkedStore?.save([...this.parked]);
+    } catch {
+      // durability is best-effort; delivery never fails on it
+    }
   }
 
   /** [proxy-blame] Events waiting for the proxy (diagnostics/tests). */
@@ -219,7 +290,7 @@ export class WebhookNotifier {
     return this.parked.length;
   }
 
-  /** Stop the parked-queue timer (shutdown); parked events are dropped. */
+  /** Stop the parked-queue timer (shutdown); the persisted queue stays for the next boot. */
   public dispose(): void {
     this.disposed = true;
     if (this.parkedTimer !== undefined) {
@@ -248,9 +319,8 @@ export class WebhookNotifier {
 
   /** [proxy-blame] Park one event whose every attempt failed on the proxy. */
   private park(entry: ParkedEvent, error: string): void {
-    if (this.disposed) {
-      return;
-    }
+    // after dispose (a delivery finishing during shutdown) it is still
+    // persisted for the next boot — only the timer is not armed
     this.parked.push(entry);
     while (this.parked.length > PARKED_MAX) {
       const dropped = this.parked.shift();
@@ -258,6 +328,7 @@ export class WebhookNotifier {
         this.deps.onDrop?.({ event: dropped.event, attempts: 0, error: 'parked-queue overflow while the proxy is down' });
       }
     }
+    this.persistParked();
     this.deps.onPark?.({ event: entry.event, parked: this.parked.length, error });
     this.armParked();
   }
@@ -287,31 +358,32 @@ export class WebhookNotifier {
     this.flushing = true;
     try {
       while (this.parked.length > 0 && !this.disposed) {
-        const head = this.parked[0];
+        const head = this.parked.shift();
         if (head === undefined) {
           break;
         }
+        // at most once: the event leaves the durable queue BEFORE the attempt
+        this.persistParked();
         const settings = this.deps.settings();
         if (settings.url === '' || !eventEnabled(settings, head.event)) {
-          this.parked.shift();
           continue;
         }
         if (this.now() - head.sentAt > PARKED_MAX_AGE_MS) {
-          this.parked.shift();
           this.deps.onDrop?.({ event: head.event, attempts: 0, error: 'parked past 24 h while the proxy was down' });
           continue;
         }
         const report = await this.deliver(head.event, head.data, settings, head.sentAt, 'redeliver');
         if (report.delivered) {
-          this.parked.shift();
           this.parkedRound = 0;
           continue;
         }
         if (isProxyFailureText(report.error)) {
+          // still down: back at the head, durably
+          this.parked.unshift(head);
+          this.persistParked();
           this.parkedRound += 1;
           break;
         }
-        this.parked.shift();
         this.deps.onDrop?.({ event: head.event, attempts: report.attempts, error: report.error ?? 'unknown' });
       }
     } finally {

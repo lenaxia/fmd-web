@@ -604,8 +604,11 @@ envelope), so consumers must ignore fields they do not know. A field is never
 removed or renamed without a release-note entry.
 
 Delivery contract: fire-and-forget POST, `content-type:
-application/json`, 2 retries then drop (logged, never queued — the
-inbox remains the source of truth). With a `secret` set, every attempt
+application/json`, 2 retries then drop (logged — the inbox remains
+the source of truth). The one exception: when every attempt failed on
+the global proxy, the delivery is held (persisted, at most 100 events,
+24 h each) and redelivered at most once after the proxy answers, with
+its original `sentAt` (runbook § Headless alerting). With a `secret` set, every attempt
 carries `X-FMD-Signature: sha256=<hex>` — the HMAC-SHA256 of the raw
 request body under that secret (verify by recomputing over exactly the
 bytes you received). `url: ""` is the off state.

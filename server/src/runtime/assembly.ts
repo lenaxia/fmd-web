@@ -99,7 +99,7 @@ import type {
   RetentionSettingsT,
   WebhookSettingsT,
 } from '../api/schemas.js';
-import { WebhookNotifier, proxiedWebhookPost } from '../webhook/delivery.js';
+import { WebhookNotifier, proxiedWebhookPost, settingsParkedStore } from '../webhook/delivery.js';
 import { SiteFailureCoalescer } from '../webhook/digest.js';
 import { SweepAccumulator } from '../webhook/sweep.js';
 import { HeadlessNotices, settingsWindowStore } from '../webhook/headless.js';
@@ -1412,6 +1412,10 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
         { event: 'webhook_drop', webhookEvent: line.event, attempts: line.attempts },
       );
     },
+    // [proxy-blame] the parked queue survives a restart: app_settings
+    // `webhook.parked` (whole queue, ≤ PARKED_MAX events, ≤ 24 h each),
+    // redelivered at most once (delivery.ts).
+    parkedStore: settingsParkedStore(libraryStore),
     // [proxy-blame] (lens L-05) a delivery that failed on the proxy waits
     // for it instead of being dropped.
     onPark: (line): void => {

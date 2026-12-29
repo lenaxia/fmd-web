@@ -29,7 +29,7 @@ import { TriageService, classifyFailedJob } from '../../src/runtime/triage.js';
 import { RuntimeJobService } from '../../src/runtime/download-lane.js';
 import type { ArtifactDeleteOutcome, JobService } from '../../src/api/services.js';
 import type { SqliteJobQueue } from '../../src/jobs/queue/queue.js';
-import { WebhookNotifier, type WebhookPostFn } from '../../src/webhook/delivery.js';
+import { WEBHOOK_PARKED_SETTING, WebhookNotifier, settingsParkedStore, type WebhookPostFn } from '../../src/webhook/delivery.js';
 import type { WebhookSettingsT } from '../../src/api/schemas.js';
 import { mkTmpDir, openHarness, rmDir } from '../jobs/helpers.js';
 
@@ -299,6 +299,100 @@ describe('L-05: a dead proxy is the proxy\'s, not the sites\'', (): void => {
     } finally {
       notifier.dispose();
     }
+  });
+
+  // [proxy-blame] PR #38 review B3: parked deliveries survive a restart
+  // (story 50's restart-safe job.failed must not be undone by a dead
+  // proxy) — persisted in app_settings, redelivered at most once.
+  describe('the parked queue is durable (app_settings `webhook.parked`)', (): void => {
+    let dir = '';
+    let db: Database.Database;
+    let store: SqliteLibraryStore;
+    beforeEach((): void => {
+      dir = mkTmpDir('webhook-parked');
+      db = new Database(path.join(dir, 'app.db'));
+      store = new SqliteLibraryStore({ db, libraryRoot: path.join(dir, 'library') });
+    });
+    afterEach((): void => {
+      db.close();
+      rmDir(dir);
+    });
+
+    const proxyDown = (): Promise<{ status: number }> =>
+      Promise.reject(new Error('proxy request failed via HTTP proxy 127.0.0.1:3522: connect ECONNREFUSED 127.0.0.1:3522'));
+
+    function boot(post: WebhookPostFn, drops: string[] = []): WebhookNotifier {
+      return new WebhookNotifier({
+        settings: webhookSettings,
+        post,
+        backoffMs: (): number => 0,
+        parkedRetryMs: (): number => 3_600_000,
+        parkedStore: settingsParkedStore(store),
+        onDrop: (line): void => {
+          drops.push(line.event);
+        },
+      });
+    }
+
+    it('parked during an outage → restart → delivered exactly once with the original sentAt; a later boot sends nothing', async (): Promise<void> => {
+      const first = boot(proxyDown);
+      first.emit('job.failed', { jobId: '7', failureCause: 'network' });
+      await settle();
+      expect(first.parkedCount()).toBe(1);
+      const stored = JSON.parse(store.getSetting(WEBHOOK_PARKED_SETTING) ?? '[]') as Array<{ event: string; sentAt: number }>;
+      expect(stored.map((e) => e.event)).toEqual(['job.failed']);
+      first.dispose(); // the restart (no flush, nothing delivered)
+
+      const bodies: Array<{ event: string; sentAt: string }> = [];
+      const up: WebhookPostFn = async (_url, body): Promise<{ status: number }> => {
+        bodies.push(JSON.parse(body) as { event: string; sentAt: string });
+        return { status: 204 };
+      };
+      const second = boot(up);
+      expect(second.parkedCount()).toBe(1);
+      await second.flushParked();
+      expect(bodies.map((b) => b.event)).toEqual(['job.failed']);
+      expect(bodies[0]?.sentAt).toBe(new Date(stored[0]?.sentAt ?? 0).toISOString());
+      second.dispose();
+
+      const third = boot(up);
+      expect(third.parkedCount()).toBe(0);
+      await third.flushParked();
+      expect(bodies).toHaveLength(1);
+      third.dispose();
+    });
+
+    it('at most once: the event is out of the durable queue while its redelivery is in flight, and back if the proxy is still down', async (): Promise<void> => {
+      const first = boot(proxyDown);
+      first.emit('failure.digest', { failures: 2 });
+      await settle();
+      first.dispose();
+
+      let storedDuringAttempt: unknown[] | undefined;
+      const second = boot(async (): Promise<{ status: number }> => {
+        storedDuringAttempt = JSON.parse(store.getSetting(WEBHOOK_PARKED_SETTING) ?? '[]') as unknown[];
+        return proxyDown();
+      });
+      await second.flushParked();
+      expect(storedDuringAttempt).toEqual([]); // a crash here loses it, never doubles it
+      expect(second.parkedCount()).toBe(1);
+      expect(JSON.parse(store.getSetting(WEBHOOK_PARKED_SETTING) ?? '[]')).toHaveLength(1);
+      second.dispose();
+    });
+
+    it('bounded retention: past 24 h a parked event is dropped with a log line, and a malformed stored value reads as empty', async (): Promise<void> => {
+      store.setSetting(WEBHOOK_PARKED_SETTING, JSON.stringify([{ event: 'job.failed', data: {}, sentAt: Date.now() - 25 * 60 * 60 * 1000 }]));
+      const drops: string[] = [];
+      const notifier = boot(async (): Promise<{ status: number }> => ({ status: 204 }), drops);
+      await notifier.flushParked();
+      expect(drops).toEqual(['job.failed']);
+      expect(JSON.parse(store.getSetting(WEBHOOK_PARKED_SETTING) ?? '[]')).toEqual([]);
+      notifier.dispose();
+      store.setSetting(WEBHOOK_PARKED_SETTING, '{not json');
+      const again = boot(proxyDown);
+      expect(again.parkedCount()).toBe(0);
+      again.dispose();
+    });
   });
 
   it('a non-proxy failure (the receiver answering 500) is still dropped after the budget', async (): Promise<void> => {

@@ -27,8 +27,9 @@ semver (0.x = pre-1.0 development line).
   dead global proxy is no longer blamed on the sites: its failures read
   "proxy unreachable", the sites are not marked down, Attention groups
   them under a new *Proxy unreachable* cause, and webhook deliveries that
-  fail on the proxy are held and redelivered when it answers (up to 100
-  events for 24 hours, in memory), not dropped. Error panels speak plainly:
+  fail on the proxy are held in `app.db` (so they survive a restart) and
+  redelivered at most once when it answers (up to 100 events, 24 hours
+  each), not dropped. Error panels speak plainly:
   no raw `upstream_error` code, no invented "HTTP 500" for DNS, connect or
   proxy failures (a 502 `upstream_error` now carries `details.cause` and
   the real `details.httpStatus` when the site answered), and the manga
