@@ -6,23 +6,24 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
-- **Formal phase-2 fixes: upgrade seed by chapter position, download
-  lane watchdog, one anti-bot solve per site and host (story 48,
-  `tsk-meek-flatboat-verifies`)** — the upgrade seed of a favorite
-  carried over from 0.4.x no longer trusts a chapter count alone (TLA+
-  FavoritesPipe F18). Before, two short listings in a row, or one that
-  dropped an old chapter while a new one appeared, still sent part of
-  the backlog to the Home inbox and the download queue. While the seed
-  is pending, a chapter listed before the newest already-known one is an
-  old chapter a truncated page dropped, and it is marked known. A
-  chapter after it is new from the first post-upgrade check on, even for
-  a series that grows at every check: it reaches the inbox and the
-  auto-download exactly once. A seed still short of the 0.4.x count
-  first takes the missing number from the end, which covers a first
-  listing cut at its end. The marker clears once a listing marks nothing
-  known. A series that really lost chapters clears after three such
-  listings. A missing-chapter check leaves the count alone during the
-  seed. New column `known_seed_streak` (added automatically). The
+- **Formal phase-2 fixes: upgrade seed that never hides new chapters,
+  download lane watchdog, one anti-bot solve per site and host (story 48,
+  `tsk-meek-flatboat-verifies`)** — a favorite carried over from 0.4.x
+  no longer loses its stored chapter count during the upgrade seed (TLA+
+  FavoritesPipe F18). Before, two short listings in a row, or a
+  missing-chapter check in between, lowered the count, and a short page
+  could still send part of the backlog to the Home inbox and the download
+  queue. Now every listing is merged as known while the seed is pending,
+  compared as a set of chapters like FMD2 does (list order never
+  matters). The seed ends as soon as it holds the 0.4.x count, normally
+  on the first check after the upgrade. From then on every new chapter
+  reaches the inbox and the auto-download exactly once, on oldest-first
+  and newest-first sites alike, however many appear per check. A seed
+  that stays short (a site that keeps truncating, or a series that
+  really lost chapters) ends after three checks. One case stays: if the
+  first listing drops an old chapter while a new one appeared, the
+  dropped chapter is reported once when it comes back. New column
+  `known_seed_checks` (added automatically). The
   download lane has a watchdog (TLA+ JobLifecycle F6): a chapter run
   with no progress for 10 minutes (`FMD_DOWNLOAD_STALL_TIMEOUT_MS`) is
   aborted and retried, or fails as `worker_stalled` ("no progress for

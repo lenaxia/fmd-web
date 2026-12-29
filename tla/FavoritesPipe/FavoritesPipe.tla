@@ -82,7 +82,7 @@
 EXTENDS Integers, FiniteSets, Sequences, TLC
 
 CONSTANTS
-  NFavs, NLinks,                 \* 1..2 favorites ("f1","f2"), 1..2 chapter links ("c1","c2")
+  NFavs, NLinks,                 \* 1..2 favorites ("f1","f2"), 1..3 chapter links ("c1".."c3", publication order)
   MaxConc, LaneSlots, MaxAttempts,
   InitFavs,                      \* favorites present at first boot (never checked yet)
   InitSite,                      \* links already listed on every site at start
@@ -99,15 +99,17 @@ CONSTANTS
   FixLiveJobGuard, FixUpgradeSeed,
   FixSweepRound, FixSeedCount,   \* story 39 (PR #20): F13 sweep-end rule, F17 seed bar
   FixSeedSet,                    \* story 48: F18 seed by chapter identity (refines FixSeedCount)
-  SeedStreak,                    \* story 48: quiet listings that clear a marker below the bar
-  AssumeAppendOrder,             \* story 48: the site lists oldest-first and publishes at the end
+  SeedStreak,                    \* story 48: seed checks after which a marker below the bar clears (rev. 3)
+  AssumeAppendOrder,             \* story 48: chapters are published in c1, c2, c3 order
+  ListNewestFirst,               \* story 48: the site LISTS newest-first (only the position mutant reads it)
   InitUpgraded,                  \* the InitFavs rows come from a pre-0.5 data dir (empty list, marked)
   \* MUTATION flags (remove a guard the code relies on; TLC must find a violation)
   MutPacerCap2, MutNoSlotCap, MutDiffByLabel, MutInboxNoIgnore, MutNoDualWrite,
-  MutSeedAgreeOnly               \* story 48 head 87d4c73: every unknown link is seeded (review B1)
+  MutSeedAgreeOnly,              \* story 48 head 87d4c73: every unknown link is seeded (review B1)
+  MutSeedByPosition              \* story 48 head 2b43745: the position rule (review B1')
 
 FavSeq  == SubSeq(<<"f1", "f2">>, 1, NFavs)   \* rowid order
-LinkSeq == SubSeq(<<"c1", "c2">>, 1, NLinks)  \* live-list order
+LinkSeq == SubSeq(<<"c1", "c2", "c3">>, 1, NLinks)  \* publication order
 Favs   == {FavSeq[i] : i \in 1..Len(FavSeq)}
 Links  == {LinkSeq[i] : i \in 1..Len(LinkSeq)}
 Labels == 0..B_Rename
@@ -116,7 +118,9 @@ BProc  == <<"B", "b">>
 Cap    == IF MutPacerCap2 THEN 2 ELSE 1
 Min(a, b) == IF a < b THEN a ELSE b
 Max(a, b) == IF a > b THEN a ELSE b
-Idx(c) == CHOOSE i \in 1..Len(LinkSeq) : LinkSeq[i] = c
+Pos(c) == CHOOSE i \in 1..Len(LinkSeq) : LinkSeq[i] = c
+\* the position in the site's LISTING (oldest-first or newest-first)
+Idx(c) == IF ListNewestFirst THEN Len(LinkSeq) + 1 - Pos(c) ELSE Pos(c)
 SeqRemove(s, x) == SelectSeq(s, LAMBDA y : y # x)
 Range(s) == {s[i] : i \in DOMAIN s}
 
@@ -124,8 +128,8 @@ Range(s) == {s[i] : i \in DOMAIN s}
 \* sl = ghost: the links that the upgrade seed marked known;
 \* cc = current_chapter (the stored listing length). It is only read while sp
 \* holds (FixSeedCount, F17), so it is tracked only then and is 0 otherwise.
-\* ss = the quiet-listing streak of a pending seed (story 48, FixSeedSet;
-\* column known_seed_streak). 0 unless sp holds.
+\* ss = the seed-check count of a pending seed (story 48, FixSeedSet;
+\* column known_seed_checks). 0 unless sp holds.
 \* lt = ghost: links the site published AFTER the favorite's first seed (story
 \* 48 review B1: none of them may ever be seeded, NoLateAbsorb).
 NoRow == [ex |-> FALSE, en |-> FALSE, au |-> FALSE, li |-> {}, sp |-> FALSE, sl |-> {}, cc |-> 0, ss |-> 0, lt |-> {}]
@@ -521,8 +525,31 @@ Commit1(p, live) ==
   \* also stays while the fetched list is SHORTER than current_chapter (the
   \* stored count); a non-empty list is merged and writes its own count, so
   \* the bar is "not shorter than the last listing".
+  \* FixSeedSet (story 48, rev. 3 after review B1'; engine.ts seedPending):
+  \* order-independent, like FMD2's new-chapter test (a set difference,
+  \* uFavoritesManager.pas:352-366). Every non-empty listing is merged into
+  \* the seed; the marker clears once the merged seed holds the bar cc, or
+  \* after SeedStreak (KNOWN_SEED_MAX_CHECKS) seed checks. cc is not written
+  \* while pending (nor by a missing check).
+  ELSE IF FixUpgradeSeed /\ FixSeedCount /\ FixSeedSet /\ ~MutSeedByPosition
+          /\ chk[p].kind = "check" /\ cur.sp
+  THEN LET liveL    == {q[1] : q \in live}
+           knownL   == {q[1] : q \in cur.li}
+           complete == Cardinality(knownL \cup liveL) >= cur.cc \/ cur.ss + 1 >= SeedStreak
+       IN /\ fav' = IF live = {} THEN fav
+                    ELSE [fav EXCEPT ![f] = [cur EXCEPT !.li = cur.li \cup live,
+                                                        !.sl = cur.sl \cup liveL,
+                                                        !.sp = ~complete,
+                                                        !.cc = IF complete THEN 0 ELSE cur.cc,
+                                                        !.ss = IF complete THEN 0 ELSE cur.ss + 1]]
+          /\ Fin(p, TRUE, FALSE)
+          /\ UNCHANGED <<site, inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn,
+                         startup, deleted, userEn, userAu, bOn, bq, bCancel, pacv, up, booted,
+                         preBootJobFail>>
+  \* MUTANTS of earlier revisions: MutSeedByPosition = rev. 2 (2b43745, position
+  \* rule), + MutSeedAgreeOnly = rev. 1 (87d4c73, agreeing listings only).
   ELSE IF FixUpgradeSeed /\ FixSeedCount /\ FixSeedSet /\ chk[p].kind = "check" /\ cur.sp
-  THEN \* FixSeedSet (story 48 + review B1; engine.ts seedPending): seed by
+  THEN \* rev. 2: seed by
        \* chapter POSITION. A link before the last known one is an old chapter a
        \* truncated listing dropped (seeded); a link after it is NEW (normal diff)
        \* unless it fills a seed still short of the bar cc (a tail-truncated first
@@ -780,11 +807,13 @@ Purge(f, c) ==
 
 SiteAdd(f, c) ==                                   \* new chapter published
   /\ Free /\ bud.site > 0 /\ site[f][c] = -1
-  /\ AssumeAppendOrder => \A d \in Links : site[f][d] >= 0 => Idx(d) < Idx(c)
+  /\ AssumeAppendOrder => \A d \in Links : site[f][d] >= 0 => Pos(d) < Pos(c)
   /\ Dec("site")
   /\ site' = [site EXCEPT ![f][c] = 0]
   \* ghost: published after this favorite's first seed
-  /\ fav' = IF fav[f].ex /\ fav[f].li # {} THEN [fav EXCEPT ![f].lt = @ \cup {c}] ELSE fav
+  \* (a chapter the seed already knows that the site drops and re-lists is not new)
+  /\ fav' = IF fav[f].ex /\ fav[f].li # {} /\ c \notin {q[1] : q \in fav[f].li}
+            THEN [fav EXCEPT ![f].lt = @ \cup {c}] ELSE fav
   /\ UNCHANGED <<inbox, inboxN, announced, jobs, ledger, finN, engN, intervalOn, startup,
                  deleted, userEn, userAu, sv, cv, pacv, up, booted, lockK, lockP, preBootJobFail>>
 
