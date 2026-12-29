@@ -52,12 +52,19 @@ async function connect(port: number, request?: string): Promise<net.Socket> {
 describe('closeHttpServer', (): void => {
   it('a request in flight finishes, then its keep-alive socket is closed — not forced, well before the grace', async (): Promise<void> => {
     const { server, port, sockets } = await serve();
+    // Event-driven: close only once the server holds the request in
+    // flight (a fixed sleep raced the request under CPU load).
+    const arrived = new Promise<void>((resolve): void => {
+      server.once('request', (): void => {
+        resolve();
+      });
+    });
     const socket = await connect(port, 'GET /slow HTTP/1.1\r\nHost: x\r\n\r\n');
     let body = '';
     socket.on('data', (chunk: Buffer): void => {
       body += String(chunk);
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await arrived;
     const result = await closeHttpServer(server, { graceMs: 5_000, pollMs: 20, sockets });
     expect(body).toContain('slow');
     expect(result).toMatchObject({ destroyed: 0, closed: true });
