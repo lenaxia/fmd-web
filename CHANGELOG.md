@@ -446,6 +446,17 @@ audit follow-ups) and story 38 (v0.5.0 audit follow-ups, P3).
   **Upgrade note (webhook):** with a global proxy set, a LAN webhook
   receiver must now be reachable from that proxy.
 
+- **Release workflow: no expression injection through the
+  `workflow_dispatch` tag (story 42, `tsk-retro-porcupine-tramps`;
+  0.5.0 post-audit P3-4).** The image job pasted `${{ inputs.tag }}`
+  straight into a shell script, so a crafted tag ran as code with
+  `packages: write`. Untrusted values now reach the shell only through
+  `env:` and are quoted. The preflight's first step refuses any tag that
+  is not `vX.Y.Z[-pre]`, and every later job needs the preflight.
+  `gates.yml` passes its `keep-going` input the same way. A release test
+  fails on any `${{ inputs.* }}`, `${{ github.event.* }}` or
+  `${{ github.head_ref }}` inside a `run:` block in `.github/workflows`.
+
 ### Known issues
 
 The full list, each item re-checked on `aef737b`, is in

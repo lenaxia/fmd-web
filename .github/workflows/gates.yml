@@ -157,8 +157,16 @@ jobs:
 
       - name: Full gate battery (scripts/ci.sh — the single gate definition)
         # release.yml: fail-fast (input unset). ci.yml: --keep-going, so
-        # a red gate never hides the gates after it on a PR.
-        run: bash scripts/ci.sh ${{ inputs.keep-going && '--keep-going' || '' }}
+        # a red gate never hides the gates after it on a PR. The input
+        # reaches the shell through env, never as `${{ … }}` in run:.
+        env:
+          KEEP_GOING: ${{ inputs.keep-going }}
+        run: |
+          if [ "$KEEP_GOING" = true ]; then
+            bash scripts/ci.sh --keep-going
+          else
+            bash scripts/ci.sh
+          fi
 
       - name: Battery-failure diagnostics (compact, relay-safe)
         if: failure()
