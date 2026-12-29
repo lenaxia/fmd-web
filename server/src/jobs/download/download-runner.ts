@@ -3,7 +3,7 @@ import { ChapterPipeline, NO_WORK } from '../../engine/facade.js';
 import { PAGE_LINK_WAITING, isDoneMarker, isWaitingMarker } from '../../engine/facade.js';
 import type { PipelineWorkId } from '../../engine/facade.js';
 import { composeFileName } from './filenames.js';
-import { findImageFile, saveImageStreamToFile } from './image-files.js';
+import { findImageFile, getImageStreamExt, saveImageStreamToFile } from './image-files.js';
 import { ModuleImageDownloader, type OutboundPolicy } from '../../engine/facade.js';
 import { failureCauseOf, isStorageError } from '../../engine/facade.js';
 import type { JobFailureCause } from '@fmd/contract';
@@ -278,6 +278,11 @@ export class DownloadChapterRunner {
       }
     }
 
+    // The page list is known: publish it (markers + progress) before any
+    // image hop, so an attempt never sits at "prepare 0/0" while it works
+    // through its pages.
+    persist();
+
     // 4. CS_GETPAGELINK phase (:1230-1250) — resolve waiting slots
     pipeline.beginPhase();
     let unresolvedCause: JobFailureCause | undefined;
@@ -364,6 +369,8 @@ export class DownloadChapterRunner {
   ): Promise<void> {
     const fail = (reason: string, cause: JobFailureCause): void => {
       failures.push({ workId, reason, cause });
+      // a heartbeat: a run whose images fail still moves its progress row
+      this.options.persistMarkers?.(pipeline.pageLinks);
     };
 
     // :351-359 — the marker short-circuits
@@ -421,12 +428,23 @@ export class DownloadChapterRunner {
         return;
       }
 
-      // :382-392 — OnSaveImage, else SaveImageStreamToFile
+      // :382-392 — OnSaveImage, else SaveImageStreamToFile. The default
+      // writer names the file from the bytes (GetImageStreamExt); bytes
+      // that match no image format fail here with that reason (FMD2:
+      // an empty FileExt → empty Result, uBaseUnit.pas:2440-2443).
+      if (this.deps.module.saveImage === undefined && getImageStreamExt(fetched.bytes) === '') {
+        fail(
+          `not an image: the response (${fetched.contentType === '' ? 'no content-type' : fetched.contentType}, ` +
+            `${String(fetched.bytes.length)} bytes) matches no image format FMD2 saves (jpg/png/webp/gif/bmp/tif)`,
+          'network',
+        );
+        return;
+      }
       const savedPath =
         (await this.deps.module.saveImage?.(this.options.workDir, fileName, {
           bytes: fetched.bytes,
           contentType: fetched.contentType,
-        })) ?? saveImageStreamToFile(this.options.workDir, fileName, fetched.bytes, fetched.contentType);
+        })) ?? saveImageStreamToFile(this.options.workDir, fileName, fetched.bytes);
       if (savedPath === '') {
         fail('save failed', 'storage');
         return;

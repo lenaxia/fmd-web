@@ -104,7 +104,7 @@ export interface ModuleOptionDescriptor {
   readonly name: string;
   readonly kind: 'checkbox' | 'edit' | 'spinedit' | 'combobox';
   readonly defaultValue: boolean | string | number;
-  /** Combobox items (comma-split from the items string); other kinds omit. */
+  /** Combobox items (line-split like FMD2 `Items.Text :=`); other kinds omit. */
   readonly items?: readonly string[];
 }
 

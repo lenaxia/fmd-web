@@ -3,40 +3,86 @@ import * as path from 'node:path';
 
 /**
  * Host-default image save/resume file ops (DESIGN §7.1; FMD2
- * `SaveImageStreamToFile` + `FindImageFile`, uBaseUnit.pas:2391-2518):
- * extension detection from the stream content type, the write-then-
- * rename atomic save, and the any-known-extension existence probe the
+ * `SaveImageStreamToFile` + `FindImageFile`, uBaseUnit.pas:2391-2528):
+ * extension detection from the image BYTES (FMD2 `GetImageStreamExt`,
+ * ImgInfos.pas — never the response Content-Type), the write-then-
+ * rename atomic save, and the known-extension existence probe the
  * resume path uses (CheckForExists, uDownloadsManager.pas:1040-1063).
  */
 
-/** The image extension table (FMD2 ImageHandlerMgr known extensions). */
-const IMAGE_EXTS: readonly string[] = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif'];
+type ImageCheck = (bytes: Uint8Array) => boolean;
 
-const CONTENT_TYPE_TO_EXT: Readonly<Record<string, string>> = {
-  'image/jpeg': 'jpg',
-  'image/jpg': 'jpg',
-  'image/pjpeg': 'jpg',
-  'image/png': 'png',
-  'image/gif': 'gif',
-  'image/webp': 'webp',
-  'image/bmp': 'bmp',
-  'image/avif': 'avif',
+const ascii = (bytes: Uint8Array, start: number, text: string): boolean => {
+  if (bytes.length < start + text.length) return false;
+  for (let i = 0; i < text.length; i += 1) {
+    if (bytes[start + i] !== text.charCodeAt(i)) return false;
+  }
+  return true;
 };
 
 /**
- * `GetImageStreamExt` (uBaseUnit.pas) from the response Content-Type —
- * '' when the type is not a known image (the caller then fails the
- * save, mirroring the empty-Result contract).
+ * ImgInfos.pas `ImageHandlerMgr` (initialization, :632-639): the check
+ * functions in REGISTRATION ORDER — GetImageHandlerByStream (:218-238)
+ * returns the first match, and `Ext` is the handler's extension.
  */
-export function extFromContentType(contentType: string): string {
-  const base = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
-  return CONTENT_TYPE_TO_EXT[base] ?? '';
+const IMAGE_HANDLERS: readonly { readonly ext: string; readonly check: ImageCheck }[] = [
+  // JPEGCheckImageStream (:350): Word $D8FF read little-endian = FF D8
+  { ext: 'jpg', check: (b) => b.length >= 2 && b[0] === 0xff && b[1] === 0xd8 },
+  // PNGCheckImageStream (:395): #137'PNG'#13#10#26#10
+  {
+    ext: 'png',
+    check: (b) =>
+      b.length >= 8 && b[0] === 0x89 && ascii(b, 1, 'PNG') && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a,
+  },
+  // WEBPCheckImageStream (:575): 'RIFF' <4 bytes> 'WEBP'
+  { ext: 'webp', check: (b) => ascii(b, 0, 'RIFF') && ascii(b, 8, 'WEBP') },
+  // GIFCheckImageStream (:419): 'GIF87a' | 'GIF89a'
+  { ext: 'gif', check: (b) => ascii(b, 0, 'GIF87a') || ascii(b, 0, 'GIF89a') },
+  // BMPCheckImageStream (:474): Word 19778 little-endian = 'BM'
+  { ext: 'bmp', check: (b) => ascii(b, 0, 'BM') },
+  // TIFFCheckImageStream (:501): 'II' + 42 LE | 'MM' + 42 BE
+  {
+    ext: 'tif',
+    check: (b) =>
+      b.length >= 4 &&
+      ((ascii(b, 0, 'II') && b[2] === 42 && b[3] === 0) || (ascii(b, 0, 'MM') && b[2] === 0 && b[3] === 42)),
+  },
+];
+
+/** The handler extensions, in FMD2's order (FindImageFile probes these). */
+const IMAGE_EXTS: readonly string[] = IMAGE_HANDLERS.map((h) => h.ext);
+
+/**
+ * `GetImageStreamExt` (ImgInfos.pas:124/269): the first registered
+ * handler whose check matches the bytes; '' for an empty stream or an
+ * unknown format (the caller then fails the save — FMD2's empty-Result
+ * contract, uBaseUnit.pas:2440-2443).
+ */
+export function getImageStreamExt(bytes: Uint8Array): string {
+  if (bytes.length === 0) {
+    return '';
+  }
+  return IMAGE_HANDLERS.find((h) => h.check(bytes))?.ext ?? '';
+}
+
+const EXT_MEDIA_TYPES: Readonly<Record<string, string>> = {
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
+  tif: 'image/tiff',
+};
+
+/** The media type of a {@link getImageStreamExt} result ('' when unknown). */
+export function imageMediaTypeForExt(ext: string): string {
+  return EXT_MEDIA_TYPES[ext] ?? '';
 }
 
 /**
- * `FindImageFile` (uBaseUnit.pas:2506-2518): the first existing
- * `<dir>/<base>.<known-image-ext>`, or '' when none exists (the resume
- * probe — a hit means the slot is already downloaded).
+ * `FindImageFile` (uBaseUnit.pas:2506-2528): the first existing
+ * `<dir>/<base>.<handler ext>` in handler order, or '' when none exists
+ * (the resume probe — a hit means the slot is already downloaded).
  */
 export function findImageFile(dir: string, baseName: string): string {
   for (const ext of IMAGE_EXTS) {
@@ -50,20 +96,15 @@ export function findImageFile(dir: string, baseName: string): string {
 
 /**
  * `SaveImageStreamToFile` (uBaseUnit.pas:2391+): write `<base>.<ext>`
- * detected from the content type; empty bytes → '' (the FMD2 failure
- * contract); the file lands via tmp-write + rename so a crash never
- * leaves a half-written image behind.
+ * with the extension detected from the bytes (:2411); empty or
+ * unrecognized bytes → '' (the FMD2 failure contract); the file lands
+ * via tmp-write + rename so a crash never leaves a half-written image.
  */
-export function saveImageStreamToFile(
-  dir: string,
-  baseName: string,
-  bytes: Uint8Array,
-  contentType: string,
-): string {
+export function saveImageStreamToFile(dir: string, baseName: string, bytes: Uint8Array): string {
   if (bytes.length === 0) {
     return '';
   }
-  const ext = extFromContentType(contentType);
+  const ext = getImageStreamExt(bytes);
   if (ext === '') {
     return '';
   }

@@ -72,7 +72,7 @@ import { recoverModuleTree } from '../sync/modules/swap.js';
 import { ModuleTreeGuard, singleFlight } from '../sync/modules/tree-guard.js';
 import { loadModuleSyncConfig, type ModuleSyncConfig } from '../sync/modules/config.js';
 import { CatalogSync } from '../sync/db/sync-service.js';
-import { DEFAULT_BOOTSTRAP_CATALOGS } from './catalog-defaults.js';
+import { DEFAULT_BOOTSTRAP_CATALOGS, FIRST_RUN_MODULE_OPTIONS } from './catalog-defaults.js';
 import { DEFAULT_LIVE_SCRAPE_TTL_MS, LiveScrapeCatalogStore } from '../catalog/live-scrape-store.js';
 import { UpdateLaneScrapeGate } from '../catalog/update-lane-gate.js';
 import type { CatalogFileStore } from '../sync/db/catalog-store.js';
@@ -797,6 +797,11 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // effective proxy, fail closed (outbound-policy.ts). Engine HTTP gets
   // the proxy through proxyFor → installShims, pinned on the transport.
   const outboundPolicies = new OutboundPolicies({ allowedHosts: config.httpAllowedHosts, proxyFor });
+  // The operator's stored module options reach MODULE.GetOption on every
+  // engine path (info, live-scrape walk, download, login) — FMD2 reads
+  // the user's current value, not the AddOption* default.
+  const optionValuesFor = (moduleId: string): Readonly<Record<string, OptionValueT>> =>
+    moduleService.settingsState.options(moduleId);
 
   const info = substrate.createInfoService({
     luaRoot,
@@ -820,6 +825,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       }
     },
     proxyFor,
+    optionValuesFor,
     // [site-availability] opportunistic writes ride the GetInfo path
     // (browse info, favorites checks, transfer previews).
     availabilitySink: (moduleId, outcome): void => recordAvailability(moduleId, outcome),
@@ -870,6 +876,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       }
     },
     proxyFor,
+    optionValuesFor,
     ...(bypass !== undefined ? { bypass } : {}),
   });
   const catalogFallback = new LiveScrapeCatalogStore({
@@ -1334,6 +1341,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       egress,
       moduleState,
       proxyFor,
+      optionValuesFor,
       // [site-availability] download dispatches feed the record too —
       // a dead site's chapter run is the loudest traffic signal there is.
       availabilitySink: (moduleId, outcome): void => recordAvailability(moduleId, outcome),
@@ -1672,6 +1680,18 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
         (await new FileSyncStateStore(join(config.dataDir, 'sync-state.json')).get(config.moduleSync.repo))?.sha,
     },
     log,
+    // Fresh data dir only: user-setting seeds (catalog-defaults.ts), kept
+    // where the user already stored a value, persisted to app.db.
+    seedFirstRunSettings: (): void => {
+      for (const [moduleId, seeds] of Object.entries(FIRST_RUN_MODULE_OPTIONS)) {
+        const stored = moduleService.settingsState.options(moduleId);
+        const missing = Object.fromEntries(Object.entries(seeds).filter(([name]) => !Object.hasOwn(stored, name)));
+        if (Object.keys(missing).length > 0) {
+          moduleService.settingsState.apply(moduleId, { options: missing });
+          log(`bootstrap: first run — seeded module ${moduleId} options ${JSON.stringify(missing)}`);
+        }
+      }
+    },
     ...(config.bootstrapStageDelayMs > 0 ? { stageDelayMs: config.bootstrapStageDelayMs } : {}),
     ...(config.bootstrapDisabled ? { disabled: true } : {}),
   });
@@ -1710,6 +1730,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       transport,
       egress,
       proxyFor,
+      optionValuesFor,
       moduleState,
       swallowDeduper: logger.expressionDedup,
       logSink: (record): void => {

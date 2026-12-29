@@ -59,6 +59,12 @@ The starters are installed on that first run only: a data dir that already
 bootstrapped (including one upgraded from 0.5.0) never installs catalogs
 by itself, even when the starter list changes — install new ones from
 Settings → Sites.
+A fresh install also sets MangaKatana's **Server preference** to
+**Server 2** (a normal setting under Settings → Sites → MangaKatana →
+**Configure**): the site's default Server 1 refuses image requests. A data
+dir upgraded from 0.5.x keeps Server 1 — switch it to Server 2 there by
+hand. MangaKakalot and MangaNato chapter pages may be behind a Cloudflare
+challenge (see the release notes' known issues).
 
 - While that runs, a **progress banner** sits under the header:
   `First-run bootstrap running: <stage>`, updating as stages complete. On a

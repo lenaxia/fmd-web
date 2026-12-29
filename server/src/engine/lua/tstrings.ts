@@ -300,7 +300,7 @@ function replaceAllStr(s: string, from: string, to: string): string {
 }
 
 /** FPC GetNextLine (stringl.inc:834): #10/#13/CRLF breaks; trailing → no item. */
-function textLines(value: string): string[] {
+export function textLines(value: string): string[] {
   const out: string[] = [];
   let p = 0;
   while (p < value.length) {

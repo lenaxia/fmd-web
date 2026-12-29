@@ -124,6 +124,11 @@ RUN chmod +x "node_modules/7zip-bin/linux/$(node -p process.arch)/7za"
 # binary does not load in the runtime layer.
 RUN node -e "const s = require('sodium-native'); if (typeof s.crypto_scalarmult !== 'function') process.exit(1); console.log('sodium-native OK in docker target');"
 
+# app.db backend smoke check (v0.6.0-rc1 audit P3-2): npm 11 warns that
+# better-sqlite3's install script is not covered by allowScripts; if a
+# future npm blocks it, the native binding is missing and this fails.
+RUN node -e "const D = require('better-sqlite3'); const db = new D(':memory:'); if (db.prepare('select 1 as x').get().x !== 1) process.exit(1); db.close(); console.log('better-sqlite3 OK in docker target');"
+
 # Catalog extractor smoke check (DESIGN.md §6.3): the docker-shipped 7z
 # binary must resolve and run in the runtime layer.
 RUN node -e "const fs = require('fs'); const p = require.resolve('7zip-bin/linux/' + process.arch + '/7za'); fs.accessSync(p, fs.constants.X_OK); require('child_process').execFileSync(p, ['--help'], { stdio: 'ignore' }); console.log('7z extractor OK in docker target:', p);"

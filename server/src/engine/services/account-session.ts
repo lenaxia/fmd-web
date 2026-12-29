@@ -2,6 +2,7 @@ import { ApiError, type HostLogRecord } from '@fmd/contract';
 import type { LuaHost, LuaHostFactory } from '../contract.js';
 import { DeadlineAbortHandle, createDeadlineCells } from '../lua/abort.js';
 import { createMemoryLogger, TeeMemoryLogger, type MemoryLogger } from '../lua/logger.js';
+import { withOptionValues } from '../lua/module-facade.js';
 import { initShimsHook, installShims, loadRealModuleFile } from '../shims/install.js';
 import { RecordedResponseResolver } from '../shims/http-shim.js';
 import type { EgressPolicy, HttpTransportPort } from '../shims/http-shim.js';
@@ -57,6 +58,12 @@ export interface EngineLoginDriverOptions {
    * every other module hop (outbound-policy.ts).
    */
   readonly proxyFor?: (moduleId: string) => ProxyConfig | undefined;
+  /**
+   * The operator's stored module options (PUT /api/modules/:id): what
+   * MODULE.GetOption returns at run time (FMD2 parity,
+   * LuaWebsiteModules.pas:921-950). Absent = the AddOption* defaults.
+   */
+  readonly optionValuesFor?: (moduleId: string) => Readonly<Record<string, boolean | string | number>> | undefined;
   /**
    * Lua host factory (injected by the composition root): constructs the
    * per-call host behind the contract LuaHost interface — substitute
@@ -147,7 +154,8 @@ export class EngineLoginSession implements ModuleLoginPort {
       });
       const modulePath = `modules/${registration.file}`;
       const descriptors = await loadRealModuleFile(host, luaRoot, modulePath, hook);
-      const descriptor = descriptors.find((d) => d.id === moduleId) ?? descriptors[0];
+      const loaded = descriptors.find((d) => d.id === moduleId) ?? descriptors[0];
+      const descriptor = loaded === undefined ? undefined : withOptionValues(loaded, this.options.optionValuesFor?.(loaded.id));
       if (descriptor === undefined) {
         throw new ApiError(502, 'upstream_error', `module ${moduleId} failed to initialize`);
       }

@@ -218,6 +218,67 @@ audit follow-ups) and story 38 (v0.5.0 audit follow-ups, P3).
 
 ### Fixed
 
+- **Fixed: module options — every combobox item, and the stored value
+  reaches the module; the release gate's non-root check (story 44,
+  `tsk-noble-factory-scores`; v0.6.0-rc1 post-tag audit P2-1/P2-2)**
+  - **Combobox items split on line breaks, like FMD2.** FMD2 assigns a
+    combobox's items with `Items.Text := AItems`
+    (`frmWebsiteOptionCustom.pas:411`), which splits on CR, LF and CRLF;
+    modules build them with `'\n'` / `'\r\n'`. fmd-web split on commas,
+    so every combobox of the 16 modules that register one (MangaPlus also
+    declares one but does not load) collapsed to a single item (MangaKatana's server choice offered only
+    "Server 1\nServer 2\nServer 3", and a PUT of `svrpref: 1` was a 400),
+    and Kagane's items, which contain commas, were cut apart. This was in
+    0.5.0 too. A full-tree test pins all 19 comboboxes.
+  - **A stored option value reaches `MODULE.GetOption`.** FMD2's
+    `GetOption` returns the value the user set
+    (`LuaWebsiteModules.pas:921-950`). fmd-web stored the value from
+    `PUT /api/modules/:id` and showed it, but every engine path (info,
+    live-scrape walk, download, login) still read the `AddOption*`
+    default, so no module option had any effect. Now the stored value is
+    used; a value that no longer fits the option (wrong type, combobox
+    index out of range) falls back to the default. Together these make
+    MangaKatana's Server 2 selectable and used (verified live: page list
+    and image 200). Upgrade note: module option values saved under 0.5.x
+    were stored but ignored; they now take effect.
+  - **A fresh install defaults MangaKatana to Server 2.** MangaKatana's
+    default "Server 1" image CDN answers 403 (an nginx Referer check;
+    FMD2 sends no Referer). The first-run bootstrap seeds `svrpref` = 1
+    (Server 2) into the same module-settings store the Settings →
+    Sites → Configure editor writes (persisted in app.db), so it shows
+    there and can be changed. It is a user setting, not a module edit,
+    and no Referer is added. Only a fresh data dir's first run seeds it
+    (a value the user already stored is kept); a data dir upgraded from
+    0.5.x keeps Server 1 and needs the manual switch. Live check on
+    2026-12-29 (fresh data dir, the seeded default, with the page-save
+    fix below): MangaKatana "Romance Dawn" chapter 1 downloaded to a
+    `.cbz` with ComicInfo.xml and 50 JPEG pages (7.3 MB, archive test
+    clean).
+  - **Saved pages are named by their bytes, like FMD2.** FMD2 picks a
+    page's file extension from the image data (`SaveImageStreamToFile` →
+    `GetImageStreamExt`, uBaseUnit.pas:2411 / ImgInfos.pas: JPEG, PNG,
+    WebP, GIF, BMP, TIFF signatures, first match wins; no match = the
+    save fails). fmd-web used the response Content-Type and failed every
+    page that was not served as `image/*` — MangaKatana's Server 2
+    serves its JPEGs as `application/octet-stream`, so every page failed
+    "save failed" (since 0.1.0). Now the bytes decide; a response that
+    is no image fails with "not an image: …" instead of "save failed".
+    AVIF has no FMD2 handler, so a page served as AVIF is no longer
+    saved (FMD2 does not save it either). The cover proxy accepts an
+    `application/octet-stream` cover whose bytes are an image. A
+    download attempt also publishes its page count before the first
+    image and moves its progress on every failed page, so a retry whose
+    pages fail no longer sits at "prepare 0/0".
+  - **The process twin's non-root check is numeric.** `scripts/e2e.sh`
+    compared the space-padded `ps -o uid=` output with `"0"`, so a root
+    server passed and the gates log printed `server uid=    0
+    (non-root)`. Both legs now go through `scripts/lib/non-root.sh`
+    (trimmed, numeric, fails on `0`, `   0`, `00` and on non-numeric
+    output). When the gate runs as root (the CI gates container), the
+    process twin now drops the app to an unprivileged user (`node`, else
+    `nobody`) with `setpriv`, so the check asserts what it claims. The
+    shipped image was not affected (`USER node`).
+
 - **Fixed: starter catalogs install on a fresh data dir only (story 43,
   `tsk-modest-octave-tints`; v0.6.0 pre-tag audit GAP 1)** — the first
   boot on a 0.5.0 data dir installed the new starter catalogs
@@ -271,7 +332,7 @@ audit follow-ups) and story 38 (v0.5.0 audit follow-ups, P3).
   set in the IPv6 block, an optional LAN/host proxy exception
   (`PROXY`/`PROXY6`) and the LAN's IPv6 GUA prefix (`LAN6`).
 
-- **Fixed: MangaKatana chapters download their pages (story 36,
+- **Fixed: MangaKatana chapters list their pages (story 36,
   `tsk-subtle-reservoir-ambles`).** MangaKatana, a default starter site,
   lists a chapter's pages as a single-quoted JavaScript array with a
   trailing comma (`var thzq=['…','…',];`) and hands it to `json()`.
@@ -287,7 +348,12 @@ audit follow-ups) and story 38 (v0.5.0 audit follow-ups, P3).
   order, and numbers print in XPath canonical form. Truth was captured by
   the FPC oracle (`fmd_capture`): a recorded MangaKatana chapter page
   joins the seed corpus (914/914), and the 162-case batch
-  `corpus/fixtures/capture/json-liberal-0031` pins both functions.
+  `corpus/fixtures/capture/json-liberal-0031` pins both functions. The
+  page list resolves live (50 pages), but on the module's default image
+  server the images still fail: MangaKatana's "Server 1" CDN now answers
+  403 to a request without a Referer, and FMD2 sends none either (site
+  drift). Fresh installs now default the site to Server 2; upgraded data
+  dirs switch by hand (story 44 below; RELEASE-NOTES known issues).
 
 - **Fixed: favorites pipeline gaps found by the formal re-verification
   (story 39, `tsk-pristine-snorkel-drills`)** — three real gaps the
@@ -524,6 +590,13 @@ release's own entries introduced:
 - **Check-missing is not single-flighted (story 31, FavoritesPipe F14,
   benign).** A manual missing-chapter check can fetch alongside a
   scheduled check of the same favorite.
+- **Starter sites (story 44).** A data dir upgraded from 0.5.x keeps
+  MangaKatana on Server 1, whose CDN answers 403: switch it to Server 2
+  (Settings → Sites → MangaKatana → Configure); fresh installs default to
+  Server 2. MangaKakalot and MangaNato chapter pages answered a Cloudflare
+  challenge in the release checks (search and chapter lists work), so
+  their downloads are unverified and may fail with the `antibot` cause.
+  Details in RELEASE-NOTES.
 
 ## [0.5.0] — 2026-12-28
 

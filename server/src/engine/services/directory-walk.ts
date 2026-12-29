@@ -11,6 +11,7 @@ import { DeadlineAbortHandle, createDeadlineCells } from '../lua/abort.js';
 import type { HttpAbortHandle } from '../contract.js';
 import { cancelWalkCell, createWalkCancelCell, isWalkCancelled } from './walk-cancel.js';
 import { createMemoryLogger, TeeMemoryLogger, type MemoryLogger } from '../lua/logger.js';
+import { withOptionValues } from '../lua/module-facade.js';
 import { initShimsHook, installShims, loadRealModuleFile } from '../shims/install.js';
 import { RecordedResponseResolver } from '../shims/http-shim.js';
 import type { EgressPolicy, HttpTransportPort } from '../shims/http-shim.js';
@@ -141,6 +142,12 @@ export interface EngineDirectoryWalkerOptions {
   readonly logSink?: (record: HostLogRecord) => void;
   /** Settings-resolved per-module proxy (§9/§10). */
   readonly proxyFor?: (moduleId: string) => ProxyConfig | undefined;
+  /**
+   * The operator's stored module options (PUT /api/modules/:id): what
+   * MODULE.GetOption returns at run time (FMD2 parity,
+   * LuaWebsiteModules.pas:921-950). Absent = the AddOption* defaults.
+   */
+  readonly optionValuesFor?: (moduleId: string) => Readonly<Record<string, boolean | string | number>> | undefined;
   /** §5.11 browser sidecar adapter (undefined = denied stub stands). */
   readonly bypass?: BypassExecutorPort;
   /**
@@ -234,7 +241,8 @@ export class EngineDirectoryWalker implements DirectoryWalkPort {
       });
       const modulePath = `modules/${registration.file}`;
       const descriptors = await loadRealModuleFile(host, luaRoot, modulePath, hook);
-      const descriptor = descriptors.find((d) => d.id === moduleId) ?? descriptors[0];
+      const loaded = descriptors.find((d) => d.id === moduleId) ?? descriptors[0];
+      const descriptor = loaded === undefined ? undefined : withOptionValues(loaded, this.options.optionValuesFor?.(loaded.id));
       if (descriptor === undefined) {
         throw new CatalogFallbackError('walk_failed', `module ${moduleId} failed to initialize`);
       }

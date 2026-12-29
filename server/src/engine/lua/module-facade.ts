@@ -1,6 +1,7 @@
 import type { LuaModuleDescriptor, ModuleOptionDescriptor } from '../contract.js';
 import { toBool, toInteger, toStr } from './base-globals.js';
 import type { FacadeBridge, FacadeSpec } from './facade.js';
+import { textLines } from './tstrings.js';
 import { makeStorageSpec, TStringsStorageStrings, type StorageStrings } from './storage.js';
 import { CookieJar, type CookieJarPort } from '../shims/http-cookies.js';
 
@@ -22,6 +23,53 @@ export interface OptionBacking {
 }
 
 const EVENT_PROP_PREFIX = 'On';
+
+/** The stored operator value of one option, when it fits the option's kind. */
+function storedOptionValue(
+  option: ModuleOptionDescriptor,
+  value: OptionValue | undefined,
+): OptionValue | undefined {
+  switch (option.kind) {
+    case 'checkbox':
+      return typeof value === 'boolean' ? value : undefined;
+    case 'edit':
+      return typeof value === 'string' ? value : undefined;
+    case 'spinedit':
+      return typeof value === 'number' && Number.isInteger(value) ? value : undefined;
+    case 'combobox':
+      return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < (option.items?.length ?? 0)
+        ? value
+        : undefined;
+  }
+}
+
+/**
+ * The descriptor as the module sees it at run time: FMD2's
+ * `MODULE.GetOption` returns the option's CURRENT value — the one the
+ * user set in the website options, loaded from modules.json — not the
+ * AddOption* default (LuaWebsiteModules.pas:921-950). `values` are the
+ * operator's stored options (PUT /api/modules/:id); a value whose type
+ * or combobox index no longer fits the module's option (the module
+ * changed upstream) leaves the default in place.
+ */
+export function withOptionValues(
+  descriptor: LuaModuleDescriptor,
+  values: Readonly<Record<string, OptionValue>> | undefined,
+): LuaModuleDescriptor {
+  if (values === undefined || Object.keys(values).length === 0) {
+    return descriptor;
+  }
+  let changed = false;
+  const options = descriptor.options.map((option): ModuleOptionDescriptor => {
+    const stored = Object.hasOwn(values, option.name) ? storedOptionValue(option, values[option.name]) : undefined;
+    if (stored === undefined || stored === option.defaultValue) {
+      return option;
+    }
+    changed = true;
+    return { ...option, defaultValue: stored };
+  });
+  return changed ? { ...descriptor, options } : descriptor;
+}
 const EVENT_NAMES: readonly string[] = [
   'BeforeUpdateList',
   'AfterUpdateList',
@@ -126,12 +174,13 @@ export class ModuleBacking {
         return undefined;
       },
       AddOptionComboBox: (name: unknown, caption: unknown, items: unknown, def: unknown) => {
-        // combobox stores the selected INDEX; items are a comma-split string
+        // combobox stores the selected INDEX; items are split like FMD2's
+        // `Items.Text := AItems` (frmWebsiteOptionCustom.pas:411)
         this.setOption(toStr(name), {
           kind: 'combobox',
           caption: toStr(caption),
           defaultValue: toInteger(def),
-          items: toStr(items).split(','),
+          items: textLines(toStr(items)),
         });
         return undefined;
       },

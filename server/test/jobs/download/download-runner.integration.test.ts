@@ -7,7 +7,7 @@ import { DownloadChapterRunner } from '../../../src/jobs/download/download-runne
 import { PerHostSiteLimiter } from '../../../src/jobs/download/site-limiter.js';
 import { ConcurrentImageWorkerPool } from '../../../src/jobs/download/image-worker-pool.js';
 import { readMarkers, writeMarkers } from '../../../src/jobs/download/marker-store.js';
-import { extFromContentType } from '../../../src/jobs/download/image-files.js';
+import { getImageStreamExt } from '../../../src/jobs/download/image-files.js';
 import { ACCEPT_IMAGE_VALUE } from '../../../src/engine/shims/http-headers.js';
 import { mkTmpDir, rmDir } from '../helpers.js';
 import type {
@@ -132,7 +132,7 @@ class HookLogModule implements ChapterModuleHooks {
       ): Promise<string> => {
         this.log.push({ hook: 'saveImage', fileName });
         const custom = cfg.customSaveFor?.(fileName);
-        const target = custom ?? path.join(dir, `${fileName}.${extFromContentType(image.contentType)}`);
+        const target = custom ?? path.join(dir, `${fileName}.${getImageStreamExt(image.bytes) || 'jpg'}`);
         writeFileSync(target, image.bytes);
         return target;
       };
