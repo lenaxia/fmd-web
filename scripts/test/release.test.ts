@@ -4,6 +4,7 @@ import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { parse as parseYaml } from 'yaml';
 import { computeImageTags, parseSemverTag } from '../release/image-tags';
 import {
   extractSection,
@@ -340,6 +341,58 @@ describe('release workflow: the version check runs first (fail fast)', () => {
     expect(check).toBeGreaterThan(-1);
     expect(check).toBeLessThan(image.indexOf('run: npm ci'));
     expect(check).toBeLessThan(image.indexOf('docker/build-push-action'));
+  });
+});
+
+// PR #17 review follow-up: the Dockerfile admits an empty FMD_WEB_VERSION
+// (a local build, labelled `local`); a release run must never ship that.
+describe('release workflow: the image job refuses an empty version/revision build arg', () => {
+  type Step = { name?: string; run?: string; uses?: string };
+  const parsed = parseYaml(readRepo('.github/workflows/release.yml')) as {
+    jobs: { image: { steps: Step[] } };
+  };
+  const steps = parsed.jobs.image.steps;
+  const guardIndex = steps.findIndex((s) => s.name === 'Refuse an empty version or revision build arg');
+  const guard = steps[guardIndex]?.run ?? 'exit 99';
+  const rootVersion = (JSON.parse(readRepo('package.json')) as { version: string }).version;
+  const run = (env: Record<string, string>): { status: number; output: string } => {
+    const base: Record<string, string | undefined> = { ...process.env };
+    delete base['FMD_WEB_VERSION'];
+    delete base['FMD_WEB_REVISION'];
+    try {
+      const output = execFileSync('bash', ['-e', '-c', guard], {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        env: { ...base, ...env },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      return { status: 0, output };
+    } catch (error: unknown) {
+      const e = error as { status?: number; stdout?: string };
+      return { status: e.status ?? 1, output: e.stdout ?? '' };
+    }
+  };
+
+  it('runs after the build args are resolved and before the build + push', () => {
+    expect(guardIndex).toBeGreaterThan(steps.findIndex((s) => (s.run ?? '').includes('FMD_WEB_VERSION=${TAG#v}')));
+    expect(guardIndex).toBeLessThan(steps.findIndex((s) => (s.uses ?? '').startsWith('docker/build-push-action')));
+  });
+
+  it('fails on an empty FMD_WEB_VERSION (it would build a `local` image)', () => {
+    const result = run({ FMD_WEB_VERSION: '', FMD_WEB_REVISION: 'abc123' });
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('::error::release image needs both build args');
+  });
+
+  it('fails on an unset version and on an empty revision', () => {
+    expect(run({ FMD_WEB_REVISION: 'abc123' }).status).not.toBe(0);
+    expect(run({ FMD_WEB_VERSION: rootVersion, FMD_WEB_REVISION: '' }).status).not.toBe(0);
+  });
+
+  it('passes the tag version of package.json with a revision', () => {
+    const result = run({ FMD_WEB_VERSION: rootVersion, FMD_WEB_REVISION: 'abc123' });
+    expect(result.status).toBe(0);
+    expect(result.output).toContain(`version stamp OK: ${rootVersion}`);
   });
 });
 

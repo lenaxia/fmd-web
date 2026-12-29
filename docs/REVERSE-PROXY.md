@@ -86,7 +86,7 @@ Run the SSO service itself as described in §Single sign-on below.
 |---|---|---|
 | `FMD_SITE_ADDRESS` | `http://localhost` (public overlay: **required**) | The Caddy site address. A bare DNS name gets automatic HTTPS; `http://name` serves plain HTTP. Caddy serves **only** this host. |
 | `FMD_PUBLIC_ORIGIN` | `http://localhost:8080` (public overlay: **required**) | Passed to the app. Must be the URL people type (scheme, host and non-default port). |
-| `FMD_AUTH` | `none` (public overlay: **required**, and `none` is refused) | Forward-auth snippet: `authelia`, `authentik` or `oauth2-proxy` (PocketID or any OIDC IdP). Lives in [`docker/caddy-auth/`](../docker/caddy-auth/). Any other value fails closed: a name with no snippet file (typo, wrong case, stray space) or a malformed pattern stops Caddy from starting (`File to import not found`); a glob such as `x*` starts it but answers every request with 403. |
+| `FMD_AUTH` | `none` (public overlay: **required**, and `none` is refused) | Forward-auth snippet: `authelia`, `authentik` or `oauth2-proxy` (PocketID or any OIDC IdP). Lives in [`docker/caddy-auth/`](../docker/caddy-auth/). Any other value fails closed: a name with no snippet file (typo, wrong case, stray space) or a malformed pattern stops Caddy from starting (for example `File to import not found`; the message per case is in the table below); a glob such as `x*` starts it but answers every request with 403. |
 | `FMD_AUTH_UPSTREAM` | the snippet's default (`authelia:9091`, `authentik-server:9000`, `oauth2-proxy:4180`) | The SSO service address as seen from the proxy container. |
 | `FMD_HTTP_PORT` / `FMD_HTTPS_PORT` | `8080` (loopback) / public overlay `80` / `443` | Host ports the proxy publishes. |
 | `FMD_BIND_ADDRESS` | public overlay only: `0.0.0.0` | Restrict the exposed bind to one LAN address. |
@@ -100,13 +100,22 @@ overlay's 403. So the `route` first answers 403 to any `FMD_AUTH` value
 other than `none`, `authelia`, `authentik` or `oauth2-proxy`. That 403
 covers values Caddy can import (globs such as `x*`, or `refuse`). A
 plain name with no snippet file never gets that far: Caddy refuses to
-start with `File to import not found`. Both outcomes are fail-closed.
+start. Both outcomes are fail-closed. Caddy's message depends on the
+value (verified with Caddy 2.11.9 and this Caddyfile):
+
+| `FMD_AUTH` | Caddy refuses to start with |
+|---|---|
+| a name with no snippet (`autheliaa`, `Authelia`) | `File to import not found: /etc/caddy/auth/autheliaa.caddy` |
+| a trailing space (`authelia `) | `File to import not found: /etc/caddy/auth/authelia` |
+| a leading space (` authelia`) | `Could not import /etc/caddy/auth/: is a directory` |
+| a bracket pattern (`auth[e]lia`) | `Glob pattern may only contain one wildcard (*), but has others: …` |
+| set but empty with plain `docker run` (`-e FMD_AUTH=`) | `File to import not found: /etc/caddy/auth/.caddy` (compose turns an empty value into `none`) |
 
 The same default with plain `docker run` (no compose):
 
 ```sh
 docker network create fmd-web
-docker run -d --name fmd-web --network fmd-web --init \
+docker run -d --name fmd-web --network fmd-web --init --stop-timeout 30 \
   -v fmd-web-data:/app/data --restart unless-stopped \
   -e FMD_HTTP_ALLOW_HOSTS='*' -e FMD_TRUSTED_PROXIES=fmd-web-proxy \
   -e FMD_PUBLIC_ORIGIN=http://localhost:8080 \

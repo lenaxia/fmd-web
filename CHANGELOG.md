@@ -6,6 +6,58 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **v0.5.0 audit follow-ups, P3 (story 38, `tsk-fierce-igloo-seizes`)**:
+  - **Webhook deliveries use the global proxy.** They used to connect
+    directly even when a proxy was set. A dead proxy now fails the
+    delivery with `proxy request failed via …`, and nothing is sent
+    directly. The module allow-list does not apply to the webhook URL
+    (it is operator configuration).
+  - **The docs quote Caddy's real startup errors.** A bad `FMD_AUTH`
+    gives a different message depending on the value: `File to import
+    not found`, `Could not import …/: is a directory` or `Glob pattern
+    may only contain one wildcard`. `docs/REVERSE-PROXY.md` now lists
+    each case, checked against Caddy 2.11.9.
+  - **On a restart, the log no longer says "first-run bootstrap".** The
+    download-lane hold line and the `/api/info` 503 say `startup
+    bootstrap still loading the installed modules` when the lua tree is
+    already installed.
+  - **No "No entries" flash while a search re-runs.** An empty result
+    list that is being fetched again (for example when the first-run
+    bootstrap finishes, or after an install) now shows the loading
+    state, on search home, all-sites search and site browse.
+  - **Concatenated strings are a lint error in `web/src`**
+    (`prefer-template`, `no-useless-concat`). Copy split across `+`
+    could hide words from the vocabulary gate.
+  - **Release:** the image job fails if the `FMD_WEB_VERSION` or
+    `FMD_WEB_REVISION` build arg is empty, so a release can never ship
+    a `local`-labelled image. The runbook explains why a
+    `workflow_dispatch` re-run of a tag older than
+    `scripts/release/version-check.ts` fails at preflight, and how to
+    re-release such a tag.
+  - **Shutdown fits docker's stop grace.** `docker/compose.yml` now sets
+    `stop_grace_period: 30s` on `app`. Docker's default is 10 s, and the
+    SIGTERM drain is bounded at 25 s, so a long drain was SIGKILLed. With
+    plain `docker run`, pass `--stop-timeout 30` (README).
+  - **SIGTERM during boot is handled promptly.** The startup module
+    registry sweep blocked the event loop for its whole run (~3.6 s for
+    454 modules on a 4-vCPU arm64 host), so `/healthz` stalled and a
+    SIGTERM during boot took ~3 s to act. The sweep now yields between
+    module files: SIGTERM during the sweep exits in ~30-50 ms, and the
+    slowest `/healthz` during boot is ~350 ms. The ~9 s the rc1 audit saw
+    after `exiting 0` was the sandbox init reaping an orphaned zombie,
+    not the app.
+  - **Upgrade note (webhook):** with a global proxy set, a LAN webhook
+    receiver must now be reachable from that proxy.
+  - **The drain closes HTTP and WebSocket connections before it
+    flushes.** Behind a reverse proxy the drain could exit while the
+    proxy still held a socket, so `drain: stopped accepting connections`
+    never printed (main CI run 52385075544), and requests still in flight
+    ran against closed stores. Now the listener closes first and idle
+    keep-alive sockets are closed. Requests in flight and closing
+    WebSockets get 5 s. Then every socket still open is destroyed and
+    logged with its count, including WebSocket peers that never answer
+    the close frame. The flush always runs within ~5.5 s of SIGTERM.
+
 - **Fixed: cross-PR integration follow-ups — outbound refusals typed
   as `policy`, `failureCause` on `job.failed` (story 41,
   `tsk-basic-garden-rambles`)** — a module request refused because its

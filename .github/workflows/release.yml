@@ -149,6 +149,17 @@ jobs:
             echo "FMD_WEB_REVISION=$(git rev-parse HEAD)"
           } >> "$GITHUB_ENV"
 
+      # The Dockerfile guard admits an EMPTY FMD_WEB_VERSION (a local
+      # build, labelled `local`). On a release run an empty arg is a
+      # wiring bug: refuse it here, before anything is pushed.
+      - name: Refuse an empty version or revision build arg
+        run: |
+          if [ -z "${FMD_WEB_VERSION:-}" ] || [ -z "${FMD_WEB_REVISION:-}" ]; then
+            echo "::error::release image needs both build args: FMD_WEB_VERSION='${FMD_WEB_VERSION:-}' FMD_WEB_REVISION='${FMD_WEB_REVISION:-}'"
+            exit 1
+          fi
+          node scripts/release/version-check.ts --stamp "$FMD_WEB_VERSION"
+
       - name: Log in to ghcr.io
         uses: docker/login-action@v3
         with:

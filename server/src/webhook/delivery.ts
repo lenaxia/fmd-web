@@ -23,7 +23,8 @@
  *
  * The HTTP hop is a transport seam (`WebhookPostFn`) so tests pin the
  * wire shape (body, headers, signature, retry count, drop logging)
- * without sockets; the production implementation is global fetch. The
+ * without sockets; the production implementation is fetch, through the
+ * global proxy when one is set ({@link proxiedWebhookPost}). The
  * destination is OPERATOR-configured (PUT /api/settings/webhook) and
  * validated http(s) at the settings layer — this module re-checks the
  * scheme before every hop and drops anything else.
@@ -33,6 +34,7 @@ import { createHmac } from 'node:crypto';
 import type { WebhookEnvelope, WebhookEventClass } from '@fmd/contract';
 import { WEBHOOK_SIGNATURE_HEADER } from '@fmd/contract';
 import type { WebhookSettingsT } from '../api/schemas.js';
+import type { PlatformFetch } from '../engine/facade.js';
 
 /**
  * One POST attempt. Resolves with the HTTP status on any response and
@@ -58,6 +60,29 @@ export const fetchWebhookPost: WebhookPostFn = async (url, body, headers, timeou
   await response.arrayBuffer().catch((): void => undefined);
   return { status: response.status };
 };
+
+/**
+ * Production transport over the platform's proxied fetch
+ * (createProxiedFetch, the one the module/catalog sync uses): with the
+ * operator's GLOBAL proxy set (Settings → Proxy, read per attempt, so a
+ * PUT applies to the next delivery) every attempt goes through it and
+ * fails closed — `proxy request failed via …`, no direct fallback — the
+ * posture engine, image and cover traffic already have. No proxy →
+ * plain fetch. The destination is operator configuration, not site
+ * input, so the module allow-list does not apply.
+ */
+export function proxiedWebhookPost(platformFetch: PlatformFetch): WebhookPostFn {
+  return async (url, body, headers, timeoutMs) => {
+    const response = await platformFetch(url, {
+      method: 'POST',
+      headers: { ...headers },
+      body,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    await response.arrayBuffer().catch((): void => undefined);
+    return { status: response.status };
+  };
+}
 
 /** What happened to one delivered (or dropped) event. */
 export interface WebhookDeliveryReport {

@@ -32,6 +32,7 @@ import { useHighlightNew } from '../state/highlight-new';
 import { FacetChips, UnionExcludedChips, UnionWarningChips } from '@/components/catalog/UnionSearchChips';
 import { InstallCatalogsHandoff } from '@/components/catalog/InstallCatalogsHandoff';
 import { Button } from '@/components/ui/button';
+import { awaitingEntries } from '../state/awaiting-entries';
 
 const PAGE_LIMIT = 20;
 
@@ -154,7 +155,7 @@ export function AllSitesSearchPage(props: { route: Route }): ReactElement {
       </FilterBar>
 
       {pages.isError ? <ErrorBanner error={pages.error} /> : null}
-      {pages.isPending && q !== '' ? (
+      {awaitingEntries(pages, entries.length) && q !== '' ? (
         <p role="status" className="text-sm text-muted-foreground">
           Searching every installed catalog…
         </p>
@@ -203,10 +204,10 @@ export function AllSitesSearchPage(props: { route: Route }): ReactElement {
         </>
       ) : null}
 
-      {!pages.isPending && entries.length === 0 && !pages.isError && q !== '' && bootstrap.pending ? (
+      {!awaitingEntries(pages, entries.length) && entries.length === 0 && !pages.isError && q !== '' && bootstrap.pending ? (
         <BootstrapPendingEmpty stage={bootstrap.stage} />
       ) : null}
-      {!pages.isPending && entries.length === 0 && !pages.isError && q !== '' && !bootstrap.pending ? (
+      {!awaitingEntries(pages, entries.length) && entries.length === 0 && !pages.isError && q !== '' && !bootstrap.pending ? (
         <EmptyState title="No entries">
           <p>No installed site catalog matched this query.</p>
           {/* I2/R7: the empty state names its next workflow action.

@@ -18,8 +18,10 @@ import { FixtureMangaSite } from '../jobs/download/fixture-site.js';
 import { mkTmpDir, rmDir } from '../jobs/helpers.js';
 import { SqliteJobQueue } from '../../src/jobs/queue/queue.js';
 import { PREBOOT_REQUEUE_SETTING } from '../../src/runtime/preboot-requeue.js';
+import { buildRuntime } from '../../src/runtime/assembly.js';
 import {
   BootGatedStub,
+  bootGateConfig,
   STUB_MANGA_URL,
   STUB_MODULE_ID,
   bootStubRuntime,
@@ -172,8 +174,37 @@ describe('F10: a held queue is never silent', (): void => {
     });
     const waiting = events.filter((e) => e.event === 'download_lane_waiting_registry');
     expect(waiting).toHaveLength(1);
-    expect(waiting[0]?.msg).toContain('first-run bootstrap still running');
+    // bootGateConfig's data dir already holds a lua tree — an ordinary
+    // restart, so the line must not claim a first run (rc1 postaudit P3)
+    expect(waiting[0]?.msg).toContain('startup bootstrap still loading the installed modules');
+    expect(waiting[0]?.msg).not.toContain('first-run');
     expect(events.filter((e) => e.event === 'download_lane_open')).toHaveLength(1);
+  });
+
+  it('only a data dir with no lua tree yet is called a first run (log line and the info 503)', async (): Promise<void> => {
+    const stub = new BootGatedStub(() => base);
+    const config = bootGateConfig(dataDir);
+    fs.rmSync(path.join(dataDir, 'lua'), { recursive: true, force: true });
+    let infoMessage = '';
+    const events = await captureEvents(async (): Promise<void> => {
+      const rt = await buildRuntime({ config, log: (): void => undefined, version: '0.0.0-boot-gate', substrate: stub });
+      runtimes.push(rt);
+      const info = await rt.app.inject({ method: 'POST', url: '/api/info', payload: { moduleId: STUB_MODULE_ID, url: STUB_MANGA_URL } });
+      infoMessage = (info.json() as { error: { message: string } }).error.message;
+    });
+    const waiting = events.filter((e) => e.event === 'download_lane_waiting_registry');
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]?.msg).toContain('first-run bootstrap still running');
+    expect(infoMessage).toContain('first-run bootstrap still running');
+  });
+
+  it('a restart\'s info 503 does not claim a first run either', async (): Promise<void> => {
+    const rt = await boot(new BootGatedStub(() => base));
+    const info = await rt.app.inject({ method: 'POST', url: '/api/info', payload: { moduleId: STUB_MODULE_ID, url: STUB_MANGA_URL } });
+    expect(info.statusCode).toBe(503);
+    const message = (info.json() as { error: { message: string } }).error.message;
+    expect(message).toContain('startup bootstrap still loading the installed modules');
+    expect(message).not.toContain('first-run');
   });
 
   it('bootstrap DISABLED and never provisioned: jobs stay queued (not burned) and the warning names the fix', async (): Promise<void> => {
