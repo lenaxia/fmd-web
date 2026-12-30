@@ -178,7 +178,7 @@ describe('Accounts: progressive disclosure on a phone', (): void => {
     const { fetch } = mockFetch([accountsRoute]);
     renderWithProviders(<AccountsSection modules={modules} onOpenCookies={(): void => undefined} />, { fetch });
     await settle();
-    const add = await screen.findByRole('button', { name: 'Add an account for FixtureSite' });
+    const add = await screen.findByRole('button', { name: 'Add account for FixtureSite' });
     expect(screen.queryByLabelText('Username for FixtureSite')).toBeNull();
     await userEvent.click(add);
     const username = await screen.findByLabelText('Username for FixtureSite');

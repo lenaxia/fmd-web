@@ -42,8 +42,13 @@ import { canonicalTitle, compareRankedEntries, titleMatchTier } from '../../api/
 /** Page bounds (§10 `page=` / FTS cursors). */
 export const CATALOG_PAGE_DEFAULT = 20;
 export const CATALOG_PAGE_MAX = 200;
-/** Relevance-order cache entries (one per recent catalog × query). */
-const RELEVANCE_ORDER_CACHE = 32;
+/**
+ * Relevance-order cache budget, in cached rowids across all entries (one
+ * entry per catalog × query). A budget, not an entry count: a union over
+ * hundreds of installed catalogs holds one small entry per lane, so a
+ * "Show more" walk stays warm (PR #40 review); ~2M rowids is ~16 MB.
+ */
+const RELEVANCE_ORDER_BUDGET = 2_000_000;
 
 /** Module IDs are 32-hex (§5); anything else is refused (path safety). */
 export function isValidCatalogId(id: string): boolean {
@@ -152,6 +157,7 @@ export class CatalogFileStore implements CatalogStore {
   private readonly sidecarHandles: Map<ModuleId, SidecarHandle> = new Map();
   /** Story 56: sorted relevance rowids per (catalog sha, query) — insertion-ordered LRU. */
   private readonly relevanceOrders: Map<string, readonly number[]> = new Map();
+  private relevanceOrderIds = 0;
   private readonly verified: Map<ModuleId, string> = new Map();
   /** Bumped on every install receipt and every invalidation (see revision()). */
   private installRevision = 0;
@@ -512,11 +518,13 @@ export class CatalogFileStore implements CatalogStore {
       ranked.sort((a, b): number => compareRankedEntries(a.entry, b.entry));
       order = ranked.map((row): number => row.rid);
       this.relevanceOrders.set(key, order);
-      while (this.relevanceOrders.size > RELEVANCE_ORDER_CACHE) {
+      this.relevanceOrderIds += order.length;
+      while (this.relevanceOrderIds > RELEVANCE_ORDER_BUDGET && this.relevanceOrders.size > 1) {
         const oldest: string | undefined = this.relevanceOrders.keys().next().value;
         if (oldest === undefined) {
           break;
         }
+        this.relevanceOrderIds -= this.relevanceOrders.get(oldest)?.length ?? 0;
         this.relevanceOrders.delete(oldest);
       }
     }

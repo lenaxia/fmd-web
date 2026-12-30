@@ -777,3 +777,57 @@ test.describe('touch: one tap, reachable actions, full-width fields', (): void =
     });
   }
 });
+
+/**
+ * PR #40 review (story 56): the Settings states a phone reaches only by
+ * a tap — the one-line Accounts rows and the opened Configure editor —
+ * under the reviewer's WCAG tag set (wcag2a/aa, 21a/aa, 22aa). That set
+ * includes label-content-name-mismatch (WCAG 2.5.3), which axe's default
+ * run leaves out: it is how the "Add account" rows named "Add an account
+ * for …" got through.
+ */
+async function axeWcagBlocking(page: Page): Promise<string[]> {
+  // withTags and withRules cannot be combined (the later one replaces
+  // runOnly): the tag set runs, and the label-in-name rule is switched on
+  // explicitly in case the installed axe still ships it disabled.
+  const results = await new AxeBuilder({ page })
+    .options({
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
+      rules: { 'label-content-name-mismatch': { enabled: true } },
+    })
+    .analyze();
+  return results.violations
+    .filter((v): boolean => v.impact === 'serious' || v.impact === 'critical')
+    .map((v): string => `${v.id} (${v.impact ?? ''}): ${v.nodes.slice(0, 3).map((n): string => n.html.slice(0, 140)).join(' ;; ')}`);
+}
+
+for (const theme of ['dark', 'light'] as const) {
+  test.describe(`settings tap-only states theme=${theme}`, (): void => {
+    test('Accounts (one-line rows on a phone) and Sites → Configure: axe clean incl. label-in-name', async ({ page, isMobile }): Promise<void> => {
+      await page.addInitScript((t): void => {
+        window.localStorage.setItem('fmd-web-theme', t);
+      }, theme);
+      for (const width of isMobile ? [390, 360] : [1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto('about:blank');
+        await page.goto('/#/settings?section=accounts');
+        const section = page.getByTestId('accounts-section');
+        await expect(section).toBeVisible();
+        if (isMobile) {
+          // The collapsed row's name starts with its visible words.
+          await expect(section.getByRole('button', { name: /^Add account for / }).first()).toBeVisible();
+        }
+        await page.waitForTimeout(300);
+        expect(await axeWcagBlocking(page), `accounts @${String(width)} ${theme}`).toEqual([]);
+
+        await page.goto('about:blank');
+        await page.goto('/#/settings?section=websites');
+        const row = page.locator('div.module-row').first();
+        await row.getByRole('button', { name: 'Configure' }).click();
+        await expect(row.getByText(/Site proxy override/)).toBeVisible();
+        await page.waitForTimeout(300);
+        expect(await axeWcagBlocking(page), `configure @${String(width)} ${theme}`).toEqual([]);
+      }
+    });
+  });
+}

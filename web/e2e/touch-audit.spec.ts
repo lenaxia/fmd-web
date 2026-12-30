@@ -413,6 +413,56 @@ test.describe('R3b touch-target audit — every Settings section, whole', (): vo
     });
   }
 
+  /**
+   * PR #40 review: the section audit saw each section only as it LOADS.
+   * The expanded states are touch surfaces too — each case opens one
+   * (by tap, like a user) and audits the whole section again.
+   */
+  const EXPANDED: readonly {
+    readonly name: string;
+    readonly section: string;
+    readonly open: (page: Page) => Promise<void>;
+  }[] = [
+    {
+      name: 'Sites → Configure (options editor + site proxy override, off then on)',
+      section: 'websites',
+      open: async (page): Promise<void> => {
+        const row = page.locator('div.module-row').first();
+        await row.getByRole('button', { name: 'Configure' }).tap();
+        const override = row.getByText(/Site proxy override/);
+        await expect(override).toBeVisible();
+        await auditTouchTargets(page, 'Sites → Configure (override off)', true);
+        await override.tap();
+        await expect(row.getByText('Host', { exact: true })).toBeVisible();
+      },
+    },
+    {
+      name: 'Proxy → the expanded global proxy box',
+      section: 'proxy',
+      open: async (page): Promise<void> => {
+        await page.getByTestId('proxy-toggle').tap();
+        await expect(page.getByTestId('proxy-editor')).toBeVisible();
+      },
+    },
+    {
+      name: 'Accounts → "Add account" opened',
+      section: 'accounts',
+      open: async (page): Promise<void> => {
+        await page.getByRole('button', { name: /^Add account for / }).first().tap();
+        await expect(page.getByLabel(/^Username for /).first()).toBeFocused();
+      },
+    },
+  ];
+  for (const state of EXPANDED) {
+    test(`expanded: ${state.name} — every control >= 44px`, async ({ page }: { page: Page }): Promise<void> => {
+      await page.goto(`/#/settings?section=${state.section}`, { waitUntil: 'networkidle' });
+      await expect(page.locator(`#settings-section-${state.section}`)).toBeVisible();
+      await state.open(page);
+      await page.waitForTimeout(150);
+      await auditTouchTargets(page, `expanded: ${state.name}`, true);
+    });
+  }
+
   test('Settings on a phone is one section long, not one 12,000 px scroll', async ({ page }: { page: Page }): Promise<void> => {
     await page.goto('/#/settings', { waitUntil: 'networkidle' });
     await expect(page.locator('#settings-section-websites')).toBeVisible();

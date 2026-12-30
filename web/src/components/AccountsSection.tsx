@@ -111,7 +111,9 @@ function AccountCard(props: {
           variant="outline"
           size="sm"
           aria-expanded={false}
-          aria-label={`Add an account for ${module.name}`}
+          // WCAG 2.5.3 label in name: the accessible name STARTS with
+          // the visible words ("Add account"), then names the site.
+          aria-label={`Add account for ${module.name}`}
           onClick={(): void => {
             setExpanded(true);
           }}

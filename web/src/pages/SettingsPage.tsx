@@ -169,7 +169,10 @@ function ModuleProxyEditor(props: { module: ModuleSummaryT }): ReactElement {
         save();
       }}
     >
-      <label htmlFor={`proxy-override-${props.module.id}`} className="col-span-2 flex items-center gap-2 text-sm font-medium">
+      <label
+        htmlFor={`proxy-override-${props.module.id}`}
+        className="col-span-2 flex items-center gap-2 text-sm font-medium max-md:min-h-touch-target"
+      >
         <input
           id={`proxy-override-${props.module.id}`}
           type="checkbox"

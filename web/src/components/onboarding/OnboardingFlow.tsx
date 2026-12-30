@@ -148,7 +148,7 @@ function SitesStep(props: { readonly onDone: () => void }): ReactElement {
         {startersReady
           ? 'The popular starters below were installed during first-run setup and answered a check, so they are ready to search. To add another site, search for it below and use its Install catalog button; searches cover the site as soon as its catalog lands.'
           : failedCount > 0
-            ? `${String(readyCount)} of ${String(starter.length)} starters answered a check from this server; the others are marked below (a site blocked by an anti-bot challenge needs a bypass, an unreachable one may need a proxy — Settings → Proxy). Search for another site below and use its Install catalog button.`
+            ? `${readyCount === 0 ? `None of the ${String(starter.length)} starters` : `${String(readyCount)} of ${String(starter.length)} starters`} answered a check from this server; each row's label says why (a site blocked by an anti-bot challenge needs a bypass, an unreachable one may need a proxy — Settings → Proxy). Search for another site below and use its Install catalog button.`
             : starter.length > 0 && starter.every((module): boolean => module.catalogInstalled)
               ? 'The popular starters below were installed during first-run setup; the label next to a starter says whether that site answers from this server. To add another site, search for it below and use its Install catalog button.'
               : 'Sites without a catalog show an Install catalog button: it runs the same install you get everywhere else, and searches cover the site as soon as its catalog lands.'}{' '}
