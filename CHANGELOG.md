@@ -6,6 +6,39 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Desktop dry-run polish (story 54, `tsk-crystal-tram-pearls`)** — the
+  proxy form keeps the saved proxy right after **Save proxy** (it showed
+  `none` until a reload, and a second Save would have wiped it). The Inbox
+  groups arrivals **by series** (one header with **Download all** and
+  **Seen all**; a long series shows its newest five and **Show all**),
+  **Seen all** works on a series of any size (the acknowledgement goes
+  in requests of at most 500, the API limit), orders a big check newest-first by the site's chapter order instead of
+  as text (`GET /api/inbox` breaks same-time ties by an arrival sequence,
+  not the chapter link; existing rows keep their order), and scrolls a
+  1,000-row series in a window. Adult sites come **last** in Browse →
+  sites, the category chips, Settings → Sites (including the H status
+  filter: Standard first) and the account forms, the Browse home's
+  "Start from a category" chips no longer suggest Adult, and
+  **Transfer site** picks its target from a searchable list (sites with an
+  installed catalog first, Adult last) instead of a 454-option select.
+  Actions confirm themselves: **Retry all** in Attention always confirms (its toast was lost
+  when the retried group left the page first), **Follow** confirms and
+  offers **Follow + auto-download** on the manga page, **Unfollow** asks
+  first and confirms, and a queued download links to Downloads. Carried-over
+  desktop findings: a site with no published list stops offering Install
+  catalog and says to open titles by URL; FMD2 status codes read as words
+  (`Ongoing`, not `1`) and the Browse status filter sends FMD2's code, so
+  it matches the catalog again; the manga page shows the summary once, has
+  one arrow on its back link and folds the request preview into a
+  developer section; Shift-click selects a chapter range and the sort order
+  is remembered; Library → Orphans no longer also says "No chapters
+  downloaded yet" and a missing file points to the manga page instead of a
+  dead download link; Settings says why **Send test** is disabled, the
+  sidecar "off" pill is no longer red, and Diagnostics no longer promises a
+  v0.4 log viewer; the command palette finds followed series, offers
+  **Search all sites for "…"** and **Pause/Resume all downloads**; the
+  onboarding Files step names the real folder and check cadence.
+
 - **Module options show their captions; AVIF pages save again (story 52,
   `tsk-marshy-railroad-restricts`)** — Settings → Sites → Configure
   labels each option with the module's own caption, as FMD2 does

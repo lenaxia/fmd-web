@@ -104,7 +104,7 @@ export function installTerminalMessage(siteName: string, terminal: CatalogSyncOu
     case 'unchanged':
       return `${siteName} catalog ready`;
     case 'no-catalog':
-      return `${siteName}: no list is available for this site yet.`;
+      return `${siteName}: no list is available for this site yet. Paste a title’s URL to open it.`;
     default:
       return `${siteName} catalog install FAILED`;
   }

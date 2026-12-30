@@ -27,6 +27,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/h
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
 import { useMediaQuery } from '@/state/use-media-query';
+import { mangaStatusLabel } from '../../state/manga-status';
 
 /** The catalog-carried §5.8 fields the popover renders (CatalogEntry shape). */
 export interface EntryMetadata {
@@ -88,7 +89,7 @@ function MetadataFields(props: { readonly entry: EntryMetadata; readonly website
       {entry.authors !== '' ? <Section label="Authors" value={entry.authors} /> : null}
       {entry.artists !== '' ? <Section label="Artists" value={entry.artists} /> : null}
       {entry.genres !== '' ? <Section label="Genres" value={entry.genres} /> : null}
-      {entry.status !== '' ? <Section label="Status" value={entry.status} /> : null}
+      {entry.status !== '' ? <Section label="Status" value={mangaStatusLabel(entry.status)} /> : null}
       {entry.summary !== '' ? <Section label="Summary" value={entry.summary} /> : null}
     </dl>
   );

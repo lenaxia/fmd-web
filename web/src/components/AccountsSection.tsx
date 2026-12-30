@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { EmptyState } from '@/components/patterns/EmptyState';
 import { ErrorBanner } from '@/components/patterns/ErrorBanner';
+import { adultLastRank } from '../state/module-facets';
 
 /** §5.2 account-status badge (frmAccountManager state captions). */
 function AccountStatusBadge(props: { status: AccountStatusT | undefined }): ReactElement | null {
@@ -228,7 +229,11 @@ export function AccountsSection(props: {
     ]),
   );
   const stored: readonly ModuleSummaryT[] = supported.filter((m): boolean => byId.has(m.id));
-  const unstored: readonly ModuleSummaryT[] = supported.filter((m): boolean => !byId.has(m.id));
+  // D-27 / L-09 (SFW first): adult sites after the rest (stable sort —
+  // the registry order is kept within each group)
+  const unstored: readonly ModuleSummaryT[] = supported
+    .filter((m): boolean => !byId.has(m.id))
+    .sort((a, b): number => adultLastRank(a.category) - adultLastRank(b.category));
   const visibleUnstored: readonly ModuleSummaryT[] =
     showAll || unstored.length <= UNSTORED_ACCOUNT_CAP ? unstored : unstored.slice(0, UNSTORED_ACCOUNT_CAP);
   const hidden: number = unstored.length - visibleUnstored.length;

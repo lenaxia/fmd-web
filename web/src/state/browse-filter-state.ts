@@ -18,6 +18,7 @@
  * schema churn).
  */
 import { parseHash } from '../router';
+import { MANGA_STATUSES, statusFilterCode } from './manga-status';
 
 /** FMD2's canonical genre checkbox captions (frmMain.lfm, 38 entries). */
 export const FMD2_GENRES: readonly string[] = [
@@ -61,8 +62,13 @@ export const FMD2_GENRES: readonly string[] = [
   'Webtoons',
 ];
 
-/** FMD2 cbFilterStatus items (frmMain.lfm:1636) — index 4 '<none>' = any. */
-export const FILTER_STATUSES: readonly string[] = ['Ongoing', 'Completed', 'Hiatus', 'Cancelled'];
+/**
+ * FMD2 cbFilterStatus items (frmMain.lfm:1636, RS_FilterStatusItems
+ * frmMain.pas:947) — index 4 '<none>' = any. The VALUE sent is the
+ * item index as text (frmMain.pas:3406), the catalog's status code
+ * (D-22: the labels used to be sent and matched nothing).
+ */
+export const FILTER_STATUSES: readonly { readonly code: string; readonly label: string }[] = MANGA_STATUSES;
 
 export type GenresMode = 'any' | 'all';
 
@@ -253,7 +259,7 @@ export function parseFilterQuery(query: Record<string, string>): BrowseFilterSta
   const custom: ParsedGenreEntries = parseCustomGenresSplit(query['cgenres'] ?? '');
   return {
     q: query['q'] ?? '',
-    status: FILTER_STATUSES.includes(query['status'] ?? '') ? (query['status'] as string) : '',
+    status: statusFilterCode(query['status'] ?? ''),
     authors: query['authors'] ?? '',
     artists: query['artists'] ?? '',
     summary: query['summary'] ?? '',

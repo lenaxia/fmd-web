@@ -55,8 +55,9 @@ describe('Settings → Websites: facet chips + grouping', (): void => {
     expect(await screen.findByLabelText('AlphaReader: enable this site')).toBeVisible();
     const headers = screen.getAllByTestId('module-category-header');
     const byCategory = new Map(headers.map((h) => [h.querySelector('span')?.textContent ?? '', h]));
-    // Sorted A→Z, one per category, true counts — NOT per-adjacent-run shards.
-    expect([...byCategory.keys()]).toEqual(['Adult', 'English', 'English-Scanlation', 'Raw', 'Unknown']);
+    // Sorted A→Z with Adult LAST (L-09: SFW first), one per category,
+    // true counts — NOT per-adjacent-run shards.
+    expect([...byCategory.keys()]).toEqual(['English', 'English-Scanlation', 'Raw', 'Unknown', 'Adult']);
     expect(within(byCategory.get('English') as HTMLElement).getByText('(2)')).toBeVisible();
     expect(within(byCategory.get('Raw') as HTMLElement).getByText('(1)')).toBeVisible();
     // The raw-empty category displays as 'Unknown' (27 production sites).

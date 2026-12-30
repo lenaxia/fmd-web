@@ -77,7 +77,7 @@ describe('ProxySettingsSection (inline expandable box + sidecar badge)', (): voi
         match: (url): boolean => url.pathname === '/api/settings/proxy',
         respond: (_url, body): { body: object } => {
           putBodies.push(body);
-          return { body: { proxy: body, browser: { enabled: false, url: '' } } };
+          return { body: { ...FULL_SETTINGS, proxy: { ...(body as object), passSet: true, passState: 'set' } } };
         },
       },
     ];
@@ -99,6 +99,42 @@ describe('ProxySettingsSection (inline expandable box + sidecar badge)', (): voi
     });
     expect(putBodies[0]).toEqual({ type: 'SOCKS5', host: 'proxy.example', port: '1080', user: 'u', pass: 'pw' });
     expect(await screen.findByRole('status')).toHaveTextContent(/Global proxy: SOCKS5 proxy\.example:1080/);
+  });
+  it('L-04: right after Save the form, the summary and the type keep the saved proxy (no "none" until reload)', async (): Promise<void> => {
+    // The GET answers the PRE-save snapshot on purpose: the editor must
+    // show the PUT response, not a stale cache or a refetch race.
+    const routes: MockRoute[] = [
+      {
+        method: 'GET',
+        match: (url): boolean => url.pathname === '/api/settings',
+        respond: (): { body: object } => ({ body: { ...FULL_SETTINGS } }),
+      },
+      {
+        method: 'PUT',
+        match: (url): boolean => url.pathname === '/api/settings/proxy',
+        respond: (): { body: object } => ({
+          body: {
+            ...FULL_SETTINGS,
+            proxy: { type: 'HTTP', host: '127.0.0.1', port: '3522', user: '', passSet: false, passState: 'unset' },
+          },
+        }),
+      },
+    ];
+    const { fetch } = mockFetch(routes);
+    renderWithProviders(<ProxySettingsSection />, { fetch });
+    await screen.findByTitle(/not active/i);
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId('proxy-toggle'));
+    const editor = screen.getByTestId('proxy-editor');
+    await user.selectOptions(within(editor).getByLabelText('Type'), 'HTTP');
+    await user.type(within(editor).getByLabelText('Host'), '127.0.0.1');
+    await user.type(within(editor).getByLabelText('Port'), '3522');
+    await user.click(within(editor).getByRole('button', { name: 'Save proxy' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/Global proxy: HTTP 127\.0\.0\.1:3522/);
+    expect(within(editor).getByLabelText('Type')).toHaveValue('HTTP');
+    expect(within(editor).getByLabelText('Host')).toHaveValue('127.0.0.1');
+    expect(within(editor).getByLabelText('Port')).toHaveValue('3522');
+    expect(screen.getByTestId('proxy-summary')).toHaveTextContent('HTTP 127.0.0.1:3522');
   });
 });
 

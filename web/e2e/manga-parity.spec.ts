@@ -104,7 +104,9 @@ test('favorite round-trip: Add to favorites → In favorites → remove', async 
   // membership unlocks select-new
   await expect(page.getByRole('button', { name: 'Select new' })).toBeEnabled();
 
+  // L-10: Unfollow asks first (FMD2 confirms a favorite delete)
   await page.getByRole('button', { name: 'Following', exact: true }).click();
+  await page.getByTestId('delete-favorite-confirm').click();
   await expect(page.getByRole('button', { name: 'Follow', exact: true })).toBeVisible();
   expect(rows).toHaveLength(0);
 });

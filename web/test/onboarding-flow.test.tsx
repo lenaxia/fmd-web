@@ -463,9 +463,15 @@ describe('OnboardingFlow — step 2 is display-only', (): void => {
     renderPage('#/inbox?welcome=1&step=files', fetch);
 
     expect(await screen.findByTestId('onboarding-step-files')).toBeInTheDocument();
+    // D-33: the folder in words + the docker path, no placeholder variable as the answer
     expect(screen.getByTestId('onboarding-library-root')).toHaveTextContent(
-      '<FMD_WEB_DATA_DIR>/library/<series>/',
+      /library folder of the app.s data directory — \/app\/data\/library\/<series>\/ in the docker image/,
     );
+    expect(screen.getByTestId('onboarding-step-files')).not.toHaveTextContent(/frozen convention|sane default/);
+    // the cadence is the configured one (FULL_SETTINGS: 60 min + at startup)
+    await waitFor((): void => {
+      expect(screen.getByTestId('onboarding-step-files')).toHaveTextContent('New-chapter checks run every 1 hour and at startup.');
+    });
     expect(screen.getByTestId('onboarding-format-default')).toHaveTextContent('CBZ');
     expect(screen.getByTestId('onboarding-example-filename')).toHaveTextContent('0004 Ch.002.2.cbz');
     expect(screen.getByTestId('onboarding-cadence-link')).toHaveAttribute(

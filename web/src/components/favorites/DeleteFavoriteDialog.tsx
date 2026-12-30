@@ -5,6 +5,7 @@
  */
 import type { ReactElement } from 'react';
 import { Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -47,7 +48,14 @@ export function DeleteFavoriteDialog(props: {
               if (favorite === null) {
                 return;
               }
-              remove.mutate(favorite.id, { onSuccess: onClose });
+              const name = favorite.title ?? favorite.url;
+              remove.mutate(favorite.id, {
+                onSuccess: (): void => {
+                  // L-10: the removal is confirmed, not silent
+                  toast.success(`Unfollowed ${name}. Downloaded chapters are kept.`);
+                  onClose();
+                },
+              });
             }}
           >
             <Trash2 aria-hidden="true" />

@@ -1130,7 +1130,8 @@ const OPERATIONS: readonly RouteOperation[] = [
       'by the ONE check-engine detection path (`FavoritesEngine.checkFavorite` — scheduler ' +
       'sweeps, manual check-now and batch checks all flow through it; no second detection ' +
       'path exists anywhere). `view=new` (default) serves the unacknowledged arrivals ' +
-      'newest-first; `view=archive` serves the acknowledged entries inside the rolling ' +
+      'newest-first (the chapters of one check share a detection time and follow the ' +
+      'site\'s chapter order, newest chapter first); `view=archive` serves the acknowledged entries inside the rolling ' +
       '30-day window, newest acknowledgment first (a feed, not a ledger — the ' +
       'downloaded-truth ledger is separate and permanent). Seen state is PER CHAPTER ' +
       '(`chapterKey` = lowercased `module|link`, D1 §3 "a chapter = its link") and ' +

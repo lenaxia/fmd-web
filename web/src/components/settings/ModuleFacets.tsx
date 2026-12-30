@@ -182,18 +182,7 @@ export function ModuleFacets(props: {
           props.onChange({ ...props.filter, h: [] });
         }}
       >
-        <FacetChip
-          label={H_FACET_LABELS.h}
-          count={props.counts.h.find((f): boolean => f.value === 'h')?.count ?? 0}
-          pressed={props.filter.h.includes('h')}
-          disabled={
-            (props.counts.h.find((f): boolean => f.value === 'h')?.count ?? 0) === 0 &&
-            !props.filter.h.includes('h')
-          }
-          onClick={(): void => {
-            toggleH('h');
-          }}
-        />
+        {/* L-09 (SFW first): Standard before Adult — adult is opt-in (story 29) */}
         <FacetChip
           label={H_FACET_LABELS.safe}
           count={props.counts.h.find((f): boolean => f.value === 'safe')?.count ?? 0}
@@ -204,6 +193,18 @@ export function ModuleFacets(props: {
           }
           onClick={(): void => {
             toggleH('safe');
+          }}
+        />
+        <FacetChip
+          label={H_FACET_LABELS.h}
+          count={props.counts.h.find((f): boolean => f.value === 'h')?.count ?? 0}
+          pressed={props.filter.h.includes('h')}
+          disabled={
+            (props.counts.h.find((f): boolean => f.value === 'h')?.count ?? 0) === 0 &&
+            !props.filter.h.includes('h')
+          }
+          onClick={(): void => {
+            toggleH('h');
           }}
         />
       </FacetGroup>

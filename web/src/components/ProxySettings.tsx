@@ -94,8 +94,9 @@ export function ProxySettingsSection(): ReactElement {
                 browser sidecar: enabled
               </Badge>
             ) : (
+              // D-27: "off" is the normal state, not an error — a neutral pill
               <Badge
-                variant="destructive"
+                variant="outline"
                 className="badge-broken"
                 title="The browser profile is not active; browser-dependent sites stay known-broken"
               >

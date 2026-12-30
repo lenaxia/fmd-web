@@ -32,8 +32,20 @@ describe('FMD2 canonical genre list', (): void => {
     expect(FMD2_GENRES[37]).toBe('Webtoons');
   });
 
-  it('status select carries FMD2 cbFilterStatus items', (): void => {
-    expect(FILTER_STATUSES).toEqual(['Ongoing', 'Completed', 'Hiatus', 'Cancelled']);
+  it('status select carries FMD2 cbFilterStatus items: the item index is the value sent (D-22)', (): void => {
+    expect(FILTER_STATUSES).toEqual([
+      { code: '0', label: 'Completed' },
+      { code: '1', label: 'Ongoing' },
+      { code: '2', label: 'Hiatus' },
+      { code: '3', label: 'Cancelled' },
+    ]);
+  });
+
+  it('?status= takes the code; an older link with the word maps to its code; junk is any (D-22)', (): void => {
+    expect(parseFilterQuery({ status: '1' }).status).toBe('1');
+    expect(parseFilterQuery({ status: 'Ongoing' }).status).toBe('1');
+    expect(parseFilterQuery({ status: 'completed' }).status).toBe('0');
+    expect(parseFilterQuery({ status: 'whatever' }).status).toBe('');
   });
 });
 
@@ -82,7 +94,7 @@ describe('URL codec round-trip', (): void => {
   it('full state round-trips through the query params', (): void => {
     const state = {
       q: 'one piece',
-      status: 'Ongoing',
+      status: '1',
       authors: 'oda',
       artists: '',
       summary: '',
@@ -95,7 +107,7 @@ describe('URL codec round-trip', (): void => {
     const query: Record<string, string> = serializeFilterQuery(state);
     expect(query).toEqual({
       q: 'one piece',
-      status: 'Ongoing',
+      status: '1',
       authors: 'oda',
       genres: 'Action,Adventure',
       cgenres: 'Isekai',

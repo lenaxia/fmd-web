@@ -71,6 +71,7 @@ import { SaveToDialog } from '../components/favorites/SaveToDialog';
 import { DeleteFavoriteDialog } from '../components/favorites/DeleteFavoriteDialog';
 import { routeToHash } from '../router';
 import { userGuideHref } from '../docs-links';
+import { mangaStatusLabel } from '../state/manga-status';
 
 function NewChapterBadge(props: { count: number }): ReactElement | null {
   if (props.count <= 0) {
@@ -215,7 +216,7 @@ function FavoriteListRow(props: {
         </span>
         <NewChapterBadge count={props.newCount} />
         {favorite.status !== null && favorite.status !== '' ? (
-          <Badge variant="outline" className="favorite-status">{favorite.status}</Badge>
+          <Badge variant="outline" className="favorite-status">{mangaStatusLabel(favorite.status)}</Badge>
         ) : null}
         {favorite.enabled ? null : (
           <Badge variant="secondary" data-testid={`favorite-disabled-${favorite.id}`}>

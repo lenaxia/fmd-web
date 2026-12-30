@@ -251,6 +251,24 @@ function SitesStep(props: { readonly onDone: () => void }): ReactElement {
  * volume), the output format default is the server's frozen default,
  * and the example filename renders the frozen convention so it is
  * visible BEFORE anything downloads. */
+/** D-33: the real check cadence (Settings → Favorites), not "a sane default". */
+export function checkCadenceText(favorites: { readonly intervalMinutes: number; readonly checkAtStartup: boolean } | undefined): string {
+  if (favorites === undefined) {
+    return 'New-chapter checks run on a schedule.';
+  }
+  const startup = favorites.checkAtStartup ? ' and at startup' : '';
+  if (favorites.intervalMinutes === 0) {
+    return favorites.checkAtStartup
+      ? 'New-chapter checks run at startup only (the schedule is off).'
+      : 'Scheduled new-chapter checks are off.';
+  }
+  const every =
+    favorites.intervalMinutes % 60 === 0
+      ? `${String(favorites.intervalMinutes / 60)} ${favorites.intervalMinutes === 60 ? 'hour' : 'hours'}`
+      : `${String(favorites.intervalMinutes)} minutes`;
+  return `New-chapter checks run every ${every}${startup}.`;
+}
+
 function FilesStep(props: { readonly onDone: () => void }): ReactElement {
   const settings = useSettings();
   const format: string = settings.data?.output?.format ?? 'cbz';
@@ -267,12 +285,17 @@ function FilesStep(props: { readonly onDone: () => void }): ReactElement {
         <div className="grid gap-1">
           <dt className="font-medium">Library root</dt>
           <dd className="grid gap-1 text-muted-foreground">
-            <code className="w-fit rounded bg-surface-hover px-1.5 py-0.5 text-xs" data-testid="onboarding-library-root">
-              &lt;FMD_WEB_DATA_DIR&gt;/library/&lt;series&gt;/
-            </code>
+            {/* D-33: the folder in words first, then where it is in the
+             * docker image; the variable is the how-to, not the answer */}
+            <span data-testid="onboarding-library-root">
+              One folder per series in the <strong className="font-medium text-foreground">library</strong> folder of
+              the app&apos;s data directory — <code className="rounded bg-surface-hover px-1.5 py-0.5 text-xs">/app/data/library/&lt;series&gt;/</code>{' '}
+              in the docker image.
+            </span>
             <span>
-              Set at deployment — the <code className="text-xs">FMD_WEB_DATA_DIR</code> environment
-              variable or the docker volume. Not configurable from this app.
+              The data directory is chosen at deployment (the docker volume, or the{' '}
+              <code className="text-xs">FMD_WEB_DATA_DIR</code> environment variable); it is not
+              configurable from this app.
             </span>
           </dd>
         </div>
@@ -286,8 +309,8 @@ function FilesStep(props: { readonly onDone: () => void }): ReactElement {
           <dt className="font-medium">Example filename</dt>
           <dd className="grid gap-1 text-muted-foreground">
             <span>
-              Chapter 4 of a series names its file (numbering first, then the chapter name — the
-              frozen convention):
+              Chapter 4 of a series names its file like this (the file name pattern is in Settings →
+              Output):
             </span>
             <code className="w-fit rounded bg-surface-hover px-1.5 py-0.5 text-xs" data-testid="onboarding-example-filename">
               {example}
@@ -297,7 +320,7 @@ function FilesStep(props: { readonly onDone: () => void }): ReactElement {
       </dl>
       <p className="mt-3 text-sm text-muted-foreground">
         <FolderTree aria-hidden="true" className="mr-1 inline size-4" />
-        New-chapter checks run on a sane default schedule — tune them in{' '}
+        {checkCadenceText(settings.data?.favorites)} Change it in{' '}
         <a
           className="text-primary underline-offset-2 hover:underline"
           href={routeToHash('settings', { section: 'favorites' })}

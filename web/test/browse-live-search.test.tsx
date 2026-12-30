@@ -47,9 +47,10 @@ const searchRoute: MockRoute = {
     const genresMode: string = url.searchParams.get('genresMode') ?? 'all';
     const authors: string = url.searchParams.get('authors') ?? '';
     const all = [
-      entryFixture('/s1', 'Alpha Action', { status: 'Ongoing', genres: 'Action, Comedy', authors: 'Aka' }),
-      entryFixture('/s2', 'Beta Drama', { status: 'Completed', genres: 'Drama', authors: 'Ao' }),
-      entryFixture('/s3', 'Gamma Mix', { status: 'Ongoing', genres: 'Action, Drama', authors: 'Aka' }),
+      // FMD2-DB status codes (uBaseUnit.pas:230-233): '1' Ongoing, '0' Completed
+      entryFixture('/s1', 'Alpha Action', { status: '1', genres: 'Action, Comedy', authors: 'Aka' }),
+      entryFixture('/s2', 'Beta Drama', { status: '0', genres: 'Drama', authors: 'Ao' }),
+      entryFixture('/s3', 'Gamma Mix', { status: '1', genres: 'Action, Drama', authors: 'Aka' }),
     ];
     const filtered = all.filter((e) => {
       if (q !== '' && !e.title.toLowerCase().includes(q.toLowerCase())) return false;
@@ -164,8 +165,9 @@ describe('BrowsePage live search + URL sync', (): void => {
     await userEvent.selectOptions(screen.getByLabelText('Status'), 'Ongoing');
     await userEvent.type(screen.getByLabelText('Authors'), 'aka');
 
+    // D-22: the filter sends the FMD2 status CODE (frmMain.pas:3406), not the word
     await waitFor((): void => {
-      expect(hash()).toContain('status=Ongoing');
+      expect(hash()).toContain('status=1');
     });
     expect(hash()).toContain('authors=aka');
 
@@ -185,7 +187,9 @@ describe('BrowsePage live search + URL sync', (): void => {
     expect(screen.queryByText('Beta Drama')).not.toBeInTheDocument();
 
     const call = requests.find((r): boolean => r.path.includes('mode=any') || r.path.includes('genresMode=any'));
-    expect(call?.path).toContain('status=Ongoing');
+    expect(call?.path).toContain('status=1');
+    // the rows read the word, never the bare code
+    expect(screen.getAllByText(/· Ongoing ·/).length).toBeGreaterThan(0);
     expect(call?.path).toContain('authors=aka');
   });
 
@@ -201,6 +205,7 @@ describe('BrowsePage live search + URL sync', (): void => {
 
   it('reset clears every filter param (push)', async (): Promise<void> => {
     const { fetch } = mockFetch(routes);
+    // an older link carrying the word still filters (mapped to its code)
     const seeded = `#/browse?site=${CATALOG_ID}&q=al&status=Ongoing`;
     renderWithProviders(<BrowsePage route={parseHash(seeded)} />, { fetch, hash: seeded });
     await screen.findByText('Alpha Action');

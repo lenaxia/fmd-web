@@ -230,7 +230,7 @@ Click **Filters** (it grows a `•` while filters are active) to open the
 panel:
 
 - **Authors / Artists / Summary** — substring fields.
-- **Status** — Any status / Ongoing / Completed / …
+- **Status** — Any status / Completed / Ongoing / Hiatus / Cancelled (FMD2's order; the URL carries FMD2's status code, e.g. `status=1` for Ongoing)
 - **Genres** — the canonical genre grid with a **Match all / Any of**
   switch.
 - **Custom genres** — free text, comma-separated; prefix an entry with `!`
@@ -423,10 +423,17 @@ gone) and a **Copy path** action for the recorded server path.
 
 Home is an **inbox**, not a favorites list: a reverse-chronological
 feed of the new chapters the checker found (and, with auto-download,
-the pipe delivered). Each row shows the cover, the title, the chapter
-label and the site badge — tapping the cover or title opens the manga
-page.
+the pipe delivered), **grouped by series**. Each series header shows the
+cover, the title, the site badge and how many chapters arrived —
+tapping the cover or title opens the manga page — and its rows list the
+chapters newest first (in the site's chapter order, never sorted as
+text). A series with more than five arrivals shows its newest five and
+a **Show all** row; long lists scroll in a window, so a 1,000-chapter
+batch stays fast.
 
+- **Download all** / **Seen all** (series header) — queue every chapter
+  of that series in the feed as one batch (oldest first; chapters you
+  already have are skipped), or acknowledge exactly that series.
 - **Download** — queues that one chapter (under the series' title; a
   chapter you already have is reported as already downloaded, never fetched
   twice).

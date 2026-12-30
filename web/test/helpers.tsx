@@ -12,6 +12,7 @@ import type { ApiClient } from '../src/api/client';
 import { createApiClient } from '../src/api/client';
 import type { ReactElement } from 'react';
 import { afterEach } from 'vitest';
+import { resetNoCatalogSites } from '../src/state/no-catalog-sites';
 
 // jsdom ships no ResizeObserver; Radix size-tracking components (e.g.
 // Tabs via @radix-ui/react-use-size) need one when the page under test
@@ -23,6 +24,12 @@ if (typeof globalThis.ResizeObserver !== 'function') {
     disconnect(): void {}
   }
   globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
+}
+
+// jsdom has no Element.scrollIntoView; cmdk listboxes (the Transfer
+// site picker) call it whenever the highlighted option changes.
+if (typeof Element !== 'undefined' && typeof Element.prototype.scrollIntoView !== 'function') {
+  Element.prototype.scrollIntoView = function scrollIntoViewStub(): void {};
 }
 
 // jsdom (this suite's environment) ships no matchMedia at all — the
@@ -136,7 +143,7 @@ export function mockFetch(routes: readonly MockRoute[]): {
 export function renderWithProviders(
   ui: ReactElement,
   options?: { fetch?: typeof fetch; hash?: string },
-): RenderResult & { client: ApiClient } {
+): RenderResult & { client: ApiClient; queryClient: QueryClient } {
   // Seed the live hash when given — useRoute subscribers parse
   // globalThis.location.hash on mount, so jsdom renders must start on
   // the URL under test (production always mounts on a real hash).
@@ -158,12 +165,14 @@ export function renderWithProviders(
       </ApiClientProvider>
     </QueryClientProvider>,
   );
-  return { ...view, client };
+  return { ...view, client, queryClient };
 }
 
 export function autoCleanup(): void {
   afterEach((): void => {
     cleanup();
+    resetNoCatalogSites();
+    globalThis.localStorage?.removeItem('fmd.chapter-list-ascending');
     // Deterministic URL state per test — later renders parse the hash
     // on mount, so earlier tests' navigations must not leak.
     globalThis.location.hash = '';

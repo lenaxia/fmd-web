@@ -18,9 +18,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { NativeSelect } from '@/components/patterns/NativeSelect';
 import { ErrorBanner } from '@/components/patterns/ErrorBanner';
 import { InstallCatalogsHandoff } from '@/components/catalog/InstallCatalogsHandoff';
+import { TargetSitePicker } from './TargetSitePicker';
 import {
   useTransferFavorite,
   useTransferPreview,
@@ -110,25 +110,12 @@ export function TransferDialog(props: {
         </DialogHeader>
 
         <div className="grid gap-3 py-1">
-          <label className="flex items-center gap-2 text-sm font-medium">
-            Transfer to
-            <NativeSelect
-              value={targetModuleId}
-              onChange={(event): void => runPreview(event.target.value)}
-              aria-label="Target site"
-              data-testid="transfer-target-select"
-              className="max-w-xs flex-1"
-            >
-              <option value="">select a site…</option>
-              {modules
-                .filter((module): boolean => favorite === null || module.id !== favorite.moduleId)
-                .map((module): ReactElement => (
-                  <option key={module.id} value={module.id}>
-                    {module.name}
-                  </option>
-                ))}
-            </NativeSelect>
-          </label>
+          <TargetSitePicker
+            modules={modules}
+            excludeModuleId={favorite?.moduleId}
+            value={targetModuleId}
+            onChange={runPreview}
+          />
           <Button
             type="button"
             variant="outline"

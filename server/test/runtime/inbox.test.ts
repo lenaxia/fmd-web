@@ -84,16 +84,60 @@ describe('SqliteInboxService — per-chapter seen state', () => {
     const feed = inbox.list('new', 2_000);
     expect(feed.newCount).toBe(2);
     expect(feed.entries.map((entry) => entry.chapterLink)).toEqual([
-      // reverse-chronological: same detection batch → chapter_key ASC
-      'https://site.example/ch/1',
+      // same detection batch → the arrival sequence, newest (last in
+      // the oldest-first chapter list) first
       'https://site.example/ch/2',
+      'https://site.example/ch/1',
     ]);
     expect(feed.entries.every((entry) => entry.seenAt === null)).toBe(true);
-    expect(feed.entries[0]?.mangaTitle).toBe('Fixture Manga');
-    expect(feed.entries[0]?.chapterLabel).toBe('Ch. 1');
-    expect(feed.entries[0]?.chapterKey).toBe(
+    expect(feed.entries[1]?.mangaTitle).toBe('Fixture Manga');
+    expect(feed.entries[1]?.chapterLabel).toBe('Ch. 1');
+    expect(feed.entries[1]?.chapterKey).toBe(
       inboxChapterKey(MODULE, 'https://site.example/ch/1'),
     );
+  });
+
+  it('L-07: one big detection is ordered by chapter-list position, newest first — never as text', () => {
+    const inbox = openService();
+    // The oldest-first list a check hands over: 991 … 999, 1000, 1000.5, 1001 … 1203.
+    const numbers: string[] = [];
+    for (let n = 991; n <= 1203; n += 1) {
+      numbers.push(String(n));
+      if (n === 1000) numbers.push('1000.5');
+    }
+    inbox.record(
+      arrival(
+        { chapters: numbers.map((n) => ({ link: `https://site.example/manga/x/chapter-${n}`, name: `Chapter ${n}` })) },
+        1_000,
+      ),
+    );
+    const labels = inbox.list('new', 2_000).entries.map((entry) => entry.chapterLabel);
+    expect(labels).toHaveLength(numbers.length);
+    expect(labels[0]).toBe('Chapter 1203');
+    expect(labels.at(-1)).toBe('Chapter 991');
+    expect(labels).toEqual([...numbers].reverse().map((n) => `Chapter ${n}`));
+  });
+
+  it('L-07: a pre-seq table is migrated in place; old rows keep their insertion order', () => {
+    const dir = mkTmpDir('inbox-store');
+    dbFile = path.join(dir, 'app.db');
+    const db = new Database(dbFile);
+    db.exec(`CREATE TABLE inbox_event (
+      chapter_key TEXT PRIMARY KEY, module_id TEXT NOT NULL, manga_key TEXT NOT NULL,
+      manga_url TEXT NOT NULL, manga_title TEXT, cover_link TEXT, chapter_link TEXT NOT NULL,
+      chapter_label TEXT NOT NULL DEFAULT '', detected_at INTEGER NOT NULL, seen_at INTEGER)`);
+    const insert = db.prepare(
+      `INSERT INTO inbox_event (chapter_key, module_id, manga_key, manga_url, chapter_link, chapter_label, detected_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1000)`,
+    );
+    for (const n of ['9', '10', '11']) {
+      insert.run(inboxChapterKey(MODULE, `https://site.example/ch/${n}`), MODULE, MANGA_KEY, MANGA_URL, `https://site.example/ch/${n}`, `Ch. ${n}`);
+    }
+    const inbox = new SqliteInboxService(db);
+    inbox.record(arrival({ chapters: [{ link: 'https://site.example/ch/12', name: 'Ch. 12' }] }, 1_000));
+    expect(inbox.list('new', 2_000).entries.map((entry) => entry.chapterLabel)).toEqual(['Ch. 12', 'Ch. 11', 'Ch. 10', 'Ch. 9']);
+    // idempotent: a second open neither re-migrates nor reorders
+    expect(new SqliteInboxService(db).list('new', 2_000).entries.map((entry) => entry.chapterLabel)).toEqual(['Ch. 12', 'Ch. 11', 'Ch. 10', 'Ch. 9']);
   });
 
   it('orders later detections first (reverse-chronological feed)', () => {
@@ -129,8 +173,8 @@ describe('SqliteInboxService — per-chapter seen state', () => {
     const feed = inbox.list('new', 9_500);
     expect(feed.newCount).toBe(2);
     expect(feed.entries.map((entry) => entry.chapterLink)).toEqual([
-      'https://site.example/ch/2',
       'https://site.example/ch/3',
+      'https://site.example/ch/2',
     ]);
     // the acknowledged chapter moved to the archive with its stamp
     const archive = inbox.list('archive', 9_500);

@@ -98,23 +98,15 @@ function FailureJobRow(props: { readonly jobId: string; readonly row: TriageSnap
 }
 
 /** One cause group: header (count + paced retry-all) + per-site buckets. */
-function CauseGroup(props: { readonly group: TriageSnapshotT['groups'][number] }): ReactElement {
-  const retry = useTriageRetry();
+function CauseGroup(props: {
+  readonly group: TriageSnapshotT['groups'][number];
+  readonly onRetryAll: (cause: TriageCauseT) => void;
+  readonly retrying: boolean;
+}): ReactElement {
   const shape = CAUSE_SHAPES[props.group.cause];
   const dimmed = props.group.cause === 'site_dead';
   const onRetryAll = (): void => {
-    retry.mutate({ cause: props.group.cause }, {
-      onSuccess: (result): void => {
-        toast.success(
-          result.affected === 0
-            ? 'Nothing to retry — the group is already clear.'
-            : `Retry-all queued ${String(result.affected)} ${result.affected === 1 ? 'chapter' : 'chapters'} — the pipe paces them per host.`,
-        );
-      },
-      onError: (error): void => {
-        toast.error(`Retry-all failed: ${error.message}`);
-      },
-    });
+    props.onRetryAll(props.group.cause);
   };
   return (
     <section
@@ -137,11 +129,11 @@ function CauseGroup(props: { readonly group: TriageSnapshotT['groups'][number] }
           variant="outline"
           size="sm"
           className="ml-auto max-md:min-h-touch-target"
-          disabled={retry.isPending}
+          disabled={props.retrying}
           onClick={onRetryAll}
           data-testid={`attention-retry-${props.group.cause}`}
         >
-          <RotateCw aria-hidden="true" className={retry.isPending ? 'animate-spin' : undefined} />
+          <RotateCw aria-hidden="true" className={props.retrying ? 'animate-spin' : undefined} />
           Retry all
         </Button>
       </div>
@@ -206,6 +198,25 @@ function HealthyEmpty(): ReactElement {
 
 export function AttentionPage(): ReactElement {
   const triage = useTriage();
+  // L-10: the retry lives on the PAGE, not the group. A retry re-queues
+  // the group's jobs, their events refetch the snapshot, and the group
+  // unmounts — often before the POST answers; mutate() callbacks of an
+  // unmounted component never run, so the confirmation was lost.
+  const retry = useTriageRetry();
+  const onRetryAll = (cause: TriageCauseT): void => {
+    retry.mutate({ cause }, {
+      onSuccess: (result): void => {
+        toast.success(
+          result.affected === 0
+            ? 'Nothing to retry — the group is already clear.'
+            : `Retry-all queued ${String(result.affected)} ${result.affected === 1 ? 'chapter' : 'chapters'} — the pipe paces them per host.`,
+        );
+      },
+      onError: (error): void => {
+        toast.error(`Retry-all failed: ${error.message}`);
+      },
+    });
+  };
 
   return (
     <>
@@ -232,7 +243,12 @@ export function AttentionPage(): ReactElement {
           {triage.data?.groups
             .filter((group): boolean => group.count > 0)
             .map((group): ReactElement => (
-              <CauseGroup key={group.cause} group={group} />
+              <CauseGroup
+                key={group.cause}
+                group={group}
+                onRetryAll={onRetryAll}
+                retrying={retry.isPending && retry.variables.cause === group.cause}
+              />
             ))}
         </div>
       )}

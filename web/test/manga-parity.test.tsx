@@ -163,7 +163,10 @@ describe('MangaPage parity: add-to-favorites round-trip', (): void => {
     // select-new becomes available with membership
     expect(screen.getByRole('button', { name: /Select new/ })).toBeEnabled();
 
+    // L-10: Unfollow asks first (FMD2 confirms a favorite delete)
     await userEvent.click(screen.getByRole('button', { name: /^Following$/ }));
+    expect(store.rows).toHaveLength(1);
+    await userEvent.click(await screen.findByTestId('delete-favorite-confirm'));
     expect(await screen.findByRole('button', { name: /^Follow$/ })).toBeInTheDocument();
     expect(store.rows).toHaveLength(0);
     expect(
