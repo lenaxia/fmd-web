@@ -103,7 +103,7 @@ import type {
 } from '../api/schemas.js';
 import { WebhookNotifier, proxiedWebhookPost, settingsParkedStore } from '../webhook/delivery.js';
 import { SiteFailureCoalescer, settingsFailureWindowStore } from '../webhook/digest.js';
-import { HealthAlerts, settingsHealthEpisodeStore } from '../webhook/health.js';
+import { HealthAlerts, fileHealthEpisodeStore } from '../webhook/health.js';
 import { SweepAccumulator } from '../webhook/sweep.js';
 import { HeadlessNotices, settingsWindowStore } from '../webhook/headless.js';
 import { openQueueDb, ensureJobSchema } from '../jobs/queue/connection.js';
@@ -1479,12 +1479,14 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   });
   // Story 72: a stalled scheduler or an unreadable database reaches a
   // webhook-only operator — one health.degraded + one health.recovered
-  // per episode (episodes survive a restart: app_settings).
+  // per episode. Open episodes live in a data-dir file, NOT in app.db:
+  // the database may be what failed, and the restart after its repair
+  // must still send the one health.recovered.
   const healthAlerts = new HealthAlerts({
     emit: (event, data): void => {
       webhookNotifier.emit(event, data);
     },
-    persist: settingsHealthEpisodeStore(libraryStore),
+    persist: fileHealthEpisodeStore(config.dataDir),
   });
   const sweepTally = new SweepAccumulator();
   // ── [headless-events] chapter.new + job.failed (story 23) ─────────
@@ -1766,6 +1768,9 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     },
     onListed: (): void => {
       healthAlerts.listSucceeded();
+      if (favoritesScheduler.health().thresholdMs === undefined) {
+        healthAlerts.nothingScheduled();
+      }
     },
     // Story 68: a stalled scheduler is never silent — one warning when
     // no scheduled check has started for 3 × the interval (+ jitter),
@@ -2115,10 +2120,9 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     auth: authService,    dispose: async (): Promise<void> => {
       favoritesScheduler.stop();
       await favoritesScheduler.drain();
-      // Webhook story: pending windows stop WITHOUT emitting. The
-      // failure.digest ones are lossy by contract (the inbox stays the
-      // truth); open job.failed windows stay persisted and the next
-      // boot delivers them (operator dry run P2-1).
+      // Webhook story: pending windows stop WITHOUT emitting. Open
+      // job.failed (operator dry run P2-1) and failure.digest (story 72)
+      // windows stay persisted and the next boot delivers them.
       failureCoalescer.dispose();
       headlessNotices.dispose();
       webhookNotifier.dispose();

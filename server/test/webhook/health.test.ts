@@ -6,16 +6,15 @@
  * lasts — and a restart inside the episode sends no second
  * `health.degraded` (app_settings `webhook.healthEpisodes`).
  */
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import Database from 'better-sqlite3';
 import { HealthDegradedDataSchema, HealthRecoveredDataSchema } from '@fmd/contract';
-import { SqliteLibraryStore } from '../../src/jobs/library/store.js';
 import {
   DB_FAILURE_ALERT_PASSES,
-  HEALTH_EPISODES_SETTING,
+  HEALTH_EPISODES_FILE,
   HealthAlerts,
-  settingsHealthEpisodeStore,
+  fileHealthEpisodeStore,
 } from '../../src/webhook/health.js';
 import { eventEnabled } from '../../src/webhook/delivery.js';
 import { DEFAULT_WEBHOOK_EVENT_TOGGLES } from '../../src/api/schemas.js';
@@ -30,7 +29,7 @@ interface Emitted {
   readonly data: Record<string, unknown>;
 }
 
-function alerts(clock: { now: number }, persist?: SqliteLibraryStore): {
+function alerts(clock: { now: number }, dataDir?: string): {
   readonly health: HealthAlerts;
   readonly emitted: Emitted[];
 } {
@@ -38,7 +37,7 @@ function alerts(clock: { now: number }, persist?: SqliteLibraryStore): {
   const health = new HealthAlerts({
     emit: (event, data): void => void emitted.push({ event, data: data as Record<string, unknown> }),
     now: () => clock.now,
-    ...(persist !== undefined ? { persist: settingsHealthEpisodeStore(persist) } : {}),
+    ...(dataDir !== undefined ? { persist: fileHealthEpisodeStore(dataDir) } : {}),
   });
   return { health, emitted };
 }
@@ -105,23 +104,48 @@ describe('database failure streak → one health.degraded + one health.recovered
     ]);
   });
 
-  it('a stall whose passes fail to list is the SAME episode (no extra scheduler_stalled pair)', () => {
+  it('a stall during a long outage (3+ failed passes) is the SAME episode (no extra scheduler_stalled pair)', () => {
     const clock = { now: T0 };
     const { health, emitted } = alerts(clock);
-    failPasses(health, clock, 1, 2);
-    health.stalled({ lastCheckAt: T0 - 28 * MIN, thresholdMs: 30 * MIN, listFailures: 2 });
-    failPasses(health, clock, 3, 30);
+    failPasses(health, clock, 1, 30);
+    health.stalled({ lastCheckAt: T0 - 5 * MIN, thresholdMs: 30 * MIN, listFailures: 30 });
+    failPasses(health, clock, 31, 40);
     health.listSucceeded();
     health.checksRunning();
     expect(emitted.map((e) => [e.event, e.data.cause])).toEqual([
       ['health.degraded', 'db_unavailable'],
       ['health.recovered', 'db_unavailable'],
     ]);
-    expect(emitted[0]?.data).toMatchObject({ since: new Date(T0).toISOString(), thresholdMs: 30 * MIN });
+    expect(emitted[0]?.data).toMatchObject({ since: new Date(T0).toISOString() });
   });
 });
 
 describe('stalled scheduler → one health.degraded + one health.recovered', () => {
+  it('a hung-check stall that saw ONE transient list error is still a stall; a good pass does not end it', () => {
+    const clock = { now: T0 };
+    const { health, emitted } = alerts(clock);
+    health.listFailed({ failedPasses: 1, error: BUSY });
+    health.stalled({ lastCheckAt: T0 - 31 * MIN, thresholdMs: 30 * MIN, listFailures: 1 });
+    health.listSucceeded();
+    expect(emitted.map((e) => [e.event, e.data.cause])).toEqual([['health.degraded', 'scheduler_stalled']]);
+    health.checksRunning();
+    expect(emitted.map((e) => [e.event, e.data.cause])).toEqual([
+      ['health.degraded', 'scheduler_stalled'],
+      ['health.recovered', 'scheduler_stalled'],
+    ]);
+  });
+
+  it('nothing scheduled any more (all favorites disabled/removed) ends an open stall episode once', () => {
+    const clock = { now: T0 };
+    const { health, emitted } = alerts(clock);
+    health.stalled({ lastCheckAt: T0 - 31 * MIN, thresholdMs: 30 * MIN, listFailures: 0 });
+    health.nothingScheduled();
+    health.nothingScheduled();
+    health.checksRunning();
+    expect(emitted.map((e) => e.event)).toEqual(['health.degraded', 'health.recovered']);
+    expect(String(emitted[1]?.data.message)).toContain('no favorites are scheduled');
+  });
+
   it('the watchdog verdict opens it once; the next scheduled check start closes it once', () => {
     const clock = { now: T0 };
     const { health, emitted } = alerts(clock);
@@ -148,59 +172,63 @@ describe('stalled scheduler → one health.degraded + one health.recovered', () 
   });
 });
 
-describe('episodes are durable across a restart', () => {
-  function bootStore(dir: string): { store: SqliteLibraryStore; close: () => void } {
-    const db = new Database(path.join(dir, 'app.db'));
-    return { store: new SqliteLibraryStore({ db, libraryRoot: path.join(dir, 'library') }), close: () => db.close() };
-  }
-
-  it('a restart inside a database episode sends no second degraded; the recovery after it sends one recovered', () => {
+describe('episodes are durable across a restart (data-dir file, never app.db)', () => {
+  function newDir(): string {
     const dir = mkTmpDir('health-durable');
     dirs.push(dir);
+    return dir;
+  }
+
+  it('a restart inside a database episode — still dead after the boot — sends no second degraded; the repair sends one recovered', () => {
+    const dir = newDir();
     const clock = { now: T0 };
 
-    const one = bootStore(dir);
-    const first = alerts(clock, one.store);
+    const first = alerts(clock, dir);
     failPasses(first.health, clock, 1, 10);
     expect(first.emitted.map((e) => e.event)).toEqual(['health.degraded']);
-    expect(one.store.getSetting(HEALTH_EPISODES_SETTING)).toBeDefined();
-    one.close(); // SIGTERM / crash mid-outage
+    const stored = JSON.parse(readFileSync(path.join(dir, HEALTH_EPISODES_FILE), 'utf8')) as unknown;
+    expect(stored).toEqual([{ cause: 'db_unavailable', since: T0 }]);
+    // SIGTERM / crash mid-outage: nothing to dispose, the file is the state
 
     clock.now += 5 * MIN;
-    const two = bootStore(dir);
-    const second = alerts(clock, two.store);
+    const second = alerts(clock, dir);
     expect(second.health.openCauses()).toEqual(['db_unavailable']);
     failPasses(second.health, clock, 1, 10); // still down after the restart
     expect(second.emitted).toEqual([]);
     second.health.listSucceeded();
     expect(second.emitted.map((e) => e.event)).toEqual(['health.recovered']);
     expect(second.emitted[0]?.data).toMatchObject({ cause: 'db_unavailable', since: new Date(T0).toISOString() });
-    two.close();
 
-    const three = bootStore(dir);
-    const third = alerts(clock, three.store);
+    const third = alerts(clock, dir);
     expect(third.health.openCauses()).toEqual([]);
     third.health.listSucceeded();
     third.health.checksRunning();
     expect(third.emitted).toEqual([]);
-    three.close();
+    // atomic replace: no temp file is left behind
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
   });
 
   it('a restart inside a stall episode: the restarted scheduler\'s first check start sends the one recovered', () => {
-    const dir = mkTmpDir('health-durable');
-    dirs.push(dir);
+    const dir = newDir();
     const clock = { now: T0 };
-    const one = bootStore(dir);
-    const first = alerts(clock, one.store);
+    const first = alerts(clock, dir);
     first.health.stalled({ lastCheckAt: T0 - 31 * MIN, thresholdMs: 30 * MIN, listFailures: 0 });
-    one.close();
 
-    const two = bootStore(dir);
-    const second = alerts(clock, two.store);
+    const second = alerts(clock, dir);
     second.health.stalled({ lastCheckAt: undefined, thresholdMs: 30 * MIN, listFailures: 0 });
     second.health.checksRunning();
     expect(second.emitted.map((e) => [e.event, e.data.cause])).toEqual([['health.recovered', 'scheduler_stalled']]);
-    two.close();
+  });
+
+  it('a missing, empty or corrupt file reads as no open episode', () => {
+    const dir = newDir();
+    const clock = { now: T0 };
+    expect(existsSync(path.join(dir, HEALTH_EPISODES_FILE))).toBe(false);
+    expect(alerts(clock, dir).health.openCauses()).toEqual([]);
+    writeFileSync(path.join(dir, HEALTH_EPISODES_FILE), '[{"cause":"db_unav');
+    expect(alerts(clock, dir).health.openCauses()).toEqual([]);
+    writeFileSync(path.join(dir, HEALTH_EPISODES_FILE), '');
+    expect(alerts(clock, dir).health.openCauses()).toEqual([]);
   });
 
   it('a throwing store keeps the episode in memory and never throws into the scheduler', () => {

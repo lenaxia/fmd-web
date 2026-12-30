@@ -30,6 +30,7 @@ import type { AddressInfo } from 'node:net';
 import type { NormalizedInfo } from '@fmd/contract';
 import { buildRuntime } from '../../src/runtime/assembly.js';
 import { FavoritesEngine } from '../../src/jobs/favorites/engine.js';
+import { SqliteLibraryStore } from '../../src/jobs/library/store.js';
 import type { EngineInfoOptions, ModuleHostFactory, ModuleInfoPort } from '../../src/engine/facade.js';
 import type { LuaChunkCache, LuaHost } from '../../src/engine/contract.js';
 import type { FavoriteClock } from '../../src/jobs/favorites/scheduler.js';
@@ -478,6 +479,48 @@ describe('headless health alerts + durable failure.digest on the real assembly (
     await sleep(300);
     expect(events('health.degraded')).toHaveLength(1);
     expect(events('health.recovered')).toHaveLength(1);
+  });
+
+  it('app.db really dead (reads AND writes fail) → restart → app.db fine: ONE degraded, then ONE recovered', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const stub = new CountingStub(() => 'http://127.0.0.1:9', { registryReleased: true });
+    const rt = await boot(stub, clock);
+    await rt.bootstrap.run();
+    await putSettings(rt, '/api/settings/favorites', { intervalMinutes: 10, checkAtStartup: false });
+    await putSettings(rt, '/api/settings/webhook', { url: receiverUrl, secret: '' });
+    const id = await addFavorite(rt);
+    await clock.advance(10 * MIN);
+    await waitFor(() => lastCheck(rt, id) !== null);
+
+    const dead = (): never => {
+      throw new Error('SQLITE_IOERR: disk I/O error');
+    };
+    const spies = [
+      vi.spyOn(FavoritesEngine.prototype, 'listFavorites').mockImplementation(dead),
+      vi.spyOn(SqliteLibraryStore.prototype, 'setSetting').mockImplementation(dead),
+      vi.spyOn(SqliteLibraryStore.prototype, 'getSetting').mockImplementation(dead),
+    ];
+    try {
+      await clock.advance(20 * MIN); // the next due check finds app.db dead, then 60 s retries
+      await waitFor(() => events('health.degraded').length > 0);
+      await sleep(200);
+      // SIGTERM while app.db is still dead (nothing could be written to it)
+      await dispose(rt);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(events('health.degraded')).toHaveLength(1);
+    const since = events('health.degraded')[0]?.data.since;
+
+    // The operator repairs the volume and restarts: the one recovered is owed.
+    // (b6ccdf5 kept the episode in app.db: the write had failed, so this boot sent nothing.)
+    const rt2 = await boot(new CountingStub(() => 'http://127.0.0.1:9', { registryReleased: true }), new FakeClock());
+    await rt2.bootstrap.run();
+    await waitFor(() => events('health.recovered').length > 0);
+    await sleep(200);
+    expect(events('health.degraded')).toHaveLength(1);
+    expect(events('health.recovered')).toHaveLength(1);
+    expect(events('health.recovered')[0]?.data).toMatchObject({ cause: 'db_unavailable', since });
   });
 
   it('a hung check stalls the scheduler: ONE health.degraded (scheduler_stalled), ONE health.recovered when checks run again', async (): Promise<void> => {

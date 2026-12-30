@@ -18,17 +18,18 @@
  * Rate limit: ONE `health.degraded` when the episode opens and ONE
  * `health.recovered` when it closes; nothing in between, however long it
  * lasts. Open episodes are DURABLE when a `persist` port is bound (the
- * assembly binds app_settings `webhook.healthEpisodes`): a restart inside
- * the episode does not send a second `health.degraded`, and the recovery
- * the restarted process observes still sends the one `health.recovered`.
- * The snapshot is written BEFORE the event is emitted. (If the database
- * being down is the very cause, the snapshot write can fail too: the
- * episode then lives in memory only, and a restart may repeat its
- * `health.degraded`.)
+ * assembly binds the data-dir file {@link HEALTH_EPISODES_FILE}, never
+ * app.db — the database may be the cause): a restart inside the episode
+ * does not send a second `health.degraded`, and the recovery the
+ * restarted process observes still sends the one `health.recovered`.
+ * The snapshot is written BEFORE the event is emitted. (Only if the data
+ * dir itself is unwritable does an episode live in memory alone.)
  *
  * Every entry point is total: an alert path never throws into the loop.
  */
 
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import { join } from 'node:path';
 import { z } from 'zod';
 import {
   HealthCauseSchema,
@@ -38,8 +39,13 @@ import {
   type WebhookEventClass,
 } from '@fmd/contract';
 
-/** app_settings key of the durable open health episodes. */
-export const HEALTH_EPISODES_SETTING = 'webhook.healthEpisodes';
+/**
+ * The data-dir file holding the open health episodes. NOT app.db: the
+ * database can be the very thing that failed, and an episode stored in
+ * it would be lost exactly when it matters — a restart after the repair
+ * would then never send its health.recovered (PR #55 review).
+ */
+export const HEALTH_EPISODES_FILE = 'health-episodes.json';
 
 /** Consecutive failed listing passes that make a database episode. */
 export const DB_FAILURE_ALERT_PASSES = 3;
@@ -56,15 +62,19 @@ export interface HealthEpisodeStore {
   save(episodes: readonly PersistedHealthEpisodeT[]): void;
 }
 
-/** The app_settings binding the assembly uses (one JSON row). */
-export function settingsHealthEpisodeStore(store: {
-  getSetting(key: string): string | undefined;
-  setSetting(key: string, value: string): void;
-}): HealthEpisodeStore {
+/**
+ * The data-dir file binding the assembly uses: one small JSON file,
+ * replaced atomically (write + fsync a temp file, rename over the
+ * target). A missing or unparseable file reads as "no open episode".
+ */
+export function fileHealthEpisodeStore(dataDir: string): HealthEpisodeStore {
+  const file = join(dataDir, HEALTH_EPISODES_FILE);
   return {
     load: (): unknown => {
-      const raw = store.getSetting(HEALTH_EPISODES_SETTING);
-      if (raw === undefined) {
+      let raw: string;
+      try {
+        raw = readFileSync(file, 'utf8');
+      } catch {
         return undefined;
       }
       try {
@@ -74,7 +84,15 @@ export function settingsHealthEpisodeStore(store: {
       }
     },
     save: (episodes): void => {
-      store.setSetting(HEALTH_EPISODES_SETTING, JSON.stringify(episodes));
+      const tmp = `${file}.tmp-${String(process.pid)}`;
+      const fd = openSync(tmp, 'w');
+      try {
+        writeSync(fd, `${JSON.stringify(episodes)}\n`);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmp, file);
     },
   };
 }
@@ -135,7 +153,7 @@ export class HealthAlerts {
   /** The stall watchdog's verdict (fires once per stall). */
   public stalled(health: StallSnapshot): void {
     try {
-      if (health.listFailures > 0) {
+      if (health.listFailures >= this.dbFailurePasses) {
         // The passes fail to list: the same incident as the database episode.
         this.degraded('db_unavailable', this.streakSince ?? this.now(), {
           message: `the favorites scheduler has not run a scheduled check for ${minutes(health.thresholdMs)} min: the last ${String(health.listFailures)} pass(es) could not read the favorites from the database`,
@@ -159,6 +177,15 @@ export class HealthAlerts {
   /** A scheduled check started, or the watchdog cleared the stall. */
   public checksRunning(): void {
     this.recovered('scheduler_stalled', 'scheduled favorites checks are running again');
+  }
+
+  /**
+   * The scheduler lists no scheduled favorite (all disabled or removed,
+   * or the interval is 0): nothing can stall, so an open stall episode —
+   * e.g. one restored after a restart — ends here.
+   */
+  public nothingScheduled(): void {
+    this.recovered('scheduler_stalled', 'no favorites are scheduled any more, so the scheduler cannot be stalled');
   }
 
   /** Causes with an open episode (test/observability seam). */

@@ -610,18 +610,22 @@ Event classes (the `event` field every envelope carries):
     has started for 3 × the shortest interval + the jitter (the same
     condition as `fmd_favorites_scheduler_stalled` and the `… looks
     stalled` log line). Recovered when the next scheduled check starts.
-    A stall whose passes are failing to read the favorites is reported
-    as the `db_unavailable` episode, not as a second one.
+    A stall whose last 3+ passes failed to read the favorites is
+    reported as the `db_unavailable` episode, not as a second one.
 
   `health.degraded` carries `since` (when the condition began),
   `detectedAt`, `message`, `failedPasses` and, for a stall, `lastCheckAt`
   and `thresholdMs`; `health.recovered` carries the same `since`,
-  `recoveredAt` and `durationMs`. An open episode is persisted (app_settings
-  `webhook.healthEpisodes`): a restart inside it sends no second
-  `health.degraded`, and the recovery after the restart sends the one
-  `health.recovered`. If the database is the cause, that write can fail
-  too; the episode then lives in memory only and a restart may repeat
-  its `health.degraded`. Not published on `/ws`. Toggle: `health`
+  `recoveredAt` and `durationMs`. An open episode is persisted in the
+  data-dir file `health-episodes.json` (written atomically; deliberately
+  NOT in `app.db`, which may be what failed): a restart inside it sends
+  no second `health.degraded`, and the recovery after the restart — the
+  first pass that reads the favorites again, or the first scheduled
+  check — sends the one `health.recovered`, even when `app.db` could not
+  be written during the outage. A stall episode also ends when no
+  favorite is scheduled any more (all disabled or removed, interval 0).
+  Only when the data dir itself is unwritable does an episode live in
+  memory alone. Not published on `/ws`. Toggle: `health`
   (Settings → Webhook "Scheduled checks stopped or recovered").
 
 `chapter.new` example:
