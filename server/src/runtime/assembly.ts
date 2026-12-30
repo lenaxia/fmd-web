@@ -111,7 +111,13 @@ import type { RootUrlProbeOutcome } from '../engine/facade.js';
 import { SqliteLibraryStore } from '../jobs/library/store.js';
 import { ModuleHostPacer } from '../jobs/host-pacing.js';
 import { migrateLibraryLayout } from '../jobs/library/migrate.js';
-import { finalizeStagingRoot, liveWorkKeys, recoverLibraryStaging } from '../jobs/library/staging.js';
+import {
+  WorkDirSweeper,
+  finalizeStagingRoot,
+  liveWorkKeys,
+  recoverLibraryStaging,
+  workDirLeases,
+} from '../jobs/library/staging.js';
 import {
   ActiveDownloadRegistry,
   DEFAULT_DOWNLOAD_STALL_TIMEOUT_MS,
@@ -933,6 +939,17 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // job.failed; bound below once the notifier exists (no job can
   // fail before the lane starts, which is after the binding).
   const lateJobFailed: { sink: (job: QueueJob) => void } = { sink: (): void => undefined };
+  // [library-staging] the running server's work-dir sweep: a row that is
+  // deleted or pruned by retention no longer pins its work dir until the
+  // next restart (validated NEW-3 re-check, story 57).
+  const workDirSweeper = new WorkDirSweeper({
+    dataDir: config.dataDir,
+    rows: (): QueueJob[] => sqliteQueue.list({ lane: 'download', limit: Number.MAX_SAFE_INTEGER }),
+    leases: workDirLeases,
+    log: (message): void => {
+      logger.info(message, { event: 'library_staging_sweep' });
+    },
+  });
   const publishingQueue = new PublishingJobQueue(
     sqliteQueue,
     (job): void => {
@@ -949,6 +966,8 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       }
     },
     (removedJobIds): void => {
+      // Rows left (delete, retention prune): their work dirs may be spent.
+      workDirSweeper.schedule();
       // [ws-convergence] removals invalidate (same never-throw rule).
       try {
         wsHub.invalidate(removedJobIds);
@@ -1472,6 +1491,9 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
 
   const lane = startDownloadLane(queue, {
     wsHub,
+    onRowGone: (): void => {
+      workDirSweeper.schedule();
+    },
     ...(config.downloadStallTimeoutMs !== undefined ? { stallTimeoutMs: config.downloadStallTimeoutMs } : {}),
     library: libraryStore,
     dataDir: config.dataDir,
@@ -1950,6 +1972,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     }),
     info: infoService,
     accounts,
+    downloadLedger: libraryStore,
     jobs,
     library: libraryService,
     fileState: libraryFileState,
@@ -2023,6 +2046,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
         log(`drain: interrupted ${String(interrupted)} in-flight download(s) — requeued, they resume on restart`);
       }
       await laneStopped;
+      workDirSweeper.dispose();
       wsHub.close();
       await info.dispose();
       bypass?.dispose();

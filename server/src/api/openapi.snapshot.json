@@ -6236,11 +6236,24 @@
                           "type": "integer",
                           "minimum": 0,
                           "maximum": 9007199254740991
+                        },
+                        "otherSeries": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "notImportable": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/AnalyzeFmd2Import200Response0"
+                          }
                         }
                       },
                       "required": [
                         "rows",
-                        "matched"
+                        "matched",
+                        "otherSeries",
+                        "notImportable"
                       ],
                       "additionalProperties": false
                     },
@@ -6466,6 +6479,12 @@
                       "minimum": 0,
                       "maximum": 9007199254740991
                     },
+                    "downloadedLedgerSkipped": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ApplyFmd2Import200Response0"
+                      }
+                    },
                     "credentials": {
                       "type": "object",
                       "properties": {
@@ -6542,20 +6561,7 @@
                         "notImportable": {
                           "type": "array",
                           "items": {
-                            "type": "object",
-                            "properties": {
-                              "source": {
-                                "type": "string"
-                              },
-                              "reason": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "source",
-                              "reason"
-                            ],
-                            "additionalProperties": false
+                            "$ref": "#/components/schemas/ApplyFmd2Import200Response0"
                           }
                         }
                       },
@@ -6569,6 +6575,7 @@
                   "required": [
                     "favorites",
                     "downloadedLedgerRowsApplied",
+                    "downloadedLedgerSkipped",
                     "credentials",
                     "settings"
                   ],
@@ -9931,6 +9938,22 @@
         "pattern": "^\\d+$"
       },
       "AnalyzeFmd2Import200Response0": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "ApplyFmd2Import200Response0": {
         "type": "object",
         "properties": {
           "source": {

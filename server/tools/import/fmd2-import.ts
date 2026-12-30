@@ -10,7 +10,12 @@
  *
  *   fmd2-import fmd2-downloads <downloadedchapters.db> --db <app.db>
  *       FMD2 downloaded-chapters ledger (LowerCase(ModuleID+Link) rows,
- *       merged strings) → §9 downloaded_chapters (merge semantics).
+ *       merged strings) → §9 downloaded_chapters (merge semantics), on
+ *       the same mapping as the web import (mapFmd2LedgerRows). Site
+ *       RootURLs come from a sweep of the installed lua tree (`--lua`,
+ *       default <dir of app.db>/lua — what the server boots from);
+ *       host-relative rows of sites not installed are listed under
+ *       `skipped`, absolute ones import as they are.
  *
  *   fmd2-import fmd2-accounts  <modules.json>        --db <app.db>
  *       [--secret <text>]   (env FMD_WEB_SECRET when omitted)
@@ -26,15 +31,21 @@
  * (or node server/dist/tools/import/fmd2-import.js after a build).
  */
 
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { SqliteAccountStore } from '../../src/accounts/account-store.js';
 import { SecretBoxError } from '../../src/accounts/secret-box.js';
 import { SqliteLibraryStore } from '../../src/jobs/library/store.js';
 import { openAppDb, SqliteImportModuleState } from '../../src/tools/import/appdb.js';
 import { importFmd2Accounts } from '../../src/tools/import/fmd2-accounts.js';
-import { ImportSourceError, importFmd2Downloads, readFmd2DownloadedDb } from '../../src/tools/import/fmd2-downloads.js';
+import {
+  ImportSourceError,
+  importFmd2Downloads,
+  mapFmd2LedgerRows,
+  readFmd2DownloadedDb,
+  type LedgerModule,
+} from '../../src/tools/import/fmd2-downloads.js';
 import { ImportFormatError, importFmd2Modules, parseFmd2ModulesJson } from '../../src/tools/import/fmd2-modules.js';
 
 export type ImportCommand = 'fmd2-modules' | 'fmd2-downloads' | 'fmd2-accounts';
@@ -45,13 +56,16 @@ export interface ImportCliArgs {
   readonly db: string;
   /** Deployment secret for fmd2-accounts (--secret or env FMD_WEB_SECRET). */
   readonly secret?: string;
+  /** fmd2-downloads: the installed lua tree (default `<dir of app.db>/lua`). */
+  readonly lua?: string;
 }
 
 export function usage(): string {
   return [
     'Usage:',
     '  fmd2-import fmd2-modules <modules.json> --db <app.db>',
-    '  fmd2-import fmd2-downloads <downloadedchapters.db> --db <app.db>',
+    '  fmd2-import fmd2-downloads <downloadedchapters.db> --db <app.db> [--lua <lua dir>]',
+    '    (the lua dir defaults to <dir of app.db>/lua, the tree the server installed)',
     '  fmd2-import fmd2-accounts <modules.json> --db <app.db> [--secret <text>]',
     '    (the secret defaults to the FMD_WEB_SECRET environment variable)',
   ].join('\n');
@@ -62,6 +76,7 @@ export function parseArgs(argv: readonly string[]): ImportCliArgs {
   const positional: string[] = [];
   let db: string | undefined;
   let secret: string | undefined;
+  let lua: string | undefined;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] ?? '';
     if (arg === '--db') {
@@ -74,6 +89,11 @@ export function parseArgs(argv: readonly string[]): ImportCliArgs {
       i += 1;
     } else if (arg.startsWith('--secret=')) {
       secret = arg.slice('--secret='.length);
+    } else if (arg === '--lua') {
+      lua = argv[i + 1];
+      i += 1;
+    } else if (arg.startsWith('--lua=')) {
+      lua = arg.slice('--lua='.length);
     } else if (arg.startsWith('--')) {
       throw new UsageError(`unknown option: ${arg}`);
     } else {
@@ -91,7 +111,7 @@ export function parseArgs(argv: readonly string[]): ImportCliArgs {
   if (db === undefined || db === '') {
     throw new UsageError('missing --db <app.db> argument');
   }
-  return { command, source, db, ...(secret !== undefined ? { secret } : {}) };
+  return { command, source, db, ...(secret !== undefined ? { secret } : {}), ...(lua !== undefined ? { lua } : {}) };
 }
 
 export class UsageError extends Error {}
@@ -113,10 +133,14 @@ export async function runImport(args: ImportCliArgs): Promise<SummaryBody> {
       return { command: args.command, db: args.db, ...summary };
     }
     if (args.command === 'fmd2-downloads') {
-      const rows = readFmd2DownloadedDb(args.source);
+      // The installed sites and their RootURLs come from the lua tree the
+      // server installed, swept exactly as the server sweeps it at boot
+      // (the registry is not persisted: module_state holds no RootURLs).
+      const modules = await installedModules(args.lua ?? join(dirname(resolve(args.db)), 'lua'));
+      const mapped = mapFmd2LedgerRows(readFmd2DownloadedDb(args.source), (id) => modules.get(id));
       const store = new SqliteLibraryStore({ db });
-      const summary = importFmd2Downloads(rows, store);
-      return { command: args.command, db: args.db, ...summary };
+      const summary = importFmd2Downloads(mapped.rows, store);
+      return { command: args.command, db: args.db, ...summary, skipped: mapped.skipped };
     }
     const secret = args.secret ?? process.env['FMD_WEB_SECRET'] ?? '';
     const entries = parseFmd2ModulesJson(readFileSync(args.source, 'utf8'));
@@ -130,6 +154,26 @@ export async function runImport(args: ImportCliArgs): Promise<SummaryBody> {
   } finally {
     db.close();
   }
+}
+
+/**
+ * The registry the running server builds: a sweep of the installed lua
+ * tree through the production engine door (ModuleSyncService, the same
+ * sweep `buildRuntime` boots). No tree → no installed modules (absolute
+ * links still import; host-relative rows are reported).
+ */
+async function installedModules(luaRoot: string): Promise<Map<string, LedgerModule>> {
+  const out = new Map<string, LedgerModule>();
+  if (!existsSync(join(luaRoot, 'modules'))) {
+    return out;
+  }
+  const { createModuleRuntime } = await import('../../src/engine/index.js');
+  const runtime = createModuleRuntime();
+  const result = await runtime.createSweep({ luaRoot, hostFactory: runtime.createHostFactory() }).sweep();
+  for (const record of result.registrations) {
+    out.set(record.id.toLowerCase(), { id: record.id, rootURL: record.rootURL });
+  }
+  return out;
 }
 
 async function main(argv: readonly string[]): Promise<number> {

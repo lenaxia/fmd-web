@@ -20,7 +20,9 @@
  *     recorded and the last in-process holder lets go
  *     ({@link workDirLeases}, used by the lane);
  *   - a failed/cancelled chapter keeps its work dir (resume markers —
- *     "files on disk are the truth" for the next attempt);
+ *     "files on disk are the truth" for the next attempt) while a job
+ *     row can still resume from it; once the row is deleted or pruned by
+ *     retention, {@link WorkDirSweeper} removes it (no restart needed);
  *   - at boot, before any lane runs, {@link recoverLibraryStaging}
  *     removes every finalize stage (no finalize survives a restart),
  *     every work dir no live job row still needs, the legacy
@@ -120,6 +122,11 @@ export class WorkDirLeases {
       },
     };
   }
+
+  /** Whether an in-process handler still holds this work dir. */
+  public held(workDir: string): boolean {
+    return this.holders.has(workDir);
+  }
 }
 
 /** The process-wide lease table the download lane uses. */
@@ -146,6 +153,93 @@ export function liveWorkKeys(jobs: readonly StagingJobView[]): Set<string> {
     keys.add(chapterWorkKey(payload.moduleId, payload.mangaUrl, payload.chapterLink));
   }
   return keys;
+}
+
+/**
+ * Remove every work dir no job row can resume from and no in-process
+ * handler holds. Synchronous end to end: the row list, the lease check
+ * and the removal see one consistent moment (a handler acquires its
+ * lease synchronously when it starts, and a row exists before that).
+ * Returns how many dirs were removed.
+ */
+export function sweepUnneededWorkDirs(deps: {
+  readonly dataDir: string;
+  readonly keepWorkKeys: ReadonlySet<string>;
+  readonly leases?: WorkDirLeases;
+  readonly log?: (message: string) => void;
+}): number {
+  const workRoot = workStagingRoot(deps.dataDir);
+  let removed = 0;
+  for (const entry of listDir(workRoot)) {
+    const dir = path.join(workRoot, entry.name);
+    if (deps.keepWorkKeys.has(entry.name) || deps.leases?.held(dir) === true) {
+      continue;
+    }
+    if (removeAll(dir, deps.log)) {
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+/**
+ * The running server's work-dir sweep (validated NEW-3 re-check, story
+ * 57). Without it only the boot sweep removed the work dir of a row
+ * that was deleted or pruned by retention, so a long-running server
+ * kept every such chapter's images until the next restart — and a row
+ * pruned at boot (the first prune runs after the boot sweep) until the
+ * restart after that. `schedule()` coalesces bursts (a bulk delete) into
+ * one sweep on the next macrotask.
+ */
+export class WorkDirSweeper {
+  private pending: NodeJS.Immediate | undefined;
+
+  constructor(
+    private readonly deps: {
+      readonly dataDir: string;
+      /** The download rows (every state); throws once the queue is closed. */
+      readonly rows: () => readonly StagingJobView[];
+      readonly leases: WorkDirLeases;
+      readonly log?: (message: string) => void;
+    },
+  ) {}
+
+  public schedule(): void {
+    if (this.pending !== undefined) {
+      return;
+    }
+    this.pending = setImmediate((): void => {
+      this.pending = undefined;
+      this.runNow();
+    });
+    this.pending.unref();
+  }
+
+  public runNow(): number {
+    let keepWorkKeys: Set<string>;
+    try {
+      keepWorkKeys = liveWorkKeys(this.deps.rows());
+    } catch {
+      return 0; // queue closed (shutdown) — the boot sweep owns it
+    }
+    const removed = sweepUnneededWorkDirs({
+      dataDir: this.deps.dataDir,
+      keepWorkKeys,
+      leases: this.deps.leases,
+      ...(this.deps.log !== undefined ? { log: this.deps.log } : {}),
+    });
+    if (removed > 0) {
+      this.deps.log?.(`[library-staging] removed ${String(removed)} work dir(s) no job row needs`);
+    }
+    return removed;
+  }
+
+  public dispose(): void {
+    if (this.pending !== undefined) {
+      clearImmediate(this.pending);
+      this.pending = undefined;
+    }
+  }
 }
 
 /** The exact litter names `LibraryFinalizer` (≤ v0.4.4) wrote inside series folders. */
@@ -238,7 +332,6 @@ function isLegacyWorkDir(dir: string): boolean {
 export function recoverLibraryStaging(deps: StagingRecoveryDeps): StagingRecoverySummary {
   const { dataDir, libraryRoot, keepWorkKeys, log } = deps;
   let finalizeStages = 0;
-  let workDirs = 0;
   let legacyWorkDirs = 0;
   let libraryResidue = 0;
   let residueFolders = 0;
@@ -256,12 +349,7 @@ export function recoverLibraryStaging(deps: StagingRecoveryDeps): StagingRecover
     // absent (the usual case) or not empty
   }
 
-  const workRoot = workStagingRoot(dataDir);
-  for (const entry of listDir(workRoot)) {
-    if (!keepWorkKeys.has(entry.name) && removeAll(path.join(workRoot, entry.name), log)) {
-      workDirs += 1;
-    }
-  }
+  const workDirs = sweepUnneededWorkDirs({ dataDir, keepWorkKeys, ...(log !== undefined ? { log } : {}) });
 
   // Legacy work dirs: downloads/<module>/<title>/<chapter>/ (≤ v0.4.4).
   const legacyRoot = path.join(dataDir, 'downloads');

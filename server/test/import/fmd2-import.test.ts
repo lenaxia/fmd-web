@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildHarness, MODULE_A_ID, MODULE_B_ID } from '../api/helpers.js';
 import { encryptFmd2Secret } from '../../src/import/fmd2/secrets.js';
+import { mergeCaseInsensitive } from '../../src/jobs/library/merge.js';
 import {
   UNMAPPED_BAD_ID,
   UNMAPPED_DEAD_ID,
@@ -159,7 +160,12 @@ describe('POST /api/import/fmd2/analyze (phase 1 — preview, writes nothing)', 
     expect(response.statusCode).toBe(200);
     const preview = response.json();
     expect(preview.favorites.importable).toBe(2);
-    expect(preview.downloadedLedger).toEqual({ rows: 3, matched: 2 });
+    expect(preview.downloadedLedger).toEqual({
+      rows: 3,
+      matched: 2,
+      otherSeries: 0,
+      notImportable: [{ source: `downloadedchapters.db ${UNMAPPED_DEAD_ID}/gone`, reason: 'site not installed (unknown catalog id) — a host-relative link needs its root URL' }],
+    });
     expect(preview.ignored).toEqual([
       { source: 'fmd2-backup.zip!config.json', reason: expect.stringContaining('bootstrap') },
     ]);
@@ -320,6 +326,75 @@ describe('POST /api/import/fmd2/apply (phase 2 — the confirmed import)', (): v
     // modules.json Settings.Enabled=false applied for BetaSource.
     expect(h.modules.get(MODULE_B_ID)?.enabled).toBe(false);
     expect(h.modules.get(MODULE_A_ID)?.enabled).toBe(true);
+  });
+
+  it('imports the downloaded history of series that are not favorites, through the CLI ledger import', async (): Promise<void> => {
+    const ledger = new Map<string, string>();
+    const target = {
+      getDownloadedChapters: (moduleId: string, link: string): string => ledger.get((moduleId + link).toLowerCase()) ?? '',
+      setDownloadedChapters: (moduleId: string, link: string, chapters: string): void => {
+        const key = (moduleId + link).toLowerCase();
+        ledger.set(key, mergeCaseInsensitive(ledger.get(key) ?? '', chapters));
+      },
+    };
+    const h = buildHarness({ downloadLedger: target });
+    const ledgerDb = {
+      name: 'downloadedchapters.db',
+      data: buildLedgerDb([
+        // A series never followed, host-relative like most FMD2 modules.
+        { moduleId: MODULE_A_ID, link: '/manga/Three', chapters: '/manga/Three/c1\r\n/manga/Three/c2\r\n' },
+        { moduleId: UNMAPPED_DEAD_ID, link: '/gone', chapters: 'x\r\n' },
+        // A legacy FMD1-era key (website name, no catalog id).
+        { moduleId: 'MangaFox', link: '/manga/old', chapters: 'y\r\n' },
+      ]),
+    };
+    const preview = (
+      await h.app.inject({ method: 'POST', url: '/api/import/fmd2/analyze', ...(await multipart([ledgerDb])) })
+    ).json();
+    expect(preview.downloadedLedger).toMatchObject({ rows: 3, matched: 0, otherSeries: 1 });
+    const apply = await h.app.inject({
+      method: 'POST',
+      url: '/api/import/fmd2/apply',
+      ...(await multipart([ledgerDb])),
+    });
+    expect(apply.statusCode).toBe(200);
+    const report = apply.json();
+    expect(report.downloadedLedgerRowsApplied).toBe(1);
+    expect(report.downloadedLedgerSkipped).toEqual([
+      {
+        source: `downloadedchapters.db ${UNMAPPED_DEAD_ID}/gone`,
+        reason: 'site not installed (unknown catalog id) — a host-relative link needs its root URL',
+      },
+      { source: 'downloadedchapters.db mangafox/manga/old', reason: 'no catalog module id in the row key (legacy website-name key)' },
+    ]);
+    // The key /api/info reads: LowerCase(moduleId + canonical absolute URL).
+    expect([...ledger.keys()]).toEqual([`${MODULE_A_ID}https://example.org/manga/three`]);
+    expect(ledger.get(`${MODULE_A_ID}https://example.org/manga/three`)).toBe('/manga/Three/c1\n/manga/Three/c2\n');
+    // Re-applying merges: still one row, same lines.
+    await h.app.inject({ method: 'POST', url: '/api/import/fmd2/apply', ...(await multipart([ledgerDb])) });
+    expect(ledger.size).toBe(1);
+  });
+
+  it('a ticked site whose persistent cookies cannot be imported is reported, not silently dropped', async (): Promise<void> => {
+    const h = buildHarness();
+    const modules = {
+      name: 'modules.json',
+      data: buildModulesJson([{ moduleId: MODULE_A_ID, enabled: true, cookies: 2 }], encryptFmd2Secret),
+    };
+    const analyze = await h.app.inject({ method: 'POST', url: '/api/import/fmd2/analyze', ...(await multipart([modules])) });
+    expect(analyze.json().credentials.sites).toEqual([
+      { moduleId: MODULE_A_ID, siteName: 'AlphaSource', fields: ['site cookies (2)'] },
+    ]);
+    const apply = await h.app.inject({
+      method: 'POST',
+      url: '/api/import/fmd2/apply',
+      ...(await multipart([modules], { selections: JSON.stringify({ credentials: [MODULE_A_ID] }) })),
+    });
+    expect(apply.statusCode).toBe(200);
+    expect(apply.json().credentials).toEqual({
+      imported: [],
+      skipped: [{ moduleId: MODULE_A_ID, reason: 'site cookies (2) are not imported — log in again from Settings → Accounts' }],
+    });
   });
 
   it('applies through the analyze token without re-uploading', async (): Promise<void> => {

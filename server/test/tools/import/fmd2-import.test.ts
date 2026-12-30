@@ -15,7 +15,7 @@
  * a real CLI spawn proves the commands run as tools.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createCipheriv, createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,6 +24,8 @@ import Database from 'better-sqlite3';
 import { afterAll, describe, expect, it } from 'vitest';
 import { runImport, parseArgs, usage, UsageError } from '../../../tools/import/fmd2-import.js';
 import { SqliteLibraryStore } from '../../../src/jobs/library/store.js';
+import { downloadedChaptersKey } from '../../../src/jobs/library/merge.js';
+import { mapFmd2LedgerRows } from '../../../src/tools/import/fmd2-downloads.js';
 import { openAppDb, SqliteImportModuleState } from '../../../src/tools/import/appdb.js';
 import { SqliteAccountStore } from '../../../src/accounts/account-store.js';
 import { openSecret, SecretBoxError } from '../../../src/accounts/secret-box.js';
@@ -219,10 +221,81 @@ describe('fmd2-modules: modules.json → module_state', (): void => {
 
 // ── fmd2-downloads ───────────────────────────────────────────────────
 
+/**
+ * The installed lua tree next to app.db (what the server boots from):
+ * one minimal module per (id, RootURL), registered by its Init.
+ */
+function writeLuaTree(dir: string, rows: readonly { id: string; rootUrl: string }[]): void {
+  const modules = join(dir, 'lua', 'modules');
+  mkdirSync(modules, { recursive: true });
+  for (const row of rows) {
+    writeFileSync(
+      join(modules, `Site${row.id.slice(0, 4)}.lua`),
+      [
+        'function Init()',
+        '  local m = NewWebsiteModule()',
+        `  m.ID = '${row.id}'`,
+        `  m.Name = 'Site${row.id.slice(0, 4)}'`,
+        `  m.RootURL = '${row.rootUrl}'`,
+        "  m.Category = 'English'",
+        'end',
+        '',
+      ].join('\n'),
+    );
+  }
+}
+
 describe('fmd2-downloads: downloadedchapters.db → downloaded_chapters', (): void => {
+  it('non-ASCII links: FPC LowerCase is ASCII-only, so the join encodes the original letter like the app', (): void => {
+    const root = 'https://ex.org';
+    const mapped = mapFmd2LedgerRows(
+      // FMD2's id: LowerCase(ModuleID + Link) leaves 'É' as is.
+      [{ key: `${MODULE_A}/manga/Élan`, chapters: '/c1\r\n' }],
+      (id) => (id === MODULE_A ? { id: MODULE_A, rootURL: root } : undefined),
+    );
+    expect(mapped.rows).toEqual([
+      { key: downloadedChaptersKey(MODULE_A, new URL('/manga/Élan', root).toString()), chapters: '/c1\n' },
+    ]);
+  });
+
+  it('a host-relative FMD2 row lands on the key the app reads (absolute manga URL), shared mapping with the web import', async (): Promise<void> => {
+    const temp = makeTempDir();
+    writeLuaTree(temp.dir, [{ id: MODULE_A, rootUrl: 'https://ex.org' }]);
+    const db = new Database(temp.downloadsDb);
+    db.exec('CREATE TABLE "downloadedchapters" ("id" VARCHAR(3000) NOT NULL PRIMARY KEY, "chapters" TEXT)');
+    const insert = db.prepare('INSERT INTO "downloadedchapters" ("id", "chapters") VALUES (?, ?)');
+    // FMD2 stores most manga links host-relative, and CRLF lists.
+    insert.run((MODULE_A + '/manga/Three').toLowerCase(), '/manga/Three/c1\r\nhttps://www.ex.org/manga/Three/c2\r\n');
+    insert.run((MODULE_B + '/manga/other').toLowerCase(), '/x\r\n');
+    insert.run('mangafox/manga/old', '/y\r\n');
+    db.close();
+
+    const summary = await runImport(parseArgs(['fmd2-downloads', temp.downloadsDb, '--db', temp.appDb]));
+    const app = openAppDb(temp.appDb);
+    try {
+      const store = new SqliteLibraryStore({ db: app });
+      // The /api/info read: (module, absolute manga URL); chapter links host-relative.
+      expect(store.getDownloadedChapters(MODULE_A, 'https://ex.org/manga/Three')).toBe('/manga/Three/c1\n/manga/Three/c2\n');
+    } finally {
+      app.close();
+    }
+    expect(summary).toMatchObject({ total: 1, imported: 1, unchanged: 0 });
+    expect(summary['skipped']).toEqual([
+      {
+        source: `downloadedchapters.db ${MODULE_B}/manga/other`,
+        reason: 'site not installed (unknown catalog id) — a host-relative link needs its root URL',
+      },
+      { source: 'downloadedchapters.db mangafox/manga/old', reason: 'no catalog module id in the row key (legacy website-name key)' },
+    ]);
+  });
+
   it('round-trip: rows land under the identical LowerCase(ModuleID+Link) keys', async (): Promise<void> => {
     const temp = makeTempDir();
     makeFmd2DownloadsDb(temp.downloadsDb);
+    writeLuaTree(temp.dir, [
+      { id: MODULE_A, rootUrl: 'https://ex.org' },
+      { id: MODULE_B, rootUrl: 'https://ex.org' },
+    ]);
     const summary = await runImport(parseArgs(['fmd2-downloads', temp.downloadsDb, '--db', temp.appDb]));
     expect(summary.command).toBe('fmd2-downloads');
     expect(summary.total).toBe(3);
@@ -232,10 +305,10 @@ describe('fmd2-downloads: downloadedchapters.db → downloaded_chapters', (): vo
     try {
       const store = new SqliteLibraryStore({ db });
       const one = store.getDownloadedChapters(MODULE_A, 'https://ex.org/manga/one');
-      expect(one).toContain('https://EX.org/ch/1');
-      expect(one).toContain('https://ex.org/ch/2');
-      expect(store.getDownloadedChapters(MODULE_A, 'https://ex.org/manga/two')).toContain('https://ex.org/ch/10');
-      expect(store.getDownloadedChapters(MODULE_B, 'https://ex.org/manga/other')).toContain('https://ex.org/ch/99');
+      // Chapter links are stored host-relative (RemoveHostFromURL, jobs/links.ts).
+      expect(one).toBe('/ch/1\n/ch/2\n');
+      expect(store.getDownloadedChapters(MODULE_A, 'https://ex.org/manga/two')).toBe('/ch/10\n');
+      expect(store.getDownloadedChapters(MODULE_B, 'https://ex.org/manga/other')).toBe('/ch/99\n');
       const count = (db.prepare('SELECT COUNT(*) AS n FROM downloaded_chapters').get() as { n: number }).n;
       expect(count).toBe(3);
     } finally {
@@ -246,6 +319,10 @@ describe('fmd2-downloads: downloadedchapters.db → downloaded_chapters', (): vo
   it('idempotent re-run: dupIgnore merge keeps row count and lists stable', async (): Promise<void> => {
     const temp = makeTempDir();
     makeFmd2DownloadsDb(temp.downloadsDb);
+    writeLuaTree(temp.dir, [
+      { id: MODULE_A, rootUrl: 'https://ex.org' },
+      { id: MODULE_B, rootUrl: 'https://ex.org' },
+    ]);
     await runImport(parseArgs(['fmd2-downloads', temp.downloadsDb, '--db', temp.appDb]));
     const second = await runImport(parseArgs(['fmd2-downloads', temp.downloadsDb, '--db', temp.appDb]));
     // Every row fully present already → unchanged, nothing "imported" twice.
@@ -261,7 +338,7 @@ describe('fmd2-downloads: downloadedchapters.db → downloaded_chapters', (): vo
       expect(rows).toHaveLength(3);
       // Case-insensitive dupIgnore: the EX.org/ch/1 case variant did NOT duplicate.
       const one = rows.find((r) => r.id === (MODULE_A + 'https://ex.org/manga/one').toLowerCase());
-      expect(one?.chapters.match(/ex\.org\/ch\/1/gi)).toHaveLength(1);
+      expect(one?.chapters.match(/\/ch\/1\n/gi)).toHaveLength(1);
     } finally {
       db.close();
     }

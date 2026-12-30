@@ -73,7 +73,10 @@ export function pageHooks(
 class ScriptedRuntime implements ModuleRuntime {
   readonly initialModules: readonly RegistrationRecord[] = [registration()];
 
-  constructor(private readonly hooks: (moduleId: string) => Promise<ModuleDownloadHooks>) {}
+  constructor(
+    private readonly hooks: (moduleId: string) => Promise<ModuleDownloadHooks>,
+    private readonly info?: (moduleId: string, url: string) => Promise<NormalizedInfo>,
+  ) {}
 
   createHostFactory(): ModuleHostFactory {
     return {
@@ -111,9 +114,13 @@ class ScriptedRuntime implements ModuleRuntime {
   }
 
   createInfoService(): ModuleInfoPort {
+    const info = this.info;
     return {
-      getInfo: async (): Promise<NormalizedInfo> => {
-        throw new Error('scripted substrate: no info');
+      getInfo: async (moduleId: string, url: string): Promise<NormalizedInfo> => {
+        if (info === undefined) {
+          throw new Error('scripted substrate: no info');
+        }
+        return info(moduleId, url);
       },
       dispose: async (): Promise<void> => undefined,
     };
@@ -175,7 +182,11 @@ export interface ScriptedBoot {
 
 export async function bootScriptedRuntime(
   hooks: (moduleId: string) => Promise<ModuleDownloadHooks>,
-  opts: { readonly dataDir?: string } = {},
+  opts: {
+    readonly dataDir?: string;
+    /** Scripted GetInfo (default: every info call fails). */
+    readonly info?: (moduleId: string, url: string) => Promise<NormalizedInfo>;
+  } = {},
 ): Promise<ScriptedBoot> {
   const dataDir = opts.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'fmd-joblife-rt-'));
   const logs: string[] = [];
@@ -185,7 +196,7 @@ export async function bootScriptedRuntime(
       logs.push(message);
     },
     version: '0.0.0-joblife',
-    substrate: new ScriptedRuntime(hooks),
+    substrate: new ScriptedRuntime(hooks, opts.info),
   });
   await runtime.bootstrap.run();
   return {
