@@ -342,7 +342,9 @@ describe('job lifecycle (HTTP): Enqueue twice, Retry all, download-all, key on r
     await site.stop();
   });
 
-  const link = (n: number): string => `${base}/manga/chapter-${String(n)}`;
+  // The stored (host-relative) form the UI sends from /api/info; the
+  // scripted page hooks serve the fixture site whatever the chapter host.
+  const link = (n: number): string => `/manga/chapter-${String(n)}`;
 
   async function post(n: number, extra: Record<string, unknown> = {}): Promise<{ status: number; job: { id: string; state: string; idempotencyKey?: string } }> {
     const res = await boot!.runtime.app.inject({
@@ -427,6 +429,71 @@ describe('job lifecycle (HTTP): Enqueue twice, Retry all, download-all, key on r
     });
     expect(gone.statusCode).toBe(409);
     expect((gone.json() as { error: { details?: { reason?: string } } }).error.details?.reason).toBe('already_downloaded');
+  });
+
+  it('A-P1-2: the API.md single-chapter example (absolute link, no names) meets the chapter the UI finished under its relative link', async (): Promise<void> => {
+    // The UI sends the host-relative link /api/info lists (FMD2
+    // RemoveHostFromURLsPair, uData.pas:175-179); the cookbook sends the
+    // absolute one. Both must be ONE chapter: no second fetch, no
+    // second file.
+    const mangaUrl = `${base}/manga/dup`;
+    const create = (chapterLink: string, extra: Record<string, unknown> = {}) =>
+      boot!.runtime.app.inject({
+        method: 'POST',
+        url: '/api/jobs/download',
+        payload: { moduleId: SCRIPTED_MODULE_ID, mangaUrl, chapterLink, ...extra },
+      });
+    const ui = await create('/manga/chapter-1', { mangaTitle: 'Dup Quest', chapterName: 'Chapter 1' });
+    expect(ui.statusCode).toBe(201);
+    await until(async () => (await jobs()).every((job) => job.state === 'done'), 8000);
+    const runsAfterFirst = hookRuns;
+
+    const cookbook = await create(`${base}/manga/chapter-1`);
+    expect(cookbook.statusCode).toBe(200);
+    expect(cookbook.json().job).toMatchObject({ id: ui.json().job.id, state: 'done' });
+    expect(hookRuns).toBe(runsAfterFirst);
+    expect((await jobs()).length).toBe(1);
+    const library = await boot!.runtime.app.inject({ method: 'GET', url: '/api/library?limit=50' });
+    expect((library.json() as { files: unknown[] }).files.length).toBe(1);
+
+    // The other way round: an absolute create is stored host-relative,
+    // so the UI's relative form of a cookbook-finished chapter replays it.
+    const abs = await create(`${base}/manga/chapter-2`);
+    expect(abs.statusCode).toBe(201);
+    expect((abs.json() as { job: { payload: { chapterLink: string } } }).job.payload.chapterLink).toBe('/manga/chapter-2');
+    await until(async () => (await jobs()).every((job) => job.state === 'done'), 8000);
+    const rel = await create('/manga/chapter-2');
+    expect(rel.statusCode).toBe(200);
+    expect(rel.json().job.id).toBe(abs.json().job.id);
+    expect((await jobs()).length).toBe(2);
+  });
+
+  it('A-P1-2: scheme, www, host case and port variants of a finished chapter are ONE chapter (FMD2 RemoveHostFromURL)', async (): Promise<void> => {
+    const mangaUrl = `${base}/manga/dup`;
+    const create = (chapterLink: string) =>
+      boot!.runtime.app.inject({
+        method: 'POST',
+        url: '/api/jobs/download',
+        payload: { moduleId: SCRIPTED_MODULE_ID, mangaUrl, chapterLink },
+      });
+    const first = await create('/manga/chapter-3');
+    expect(first.statusCode).toBe(201);
+    await until(async () => (await jobs()).every((job) => job.state === 'done'), 8000);
+    const runs = hookRuns;
+    for (const variant of [
+      'http://scripted.example/manga/chapter-3',
+      'https://www.scripted.example/manga/chapter-3',
+      'https://SCRIPTED.Example/manga/chapter-3',
+      'https://scripted.example:443/manga/chapter-3',
+      'https://mirror.example:8443/manga/chapter-3',
+      `${base}/manga/chapter-3`,
+    ]) {
+      const res = await create(variant);
+      expect(res.statusCode, variant).toBe(200);
+      expect(res.json().job.id, variant).toBe(first.json().job.id);
+    }
+    expect(hookRuns).toBe(runs);
+    expect((await jobs()).length).toBe(1);
   });
 
   it('L2 Retry all twice over 3 failed chapters → 3 live jobs (not 6); second press affected 0', async (): Promise<void> => {

@@ -179,7 +179,6 @@ import type { SqliteLibraryFileStateService } from '../runtime/library-file-stat
 import type { SiteAvailabilityService } from '../runtime/site-availability.js';
 import type { InboxService } from '../runtime/inbox.js';
 import { TriageService } from '../runtime/triage.js';
-import { absoluteMangaUrl } from '../jobs/links.js';
 import type { PreferredSitesService } from '../runtime/preferred-sites.js';
 import { InMemoryAccountService, type AccountService } from '../accounts/account-service.js';
 import { Fmd2ImportService, FMD2_IMPORT_MAX_BYTES, type UploadedPart } from '../import/fmd2/service.js';
@@ -204,6 +203,7 @@ import {
 import { UnionSearchService, type UnionSearchInput } from './search-service.js';
 import { SearchResponseCache } from './search-cache.js';
 import { downloadedChaptersKey } from '../jobs/library/merge.js';
+import { absoluteMangaUrl, storedChapterLink } from '../jobs/links.js';
 
 /** Aggregate of the §10 domain seams (all required; tests pass fakes). */
 export interface ApiServices {
@@ -1349,37 +1349,58 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   // enqueue itself is NEVER blocked or failed by numbering. NEVER
   // parsed from the chapter title (D1 §5 killed-ideas; the
   // no-chapter-number-parsing gate enforces it).
-  const resolveChapterPosition = async (
+  // P2-8: a job created without `mangaTitle`/`chapterName` (the API
+  // cookbook shape) takes them from the same cached info — the series
+  // title (never the 'N/A' placeholder) and the chapter's list name —
+  // so Downloads, Attention, webhooks and the file name carry real
+  // names. Best effort like the position: a failed fetch leaves them out.
+  const resolveChapterFacts = async (
     moduleId: string,
     mangaUrl: string,
     chapterLink: string,
-  ): Promise<number | undefined> => {
+  ): Promise<{ position?: number; mangaTitle?: string; chapterName?: string }> => {
     const key = infoCache.key(moduleId, mangaUrl);
     let info: NormalizedInfo | undefined = infoCache.get(key, Date.now());
     if (info === undefined) {
       try {
         info = await instrumentInfo(moduleId, () => services.info.getInfo(moduleId, mangaUrl));
       } catch {
-        return undefined;
+        return {};
       }
       infoCache.set(key, info, Date.now());
     }
-    const index = info.chapterLinks.indexOf(chapterLink);
-    return index === -1 ? undefined : index + 1;
+    const index = info.chapterLinks.findIndex(
+      (link): boolean => storedChapterLink(link) === chapterLink,
+    );
+    const title = info.title.trim();
+    const chapterName = index === -1 ? '' : (info.chapterNames[index] ?? '').trim();
+    return {
+      ...(index !== -1 ? { position: index + 1 } : {}),
+      ...(title !== '' && title !== MANGAINFO_TITLE_PLACEHOLDER ? { mangaTitle: title } : {}),
+      ...(chapterName !== '' ? { chapterName } : {}),
+    };
   };
 
   app.post('/api/jobs/download', async (req, reply): Promise<JobCreatedResponseT> => {
     const body = parseOr400(JobCreateRequestSchema, req.body, 'download job body');
     const mangaUrl = canonicalMangaUrl(body.moduleId, body.mangaUrl);
-    const chapterPosition =
-      body.chapterPosition ?? (await resolveChapterPosition(body.moduleId, mangaUrl, body.chapterLink));
+    // A-P1-2: the stored (host-relative) link form, so the list lookup
+    // below and the lane's finished-chapter guard see one key.
+    const chapterLink = storedChapterLink(body.chapterLink);
+    const facts =
+      body.chapterPosition === undefined || body.mangaTitle === undefined || body.chapterName === undefined
+        ? await resolveChapterFacts(body.moduleId, mangaUrl, chapterLink)
+        : {};
+    const chapterPosition = body.chapterPosition ?? facts.position;
+    const mangaTitle = body.mangaTitle ?? facts.mangaTitle;
+    const chapterName = body.chapterName ?? facts.chapterName;
     const { job, replayed } = services.jobs.createDownload(
       {
         moduleId: body.moduleId,
         mangaUrl,
-        ...(body.mangaTitle !== undefined ? { mangaTitle: body.mangaTitle } : {}),
-        chapterLink: body.chapterLink,
-        ...(body.chapterName !== undefined ? { chapterName: body.chapterName } : {}),
+        ...(mangaTitle !== undefined ? { mangaTitle } : {}),
+        chapterLink,
+        ...(chapterName !== undefined ? { chapterName } : {}),
         ...(chapterPosition !== undefined ? { chapterPosition } : {}),
         ...(body.paused !== undefined ? { paused: body.paused } : {}),
         ...(body.saveTo !== undefined ? { saveTo: body.saveTo } : {}),
@@ -1409,7 +1430,8 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
     let chapterLinks: string[];
     let chapterNames: ReadonlyMap<string, string>;
     if (Array.isArray(body.chapters)) {
-      chapterLinks = [...body.chapters];
+      // A-P1-2: a script's explicit list in the stored (host-relative) form
+      chapterLinks = body.chapters.map((link): string => storedChapterLink(link));
       chapterNames = new Map();
     } else {
       const key = infoCache.key(body.moduleId, mangaUrl);

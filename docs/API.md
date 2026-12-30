@@ -13,6 +13,11 @@ Reference material:
   operations, request/response types, `securitySchemes`). Regenerate with
   `npm run api:snapshot`. CI checks real responses and real ids against it
   (`server/test/api/openapi-contract.test.ts`), so the spec cannot drift from the server.
+  The document also carries the live surfaces: a `webhooks` section with one POST per
+  webhook event class (the delivery body schema of each), and `x-websocket` pointing at
+  the `/ws` frame schemas (`WsClientMessage`, `WsServerMessage`). Binary responses are
+  declared as what they are: `application/octet-stream` for a library file, `image/*`
+  for a cover.
 - **Path ids** — each `{id}` is declared with the shape the server parses:
   module/catalog ids are 32 lowercase hex, job and library ids are decimal integer
   strings (`"12"`), and a favorite id is `LowerCase(ModuleID + Link)` — percent-encode
@@ -170,6 +175,28 @@ Fans out over every installed catalog; failed sites surface in `warnings`
 (typed partial state — a union search never fails wholesale). Repeated
 identical pages are served from a short-TTL (30 s) cache.
 
+The union search pages the same way (`?cursor=` from `nextCursor` until it is
+absent): every row is served exactly once and the walk ends. The cursor is a
+short opaque id (`w1.…`, the same size for any number of sites) for a position
+the server keeps for 30 minutes. If that position is gone (expired, server
+restarted) or a site's catalog was re-installed since the walk started, the
+next page answers `409` with `details.reason: "restart_search"`
+(`details.cause`: `cursor_expired` or `catalog_changed`): run the search again
+from its first page. Through 0.6.0 a long walk could serve rows again and
+repeat its cursor, so a script following it looped forever; cursors issued
+before 0.7 are a typed 400 — start the search again.
+
+```bash
+# walk every all-sites match, restarting once if the position goes stale
+CUR=; while :; do
+  P=$(curl -s -H "Authorization: Bearer $TOKEN" --get "$BASE/api/search" \
+        --data-urlencode "q=one piece" --data "limit=100" ${CUR:+--data-urlencode "cursor=$CUR"})
+  if [ "$(echo "$P" | jq -r '.error.details.reason // empty')" = restart_search ]; then CUR=; continue; fi
+  echo "$P" | jq -r '.entries[] | "\(.siteName)\t\(.title)"'
+  CUR=$(echo "$P" | jq -r '.nextCursor // empty'); [ -z "$CUR" ] && break
+done
+```
+
 **Scope** (D1 §2): `?scope=preferred` narrows to the preferred-sites
 allowlist (facets render in its canonical order); an explicit `?sites=`
 list (repeated or comma-separated params) is the tightest scope and wins
@@ -220,6 +247,14 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
   -d '{"moduleId":"'$MOD'","mangaUrl":"https://example.org/manga/alpha-quest",
        "chapterLink":"https://example.org/manga/alpha-quest/ch/1"}' \
   "$BASE/api/jobs/download" | jq '{id: .job.id, state: .job.state}'
+
+# chapterLink may be absolute (as above) or the host-relative form /api/info
+# lists ("/manga/alpha-quest/ch/1"). Links are stored host-relative like FMD2
+# does (scheme, host and port removed — http/https, www., any case or port),
+# so every form names ONE chapter (no second download); the host comes back
+# from the manga URL when it downloads.
+# mangaTitle / chapterName are optional — omitted, they come from the site's
+# info (the series title and the chapter's name in its list).
 
 # add-as-stopped (cbAddAsStopped parity) — queues held until resume
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \

@@ -190,6 +190,31 @@ describe('R4/R5: the install view returns the user to their origin', (): void =>
     });
   }, 15000);
 
+  it('M-P1-1: the hand-off lands with the banner scrolled into view and focused (not the section below it)', async (): Promise<void> => {
+    // Mobile dry run: section=websites scrolled the Websites heading to
+    // the top, which put the banner (above the section nav) at y=-83.
+    const scrolled: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element): void {
+      scrolled.push(this.getAttribute('data-testid') ?? this.id);
+    };
+    try {
+      const { fetch } = mockFetch(settingsRoutes([]));
+      renderWithProviders(<SettingsPage />, { fetch, hash: handoffHash });
+      const banner = await screen.findByTestId('install-handoff-banner');
+      await screen.findByLabelText('SiteC NoCatalog: enable this site');
+      await waitFor((): void => {
+        expect(document.activeElement).toBe(banner);
+      });
+      expect(scrolled).toContain('install-handoff-banner');
+      // the LAST scroll is the banner: nothing scrolls it away after
+      expect(scrolled.at(-1)).toBe('install-handoff-banner');
+      expect(banner).toHaveAccessibleName(/Install site catalogs/);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it('a plain settings visit (no from) renders the registry without the banner', async (): Promise<void> => {
     const { fetch } = mockFetch(settingsRoutes([]));
     renderWithProviders(<SettingsPage />, { fetch, hash: '#/settings' });

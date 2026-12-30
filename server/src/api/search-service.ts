@@ -28,46 +28,49 @@
  *   scoring runs server-side over the local index, no network.
  * - DEDUP at the union boundary, keyed on (siteId, canonical title):
  *   the ladder-best row of a family is emitted, its siblings are
- *   consumed silently. This kills both duplication sources observed
- *   live: (a) duplicate entries INSIDE a catalog (the FMD2-DB
- *   masterlists carry the same series under multiple link rows —
- *   'Boukensha Party…' twice on one site), and (b) the PAGINATION
- *   OVERLAP the old offset accounting produced — it advanced each
- *   lane's consumed-count in COMPARATOR order while slicing pages in
- *   STORE order, so a page could re-serve rows an earlier page had
- *   already emitted (whole blocks re-listed, 'Necromancer Survival'
- *   twice). The v2 walk below scans each lane's stream monotonically
- *   (a scan start that only ever moves FORWARD), so no row is ever
- *   re-emitted, and an emitted-family DIGEST LEDGER (bounded by the
- *   window width) suppresses the exact overlap zone; the web layer
- *   additionally dedups the accumulated walk on the same key.
- * - Per-site windows: each site is read through the store's PUBLIC
- *   page semantics (`page` + `limit`) at `K = 2 × limit` rows — no
+ *   consumed silently (duplicate entries INSIDE a catalog — the FMD2-DB
+ *   masterlists carry the same series under multiple link rows). A
+ *   bounded family-digest ledger extends the sibling suppression across
+ *   pages; the web layer additionally dedups the accumulated walk on
+ *   the same key.
+ * - Per-site windows: each lane reads the fixed POSITION window
+ *   [scanStart, scanStart + K) of its store stream (K = 2 × limit),
+ *   through the store's PUBLIC page semantics (`page` + `limit`) — no
  *   dependence on the store's private cursor encoding. Catalogs are
- *   read-only after install (§6.4 invariant), so per-site orderings
- *   are stable and windowed reads never shift under a cursor.
- * - Cross-page GLOBAL order is a documented best-effort property of a
- *   windowed union (each site serves rows in its OWN store order —
- *   FTS rank / jdn — which cannot be assumed to agree with the
- *   ladder; FMD2's own all-sites list is site-APPENDED, i.e. even
- *   less ordered). What IS guaranteed: every matching row is scanned
- *   exactly once (monotone scan — no row re-served, pinned by the
- *   window-boundary pagination test), every row the walk defers stays
- *   ahead of its lane's scan start and eventually surfaces, each page
- *   is ladder-ordered, and the whole stream is a deterministic
- *   function of the per-site scan state.
- * - Union cursor v2: base64url JSON `{ v: 2, k, s }` where `k` binds
- *   the FULL issued filter state and `s` is the per-lane scan state —
- *   `[siteId, scanStart, [[streamPos, titleDigest], …]]` (sorted by
- *   siteId — canonical bytes under permutation). The digest ledger
- *   carries the EMITTED families whose stream positions sit at or
- *   ahead of the scan start (the re-scan overlap zone; bounded by the
- *   window width, never the walk length). `limit` is deliberately NOT
- *   bound: scan positions are page-size-independent, so a client may
- *   change `limit` between pages without invalidating its position.
- *   v1 cursors (the pre-ranking walk) are rejected with a typed 400 —
- *   the ordering contract changed, a stale walk position is a lie.
+ *   read-only after install (§6.4 invariant), so per-site orderings are
+ *   stable and windowed reads never shift under a cursor.
+ * - EXACT walk accounting (A-P1-1): every row is identified by its
+ *   stream position. `scanStart` is the first position not yet
+ *   emitted-or-consumed; the positions emitted or consumed AHEAD of it
+ *   are carried explicitly. Because the window is position-bounded,
+ *   those positions always lie inside [scanStart, scanStart + K), so
+ *   the set is bounded by K and never has to forget anything (the v2
+ *   walk bounded a DIGEST ledger instead and, behind a low-ranked head
+ *   row that stayed deferred, forgot emitted rows and served them
+ *   again — the live "Showing 260 of 159" loop). Consequences: no row
+ *   is ever served twice, every page that issues a cursor emitted
+ *   `limit` new rows (so the cursor strictly advances and the walk
+ *   terminates after at most ⌈rows / limit⌉ + 1 pages), and every
+ *   matching row surfaces exactly once (siblings excepted).
+ * - Order: each page is ladder-ordered and the whole stream is a
+ *   deterministic function of the per-site scan state. The cursor's
+ *   contract is exactly-once + termination; it makes no claim about how
+ *   rows order ACROSS pages (each site serves rows in its own store
+ *   order — FTS rank / jdn), which the relevance ordering owns.
+ * - Union cursor: a FIXED-SIZE opaque id (`w1.` + 22 base64url chars)
+ *   naming walk state kept server-side ({@link UnionWalkStore}, 30 min
+ *   TTL, bounded) — `{ k, s }` where `k` binds the FULL issued filter
+ *   state and `s` is the per-lane state `[siteId, dbSha, scanStart,
+ *   [offset, …], [titleDigest, …]]` (sorted by siteId — the id is a
+ *   digest of it, so bytes are canonical under permutation). The state
+ *   grows with the number of catalogs; inline (v3) it reached HTTP 431
+ *   at 4 catalogs × limit=100. `dbSha` binds each lane to the catalog
+ *   its positions index into: a re-installed catalog (sync) is the
+ *   typed restart signal, as is an expired position. `limit` is NOT
+ *   bound: positions are page-size-independent. Inline v1–v3 cursors
+ *   are a typed 400.
  */
+import { createHash } from 'node:crypto';
 import type { CatalogEntry, CatalogMeta, CatalogStore } from '@fmd/contract';
 import type { ModuleService } from './services.js';
 import { ApiError } from './errors.js';
@@ -135,19 +138,25 @@ export interface RankedSearchEntry extends CatalogEntry {
   readonly deprioritized: boolean;
 }
 
-// ── union cursor (opaque, query-bound) ───────────────────────────────
+// ── union cursor (opaque, query-bound, server-side walk state) ──────
 
-interface UnionCursor {
-  v: 2;
+/**
+ * One lane of the walk state: [siteId, catalog dbSha, scanStart,
+ * consumed offsets, digests]. The offsets (ascending, relative to
+ * scanStart, each < the window width) are the positions already emitted
+ * or consumed ahead of the scan start; the digest ledger is the FIFO of
+ * EMITTED families (most recent last), capped at the window width per
+ * lane (sibling suppression only — never the duplicate guard). The
+ * dbSha is the catalog the positions index into.
+ */
+type WalkLane = readonly [string, string, number, readonly number[], readonly string[]];
+
+/** The walk state a cursor names (kept server-side, see UnionWalkStore). */
+interface WalkState {
   /** Canonical filter fingerprint the cursor was issued for. */
-  k: string;
-  /**
-   * Per-lane scan state, sorted by siteId (canonical bytes):
-   * [siteId, scanStart, [titleDigest, …]] — the digest ledger is the
-   * FIFO of EMITTED families (most recent last), capped at twice the
-   * window width per lane.
-   */
-  s: readonly (readonly [string, number, readonly string[]])[];
+  readonly k: string;
+  /** Per-lane state, sorted by siteId (canonical bytes). */
+  readonly s: readonly WalkLane[];
 }
 
 /** Genres join separator (a char that never occurs in a genre name). */
@@ -172,64 +181,175 @@ export function unionCursorKey(input: Omit<UnionSearchInput, 'cursor' | 'limit'>
   ]);
 }
 
-function encodeUnionCursor(cursor: UnionCursor): string {
-  return Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
+/** The store's page-size cap — the widest window a lane ever reads. */
+const MAX_WINDOW = 200;
+
+/** Wire form of a union cursor: `w1.` + 22 base64url chars (fixed size). */
+const WALK_CURSOR = /^w1\.([A-Za-z0-9_-]{22})$/;
+
+/** How long a walk position stays resumable, and the store's bounds. */
+export const UNION_WALK_TTL_MS = 30 * 60 * 1000;
+export const UNION_WALK_MAX_ENTRIES = 2048;
+export const UNION_WALK_MAX_BYTES = 32 * 1024 * 1024;
+
+export interface UnionWalkStoreOptions {
+  readonly ttlMs?: number;
+  readonly maxEntries?: number;
+  readonly maxBytes?: number;
+  readonly now?: () => number;
+}
+
+/**
+ * Server-side walk state behind the opaque cursor (A-P1-1 review): the
+ * exact state grows with the number of catalogs (a v3 cursor carrying it
+ * reached HTTP 431 at 4 catalogs × limit=100), so the cursor is a FIXED
+ * 25-byte id and the state lives here — bounded by entries, bytes and a
+ * TTL (oldest evicted first). The id is a digest of the state, so the
+ * same position always has the same cursor (deterministic bytes; a
+ * re-request of a page re-issues the same next cursor). A cursor whose
+ * state expired, was evicted, or predates a restart answers the typed
+ * restart signal (409 `restart_search`), never a wrong page.
+ */
+export class UnionWalkStore {
+  private readonly entries = new Map<string, { readonly payload: string; expiresAt: number }>();
+  private bytes = 0;
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+  private readonly maxBytes: number;
+  private readonly now: () => number;
+
+  constructor(options: UnionWalkStoreOptions = {}) {
+    this.ttlMs = options.ttlMs ?? UNION_WALK_TTL_MS;
+    this.maxEntries = options.maxEntries ?? UNION_WALK_MAX_ENTRIES;
+    this.maxBytes = options.maxBytes ?? UNION_WALK_MAX_BYTES;
+    this.now = options.now ?? ((): number => Date.now());
+  }
+
+  put(payload: string): string {
+    const id = createHash('sha256').update(payload).digest('base64url').slice(0, 22);
+    this.remove(id);
+    this.entries.set(id, { payload, expiresAt: this.now() + this.ttlMs });
+    this.bytes += payload.length;
+    this.evict();
+    return `w1.${id}`;
+  }
+
+  get(cursor: string): string | undefined {
+    const id = WALK_CURSOR.exec(cursor)?.[1];
+    if (id === undefined) {
+      return undefined;
+    }
+    const entry = this.entries.get(id);
+    if (entry === undefined) {
+      return undefined;
+    }
+    if (entry.expiresAt <= this.now()) {
+      this.remove(id);
+      return undefined;
+    }
+    return entry.payload;
+  }
+
+  /** Entries currently held (tests, metrics). */
+  get size(): number {
+    return this.entries.size;
+  }
+
+  private remove(id: string): void {
+    const entry = this.entries.get(id);
+    if (entry !== undefined) {
+      this.bytes -= entry.payload.length;
+      this.entries.delete(id);
+    }
+  }
+
+  private evict(): void {
+    // Every put re-inserts at the end with the same TTL, so insertion
+    // order IS expiry order: the sweep stops at the first live entry.
+    const now = this.now();
+    for (const [id, entry] of this.entries) {
+      if (entry.expiresAt > now) {
+        break;
+      }
+      this.remove(id);
+    }
+    // Map iteration is insertion order: the first key is the oldest.
+    while (this.entries.size > this.maxEntries || this.bytes > this.maxBytes) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.remove(oldest);
+    }
+  }
+}
+
+/** The typed "start the search again" signal (details.reason `restart_search`). */
+function restartSearch(cause: 'cursor_expired' | 'catalog_changed', siteId?: string): ApiError {
+  return new ApiError(
+    409,
+    'conflict',
+    cause === 'catalog_changed'
+      ? 'a site catalog changed since this search started; start the search again'
+      : 'this search position expired; start the search again',
+    { reason: 'restart_search', cause, ...(siteId !== undefined ? { siteId } : {}) },
+  );
 }
 
 interface LaneScanState {
-  /** Monotone scan start: the stream position of the next candidate. */
+  /** The catalog (dbSha) the positions index into. */
+  readonly dbSha: string;
+  /** Monotone scan start: the first position not emitted-or-consumed. */
   readonly scanStart: number;
+  /** Absolute positions ahead of scanStart already emitted or consumed. */
+  readonly consumed: readonly number[];
   /**
-   * FIFO of EMITTED family digests (the re-scan guard): rows whose
-   * family digest is in this ledger are consumed SILENTLY — already
-   * emitted (the v1 walk's overlap re-serve) or a sibling of an
-   * emitted family (catalog-internal duplicates).
+   * FIFO of EMITTED family digests: rows whose family digest is in this
+   * ledger are siblings of an emitted family (catalog-internal
+   * duplicates) and are consumed SILENTLY.
    */
   readonly ledger: readonly string[];
 }
 
-function decodeUnionCursor(cursor: string, expectedKey: string): Map<string, LaneScanState> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
-  } catch {
+function decodeUnionCursor(
+  cursor: string,
+  expectedKey: string,
+  store: UnionWalkStore,
+): Map<string, LaneScanState> {
+  if (!WALK_CURSOR.test(cursor)) {
+    // Pre-0.7 cursors carried the state inline (base64url JSON v1–v3).
+    let legacy: unknown;
+    try {
+      legacy = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
+    } catch {
+      legacy = undefined;
+    }
+    const v = typeof legacy === 'object' && legacy !== null ? (legacy as { v?: unknown }).v : undefined;
+    if (v === 1 || v === 2 || v === 3) {
+      throw new ApiError(
+        400,
+        'bad_request',
+        'cursor predates the ranked union search; start the search again',
+      );
+    }
     throw new ApiError(400, 'bad_request', 'invalid all-sites search cursor');
   }
-  if (typeof parsed !== 'object' || parsed === null) {
-    throw new ApiError(400, 'bad_request', 'invalid all-sites search cursor');
+  const payload = store.get(cursor);
+  if (payload === undefined) {
+    throw restartSearch('cursor_expired');
   }
-  const payload = parsed as { v?: unknown; k?: unknown; s?: unknown };
-  if (payload.v === 1) {
-    // The v1 walk (comparator order, count-based offsets) produced the
-    // re-served-row duplication this lane fixes; a stale v1 position
-    // cannot be honored under the ranked walk. Typed 400, restart.
-    throw new ApiError(
-      400,
-      'bad_request',
-      'cursor predates the ranked union search; start the search again',
-    );
-  }
-  if (payload.v !== 2 || typeof payload.k !== 'string' || !Array.isArray(payload.s)) {
-    throw new ApiError(400, 'bad_request', 'invalid all-sites search cursor');
-  }
-  if (payload.k !== expectedKey) {
+  const state = JSON.parse(payload) as WalkState;
+  if (state.k !== expectedKey) {
     throw new ApiError(400, 'bad_request', 'cursor does not match the issued query');
   }
   const lanes = new Map<string, LaneScanState>();
-  for (const lane of payload.s) {
-    if (
-      !Array.isArray(lane) ||
-      lane.length !== 3 ||
-      typeof lane[0] !== 'string' ||
-      typeof lane[1] !== 'number' ||
-      !Number.isInteger(lane[1]) ||
-      lane[1] < 0 ||
-      !Array.isArray(lane[2]) ||
-      lane[2].some((digest): boolean => typeof digest !== 'string')
-    ) {
-      throw new ApiError(400, 'bad_request', 'invalid all-sites search cursor');
-    }
-    lanes.set(lane[0], { scanStart: lane[1], ledger: lane[2] });
+  for (const [siteId, dbSha, scanStart, offsets, ledger] of state.s) {
+    lanes.set(siteId, {
+      dbSha,
+      scanStart,
+      consumed: offsets.map((offset): number => scanStart + offset),
+      ledger,
+    });
   }
   return lanes;
 }
@@ -250,21 +370,25 @@ interface SiteLane {
   /** Monotone scan start — every row before it is emitted-or-consumed. */
   scanStart: number;
   /**
-   * FIFO of EMITTED family digests (the re-scan guard): a scanned row
-   * whose family digest is in this ledger is consumed SILENTLY — it
-   * was either emitted already (the v1 walk's overlap re-serve) or it
-   * is a sibling of an emitted family (catalog-internal duplicates).
-   * Capped at 2 × window width per lane (bounded cursor bytes); beyond
-   * the cap the oldest digest drops out and a far-apart sibling of a
-   * long-emitted family may re-surface on a later page — the render
-   * boundary dedups the accumulated walk on the same key, so nothing
-   * duplicate ever displays.
+   * Positions ≥ scanStart already emitted or consumed (the exact
+   * duplicate guard). Always inside [scanStart, scanStart + K): the
+   * window is position-bounded, so the set never exceeds K entries.
+   */
+  consumed: Set<number>;
+  /**
+   * FIFO of EMITTED family digests (sibling suppression): a scanned row
+   * whose family digest is in this ledger is a sibling of an emitted
+   * family (catalog-internal duplicates) and is consumed SILENTLY.
+   * Capped at the window width per lane (bounded cursor bytes); beyond
+   * the cap a far-apart sibling of a long-emitted family may surface on
+   * a later page — a different link row, never the same row twice; the
+   * render boundary dedups the accumulated walk on the family key.
    */
   ledger: string[];
   /**
-   * Fetched-but-unconsumed window rows (positions ≥ scanStart). The
-   * walk consumes from this set; unconsumed rows are the DEFERRED
-   * candidates the next page re-scans.
+   * Fetched-but-unconsumed window rows (positions ≥ scanStart, in
+   * position order). The walk consumes from this set; unconsumed rows
+   * are the DEFERRED candidates the next page re-scans.
    */
   window: WindowRow[];
   /** Position after the last row this lane's stream has served. */
@@ -291,6 +415,7 @@ export class UnionSearchService {
   constructor(
     private readonly modules: ModuleService,
     private readonly catalogs: CatalogStore,
+    private readonly walks: UnionWalkStore = new UnionWalkStore(),
   ) {}
 
   async search(input: UnionSearchInput): Promise<UnionSearchPage> {
@@ -298,11 +423,11 @@ export class UnionSearchService {
     // Per-site window width (HLD: K = 2 × limit, the store max). The
     // lane's materialized row count — and its heap footprint — stays
     // O(K) per site, the same bounded shape the v0.4.1 OOM fix pinned.
-    const windowK: number = Math.min(2 * limit, 200);
+    const windowK: number = Math.min(2 * limit, MAX_WINDOW);
     const filterKey: string = unionCursorKey(input);
     const scanState: Map<string, LaneScanState> =
       input.cursor !== undefined && input.cursor !== ''
-        ? decodeUnionCursor(input.cursor, filterKey)
+        ? decodeUnionCursor(input.cursor, filterKey, this.walks)
         : new Map<string, LaneScanState>();
     const queryText: string = input.q ?? '';
 
@@ -354,12 +479,26 @@ export class UnionSearchService {
       .sort(byScopeThenId)
       .map((m): ExcludedSiteT => ({ siteId: m.id, siteName: m.name, reason: 'no-catalog' }));
 
+    // A cursor's positions index into the catalogs it was issued over:
+    // a re-installed catalog (sync) shifts them, so resuming would serve
+    // rows twice and skip others — the typed restart signal instead.
+    const dbShaOf = new Map<string, string>(
+      participating.map((m): readonly [string, string] => [m.id, (metaFor(m) as CatalogMeta).dbSha]),
+    );
+    for (const [siteId, state] of scanState) {
+      const current = dbShaOf.get(siteId);
+      if (current !== undefined && current !== state.dbSha) {
+        throw restartSearch('catalog_changed', siteId);
+      }
+    }
+
     const lanes: SiteLane[] = participating.map((m): SiteLane => {
       const state: LaneScanState | undefined = scanState.get(m.id);
       return {
         siteId: m.id,
         siteName: m.name,
         scanStart: state?.scanStart ?? 0,
+        consumed: new Set(state?.consumed ?? []),
         ledger: [...(state?.ledger ?? [])],
         window: [],
         fetchedEnd: state?.scanStart ?? 0,
@@ -392,60 +531,89 @@ export class UnionSearchService {
 
     // ── window fetch ────────────────────────────────────────────────
     //
-    // Reads the lane's stream through the store's PUBLIC page
-    // semantics at width K (the store pages are [n·K, (n+1)·K)), from
-    // the lane's MONOTONE scan start. Read-only catalogs (§6.4) keep
-    // the stream stable across pages — the scan start is the ONLY
-    // position truth, which is exactly what makes the walk re-serve
-    // nothing (the v1 bug: it advanced per-lane CONSUMED COUNTS while
-    // slicing store PAGES, so comparator-scattered emission re-entered
-    // later windows and re-served whole blocks).
+    // Reads the POSITION window [scanStart, scanStart + K) of the
+    // lane's stream through the store's PUBLIC page semantics (store
+    // pages are [n·K, (n+1)·K), so a window spans at most two pages).
+    // Read-only catalogs (§6.4) keep the stream stable across pages.
     //
-    // The fetch collects up to K USABLE rows: a row whose family
-    // digest is already in the lane's ledger is consumed SILENTLY
-    // (the scan advances past it — never re-emitted, never deferred),
-    // so duplicate families inside a catalog and the re-scan overlap
-    // zone both cost one pass, never a duplicate output row.
+    // Positions already emitted or consumed are skipped; a row whose
+    // family digest is in the ledger is a sibling of an emitted family
+    // and is consumed SILENTLY here. A window that yields nothing
+    // usable advances the scan start past it and reads the next one,
+    // so a lane only reports an empty window when its stream ended.
+    const advanceScanStart = (lane: SiteLane): void => {
+      lane.scanStart =
+        lane.window.length > 0
+          ? (lane.window[0] as WindowRow).pos
+          : Math.max(lane.scanStart, lane.fetchedEnd);
+      for (const pos of lane.consumed) {
+        if (pos < lane.scanStart) {
+          lane.consumed.delete(pos);
+        }
+      }
+      while (lane.consumed.has(lane.scanStart) && lane.window.length === 0) {
+        lane.consumed.delete(lane.scanStart);
+        lane.scanStart += 1;
+      }
+    };
+
     const fetchLane = async (lane: SiteLane): Promise<void> => {
       try {
-        const collected: WindowRow[] = [];
-        let pos: number = lane.scanStart;
-        let firstTotal: number | undefined;
-        while (collected.length < windowK) {
-          const page: number = 1 + Math.floor(pos / windowK);
-          const result = await this.catalogs.search(lane.siteId, {
-            ...filters,
-            limit: windowK,
-            page,
-          });
-          if (firstTotal === undefined && result.total !== undefined) {
-            firstTotal = result.total;
+        for (;;) {
+          const start: number = lane.scanStart;
+          const end: number = start + windowK;
+          const rows: WindowRow[] = [];
+          let pos: number = start;
+          let ended = false;
+          while (pos < end) {
+            const page: number = 1 + Math.floor(pos / windowK);
+            const pageStart: number = (page - 1) * windowK;
+            const result = await this.catalogs.search(lane.siteId, {
+              ...filters,
+              limit: windowK,
+              page,
+            });
+            if (lane.total === undefined && result.total !== undefined) {
+              lane.total = result.total;
+            }
+            const slice: readonly CatalogEntry[] = result.entries.slice(pos - pageStart, end - pageStart);
+            slice.forEach((entry, i): void => {
+              rows.push({ pos: pos + i, entry: toRanked(entry, lane) });
+            });
+            pos += slice.length;
+            const pageEnd: number = pageStart + result.entries.length;
+            // Hard termination: an empty slice, or reading to the end of
+            // a short page / of the store's total, ends the stream (the
+            // walk must never spin). A window that stops mid-page has
+            // not reached the end, whatever the page says.
+            if (
+              slice.length === 0 ||
+              (pos >= pageEnd &&
+                (result.entries.length < windowK ||
+                  (result.total !== undefined && pageEnd >= result.total)))
+            ) {
+              ended = true;
+              break;
+            }
           }
-          const rows: readonly CatalogEntry[] = result.entries.slice(
-            pos - (page - 1) * windowK,
-          );
-          const fresh: WindowRow[] = rows
-            .map((entry, i): WindowRow => ({ pos: pos + i, entry: toRanked(entry, lane) }))
-            .filter((row): boolean => !lane.ledger.includes(titleDigest(row.entry.title)));
-          collected.push(...fresh);
-          pos += rows.length;
-          lane.streamEnded =
-            firstTotal !== undefined ? pos >= firstTotal : rows.length < windowK;
-          if (rows.length === 0 || lane.streamEnded) {
+          lane.fetchedEnd = pos;
+          lane.streamEnded = ended;
+          const window: WindowRow[] = [];
+          for (const row of rows) {
+            if (lane.consumed.has(row.pos)) {
+              continue;
+            }
+            if (lane.ledger.includes(titleDigest(row.entry.title))) {
+              lane.consumed.add(row.pos);
+              continue;
+            }
+            window.push(row);
+          }
+          lane.window = window;
+          advanceScanStart(lane);
+          if (lane.window.length > 0 || lane.streamEnded) {
             break;
           }
-        }
-        lane.window = collected;
-        lane.fetchedEnd = pos;
-        lane.scanStart = collected.length > 0 ? (collected[0] as WindowRow).pos : pos;
-        // Hard termination: a fetch that produced no usable rows ends
-        // the lane whatever the store's total says (defensive against
-        // total/page disagreement — the walk must never spin).
-        if (collected.length === 0) {
-          lane.streamEnded = true;
-        }
-        if (lane.total === undefined && firstTotal !== undefined) {
-          lane.total = firstTotal;
         }
       } catch (err: unknown) {
         // Typed partial state: one broken catalog never fails the union.
@@ -505,10 +673,10 @@ export class UnionSearchService {
       );
       const take: WindowRow[] = ranked.slice(0, limit - entries.length);
       entries.push(...take.map((row): RankedSearchEntry => row.entry));
-      // Consume the take: remove it from the lane's window, record the
-      // family digest in the ledger (FIFO, bounded), advance the scan
-      // start to the first DEFERRED row (unconsumed window head) or
-      // the fetched end when the window drained.
+      // Consume the take: remove it from the lane's window, mark its
+      // position consumed, record the family digest in the ledger
+      // (FIFO, bounded), and advance the scan start to the first
+      // DEFERRED row (unconsumed window head) or the fetched end.
       for (const row of take) {
         const lane = lanes.find((l): boolean => l.siteId === row.entry.site);
         if (lane === undefined) {
@@ -518,12 +686,13 @@ export class UnionSearchService {
         if (!lane.ledger.includes(digest)) {
           lane.ledger.push(digest);
         }
+        lane.consumed.add(row.pos);
         lane.window = lane.window.filter((r): boolean => r.pos !== row.pos);
       }
       for (const lane of lanes) {
-        // Cap the ledger at 2 × window width (the overlap zone is at
-        // most one window deep, so the guard never starves).
-        while (lane.ledger.length > 2 * windowK) {
+        // Cap the ledger at the window width (sibling suppression only:
+        // the consumed positions are the duplicate guard).
+        while (lane.ledger.length > windowK) {
           lane.ledger.shift();
         }
         if (lane.failure !== undefined) {
@@ -531,16 +700,16 @@ export class UnionSearchService {
         }
         // Sibling suppression INSIDE the request: a family whose
         // representative was emitted leaves its catalog-internal
-        // duplicates behind in the window — they must be consumed
-        // silently NOW (the ledger digest marks them), or the round
-        // loop would re-pool them as a fresh family.
-        lane.window = lane.window.filter(
-          (r): boolean => !lane.ledger.includes(titleDigest(r.entry.title)),
-        );
-        lane.scanStart =
-          lane.window.length > 0
-            ? (lane.window[0] as WindowRow).pos
-            : Math.max(lane.scanStart, lane.fetchedEnd);
+        // duplicates behind in the window — they are consumed silently
+        // NOW, or the round loop would re-pool them as a fresh family.
+        lane.window = lane.window.filter((r): boolean => {
+          if (lane.ledger.includes(titleDigest(r.entry.title))) {
+            lane.consumed.add(r.pos);
+            return false;
+          }
+          return true;
+        });
+        advanceScanStart(lane);
         if (lane.window.length === 0 && lane.streamEnded) {
           lane.exhausted = true;
         }
@@ -552,20 +721,44 @@ export class UnionSearchService {
         lane.failure === undefined &&
         (lane.window.length > 0 || (!lane.streamEnded && !lane.exhausted)),
     );
+    // A lane that failed THIS request keeps the scan state it arrived
+    // with — dropping it would restart that site at position 0 on the
+    // next page and re-serve everything it already emitted.
+    const laneState = (lane: SiteLane): WalkLane | undefined => {
+      if (lane.failure !== undefined) {
+        const prior: LaneScanState | undefined = scanState.get(lane.siteId);
+        return prior === undefined
+          ? undefined
+          : [
+              lane.siteId,
+              prior.dbSha,
+              prior.scanStart,
+              prior.consumed.map((pos): number => pos - prior.scanStart),
+              [...prior.ledger],
+            ];
+      }
+      if (lane.scanStart === 0 && lane.consumed.size === 0 && lane.ledger.length === 0) {
+        return undefined;
+      }
+      return [
+        lane.siteId,
+        dbShaOf.get(lane.siteId) ?? '',
+        lane.scanStart,
+        [...lane.consumed].sort((a, b): number => a - b).map((pos): number => pos - lane.scanStart),
+        [...lane.ledger],
+      ];
+    };
     const nextCursor: string | undefined =
       more && entries.length === limit
-        ? encodeUnionCursor({
-            v: 2,
-            k: filterKey,
-            s: lanes
-              .filter((lane): boolean => lane.scanStart > 0 || lane.ledger.length > 0)
-              .sort((a, b): number => (a.siteId < b.siteId ? -1 : a.siteId > b.siteId ? 1 : 0))
-              .map((lane): readonly [string, number, readonly string[]] => [
-                lane.siteId,
-                lane.scanStart,
-                [...lane.ledger],
-              ]),
-          })
+        ? this.walks.put(
+            JSON.stringify({
+              k: filterKey,
+              s: [...lanes]
+                .sort((a, b): number => (a.siteId < b.siteId ? -1 : a.siteId > b.siteId ? 1 : 0))
+                .map(laneState)
+                .filter((lane): lane is WalkLane => lane !== undefined),
+            } satisfies WalkState),
+          )
         : undefined;
 
     // Facets cover the sites that ANSWERED (a failed site is surfaced

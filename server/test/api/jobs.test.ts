@@ -96,6 +96,52 @@ describe('POST /api/jobs/download — chapterPosition (D1 §7 numbering source)'
   });
 });
 
+describe('POST /api/jobs/download — names for a job created without them (P2-8)', (): void => {
+  it('the cookbook shape (no mangaTitle, no chapterName) takes the series title and chapter name from the info', async (): Promise<void> => {
+    const h = buildHarness();
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/jobs/download',
+      payload: { moduleId: MODULE_A_ID, mangaUrl: 'https://ex.org/manga/x', chapterLink: 'https://ex.org/ch/2' },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().job.payload).toMatchObject({
+      mangaTitle: 'Fixture Manga',
+      chapterName: 'Ch. 2',
+      chapterPosition: 2,
+      chapterLink: '/ch/2',
+    });
+  });
+
+  it('names the caller sent win over the info', async (): Promise<void> => {
+    const h = buildHarness();
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/jobs/download',
+      payload: downloadBody({ chapterLink: 'https://ex.org/ch/1', mangaTitle: 'Mine', chapterName: 'My Ch' }),
+    });
+    expect(res.json().job.payload).toMatchObject({ mangaTitle: 'Mine', chapterName: 'My Ch', chapterPosition: 1 });
+  });
+
+  it("the info's 'N/A' placeholder is never used as the series title", async (): Promise<void> => {
+    const placeholder = new (class extends FakeInfoService {
+      public override async getInfo(moduleId: string, url: string) {
+        return { ...(await super.getInfo(moduleId, url)), title: 'N/A' };
+      }
+    })([MODULE_A_ID]);
+    const h = buildHarness({ info: placeholder });
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/jobs/download',
+      payload: { moduleId: MODULE_A_ID, mangaUrl: 'https://ex.org/manga/x', chapterLink: '/ch/1' },
+    });
+    expect(res.statusCode).toBe(201);
+    const payload = res.json().job.payload as Record<string, unknown>;
+    expect(payload.mangaTitle).toBeUndefined();
+    expect(payload.chapterName).toBe('Ch. 1');
+  });
+});
+
 describe('POST /api/jobs/download — idempotency semantics (§10)', (): void => {
   it('happy path: fresh create returns 201 with the queued job', async (): Promise<void> => {
     const h = buildHarness();
@@ -110,7 +156,9 @@ describe('POST /api/jobs/download — idempotency semantics (§10)', (): void =>
     expect(job.type).toBe('download');
     expect(job.idempotencyKey).toBe('key-1');
     expect(job.moduleId).toBe(MODULE_A_ID);
-    expect((job.payload as Record<string, unknown>).chapterLink).toBe('https://ex.org/manga/x/1');
+    // A-P1-2: stored host-relative (the form /api/info lists), so the
+    // absolute and relative forms of one chapter are one job.
+    expect((job.payload as Record<string, unknown>).chapterLink).toBe('/manga/x/1');
     expect(typeof job.createdAt).toBe('string');
     expect(job.createdAt).toBe(job.updatedAt);
   });

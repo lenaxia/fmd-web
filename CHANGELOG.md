@@ -6,6 +6,35 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Mobile/API dry-run P1s: search pagination, duplicate downloads via an
+  absolute link, the install-catalog hand-off, plus key P2s (story 55,
+  `tsk-fragrant-steeple-shines`)** — following `nextCursor` on
+  `GET /api/search` now serves every matching row exactly once and ends:
+  the server keeps the exact rows each site has served behind a short,
+  fixed-size cursor, where the old cursor forgot rows behind a low-ranked
+  first result and served them again (a script looped forever; Browse's
+  "Show more" reached "Showing 260 of 159"), and grew with the number of
+  catalogs until requests failed. A position that expired (30 minutes, a
+  restart) or whose site catalog was re-installed answers `409`
+  `restart_search` instead of a wrong page, and Browse starts over by
+  itself. Search cursors issued before this release are a typed 400; start
+  the search again. A chapter enqueued with an absolute link is stored
+  host-relative, as `/api/info` lists it (FMD2 RemoveHostFromURL: scheme,
+  host and port removed, so `http://`, `www.`, upper-case and `:443`
+  variants are the same chapter), so the API.md single-chapter example no
+  longer downloads a finished chapter a second time into `c1.cbz`. On a phone, "Install site catalogs" from a
+  search now opens Settings with its explanation banner on screen and
+  focused, not scrolled off the top. Jobs created without `mangaTitle` /
+  `chapterName` take them from the site's info, and a Downloads row with
+  no names shows its chapter link. Following a pasted URL on a site whose
+  page gave no title ("N/A") saves the installed catalog's title for the
+  series instead. The OpenAPI document declares the library-file and
+  cover downloads as `application/octet-stream` / `image/*`, and adds a
+  `webhooks` section (every delivery body) and the `/ws` frame schemas
+  (`x-websocket`). The command palette's `aria-activedescendant` names the
+  selected option (axe critical), and closing the palette or a dialog
+  opened from a row menu returns focus to what opened it.
+
 - **Desktop dry-run fixes: transfer without a backlog flood, visible
   check failures, the proxy blamed for its own failures (story 53,
   `tsk-vibrant-echo-restricts`)** — *Transfer site* no longer turns the

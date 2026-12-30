@@ -17,8 +17,8 @@
  *   advanced each lane's consumed COUNT while slicing store PAGES in
  *   stream order, so comparator-scattered emission re-entered later
  *   windows — the same (site, title) rows (whole blocks) re-listed
- *   after other entries. The v2 walk (monotone scan starts + the
- *   emitted-family digest ledger) never re-serves an emitted row:
+ *   after other entries. The v3 walk (monotone scan starts + the
+ *   exact served positions ahead of them) never re-serves a row:
  *   walked with a store order that deliberately disagrees with the
  *   ladder, every (site, link) appears exactly once across the whole
  *   walk.

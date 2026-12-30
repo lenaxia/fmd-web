@@ -713,8 +713,10 @@ export function useAllSitesSearch(
   const newDays = input.newDays;
   const scope = input.scope ?? 'all';
   const sites = input.sites ?? [];
+  const queryClient = useQueryClient();
+  const queryKey: QueryKey = ['search-all', q, status, authors, artists, summary, genres, genresMode, newDays, scope, sites, input.limit];
   return useInfiniteQuery<AllSitesSearchPageT, ApiError, InfiniteData<AllSitesSearchPageT, { cursor?: string }>, QueryKey, { cursor?: string }>({
-    queryKey: ['search-all', q, status, authors, artists, summary, genres, genresMode, newDays, scope, sites, input.limit],
+    queryKey,
     enabled:
       input.enabled &&
       (q !== '' || status !== '' || authors !== '' || artists !== '' || summary !== '' || genres.length > 0 || newDays !== undefined),
@@ -744,7 +746,18 @@ export function useAllSitesSearch(
           },
           ...(compatible !== undefined ? { signal: compatible } : {}),
         }),
-      );
+      ).catch((error: unknown): never => {
+        // The walk position is gone (expired, server restart) or a site
+        // catalog was re-installed: the server's restart signal. The
+        // pages already shown no longer line up with a fresh walk, so
+        // the whole search starts over from its first page.
+        if (pageParam.cursor !== undefined && error instanceof ApiError && error.reason === 'restart_search') {
+          setTimeout((): void => {
+            void queryClient.resetQueries({ queryKey, exact: true });
+          }, 0);
+        }
+        throw error;
+      });
     },
     getNextPageParam: (lastPage): { cursor?: string } | undefined =>
       lastPage.nextCursor !== undefined ? { cursor: lastPage.nextCursor } : undefined,

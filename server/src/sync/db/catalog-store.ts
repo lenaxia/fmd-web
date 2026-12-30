@@ -324,6 +324,20 @@ export class CatalogFileStore implements CatalogStore {
     return orderedPage(handle.db, rows, limit, offset);
   }
 
+  /** The title of the row keyed `link` (masterlist PRIMARY KEY lookup). */
+  titleForLink(catalogId: ModuleId, link: string): string | undefined {
+    let handle: CatalogHandle;
+    try {
+      handle = this.openCatalog(catalogId);
+    } catch {
+      return undefined;
+    }
+    const row = handle.db.prepare(`SELECT "title" FROM masterlist WHERE "link" = ?`).get(link) as
+      | { title: unknown }
+      | undefined;
+    return typeof row?.title === 'string' && row.title !== '' ? row.title : undefined;
+  }
+
   /** By title (§6.6; NOCASE + link tiebreak for a deterministic order). */
   byTitle(catalogId: ModuleId, query: CatalogBrowseQuery = {}): CatalogPage {
     const handle: CatalogHandle = this.openCatalog(catalogId);

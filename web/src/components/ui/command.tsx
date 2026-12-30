@@ -58,10 +58,50 @@ function CommandDialog({
   )
 }
 
+/**
+ * VENDORED PATCH (axe aria-valid-attr-value, critical — story 55): cmdk
+ * 1.1.1 computes the input's `aria-activedescendant` in a layout effect
+ * that runs before the newly selected option is marked, so after a query
+ * change it keeps naming the previous option — often one the filter just
+ * removed (an id no element carries). Keep the attribute on the option
+ * that is actually selected (`aria-selected="true"`), or drop it.
+ */
+function useActiveDescendantSync(input: React.RefObject<HTMLInputElement | null>): void {
+  React.useEffect(() => {
+    const field = input.current
+    const root = field?.closest("[cmdk-root]")
+    if (field === null || field === undefined || root === null || root === undefined) {
+      return
+    }
+    const sync = (): void => {
+      const selected = root.querySelector('[cmdk-item][aria-selected="true"]')
+      const id = selected?.id ?? ""
+      if (id === "") {
+        if (field.hasAttribute("aria-activedescendant")) field.removeAttribute("aria-activedescendant")
+      } else if (field.getAttribute("aria-activedescendant") !== id) {
+        field.setAttribute("aria-activedescendant", id)
+      }
+    }
+    const observer = new MutationObserver(sync)
+    observer.observe(root, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["aria-selected", "aria-activedescendant"],
+    })
+    sync()
+    return () => {
+      observer.disconnect()
+    }
+  }, [input])
+}
+
 function CommandInput({
   className,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Input>) {
+  const inputRef = React.useRef<HTMLInputElement>(null)
+  useActiveDescendantSync(inputRef)
   return (
     <div
       data-slot="command-input-wrapper"
@@ -69,6 +109,7 @@ function CommandInput({
     >
       <SearchIcon className="size-4 shrink-0 opacity-50" />
       <CommandPrimitive.Input
+        ref={inputRef}
         data-slot="command-input"
         className={cn(
           "flex h-10 w-full rounded-md bg-transparent py-3 text-sm outline-hidden placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",

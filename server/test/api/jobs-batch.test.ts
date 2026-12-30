@@ -100,9 +100,8 @@ describe('POST /api/jobs/download/batch', (): void => {
     expect(status).toBe(201);
     const jobs = body.jobs as Array<Record<string, unknown>>;
     expect(jobs).toHaveLength(2);
-    expect((jobs[0]?.payload as Record<string, unknown>).chapterLink).toBe(
-      'https://ex.org/manga/x/late',
-    ); // selection order preserved
+    // selection order preserved; same-site links stored host-relative (A-P1-2)
+    expect((jobs[0]?.payload as Record<string, unknown>).chapterLink).toBe('/manga/x/late');
     expect((jobs[0]?.payload as Record<string, unknown>).chapterName).toBeUndefined();
     expect(h.info.calls).toHaveLength(0); // no GetInfo for selections
   });
