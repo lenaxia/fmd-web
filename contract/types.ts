@@ -752,8 +752,9 @@ export interface CatalogPage {
   readonly entries: readonly CatalogEntry[];
   /**
    * Opaque cursor for the next page; absent on the last page. FTS
-   * search is cursor-paginated (offset-carrying, query-bound);
-   * `latest`/`title` accept `page` numbers directly.
+   * search is cursor-paginated (query-bound keyset seek on the stable
+   * order: a page costs the same at any depth); `latest`/`title`
+   * accept `page` numbers directly.
    */
   readonly nextCursor?: string;
   /** Total matching rows (absent when unknown, e.g. rank-ordered FTS

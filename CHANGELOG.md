@@ -6,6 +6,22 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Search walks no longer slow down page by page (story 59,
+  `tsk-lofty-glacier-covers`)** — following `nextCursor` through a long
+  search (`GET /api/search`, and a site's own `GET /api/catalog/:id/search`)
+  costs about the same on page 2,000 as on page 1. Each catalog now resumes
+  right after the last row it served instead of counting past every earlier
+  row, which made each page slower than the one before (104 ms → 258 ms
+  over 900 pages in the PR #39 review; a 3,400-page walk took more than an
+  hour). Searches without a text query (filters only) seek on a new index;
+  the per-site search index is rebuilt with it on the first search after
+  the upgrade, as it is after every start. The all-sites relevance order
+  (story 56) resumes from the last row's ranking key, so a walk continues
+  at the same row even after the server re-sorted a site's results. Row
+  order, the fixed-size cursor and the `409 restart_search` answer are
+  unchanged, and a site search cursor issued before the upgrade still
+  resumes where it stopped.
+
 - **Mobile/API dry-run polish (story 56, `tsk-lunar-henna-orders`)** — on a
   phone the content you came for is on the first screen: with results
   showing, Browse drops its helper line and folds the scope controls and
@@ -28,6 +44,7 @@ semver (0.x = pre-1.0 development line).
   them, so an exact-title match is no longer several pages in. The
   first-run starters show whether each site actually answered (checked
   once on that step) instead of "ready" for all three.
+
 - **Mobile/API dry-run P1s: search pagination, duplicate downloads via an
   absolute link, the install-catalog hand-off, plus key P2s (story 55,
   `tsk-fragrant-steeple-shines`)** — following `nextCursor` on

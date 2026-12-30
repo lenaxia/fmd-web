@@ -37,7 +37,12 @@ import { probeCatalogFile, type CatalogProbe } from './integrity.js';
 import { dateToJdn } from './jdn.js';
 // The union's ranking ladder (pure functions): the relevance stream
 // must sort by EXACTLY the comparator the union merges by.
-import { canonicalTitle, compareRankedEntries, titleMatchTier } from '../../api/search-ranking.js';
+import {
+  canonicalTitle,
+  compareRankedEntries,
+  titleMatchTier,
+  type RankableEntry,
+} from '../../api/search-ranking.js';
 
 /** Page bounds (§10 `page=` / FTS cursors). */
 export const CATALOG_PAGE_DEFAULT = 20;
@@ -49,6 +54,23 @@ export const CATALOG_PAGE_MAX = 200;
  * "Show more" walk stays warm (PR #40 review); ~2M rowids is ~16 MB.
  */
 const RELEVANCE_ORDER_BUDGET = 2_000_000;
+
+/**
+ * Sidecar schema version (meta `schema`). 2 = story 59: `entry.sk` (the
+ * jdn-DESC key), `entry.ord` (the rowid tiebreak) and their seek index
+ * `entry_latest`. A sidecar is a derived cache of the read-only
+ * catalog, so a schema change migrates by REBUILDING it (double-buffered, see rebuildSidecar): a sidecar
+ * whose `schema` differs is never reused.
+ */
+const SIDECAR_SCHEMA = '2';
+
+/** `sk` for a row without a numeric jdn — after every dated row, as
+ * NULL sorts under `jdn DESC`. */
+const SK_UNDATED = Number.MAX_SAFE_INTEGER;
+
+/** Match totals kept per (sidecar, query, filters) — a cursor walk
+ * counts once, not once per page. */
+const TOTALS_CACHE_MAX = 256;
 
 /** Module IDs are 32-hex (§5); anything else is refused (path safety). */
 export function isValidCatalogId(id: string): boolean {
@@ -112,6 +134,15 @@ interface CatalogHandle {
 interface SidecarHandle {
   readonly db: Database.Database;
   readonly dbSha: string;
+  /** Meta `schema` of the open sidecar (`''` when absent: pre-story-59). */
+  readonly schema: string;
+}
+
+/** A page row with its seek key: `rk` is the order key (bm25 rank with
+ * a query, `sk` without), `rid` the rowid tiebreak (`ord` without). */
+interface SeekRow extends CatalogRow {
+  readonly rk: number;
+  readonly rid: number;
 }
 
 interface InstallReceipt {
@@ -159,6 +190,8 @@ export class CatalogFileStore implements CatalogStore {
   private readonly relevanceOrders: Map<string, readonly number[]> = new Map();
   private relevanceOrderIds = 0;
   private readonly verified: Map<ModuleId, string> = new Map();
+  /** Match totals per (catalog, sidecar sha, match, filters) — insertion-ordered, bounded. */
+  private readonly totals: Map<string, number> = new Map();
   /** Bumped on every install receipt and every invalidation (see revision()). */
   private installRevision = 0;
 
@@ -400,7 +433,7 @@ export class CatalogFileStore implements CatalogStore {
     // was issued for — reusing it against any other combination is
     // rejected, never silently re-paged (pagination stays
     // deterministic).
-    const { limit, offset, cursor } = decodeSearchCursor(query);
+    const { limit, offset, seek, relevanceSeek, cursor } = decodeSearchCursor(query);
     if (cursor !== undefined && !searchCursorMatches(cursor, match, genre, filters, query.order === 'relevance' ? 'relevance' : undefined)) {
       throw new Error('cursor does not match the issued query');
     }
@@ -420,33 +453,66 @@ export class CatalogFileStore implements CatalogStore {
         rowFilters,
         limit,
         offset,
-        cursorFor: (next: number): string =>
-          encodeSearchCursor(match ?? '', next, genre ?? '', filters, 'relevance'),
+        ...(relevanceSeek !== undefined ? { seek: relevanceSeek } : {}),
+        ...(cursor?.p !== undefined ? { seekHint: cursor.p } : {}),
+        cursorFor: (last: RelevanceKey, at: number): string =>
+          encodeSearchCursor(match ?? '', { r: last, p: at }, genre ?? '', filters, 'relevance'),
       });
     }
+    // Keyset (seek) paging, story 59: the stable order is (bm25 rank,
+    // rowid) with a query and (sk, ord) without one — `sk` is the
+    // jdn-DESC key and `ord` a plain copy of the rowid, so that order is
+    // exactly `jdn DESC, rowid`. (A row-value seek only uses BOTH index
+    // columns when neither is the rowid: on (sk) alone, a seek deep into
+    // a run of equal jdn — a bulk-imported catalog shares one date —
+    // scans the run up to the key.)
+    // A cursor carries the order key of its page's last row and the next
+    // page starts strictly AFTER it: the cost of a page no longer grows
+    // with its depth, as `LIMIT ? OFFSET ?` did (page N sorted and
+    // materialized N × limit rows to throw them away). Without a query
+    // the seek is an index range search on entry_latest. With one, FTS5
+    // has to score every match to order by bm25 whatever the page (no
+    // index can hold a per-query score), so a page costs O(matches) —
+    // the same at page 1 and page 2,000. Pre-keyset `{o}` cursors still
+    // resume by offset.
+    const orderKey: string = withMatch ? 's.rank' : 'e."sk"';
+    const orderRowid: string = withMatch ? 's.rowid' : 'e."ord"';
+    const seekSql: string =
+      seek === undefined
+        ? ''
+        : withMatch
+          ? ` AND (s.rank > ? OR (s.rank = ? AND s.rowid > ?))`
+          : ` AND (e."sk", e."ord") > (?, ?)`;
     const sql: string = `
       SELECT e."link" AS link, e."title" AS title, e."alttitles" AS alttitles,
              e."authors" AS authors, e."artists" AS artists, e."genres" AS genres,
              e."status" AS status, e."summary" AS summary,
-             e."numchapter" AS numchapter, e."jdn" AS jdn
+             e."numchapter" AS numchapter, e."jdn" AS jdn,
+             ${orderKey} AS rk, ${orderRowid} AS rid
       ${withMatch ? 'FROM search_index s JOIN entry e ON e.rowid = s.rowid' : 'FROM entry e'}
-      ${withMatch ? 'WHERE search_index MATCH ?' : 'WHERE 1=1'}${rowFilters.sql}
-      ORDER BY ${withMatch ? 'rank, e.rowid' : 'e."jdn" DESC, e.rowid'}
-      LIMIT ? OFFSET ?`;
+      ${withMatch ? 'WHERE search_index MATCH ?' : 'WHERE 1=1'}${rowFilters.sql}${seekSql}
+      ORDER BY ${orderKey}, ${orderRowid}
+      LIMIT ?${seek === undefined ? ' OFFSET ?' : ''}`;
     const params: (string | number)[] = withMatch ? [fullMatch as string] : [];
-    params.push(...rowFilters.params, limit + 1, offset);
-    const rows: CatalogRow[] = sidecar.db.prepare(sql).all(...params) as CatalogRow[];
+    params.push(...rowFilters.params);
+    if (seek !== undefined) {
+      params.push(...(withMatch ? [seek[0], seek[0], seek[1]] : [seek[0], seek[1]]), limit + 1);
+    } else {
+      params.push(limit + 1, offset);
+    }
+    const rows: SeekRow[] = sidecar.db.prepare(sql).all(...params) as SeekRow[];
 
     const hasMore: boolean = rows.length > limit;
-    const entries: CatalogEntry[] = (hasMore ? rows.slice(0, limit) : rows).map(toEntry);
+    const pageRows: SeekRow[] = hasMore ? rows.slice(0, limit) : rows;
     const page: CatalogPage = {
-      entries,
-      total: countMatches(sidecar.db, fullMatch, filters),
+      entries: pageRows.map(toEntry),
+      total: this.cachedTotal(catalogId, sidecar, fullMatch, filters),
     };
-    if (hasMore) {
+    const last: SeekRow | undefined = pageRows[pageRows.length - 1];
+    if (hasMore && last !== undefined) {
       return {
         ...page,
-        nextCursor: encodeSearchCursor(match ?? '', offset + limit, genre ?? '', filters),
+        nextCursor: encodeSearchCursor(match ?? '', { k: [last.rk, last.rid] }, genre ?? '', filters),
       };
     }
     return page;
@@ -478,13 +544,34 @@ export class CatalogFileStore implements CatalogStore {
       readonly rowFilters: { sql: string; params: readonly (string | number)[] };
       readonly limit: number;
       readonly offset: number;
-      readonly cursorFor: (next: number) => string;
+      /** Keyset cursor (story 59): start strictly after this ladder key. */
+      readonly seek?: RelevanceKey;
+      /** Where that key sat in the sorted stream when the cursor was issued. */
+      readonly seekHint?: number;
+      readonly cursorFor: (last: RelevanceKey, at: number) => string;
     },
   ): CatalogPage {
     const withMatch: boolean = req.fullMatch !== undefined;
     const params: (string | number)[] = withMatch ? [req.fullMatch as string] : [];
     params.push(...req.rowFilters.params);
     const key: string = JSON.stringify([catalogId, sidecar.dbSha, req.rawQ, req.fullMatch ?? null, req.rowFilters.sql, params]);
+    const rankable = (row: RelevanceKey): RankableEntry & { readonly rid: number } => ({
+      title: row[0],
+      numChapter: row[1],
+      status: row[2],
+      link: row[3],
+      rid: row[4],
+      site: '',
+      siteName: '',
+      tier: titleMatchTier(req.rawQ, row[0]),
+      canonical: canonicalTitle(row[0]),
+    });
+    // The ladder plus the rowid: a TOTAL order inside one catalog even if
+    // two rows shared a link, so the seek below lands on exactly one place.
+    const compare = (
+      x: RankableEntry & { readonly rid: number },
+      y: RankableEntry & { readonly rid: number },
+    ): number => compareRankedEntries(x, y) || x.rid - y.rid;
     let order: readonly number[] | undefined = this.relevanceOrders.get(key);
     if (order !== undefined) {
       // LRU touch: re-insert as the newest entry.
@@ -498,24 +585,9 @@ export class CatalogFileStore implements CatalogStore {
            ${withMatch ? 'FROM search_index s JOIN entry e ON e.rowid = s.rowid' : 'FROM entry e'}
            ${withMatch ? 'WHERE search_index MATCH ?' : 'WHERE 1=1'}${req.rowFilters.sql}`,
         )
-        .all(...params) as { rid: number; title: string | null; numchapter: number | null; status: string | null; link: string }[];
-      const ranked = keys.map((row) => {
-        const title: string = row.title ?? '';
-        return {
-          rid: row.rid,
-          entry: {
-            title,
-            numChapter: row.numchapter ?? 0,
-            status: row.status ?? '',
-            site: '',
-            siteName: '',
-            link: row.link,
-            tier: titleMatchTier(req.rawQ, title),
-            canonical: canonicalTitle(title),
-          },
-        };
-      });
-      ranked.sort((a, b): number => compareRankedEntries(a.entry, b.entry));
+        .all(...params) as RelevanceRow[];
+      const ranked = keys.map((row) => rankable(relevanceKeyOf(row)));
+      ranked.sort(compare);
       order = ranked.map((row): number => row.rid);
       this.relevanceOrders.set(key, order);
       this.relevanceOrderIds += order.length;
@@ -528,8 +600,40 @@ export class CatalogFileStore implements CatalogStore {
         this.relevanceOrders.delete(oldest);
       }
     }
-    const slice: readonly number[] = order.slice(req.offset, req.offset + req.limit);
-    const rows: CatalogRow[] =
+    // Keyset seek (story 59): the cursor carries the last row's ladder
+    // key, and the page starts at the first row ranked strictly after it
+    // — a binary search over the sorted rowids, reading each probe's sort
+    // fields by rowid (O(log matches) primary-key lookups). The seek
+    // never depends on the cached array's positions, so a cursor resumes
+    // at the same row after the cache evicted and re-sorted the stream.
+    // The cursor's position hint skips the search when the row is still
+    // where it was (the common case: same sorted stream) — verified by
+    // its rowid, never trusted blindly.
+    let start: number = req.offset;
+    const hint: number | undefined = req.seekHint;
+    if (req.seek !== undefined && hint !== undefined && order[hint] === req.seek[4]) {
+      start = hint + 1;
+    } else if (req.seek !== undefined) {
+      const after = rankable(req.seek);
+      const probe: Database.Statement = sidecar.db.prepare(
+        `SELECT e.rowid AS rid, e."title" AS title, e."numchapter" AS numchapter,
+                e."status" AS status, e."link" AS link FROM entry e WHERE e.rowid = ?`,
+      );
+      let lo = 0;
+      let hi: number = order.length;
+      while (lo < hi) {
+        const mid: number = (lo + hi) >>> 1;
+        const row = probe.get(order[mid]) as RelevanceRow | undefined;
+        if (row !== undefined && compare(rankable(relevanceKeyOf(row)), after) <= 0) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      start = lo;
+    }
+    const slice: readonly number[] = order.slice(start, start + req.limit);
+    const rows: (CatalogRow & { rid: number })[] =
       slice.length === 0
         ? []
         : (sidecar.db
@@ -541,15 +645,45 @@ export class CatalogFileStore implements CatalogStore {
                FROM entry e WHERE e.rowid IN (${slice.map((): string => '?').join(',')})`,
             )
             .all(...slice) as (CatalogRow & { rid: number })[]);
-    const byRowid = new Map<number, CatalogRow>(
-      (rows as (CatalogRow & { rid: number })[]).map((row): [number, CatalogRow] => [row.rid, row]),
+    const byRowid = new Map<number, CatalogRow & { rid: number }>(
+      rows.map((row): [number, CatalogRow & { rid: number }] => [row.rid, row]),
     );
-    const entries: CatalogEntry[] = slice
-      .map((rid): CatalogRow | undefined => byRowid.get(rid))
-      .filter((row): row is CatalogRow => row !== undefined)
-      .map(toEntry);
-    const page: CatalogPage = { entries, total: order.length };
-    return req.offset + req.limit < order.length ? { ...page, nextCursor: req.cursorFor(req.offset + req.limit) } : page;
+    const pageRows: (CatalogRow & { rid: number })[] = slice
+      .map((rid): (CatalogRow & { rid: number }) | undefined => byRowid.get(rid))
+      .filter((row): row is CatalogRow & { rid: number } => row !== undefined);
+    const page: CatalogPage = { entries: pageRows.map(toEntry), total: order.length };
+    const last: (CatalogRow & { rid: number }) | undefined = pageRows[pageRows.length - 1];
+    return start + req.limit < order.length && last !== undefined
+      ? { ...page, nextCursor: req.cursorFor(relevanceKeyOf(last), start + slice.indexOf(last.rid)) }
+      : page;
+  }
+
+  /** Match total for one (sidecar, query, filters): counted once, then
+   * served from a bounded cache (the sidecar sha keys it, so a rebuilt
+   * sidecar recounts; `newDays` keys by its resolved jdn bound). */
+  private cachedTotal(
+    catalogId: ModuleId,
+    sidecar: SidecarHandle,
+    fullMatch: string | undefined,
+    filters: SearchRowFilters,
+  ): number {
+    const rowFilters: { sql: string; params: readonly (string | number)[] } =
+      composeRowFilters(filters);
+    const key: string = JSON.stringify([catalogId, sidecar.dbSha, fullMatch ?? null, rowFilters.sql, rowFilters.params]);
+    const cached: number | undefined = this.totals.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const total: number = countMatches(sidecar.db, fullMatch, filters);
+    this.totals.set(key, total);
+    while (this.totals.size > TOTALS_CACHE_MAX) {
+      const oldest: string | undefined = this.totals.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.totals.delete(oldest);
+    }
+    return total;
   }
 
   /** Open the FTS sidecar for `catalogId`, rebuilding it (atomically,
@@ -558,7 +692,7 @@ export class CatalogFileStore implements CatalogStore {
   ensureSidecar(catalogId: ModuleId): SidecarHandle {
     const catalog: CatalogHandle = this.openCatalog(catalogId);
     const cached: SidecarHandle | undefined = this.sidecarHandles.get(catalogId);
-    if (cached !== undefined && cached.dbSha === catalog.dbSha) {
+    if (cached !== undefined && cached.dbSha === catalog.dbSha && cached.schema === SIDECAR_SCHEMA) {
       return cached;
     }
     if (cached !== undefined) {
@@ -600,7 +734,7 @@ export class CatalogFileStore implements CatalogStore {
       }
     }
     const db: Database.Database = new Database(finalPath);
-    return { db, dbSha: readSidecarSha(db) };
+    return { db, dbSha: readSidecarSha(db), schema: readSidecarMeta(db, 'schema') };
   }
 
   /** Current sidecar db_sha (`''` when absent) — opens transiently, no
@@ -675,7 +809,11 @@ function buildSidecar(
       "status" TEXT,
       "summary" TEXT,
       "numchapter" INTEGER,
-      "jdn" INTEGER
+      "jdn" INTEGER,
+      "sk" INTEGER GENERATED ALWAYS AS (
+        CASE WHEN typeof("jdn") IN ('integer', 'real') THEN -"jdn" ELSE ${String(SK_UNDATED)} END
+      ) STORED,
+      "ord" INTEGER NOT NULL
     );
     CREATE VIRTUAL TABLE search_index USING fts5(
       title, summary, genres, alttitles,
@@ -686,8 +824,8 @@ function buildSidecar(
   `);
   const insert: Database.Statement = db.prepare(
     `INSERT INTO entry (rowid, "link", "title", "alttitles", "authors", "artists",
-                        "genres", "status", "summary", "numchapter", "jdn")
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        "genres", "status", "summary", "numchapter", "jdn", "ord")
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const index: Database.Statement = db.prepare(
     `INSERT INTO search_index(rowid, title, summary, genres, alttitles)
@@ -726,11 +864,15 @@ function buildSidecar(
           row.summary,
           row.numchapter,
           row.jdn,
+          rowid,
         );
         index.run(rowid, row.title, row.summary, row.genres, row.alttitles);
       }
       db.prepare(`INSERT INTO meta (key, value) VALUES ('db_sha', ?)`).run(dbSha);
       db.prepare(`INSERT INTO meta (key, value) VALUES ('catalog_id', ?)`).run(catalogId);
+      db.prepare(`INSERT INTO meta (key, value) VALUES ('schema', ?)`).run(SIDECAR_SCHEMA);
+      // The filter-only seek index (story 59), built after the bulk load.
+      db.exec(`CREATE INDEX entry_latest ON entry ("sk", "ord")`);
     })();
   } finally {
     src.close();
@@ -738,10 +880,14 @@ function buildSidecar(
 }
 
 function readSidecarSha(db: Database.Database): string {
+  return readSidecarMeta(db, 'db_sha');
+}
+
+function readSidecarMeta(db: Database.Database, key: string): string {
   try {
     const row: { value: string } | undefined = db
-      .prepare(`SELECT value FROM meta WHERE key = 'db_sha'`)
-      .get() as { value: string } | undefined;
+      .prepare(`SELECT value FROM meta WHERE key = ?`)
+      .get(key) as { value: string } | undefined;
     return row === undefined ? '' : row.value;
   } catch {
     return '';
@@ -942,7 +1088,14 @@ interface OffsetCursor {
  */
 interface SearchCursor {
   q: string;
-  o: number;
+  /** Keyset: the order key + rowid of the last row served (story 59). */
+  k?: SeekKey;
+  /** Keyset on the relevance stream: the last row's ladder key (story 59). */
+  r?: RelevanceKey;
+  /** Its position in the sorted stream (a verified hint, see searchByRelevance). */
+  p?: number;
+  /** Pre-keyset cursors: the absolute offset of the next row. */
+  o?: number;
   /** Story 56: the relevance stream (absent = the default FTS rank order). */
   or?: 'relevance';
   g?: string;
@@ -954,6 +1107,41 @@ interface SearchCursor {
   ge?: string;
   gm?: 'all' | 'any';
   nd?: number;
+}
+
+/** [order key, rowid] — see CatalogFileStore.search. */
+type SeekKey = readonly [number, number];
+
+/**
+ * The relevance stream's seek key (story 56's ladder, story 59's
+ * keyset): the sort fields of the last row served — [title, numChapter,
+ * status, link, rowid]; tier and canonical title derive from the title
+ * and the query, exactly as the sort derives them.
+ */
+type RelevanceKey = readonly [string, number, string, string, number];
+
+interface RelevanceRow {
+  readonly rid: number;
+  readonly title: string | null;
+  readonly numchapter: number | null;
+  readonly status: string | null;
+  readonly link: string;
+}
+
+function relevanceKeyOf(row: RelevanceRow): RelevanceKey {
+  return [row.title ?? '', row.numchapter ?? 0, row.status ?? '', row.link, row.rid];
+}
+
+function isRelevanceKey(value: unknown): value is RelevanceKey {
+  return (
+    Array.isArray(value) &&
+    value.length === 5 &&
+    typeof value[0] === 'string' &&
+    typeof value[1] === 'number' &&
+    typeof value[2] === 'string' &&
+    typeof value[3] === 'string' &&
+    typeof value[4] === 'number'
+  );
 }
 
 /** Genres join separator (a char that never occurs in a genre name). */
@@ -970,12 +1158,12 @@ function encodeOffsetCursor(offset: number): string {
 
 function encodeSearchCursor(
   match: string,
-  offset: number,
+  seek: { readonly k: SeekKey } | { readonly r: RelevanceKey; readonly p: number },
   genre: string,
   filters: SearchRowFilters,
   order?: 'relevance',
 ): string {
-  const payload: SearchCursor = { q: match, o: offset };
+  const payload: SearchCursor = { q: match, ...('r' in seek ? { r: seek.r, p: seek.p } : { k: seek.k }) };
   if (order !== undefined) {
     payload.or = order;
   }
@@ -1012,7 +1200,19 @@ function encodeSearchCursor(
 interface DecodedSearchCursor {
   limit: number;
   offset: number;
+  /** Set for a keyset cursor: the page starts strictly after this key. */
+  seek?: SeekKey;
+  /** The same on the relevance stream. */
+  relevanceSeek?: RelevanceKey;
   cursor?: SearchCursor;
+}
+
+function isSeekKey(value: unknown): value is SeekKey {
+  return (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    value.every((n: unknown): boolean => typeof n === 'number' && Number.isFinite(n))
+  );
 }
 
 function decodeSearchCursor(query: CatalogSearchQuery): DecodedSearchCursor {
@@ -1026,6 +1226,15 @@ function decodeSearchCursor(query: CatalogSearchQuery): DecodedSearchCursor {
       payload = JSON.parse(Buffer.from(query.cursor, 'base64url').toString('utf8')) as SearchCursor;
     } catch {
       throw new Error('malformed cursor');
+    }
+    if (typeof payload !== 'object' || payload === null) {
+      throw new Error('malformed cursor');
+    }
+    if (isSeekKey(payload.k)) {
+      return { limit, offset: 0, seek: payload.k, cursor: payload };
+    }
+    if (isRelevanceKey(payload.r)) {
+      return { limit, offset: 0, relevanceSeek: payload.r, cursor: payload };
     }
     if (typeof payload.o !== 'number' || payload.o < 0) {
       throw new Error('malformed cursor');

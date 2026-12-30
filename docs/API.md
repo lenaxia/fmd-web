@@ -186,6 +186,14 @@ from its first page. Through 0.6.0 a long walk could serve rows again and
 repeat its cursor, so a script following it looped forever; cursors issued
 before 0.7 are a typed 400 — start the search again.
 
+A page deep in a walk costs about the same as the first page: each catalog
+resumes right after the last row it served instead of skipping past every row
+before it. Before 0.7 every page was slower than the one before it (about 2.5×
+slower by page 900), so a walk over a few hundred thousand matches took more
+than an hour. With `q`, each page still scores every match of each catalog,
+because relevance depends on the query, so a broad query (`q=the`) costs more
+per page than a narrow one at any depth.
+
 ```bash
 # walk every all-sites match, restarting once if the position goes stale
 CUR=; while :; do
