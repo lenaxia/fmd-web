@@ -9,12 +9,12 @@
  * Styling flows exclusively from the token layer (styles/tokens.css);
  * this file knows names, not colors.
  */
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { BookOpenText, Compass, Download as DownloadIcon, Heart, Inbox as InboxIcon, Moon, Search, Settings as SettingsIcon, Sun, TriangleAlert } from 'lucide-react';
 import { useBootstrapStatus, useTriage } from './api/hooks';
-import { navigate, parseHash, ROUTE_NAMES, type Route, type RouteName } from './router';
+import { parseHash, ROUTE_NAMES, type Route, type RouteName } from './router';
 import { useTheme } from './state/theme';
-import { requestSearchFocus } from './state/search-focus';
+import { bindShell, installGlobalShortcuts, markAppReady, type ShellBinding } from './state/global-shortcuts';
 import { beginVisit } from './state/last-visit';
 import { JobsActivityProvider, useJobsActivity, badgeLabel } from './state/jobs-activity';
 import { CommandPalette } from './components/palette/CommandPalette';
@@ -262,49 +262,17 @@ function PaletteButton(props: { readonly onOpen: () => void }): ReactElement {
 }
 
 /**
- * Global keyboard layer (search-first IA):
- * - '/' focuses the search-home input from ANYWHERE (except while
- *   typing in another control); if the home isn't the current route
- *   the shortcut navigates there first (back restores the context).
- * - Cmd/Ctrl+K toggles the command palette.
+ * Binds the shell's palette state to the global keyboard layer
+ * (state/global-shortcuts.ts — the listener itself is installed at
+ * module init in main.tsx, so a key pressed before this commit is not
+ * lost). A layout effect: the binding is live before the first paint.
  */
-function useGlobalShortcuts(props: {
-  readonly paletteOpen: boolean;
-  readonly onTogglePalette: () => void;
-  readonly isSearchHomeRoute: () => boolean;
-}): void {
-  const { paletteOpen, onTogglePalette, isSearchHomeRoute } = props;
-  useEffect((): (() => void) => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      const key: string = event.key;
-      if ((event.metaKey || event.ctrlKey) && (key === 'k' || key === 'K')) {
-        event.preventDefault();
-        onTogglePalette();
-        return;
-      }
-      if (key === '/' && !paletteOpen) {
-        const target: EventTarget | null = event.target;
-        const typing: boolean =
-          target instanceof HTMLElement &&
-          (target.tagName === 'INPUT' ||
-            target.tagName === 'TEXTAREA' ||
-            target.tagName === 'SELECT' ||
-            target.isContentEditable);
-        if (typing) {
-          return; // '/' is a literal character in another control
-        }
-        event.preventDefault();
-        if (!isSearchHomeRoute()) {
-          navigate('browse', {});
-        }
-        requestSearchFocus();
-      }
-    };
-    globalThis.window.addEventListener('keydown', onKeyDown);
-    return (): void => {
-      globalThis.window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [paletteOpen, onTogglePalette, isSearchHomeRoute]);
+function useGlobalShortcuts(props: ShellBinding): void {
+  const { paletteOpen, onTogglePalette } = props;
+  useLayoutEffect((): (() => void) => {
+    installGlobalShortcuts(globalThis.window);
+    return bindShell({ paletteOpen, onTogglePalette });
+  }, [paletteOpen, onTogglePalette]);
 }
 
 export function App(): ReactElement {
@@ -323,15 +291,22 @@ export function App(): ReactElement {
 
 function AppShell(): ReactElement {
   const [route, setRoute] = useState<Route>(parseHash(globalThis.location.hash));
+  const renderedHash = useRef<string>(globalThis.location.hash);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const { activeCount, completionDot, clearCompletionDot } = useJobsActivity();
   const attentionCount = useAttentionCount();
 
   useEffect((): (() => void) => {
     const onHashChange = (): void => {
+      renderedHash.current = globalThis.location.hash;
       setRoute(parseHash(globalThis.location.hash));
     };
     globalThis.addEventListener('hashchange', onHashChange);
+    // A '/' pressed before the first commit navigates by hash before
+    // this listener exists: resync if the hash moved since the render.
+    if (globalThis.location.hash !== renderedHash.current) {
+      onHashChange();
+    }
     return (): void => {
       globalThis.removeEventListener('hashchange', onHashChange);
     };
@@ -345,30 +320,14 @@ function AppShell(): ReactElement {
     }
   }, [route.name, completionDot, clearCompletionDot]);
 
-  // '/' targets the search home only when it is (or will be) the
-  // active view — the site entries view, the picker (?sites=) and the
-  // parity union view (?allsites=) are site-first states that the
-  // shortcut deliberately leaves (back restores them).
-  const isSearchHomeRoute = useCallback((): boolean => {
-    const current: Route = parseHash(globalThis.location.hash);
-    return (
-      current.name === 'browse' &&
-      current.query['site'] === undefined &&
-      current.query['catalog'] === undefined &&
-      current.query['allsites'] === undefined &&
-      current.query['sites'] === undefined
-    );
-  }, []);
-
   const togglePalette = useCallback((): void => {
     setPaletteOpen((open): boolean => !open);
   }, []);
 
-  useGlobalShortcuts({
-    paletteOpen,
-    onTogglePalette: togglePalette,
-    isSearchHomeRoute,
-  });
+  useGlobalShortcuts({ paletteOpen, onTogglePalette: togglePalette });
+
+  // The deterministic "shell is interactive" signal (e2e waits on it).
+  useEffect((): (() => void) => markAppReady(globalThis.document), []);
 
   return (
     <div className="flex min-h-screen flex-col">
