@@ -8,6 +8,7 @@
  * palette arm channel (armPasteUrl consumed at mount auto-resolves).
  */
 import { fireEvent, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { PasteUrlAdd } from '../src/components/catalog/PasteUrlAdd';
 import { armPasteUrl, normalizePastedUrl } from '../src/state/paste-url-arm';
@@ -336,5 +337,51 @@ describe('PasteUrlAdd — paste-URL front door', (): void => {
     expect(screen.getByLabelText('Add by URL')).toHaveValue('https://fixtures.example/manga/alpha');
     // Exactly-once: a second mount (no new arm) resolves nothing.
     expect(screen.queryByTestId('paste-url-error')).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * Story 61 (PR #23 review carry-over, WCAG 2.4.3): the Preview button is
+ * disabled while the URL resolves, which in a browser drops its focus to
+ * <body>, so the next Tab restarted at the skip link. The resolved
+ * preview takes focus at its title (Tab then reaches Follow); a failed
+ * resolve puts focus back in the field.
+ */
+describe('PasteUrlAdd — focus after Preview (story 61)', (): void => {
+  beforeEach((): void => {
+    globalThis.location.hash = '';
+  });
+
+  it('moves focus to the preview title, and Tab from there reaches Follow', async (): Promise<void> => {
+    const { fetch } = mockFetch([infoRoute, modulesRoute, emptyFavoritesRoute]);
+    const screen = renderWithProviders(<PasteUrlAdd />, { fetch });
+    await userEvent.type(screen.getByLabelText('Add by URL'), 'https://fixtures.example/manga/alpha');
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    const title = await screen.findByTestId('paste-url-title');
+    await waitFor((): void => {
+      expect(document.activeElement).toBe(title);
+    });
+    expect(title).toHaveTextContent('Alpha Quest');
+    await userEvent.tab();
+    expect(document.activeElement).toBe(screen.getByTestId('paste-url-follow'));
+  });
+
+  it('a failed resolve returns focus that was lost to <body> to the URL field', async (): Promise<void> => {
+    const noMatch = route('POST', '/api/info', (): MockRouteResult => ({
+      status: 400,
+      body: { error: { code: 'no_site_match', message: 'no site matches this URL' } },
+    }));
+    const { fetch } = mockFetch([noMatch, modulesRoute, emptyFavoritesRoute]);
+    const screen = renderWithProviders(<PasteUrlAdd />, { fetch });
+    fireEvent.change(screen.getByLabelText('Add by URL'), {
+      target: { value: 'https://nowhere.example/manga/x' },
+    });
+    // fireEvent.click does not focus: focus is on <body>, as it is in a
+    // browser once the clicked button turns disabled.
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    await screen.findByTestId('paste-url-error');
+    await waitFor((): void => {
+      expect(document.activeElement).toBe(screen.getByLabelText('Add by URL'));
+    });
   });
 });

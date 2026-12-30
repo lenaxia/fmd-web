@@ -51,11 +51,16 @@ export function PasteUrlAdd(): ReactElement {
   const [error, setError] = useState<ResolveError | undefined>(undefined);
   const [outcome, setOutcome] = useState<'added' | 'added-auto' | 'exists' | undefined>(undefined);
   // The resolved preview is brought into view: on a phone it rendered
-  // below the fold with focus left on <body> (story 28).
+  // below the fold with focus left on <body> (story 28). Focus moves to
+  // its title: the Preview button was disabled while resolving, which
+  // dropped focus to <body>, so the next Tab restarted at the skip link
+  // (WCAG 2.4.3, story 61). From the title, Tab reaches Follow.
   const previewRef = useRef<HTMLDivElement>(null);
+  const previewTitleRef = useRef<HTMLHeadingElement>(null);
   useEffect((): void => {
     if (preview !== undefined) {
       previewRef.current?.scrollIntoView?.({ block: 'nearest', behavior: motionSafeScrollBehavior() });
+      previewTitleRef.current?.focus({ preventScroll: true });
     }
   }, [preview]);
 
@@ -91,6 +96,11 @@ export function PasteUrlAdd(): ReactElement {
         setError({ code: 'internal_error', message: err.message });
       } else {
         setError({ code: 'internal_error', message: 'resolving the URL failed' });
+      }
+      // The alert is announced; focus that the disabled Preview button
+      // dropped goes back to the field, where the fix is typed.
+      if (document.activeElement === null || document.activeElement === document.body) {
+        document.getElementById('paste-url-input')?.focus();
       }
     }
   };
@@ -296,7 +306,14 @@ export function PasteUrlAdd(): ReactElement {
               className="size-24"
             />
             <div className="min-w-0 flex-1">
-              <h3 className="truncate text-base font-semibold">{preview.title}</h3>
+              <h3
+                ref={previewTitleRef}
+                tabIndex={-1}
+                className="truncate text-base font-semibold outline-none"
+                data-testid="paste-url-title"
+              >
+                {preview.title}
+              </h3>
               <div className="mt-1 flex flex-wrap items-center gap-2">
                 {siteName !== undefined ? <WebsiteBadge siteName={siteName} siteId={preview.moduleId} /> : null}
                 <span className="text-xs text-muted-foreground">
