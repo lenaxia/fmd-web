@@ -1572,6 +1572,11 @@ export interface LaneBootGate {
   readonly onHold?: () => void;
   /** Told once when the gate opens after having held. */
   readonly onOpen?: () => void;
+  /**
+   * `ready()` threw: told once per streak of throwing polls (the gate
+   * keeps polling as not-ready), so a gate that never opens says why.
+   */
+  readonly onReadyError?: (error: unknown) => void;
 }
 
 /** Exported for the gate's own tests; the runtime builds it via {@link startDownloadLane}. */
@@ -1579,6 +1584,7 @@ export class BootGatedLaneRunner extends LaneRunner {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
   private held = false;
+  private readyFailing = false;
 
   public constructor(
     queue: JobQueue,
@@ -1598,8 +1604,17 @@ export class BootGatedLaneRunner extends LaneRunner {
     let ready = false;
     try {
       ready = this.gate.ready();
-    } catch {
+      this.readyFailing = false;
+    } catch (error: unknown) {
       ready = false;
+      if (!this.readyFailing) {
+        this.readyFailing = true;
+        try {
+          this.gate.onReadyError?.(error);
+        } catch {
+          // a log hook never blocks the lane
+        }
+      }
     }
     if (ready) {
       if (this.held) {

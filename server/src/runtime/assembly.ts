@@ -1574,6 +1574,12 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     onOpen: (): void => {
       logger.info('download lane: module registry ready — claiming queued jobs', { event: 'download_lane_open' });
     },
+    onReadyError: (error): void => {
+      logger.warn(
+        `download lane: the registry readiness check failed: ${error instanceof Error ? error.message : String(error)} — still waiting (logged once per streak)`,
+        { event: 'download_lane_ready_error' },
+      );
+    },
   });
   // [check-races] The one-time repair of rows earlier versions burned
   // that way (preboot-requeue.ts): runs at the first registry boot with
@@ -1697,7 +1703,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // (app_settings kv) seed the interval + the startup-sweep gate; PUT
   // /api/settings/favorites applies live through the same sink.
   const FAVORITES_SETTINGS_KEY = 'favorites.scheduler';
-  const favoritesSettingsSeed = readFavoritesSettings(libraryStore, config.favoriteIntervalMs);
+  const favoritesSettingsSeed = readFavoritesSettings(libraryStore, config.favoriteIntervalMs, log);
   const favoritesScheduler = new FavoriteScheduler({
     // Disabled favorites are never auto-checked (FMD2 Enabled=False rows
     // stay untouched until re-enabled; manual check-now still works).
@@ -2141,11 +2147,25 @@ function toCatalogOutcome(result: {
  * /api/settings/favorites). Absent/corrupt rows fall back to the env
  * config (FMD_FAVORITE_INTERVAL_MS) with the startup sweep on — the
  * pre-settings behavior.
+ *
+ * The env value is in ms but the setting is whole minutes: a value under
+ * the 1-minute minimum is clamped to 1 minute with a startup warning. It
+ * used to round to 0 below 30 s, which is "scheduled checks off".
  */
 function readFavoritesSettings(
   store: { getSetting(key: string): string | undefined },
   envIntervalMs: number,
+  log: (message: string) => void,
 ): { intervalMinutes: number; checkAtStartup: boolean } {
+  const envMinutes = (): number => {
+    if (envIntervalMs < 60_000) {
+      log(
+        `favorites: warning: FMD_FAVORITE_INTERVAL_MS=${String(envIntervalMs)} is below the 1 min minimum — using 1 min`,
+      );
+      return 1;
+    }
+    return Math.round(envIntervalMs / 60_000);
+  };
   const raw = store.getSetting('favorites.scheduler');
   if (raw !== undefined) {
     try {
@@ -2156,7 +2176,7 @@ function readFavoritesSettings(
         parsed.intervalMinutes >= 0 &&
         parsed.intervalMinutes <= 20160
           ? parsed.intervalMinutes
-          : Math.round(envIntervalMs / 60_000);
+          : envMinutes();
       const checkAtStartup =
         typeof parsed.checkAtStartup === 'boolean' ? parsed.checkAtStartup : true;
       return { intervalMinutes, checkAtStartup };
@@ -2164,7 +2184,7 @@ function readFavoritesSettings(
       // corrupt row → env defaults
     }
   }
-  return { intervalMinutes: Math.round(envIntervalMs / 60_000), checkAtStartup: true };
+  return { intervalMinutes: envMinutes(), checkAtStartup: true };
 }
 
 // ── [parity-sweep] app_settings seed helpers ─────────────────────────

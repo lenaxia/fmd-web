@@ -57,4 +57,42 @@ describe('BootGatedLaneRunner — throwing gate seams never strand the lane (sto
     expect(started).toHaveBeenCalledTimes(1);
     await runner.stop();
   });
+
+  it('a ready() that keeps throwing is told once per streak, never once per poll (story 75)', async (): Promise<void> => {
+    const started = vi.spyOn(LaneRunner.prototype, 'start').mockImplementation((): void => undefined);
+    // throw ×3, not ready, throw ×2, ready
+    const script: Array<boolean | Error> = [
+      new Error('a'),
+      new Error('b'),
+      new Error('c'),
+      false,
+      new Error('d'),
+      new Error('e'),
+      true,
+    ];
+    let polls = 0;
+    const errors: string[] = [];
+    const runner = new BootGatedLaneRunner(harness.queue, { lanes: {} }, {
+      ready: (): boolean => {
+        const step = script[Math.min(polls, script.length - 1)];
+        polls += 1;
+        if (step instanceof Error) {
+          throw step;
+        }
+        return step === true;
+      },
+      pollMs: 1,
+      onReadyError: (error): void => {
+        errors.push((error as Error).message);
+        throw new Error('log sink EPIPE');
+      },
+    });
+    runner.start();
+    for (let i = 0; i < 200 && started.mock.calls.length === 0; i += 1) {
+      await sleep(5);
+    }
+    expect(started).toHaveBeenCalledTimes(1);
+    expect(errors).toEqual(['a', 'd']);
+    await runner.stop();
+  });
 });

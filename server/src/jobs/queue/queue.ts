@@ -931,6 +931,38 @@ export class LaneStallError extends Error {
 /** Default grace a stalled handler gets to unwind after its abort. */
 export const DEFAULT_LANE_STALL_GRACE_MS = 30_000;
 
+/** One armed lane-watchdog timer. */
+export interface LaneTimer {
+  /** Restart the countdown (a progress tick). */
+  refresh(): void;
+  clear(): void;
+}
+
+/**
+ * The lane watchdog's timers: `stall` (no progress for `stallTimeoutMs`)
+ * and `grace` (the aborted handler's unwind window). The default is an
+ * unref'd `setTimeout`; tests inject manual timers so a stall fires on
+ * an event, never on a wall-clock race with a loaded machine.
+ */
+export interface LaneTimers {
+  start(kind: 'stall' | 'grace', ms: number, fire: () => void, job: QueueJob): LaneTimer;
+}
+
+const systemLaneTimers: LaneTimers = {
+  start: (_kind, ms, fire): LaneTimer => {
+    const timer = setTimeout(fire, ms);
+    timer.unref();
+    return {
+      refresh: (): void => {
+        timer.refresh();
+      },
+      clear: (): void => {
+        clearTimeout(timer);
+      },
+    };
+  },
+};
+
 export interface LaneRunnerLaneOptions {
   /** Concurrent in-flight jobs for THIS lane only (§4 independence). */
   readonly concurrency: number;
@@ -953,6 +985,8 @@ export interface LaneRunnerLaneOptions {
 
 export interface LaneRunnerOptions {
   readonly clock?: SyncClock;
+  /** The stall watchdog's timers (default: unref'd setTimeout). */
+  readonly laneTimers?: LaneTimers;
   readonly lanes: Partial<Record<LaneId, LaneRunnerLaneOptions>>;
   /** Total claims allowed per job before `retry` exhausts (default 3). */
   readonly maxAttempts?: number;
@@ -989,6 +1023,7 @@ function messageOf(cause: unknown): string {
 export class LaneRunner {
   private readonly queue: JobQueue;
   private readonly clock: SyncClock;
+  private readonly laneTimers: LaneTimers;
   private readonly lanes: Partial<Record<LaneId, LaneRunnerLaneOptions>>;
   private readonly maxAttempts: number;
   private readonly retryBackoff: RetryBackoffPolicy;
@@ -1003,6 +1038,7 @@ export class LaneRunner {
   public constructor(queue: JobQueue, opts: LaneRunnerOptions) {
     this.queue = queue;
     this.clock = opts.clock ?? systemClock;
+    this.laneTimers = opts.laneTimers ?? systemLaneTimers;
     this.lanes = opts.lanes;
     this.maxAttempts = opts.maxAttempts ?? 3;
     this.retryBackoff = resolveRetryBackoffPolicy(opts.retryBackoff);
@@ -1140,14 +1176,13 @@ export class LaneRunner {
     const stallMs = laneOpts.stallTimeoutMs ?? 0;
     const controller = new AbortController();
     let fenced = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: LaneTimer | undefined;
     let fireStall: () => void = (): void => undefined;
     const stalled = new Promise<'stalled'>((resolve) => {
       fireStall = (): void => resolve('stalled');
     });
     if (stallMs > 0) {
-      timer = setTimeout(fireStall, stallMs);
-      timer.unref();
+      timer = this.laneTimers.start('stall', stallMs, fireStall, job);
     }
     const ctx: LaneHandlerContext = {
       setProgress: (progress: JobProgress): void => {
@@ -1176,7 +1211,7 @@ export class LaneRunner {
     try {
       first = await Promise.race([settled, stalled]);
     } finally {
-      clearTimeout(timer);
+      timer?.clear();
     }
     if (first !== 'stalled') {
       if ('error' in first) {
@@ -1188,13 +1223,20 @@ export class LaneRunner {
     const reason = new LaneStallError(stallMs);
     this.log(`lane ${lane}: job ${job.id}: ${reason.message} — aborting the handler`);
     controller.abort(reason);
-    let grace: ReturnType<typeof setTimeout> | undefined;
+    let fireGrace: () => void = (): void => undefined;
     const graceOver = new Promise<'grace'>((resolve) => {
-      grace = setTimeout((): void => resolve('grace'), laneOpts.stallGraceMs ?? DEFAULT_LANE_STALL_GRACE_MS);
-      grace.unref();
+      fireGrace = (): void => resolve('grace');
     });
+    const grace = this.laneTimers.start(
+      'grace',
+      laneOpts.stallGraceMs ?? DEFAULT_LANE_STALL_GRACE_MS,
+      (): void => {
+        fireGrace();
+      },
+      job,
+    );
     const unwound = await Promise.race([settled.then((): 'unwound' => 'unwound'), graceOver]);
-    clearTimeout(grace);
+    grace.clear();
     if (unwound === 'grace') {
       this.log(`lane ${lane}: job ${job.id}: the aborted handler did not settle in time — slot freed, its outcome will be dropped`);
     }

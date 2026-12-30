@@ -88,7 +88,12 @@ function onKeyDown(event: KeyboardEvent): void {
   }
 }
 
-/** Idempotent: one listener per window, attached synchronously. */
+/**
+ * Idempotent: one listener per window, attached synchronously. It lives
+ * for the life of the page: unmounting the shell only unbinds the shell,
+ * so '/' still writes `#/browse` afterwards. That is intended for the SPA
+ * root; a test that needs a clean slate calls resetGlobalShortcutsForTest.
+ */
 export function installGlobalShortcuts(win: Window): void {
   if (installedOn === win) {
     return;
