@@ -10,7 +10,7 @@
  *   # review the fixture diff in the PR, commit alongside the change
  */
 import { test, expect, type Page } from '@playwright/test';
-import { CATALOG_ID, MODULE_ID, installMockApi, module as fixtureModule, type ModuleSummaryT } from './fixtures';
+import { CATALOG_ID, MODULE_ID, info as infoFixture, installMockApi, module as fixtureModule, type ModuleSummaryT } from './fixtures';
 
 type PageName = 'browse' | 'manga' | 'downloads' | 'favorites' | 'library' | 'settings';
 type ThemeName = 'dark' | 'light';
@@ -65,6 +65,57 @@ async function installSettingsMirrorRegistry(page: Page): Promise<void> {
   await page.route(/^https?:\/\/[^/]+\/api\/modules$/, (route): void => {
     void route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ modules, count: modules.length }) });
   });
+}
+
+/**
+ * [story 62] The manga fixtures carry EVERY file-state badge (v0.7.0
+ * audit GAP 1, PR #46 review): chapter 2 downloaded, chapter 3 missing
+ * (both on the downloaded row's tint), and in the Files section the
+ * downloaded, missing and orphan badges. Registered after
+ * installMockApi so it takes precedence (LIFO); only the manga page
+ * reads these routes. Fixed dates only, except the header's verifiedAt,
+ * which keeps the mock's fixed offset ("Verified 2 h ago").
+ */
+async function installMangaBadgeStates(page: Page): Promise<void> {
+  const links = ['/manga/alpha/ch-1', '/manga/alpha/ch-2', '/manga/alpha/ch-3'];
+  await page.route(/^https?:\/\/[^/]+\/api\/info$/, (route): void => {
+    void route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...infoFixture,
+        chapterLinks: links,
+        chapterNames: ['Chapter 1: The Beginning', 'Chapter 2: The Middle', 'Chapter 3: The Finale'],
+        numChapter: 3,
+        downloaded: [links[1], links[2]],
+      }),
+    });
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/library\/title-files/, (route): void => {
+    const at = '2026-11-19T00:00:00.000Z';
+    void route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        moduleId: MODULE_ID,
+        url: 'https://fixtures.example/manga/alpha',
+        verifiedAt: new Date(Date.now() - 2 * 60 * 60_000).toISOString(),
+        files: [
+          { id: '102', chapterLink: links[1], fileName: 'Chapter 2 The Middle.cbz', path: 'Alpha Quest/Chapter 2 The Middle.cbz', bytes: 2048, mtime: at, state: 'downloaded', verifiedAt: at },
+          { id: '103', chapterLink: links[2], fileName: 'Chapter 3 The Finale.cbz', path: 'Alpha Quest/Chapter 3 The Finale.cbz', state: 'missing', verifiedAt: at },
+        ],
+        orphans: [{ path: 'Alpha Quest/untracked-legacy.cbz', absolutePath: '/srv/fmd/library/Alpha Quest/untracked-legacy.cbz', bytes: 512, mtime: at }],
+      }),
+    });
+  });
+}
+
+async function expectMangaBadgeStates(page: Page): Promise<void> {
+  await expect(page.locator('.chapter-list [data-state="downloaded"]')).toBeVisible();
+  await expect(page.locator('.chapter-list [data-state="missing"]')).toBeVisible();
+  for (const state of ['downloaded', 'missing', 'orphan']) {
+    await expect(page.locator(`.files-row .file-state-badge[data-state="${state}"]`)).toBeVisible();
+  }
 }
 
 test.beforeEach(async ({ page }: { page: Page }): Promise<void> => {
@@ -146,9 +197,15 @@ for (const theme of ['dark', 'light'] as const satisfies readonly ThemeName[]) {
         if (name === 'settings') {
           await installSettingsMirrorRegistry(page);
         }
+        if (name === 'manga') {
+          await installMangaBadgeStates(page);
+        }
 
         await gotoPage(page, name);
         await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /^.*\bdark\b.*$/ : /^.*\blight\b.*$/);
+        if (name === 'manga') {
+          await expectMangaBadgeStates(page);
+        }
 
         await expect(page).toHaveScreenshot(`${name}-${theme}.png`, {
           fullPage: true,
@@ -182,9 +239,15 @@ for (const theme of ['dark', 'light'] as const satisfies readonly ThemeName[]) {
         if (name === 'settings') {
           await installSettingsMirrorRegistry(page);
         }
+        if (name === 'manga') {
+          await installMangaBadgeStates(page);
+        }
 
         await gotoPage(page, name);
         await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /^.*\bdark\b.*$/ : /^.*\blight\b.*$/);
+        if (name === 'manga') {
+          await expectMangaBadgeStates(page);
+        }
         // The bottom-nav shell IS part of every mobile fixture.
         await expect(page.getByTestId('bottom-nav')).toBeVisible();
 

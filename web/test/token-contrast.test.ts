@@ -9,7 +9,8 @@
  *  2. tinted pairs: accent text on its own `/5`–`/15` tint, composited
  *     over the surface below (Tailwind's `/NN` is alpha, painted over the
  *     backdrop); the manga page's file-state badges are also measured
- *     tint-on-tint, on the downloaded row's own tint (stackedPairs);
+ *     and EVERY translucent fill in web/src is swept with its text, tint
+ *     on tint inside tinted rows (tintFailures);
  *  3. the DIM state: the shared DIMMED class (patterns/dim.ts) and every
  *     opacity-dimmed text container in web/src. Opacity multiplies EVERY
  *     color in the subtree against the backdrop, so each pair above is
@@ -94,6 +95,8 @@ interface Pair {
   readonly bg: string;
   readonly alpha?: number;
   readonly under?: string;
+  /** Text alpha (`text-X/NN`), painted over the fill. */
+  readonly fgAlpha?: number;
   /** A tint between `under` and the `bg` tint (a badge on a tinted row). */
   readonly row?: Tint;
 }
@@ -112,6 +115,8 @@ function pairs(): Pair[] {
   for (const state of ['queued', 'running', 'retry', 'done', 'failed', 'cancelled']) {
     out.push({ fg: `state-${state}-foreground`, bg: `state-${state}` });
   }
+  // The inactive tab's alpha text (ui/tabs.tsx `text-foreground/60`, light; dark uses muted-foreground).
+  out.push({ fg: 'foreground', fgAlpha: 0.6, bg: 'muted' }, { fg: 'foreground', fgAlpha: 0.6, bg: 'background' });
   // Hover fills (`hover:bg-primary/90`, `hover:bg-destructive/90`).
   for (const fill of ['primary', 'destructive']) {
     for (const under of ['background', 'card']) {
@@ -138,47 +143,174 @@ interface Tint {
   readonly alpha: number;
 }
 
-/**
- * Tint on tint (v0.7.0 audit GAP 1): the manga page paints each file-state
- * badge (`bg-X/NN text-X`) on the downloaded chapter row's own tint, so the
- * badge fill is badge tint over row tint over the page. Read from
- * MangaPage.tsx so the measured pair is the rendered one. The old
- * `bg-destructive/15` "missing" badge measured 4.27:1 there (light).
- */
-function chapterRowStack(): { row: Tint; badges: Tint[] } {
-  const source = readFileSync(join(webRoot, 'src', 'pages', 'MangaPage.tsx'), 'utf8');
-  const row = /isDownloaded && 'bg-([a-z-]+)\/(\d+)'/.exec(source);
-  if (row === null || !source.includes('hover:bg-surface-hover')) {
-    throw new Error('MangaPage.tsx: chapter row tint / hover fill not found');
-  }
-  const badges = [...source.matchAll(/bg-([a-z-]+)\/(\d+) text-\1(?![\w/-])/g)].map(
-    (m): Tint => ({ token: m[1] ?? '', alpha: Number(m[2]) / 100 }),
-  );
-  if (!badges.some((b): boolean => b.token === 'primary') || !badges.some((b): boolean => b.token === 'destructive')) {
-    throw new Error('MangaPage.tsx: downloaded / missing badge tints not found');
-  }
-  return { row: { token: row[1] ?? '', alpha: Number(row[2]) / 100 }, badges };
-}
-
-function stackedPairs(): Pair[] {
-  const { row, badges } = chapterRowStack();
-  const out: Pair[] = [];
-  for (const badge of badges) {
-    for (const under of ['background', 'card']) {
-      // plain row, downloaded (tinted) row
-      out.push({ fg: badge.token, bg: badge.token, alpha: badge.alpha, under });
-      out.push({ fg: badge.token, bg: badge.token, alpha: badge.alpha, under, row });
-    }
-    // a hovered (or, on touch, last-tapped) row: the hover fill replaces the row tint
-    out.push({ fg: badge.token, bg: badge.token, alpha: badge.alpha, under: 'surface-hover' });
+/** Tailwind's palette (`amber-600`…), for the few palette colors web/src paints. */
+const PALETTE: Map<string, Rgb> = ((): Map<string, Rgb> => {
+  const theme = readFileSync(join(webRoot, '..', 'node_modules', 'tailwindcss', 'theme.css'), 'utf8');
+  const out = new Map<string, Rgb>([
+    ['black', [0, 0, 0]],
+    ['white', [1, 1, 1]],
+  ]);
+  for (const m of theme.matchAll(/--color-([a-z]+-\d+):\s*oklch\(([\d.]+)%\s+([\d.]+)\s+([\d.]+)\)/g)) {
+    out.set(m[1] ?? '', oklchToLinearSrgb(Number(m[2]) / 100, Number(m[3]), Number(m[4])));
   }
   return out;
+})();
+
+/**
+ * Tint sweep (v0.7.0 audit GAP 1 + PR #46 review): EVERY translucent fill
+ * (`bg-X/NN`, any variant prefix) in a web/src .tsx string literal,
+ * vendored ui/ included, measured with the text it carries in both themes
+ * on every surface it can sit on, hover fill included. A fill's text is
+ * the `text-X` colors of the same literal (`dark:text-X` for dark); a
+ * fill whose literal names no text color carries whatever its children
+ * use, so every accent/body text token is checked on it. Tint on tint:
+ * fills inside a TINTED ROW (TINTED_ROWS) are also measured on the row's
+ * tint. A row's hover fill (`hover:bg-surface-hover`) replaces its tint,
+ * so the hovered case is the plain surface-hover backdrop.
+ *
+ * The audit's case: the manga page's "missing" chapter badge,
+ * `bg-destructive/15` on the downloaded row's `bg-primary/5`, 4.27:1
+ * (light). The review's: the Files section orphan badge,
+ * `bg-amber-500/15 text-amber-600`, 2.75:1 (light).
+ */
+const PLAIN_BACKDROPS = ['background', 'card', 'popover'] as const;
+const INHERITED_TEXT = ['foreground', 'muted-foreground', 'primary', 'destructive', 'success'] as const;
+
+/**
+ * Files whose fills render inside list rows: measured on the row's hover
+ * fill too, and (tint on tint) on the row's own tints.
+ */
+const TINTED_ROWS: readonly { readonly file: string; readonly tints: readonly string[] }[] = [
+  { file: 'pages/MangaPage.tsx', tints: ['primary/5'] }, // the downloaded chapter row
+  { file: 'components/catalog/CatalogEntryRow.tsx', tints: ['primary/5', 'success/5'] }, // new / completed entries
+  { file: 'components/library/FileStateBadge.tsx', tints: [] }, // Library and Files section rows (untinted)
+];
+
+/** Fills that never carry text (scrims, tracks, handles): exempt, pinned so a stale entry fails. */
+const TEXTLESS_FILLS: readonly { readonly file: string; readonly fill: string; readonly why: string }[] = [
+  { file: 'components/favorites/NewChaptersSheet.tsx', fill: 'muted-foreground/40', why: 'aria-hidden drag handle' },
+  { file: 'components/ui/sheet.tsx', fill: 'black/50', why: 'overlay scrim' },
+  { file: 'components/ui/dialog.tsx', fill: 'black/50', why: 'overlay scrim' },
+  { file: 'components/ui/progress.tsx', fill: 'primary/20', why: 'progress track' },
+];
+
+/** Fills painted on a solid fill rather than a surface, with the text they carry there. */
+const FILL_CONTEXTS: readonly { readonly file: string; readonly fill: string; readonly on: string; readonly text: readonly string[] }[] = [
+  // the step number chip inside the active (solid primary) onboarding step
+  { file: 'components/onboarding/OnboardingFlow.tsx', fill: 'primary-foreground/20', on: 'primary', text: ['primary-foreground'] },
+];
+
+interface TintUse {
+  readonly file: string;
+  readonly line: number;
+  readonly fill: Tint;
+  /** Only the dark theme paints it (`dark:` variant). */
+  readonly darkOnly: boolean;
+  readonly text: Record<Theme, readonly { token: string; alpha: number }[]>;
+}
+
+function colorKnown(name: string): boolean {
+  return THEMES.dark.has(name) || PALETTE.has(name);
+}
+
+function variantsOf(prefix: string): { dark: boolean; state: string[] } {
+  const parts = prefix.split(':').filter((v): boolean => v !== '');
+  return { dark: parts.includes('dark'), state: parts.filter((v): boolean => v !== 'dark') };
+}
+
+function tintUses(): TintUse[] {
+  const out: TintUse[] = [];
+  for (const source of tsxSources()) {
+    if (!source.file.endsWith('.tsx')) {
+      continue;
+    }
+    source.text.split('\n').forEach((text, index): void => {
+      if (/^\s*(\*|\/\/|\/\*)/.test(text)) {
+        return;
+      }
+      for (const lit of text.matchAll(/'([^']*)'|"([^"]*)"|`([^`]*)`/g)) {
+        const str = lit[1] ?? lit[2] ?? lit[3] ?? '';
+        const textClasses = [...str.matchAll(/(?<=^|\s)((?:[^\s:]+:)*)text-(?:\(--)?([a-z]+(?:-[a-z]+)*?(?:-\d+)?)\)?(?:\/(\d+))?(?=\s|$|!)/g)]
+          .filter((t): boolean => colorKnown(t[2] ?? ''))
+          .map((t) => ({ variants: variantsOf(t[1] ?? ''), color: { token: t[2] ?? '', alpha: t[3] !== undefined ? Number(t[3]) / 100 : 1 } }));
+        for (const m of str.matchAll(/(?<=^|\s)((?:[^\s:]+:)*)bg-([a-z]+(?:-[a-z]+)*?(?:-\d+)?)\/(\d+)(?=\s|$|!)/g)) {
+          const token = m[2] ?? '';
+          if (!colorKnown(token)) {
+            throw new Error(`${source.file}:${String(index + 1)}: bg-${token}/${m[3] ?? ''} is not a token or palette color`);
+          }
+          // A text class applies to this fill when its state variants
+          // (hover:, data-[…]:, selection: …) are all on the fill too:
+          // `data-[state=checked]:text-X` never paints on the unchecked fill.
+          const fillVariants = variantsOf(m[1] ?? '');
+          const texts: Record<Theme, { token: string; alpha: number }[]> = { dark: [], light: [] };
+          for (const t of textClasses) {
+            if (t.variants.state.every((v): boolean => fillVariants.state.includes(v))) {
+              (t.variants.dark ? texts.dark : texts.light).push(t.color);
+            }
+          }
+          out.push({
+            file: source.file,
+            line: index + 1,
+            fill: { token, alpha: Number(m[3]) / 100 },
+            darkOnly: fillVariants.dark,
+            text: { light: texts.light, dark: texts.dark.length > 0 ? texts.dark : texts.light },
+          });
+        }
+      }
+    });
+  }
+  return out;
+}
+
+const fillName = (t: Tint): string => `${t.token}/${String(Math.round(t.alpha * 100))}`;
+
+function tintFailures(theme: Theme): string[] {
+  const failing: string[] = [];
+  const rowFill = (u: TintUse): boolean =>
+    TINTED_ROWS.some((r): boolean => r.file === u.file && r.tints.includes(fillName(u.fill)));
+  for (const use of tintUses()) {
+    if (use.darkOnly && theme === 'light') {
+      continue;
+    }
+    if (TEXTLESS_FILLS.some((x): boolean => x.file === use.file && x.fill === fillName(use.fill))) {
+      continue;
+    }
+    const context = FILL_CONTEXTS.find((x): boolean => x.file === use.file && x.fill === fillName(use.fill));
+    const row = TINTED_ROWS.find((r): boolean => r.file === use.file);
+    const rows: (Tint | undefined)[] = [undefined];
+    const backdrops: string[] =
+      context !== undefined ? [context.on] : row !== undefined ? [...PLAIN_BACKDROPS, 'surface-hover'] : [...PLAIN_BACKDROPS];
+    if (row !== undefined && !rowFill(use)) {
+      for (const t of row.tints) {
+        const [token = '', alpha = '0'] = t.split('/');
+        rows.push({ token, alpha: Number(alpha) / 100 });
+      }
+    }
+    const inherited = context !== undefined ? context.text : INHERITED_TEXT;
+    const texts = use.text[theme].length > 0 ? use.text[theme] : inherited.map((token) => ({ token, alpha: 1 }));
+    for (const fg of texts) {
+      for (const under of backdrops) {
+        for (const r of rows) {
+          // a row sits on the page or a card; hovered, its fill is surface-hover (no tint)
+          if (r !== undefined && under !== 'background' && under !== 'card') {
+            continue;
+          }
+          const pair: Pair = { fg: fg.token, fgAlpha: fg.alpha, bg: use.fill.token, alpha: use.fill.alpha, under, ...(r !== undefined ? { row: r } : {}) };
+          const value = measure(theme, pair);
+          if (value < AA) {
+            failing.push(`${use.file}:${String(use.line)} ${label(pair)} = ${value.toFixed(2)}`);
+          }
+        }
+      }
+    }
+  }
+  return failing;
 }
 
 function measure(theme: Theme, pair: Pair, dimAlpha = 1, dimUnder = 'background'): number {
   const t = THEMES[theme];
   const get = (name: string): Rgb => {
-    const value = t.get(name);
+    const value = t.get(name) ?? PALETTE.get(name);
     if (value === undefined) {
       throw new Error(`${theme}: token --${name} missing`);
     }
@@ -195,14 +327,16 @@ function measure(theme: Theme, pair: Pair, dimAlpha = 1, dimUnder = 'background'
   }
   // An opacity-dimmed subtree is painted opaque, then composited onto the
   // backdrop at dimAlpha: text and fill each blend with the backdrop.
-  const fg = over(get(pair.fg), dimAlpha, backdrop);
+  const text = pair.fgAlpha !== undefined && pair.fgAlpha < 1 ? over(get(pair.fg), pair.fgAlpha, bg) : get(pair.fg);
+  const fg = over(text, dimAlpha, backdrop);
   const fill = over(bg, dimAlpha, backdrop);
   return ratio(fg, fill);
 }
 
 function label(p: Pair): string {
   const row = p.row !== undefined ? ` over ${p.row.token}/${String(Math.round(p.row.alpha * 100))}` : '';
-  return `${p.fg} on ${p.bg}${p.alpha !== undefined ? `/${String(Math.round(p.alpha * 100))}${row} over ${p.under ?? 'background'}` : ''}`;
+  const fgAlpha = p.fgAlpha !== undefined && p.fgAlpha < 1 ? `/${String(Math.round(p.fgAlpha * 100))}` : '';
+  return `${p.fg}${fgAlpha} on ${p.bg}${p.alpha !== undefined ? `/${String(Math.round(p.alpha * 100))}${row} over ${p.under ?? 'background'}` : ''}`;
 }
 
 const AA = 4.5;
@@ -216,17 +350,41 @@ describe('token contrast (WCAG AA 4.5:1) — every text/background pair, both th
       expect(failing).toEqual([]);
     });
 
-    it(`${theme}: manga page file-state badges on plain, downloaded (tint-on-tint) and hovered rows`, (): void => {
-      const failing = stackedPairs()
-        .map((p): string => `${label(p)} = ${measure(theme, p).toFixed(2)}`)
-        .filter((line): boolean => Number(line.split(' = ')[1]) < AA);
-      expect(failing).toEqual([]);
+    it(`${theme}: every tinted fill in web/src with its text, on plain, tinted-row and hovered backdrops`, (): void => {
+      expect(tintFailures(theme)).toEqual([]);
     });
   }
+
+  it('the tint sweep sees the badges it exists for, and its row / exemption lists are not stale', (): void => {
+    const uses = tintUses();
+    const has = (file: string, fill: string): boolean => uses.some((u): boolean => u.file === file && fillName(u.fill) === fill);
+    expect(uses.filter((u): boolean => u.file === 'components/library/FileStateBadge.tsx').length).toBe(3);
+    expect(uses.filter((u): boolean => u.file === 'pages/MangaPage.tsx').length).toBe(3);
+    // the orphan badge's light and dark text are both read
+    const orphan = uses.find((u): boolean => u.file === 'components/library/FileStateBadge.tsx' && u.fill.token.startsWith('amber-'));
+    expect(orphan?.text.light.length).toBe(1);
+    expect(orphan?.text.dark.length).toBe(1);
+    expect(orphan?.text.light[0]?.token).not.toBe(orphan?.text.dark[0]?.token);
+    for (const row of TINTED_ROWS) {
+      for (const tint of row.tints) {
+        expect(has(row.file, tint), `${row.file}: row tint ${tint}`).toBe(true);
+      }
+    }
+    for (const x of TEXTLESS_FILLS) {
+      expect(has(x.file, x.fill), `${x.file}: ${x.fill} (${x.why})`).toBe(true);
+    }
+    for (const x of FILL_CONTEXTS) {
+      expect(has(x.file, x.fill), `${x.file}: ${x.fill} on ${x.on}`).toBe(true);
+    }
+  });
 
   it('the stacked measurement reproduces the audit: light destructive/15 over primary/5 over background = 4.27:1', (): void => {
     const pair: Pair = { fg: 'destructive', bg: 'destructive', alpha: 0.15, under: 'background', row: { token: 'primary', alpha: 0.05 } };
     expect(measure('light', pair)).toBeCloseTo(4.27, 2);
+  });
+
+  it('the sweep reproduces the review: light amber-600 on amber-500/15 over background = 2.73:1 (axe measured 2.75)', (): void => {
+    expect(measure('light', { fg: 'amber-600', bg: 'amber-500', alpha: 0.15, under: 'background' })).toBeCloseTo(2.73, 2);
   });
 
   it('the measurement reproduces the validator: old dark violet-500 under white = 4.22:1', (): void => {

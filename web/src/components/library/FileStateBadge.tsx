@@ -15,9 +15,9 @@ export type FileState = 'downloaded' | 'missing' | 'not_downloaded' | 'orphan';
 
 const STATE_STYLES: Record<FileState, string> = {
   downloaded: 'bg-primary/10 text-primary',
-  missing: 'bg-destructive/15 text-destructive',
+  missing: 'bg-destructive/10 text-destructive',
   not_downloaded: 'bg-muted text-muted-foreground',
-  orphan: 'bg-amber-500/15 text-amber-600 dark:text-amber-400',
+  orphan: 'bg-amber-500/15 text-amber-800 dark:text-amber-400',
 };
 
 export function FileStateBadge(props: { state: FileState; className?: string }): ReactElement {
