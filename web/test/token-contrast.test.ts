@@ -220,7 +220,7 @@ function variantsOf(prefix: string): { dark: boolean; state: string[] } {
 
 function tintUses(): TintUse[] {
   const out: TintUse[] = [];
-  for (const source of tsxSources()) {
+  for (const source of styledSources()) {
     if (!source.file.endsWith('.tsx')) {
       continue;
     }
