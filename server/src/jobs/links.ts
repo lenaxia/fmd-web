@@ -27,6 +27,14 @@ export function storedChapterLink(chapterLink: string): string {
 }
 
 /**
+ * RemoveHostFromURL over a manga URL: the host-relative form a catalog
+ * link, a favorite or a transfer target is stored in ('' for a bare host).
+ */
+export function hostRelativeMangaUrl(url: string): string {
+  return hostRelativeUrl(url);
+}
+
+/**
  * The absolute manga URL: a host-relative catalog/favorite link joined
  * against the module RootURL (FMD2 MaybeFillHost); absolute URLs pass.
  * The downloaded ledger, library provenance and the engine key on it.

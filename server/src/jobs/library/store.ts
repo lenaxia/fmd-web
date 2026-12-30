@@ -30,7 +30,7 @@ import { downloadedChaptersKey, linesToText, mergeCaseInsensitive } from './merg
 import { sanitizeFileName } from './filenames.js';
 import { legacySeriesSegment, seriesFolderCandidates } from './layout.js';
 import { isUnderRoot, lexicalRelFromRoot, rootAnchor } from '../../fs-walk.js';
-import { removeHostFromURL } from '../../engine/normalize/fmdstrings.js';
+import { hostRelativeMangaUrl } from '../links.js';
 import type { LibraryLedgerRow } from './reconcile.js';
 import type { FinalizeRequest, FinalizeResult } from './finalize.js';
 import { LibraryFinalizer } from './finalize.js';
@@ -947,7 +947,7 @@ export class SqliteLibraryStore implements LibraryStore {
     //     folder the site it left claimed (FMD2's transfer carries the
     //     favorite's SaveTo over: frmTransferFavorites.pas:249-268).
     for (const site of favorite?.priorSites ?? []) {
-      const claimed = this.getSeriesFolder(site.moduleId, site.url) ?? this.getSeriesFolder(site.moduleId, removeHostFromURL(site.url));
+      const claimed = this.getSeriesFolder(site.moduleId, site.url) ?? this.getSeriesFolder(site.moduleId, hostRelativeMangaUrl(site.url));
       if (claimed !== undefined) {
         return claimed;
       }
@@ -984,7 +984,7 @@ export class SqliteLibraryStore implements LibraryStore {
     if (exact !== undefined) {
       return exact;
     }
-    const relative = removeHostFromURL(mangaUrl);
+    const relative = hostRelativeMangaUrl(mangaUrl);
     return relative === '' || relative === mangaUrl
       ? undefined
       : this.getFavorite(downloadedChaptersKey(moduleId, relative));
