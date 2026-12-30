@@ -182,6 +182,23 @@ favorites `unseenCount`) and story 50 (Operator dry-run fixes: durable
 
 ### Fixed
 
+- **Scheduled favorites checks no longer stop for good (story 66,
+  `tsk-insular-shanty-types`; P0, also in 0.6.0)** — the scheduler read
+  the clock twice in one pass. When a wake timer fired 1 ms early
+  against `Date.now()` (about 1 in 10 long timers does) and the clock
+  ticked during the favorites read, the claim saw nothing due, the
+  re-arm saw the favorite due and set no timer, and no scheduled check
+  ran again until a restart or a favorites change, with no log line
+  (found by the PR #49 soak: 6 of at least 11 checks). One clock read
+  now serves the whole pass, and the re-arm always leaves a wake while
+  favorites wait: when every slot is busy, one 60 s backstop timer
+  instead of none. Regression tests: a fake clock that fires every wake
+  1 ms early, and a 40-trial real-timer run (38 of 40 trials stalled on
+  `90c864c`, none now). The other periodic loops (webhook redelivery,
+  lane runner and its stall timer, retention and inbox sweeps,
+  bootstrap retry, rate budgets) were checked: none decides on a
+  second clock read.
+
 - **Search walks no longer slow down page by page (story 59,
   `tsk-lofty-glacier-covers`)** — following `nextCursor` through a long
   search (`GET /api/search`, and a site's own `GET
