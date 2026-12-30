@@ -309,4 +309,82 @@ describe('reconcileLibrary', (): void => {
     expect(result.orphans).toEqual([]);
     expect(result.missing[0]?.candidates).toEqual([]);
   });
+
+  // Story 63: a series v0.7.0 split into `One Piece` + `One Piece [<site>]`,
+  // merged by hand (runbook § "Library: a series split into two folders").
+  describe('rule 2b — same series, another of ITS folders', (): void => {
+    const split = 'One Piece [f0e1d2c3]';
+    const seriesRow = (): LibraryLedgerRow =>
+      row({ id: 3, manga: split, fileName: '0003 Chapter 3.cbz', path: join(rootDir, split, '0003 Chapter 3.cbz') });
+
+    it('a file moved into a folder the caller names as this series re-links', (): void => {
+      const root = makeRoot();
+      put(root, 'One Piece/0003 Chapter 3.cbz', 21);
+      const result = reconcileLibrary({
+        root,
+        rows: [seriesRow()],
+        disk: walkTree(root, { skipDotfiles: true, followSymlinkedFiles: true }),
+        seriesFolders: (): readonly string[] => ['One Piece', split],
+      });
+      expect(result.missing).toEqual([]);
+      expect(result.orphans).toEqual([]);
+      expect(result.relinked.map((r) => [r.id, r.fromPath, r.toPath])).toEqual([
+        [3, `${split}/0003 Chapter 3.cbz`, 'One Piece/0003 Chapter 3.cbz'],
+      ]);
+    });
+
+    it('without the series folders (or for a folder not named) it stays the F6 pair', (): void => {
+      const root = makeRoot();
+      put(root, 'One Piece/0003 Chapter 3.cbz');
+      for (const seriesFolders of [undefined, (): readonly string[] => ['Bleach']]) {
+        const result = reconcileLibrary({
+          root,
+          rows: [seriesRow()],
+          disk: walkTree(root, { skipDotfiles: true, followSymlinkedFiles: true }),
+          ...(seriesFolders !== undefined ? { seriesFolders } : {}),
+        });
+        expect(result.relinked).toEqual([]);
+        expect(result.missing[0]?.candidates).toEqual(['One Piece/0003 Chapter 3.cbz']);
+        expect(result.orphans.map((o) => o.relPath)).toEqual(['One Piece/0003 Chapter 3.cbz']);
+      }
+    });
+
+    it('two candidates in the series folders, or a file another row records, are never a re-link', (): void => {
+      const root = makeRoot();
+      put(root, 'One Piece/0003 Chapter 3.cbz');
+      put(root, 'One Piece/Vol 01/0003 Chapter 3.cbz');
+      const two = reconcileLibrary({
+        root,
+        rows: [seriesRow()],
+        disk: walkTree(root, { skipDotfiles: true, followSymlinkedFiles: true }),
+        seriesFolders: (): readonly string[] => ['One Piece'],
+      });
+      expect(two.relinked).toEqual([]);
+      expect(two.missing).toHaveLength(1);
+
+      rmSync(join(root, 'One Piece/Vol 01'), { recursive: true });
+      const recorded = reconcileLibrary({
+        root,
+        rows: [seriesRow()],
+        disk: walkTree(root, { skipDotfiles: true, followSymlinkedFiles: true }),
+        seriesFolders: (): readonly string[] => ['One Piece'],
+        recordedElsewhere: new Set(['One Piece/0003 Chapter 3.cbz']),
+      });
+      expect(recorded.relinked).toEqual([]);
+      expect(recorded.missing).toHaveLength(1);
+    });
+
+    it('a candidate in the row\'s own folder still wins over the other series folders', (): void => {
+      const root = makeRoot();
+      put(root, `${split}/Vol 01/0003 Chapter 3.cbz`);
+      put(root, 'One Piece/0003 Chapter 3.cbz');
+      const result = reconcileLibrary({
+        root,
+        rows: [seriesRow()],
+        disk: walkTree(root, { skipDotfiles: true, followSymlinkedFiles: true }),
+        seriesFolders: (): readonly string[] => ['One Piece'],
+      });
+      expect(result.relinked.map((r) => r.toPath)).toEqual([`${split}/Vol 01/0003 Chapter 3.cbz`]);
+    });
+  });
 });

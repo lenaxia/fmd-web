@@ -18,8 +18,10 @@ semver (0.x = pre-1.0 development line).
   started from the manga page after a site transfer goes into the series'
   existing folder instead of a new `<title> [<site id>]` one. A series that
   0.7.0 already split keeps both folders, and new downloads go to the
-  original folder; no file is moved. The runbook (§ "Library: a series split
-  into two folders") shows how to merge them by hand. docs/API.md
+  original folder; no file is moved. To merge them, move the files into the
+  original folder and run Rescan, which now re-links a file moved between
+  two folders of the same series (runbook § "Library: a series split into
+  two folders"). docs/API.md
   now covers `lastCheckFailure`, `options[].caption`, pre-dedup facet
   counts and foreign-host chapter links, and the webhook route says
   proxy-failed deliveries are parked.

@@ -1335,7 +1335,9 @@ const OPERATIONS: readonly RouteOperation[] = [
     description:
       'Walks the configured downloads root via the shared directory-walker seam (dotfiles skipped, symlink ' +
       'escapes clamped out) and reconciles the `library_files` ledger against what is actually on disk. ' +
-      'CONSERVATIVE re-linking for moved-within-root files only: an exact-filename match at a different directory, ' +
+      'CONSERVATIVE re-linking for moved-within-root files only: an exact-filename match at a different directory ' +
+      'inside the row\'s own series folder (else, exactly one, inside another folder recorded for the SAME series — ' +
+      'its folder claims or its favorite\'s folder: the hand merge of a series split into two folders), ' +
       'or the app\'s own output naming convention (`<manga>/<file>` — the effective folder, module-suffixed for duplicates) hitting exactly one candidate. ' +
       'Ambiguous matches (two+ same-name candidates) are NEVER auto-linked — they surface as an orphan+missing ' +
       'pair for the operator to resolve (v1: delete the ledger entry or ignore the orphan; interactive adoption is ' +

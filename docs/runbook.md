@@ -981,22 +981,29 @@ kinds of download go to the folder the favorite already uses. fmd-web never
 moves, merges or deletes files on its own, so a series that was already split
 keeps both folders until you merge them:
 
-1. Look up the two folders: Library → filter by the title, or the manga
-   page's Files section (each row shows its path).
-2. With the server running or stopped, move the chapter files from
-   `library/<title> [<site id>]/` into `library/<title>/`. If two files have
-   the same name, keep one of them.
-3. Library → **Rescan** (or `POST /api/library/rescan`). Each moved file is
-   re-linked to its new path (an exact file name in another directory) and
-   shows as `downloaded`. A name that now exists in both folders is listed as
-   a missing + orphan pair instead; delete the copy you do not want, then
-   rescan again.
+1. Look up the two folders: the manga page's Files section (each row shows
+   its path), or `GET /api/library/title-files?moduleId=…&url=…`.
+2. Move the chapter files from `library/<title> [<site id>]/` into
+   `library/<title>/` (the server can keep running). If both folders hold a
+   file with the same name, keep only one of them.
+3. Library → **Rescan** (or `POST /api/library/rescan`; the manga page's
+   per-title Rescan works too). Rescan re-links a file moved between two
+   folders of the SAME series when exactly one file of that name is there:
+   the report counts it under `relinked` and the chapter reads `downloaded` at
+   its new path. Rescan knows which folders belong to the series from the
+   folder names it recorded for it and from the favorite's folder.
 4. Remove the empty `<title> [<site id>]` folder.
 
-The old folder name stays recorded for the new site's absolute URL, and the
-favorite's folder takes priority over it. If you later unfollow the series
-and download from its manga page, that download goes to the recorded
-`<title> [<site id>]` folder again.
+If a chapter still shows as a missing + orphan pair after step 3, two files
+with that name were found (step 2) or the file went into a folder that is not
+the series' own. Leave only one copy in `library/<title>/` and run Rescan
+again.
+
+The duplicate folder name stays recorded for the new site's absolute URL.
+While the series is followed, the favorite's folder takes priority over it,
+so no download recreates the duplicate. If you unfollow the series and then
+download from its manga page, that download goes to `<title> [<site id>]`
+again.
 
 ### Phase-3 e2e gate (`scripts/e2e.sh --phase3`) — failure artifacts
 

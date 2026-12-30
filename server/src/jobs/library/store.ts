@@ -250,6 +250,12 @@ export interface LibraryStore extends DownloadedChaptersAccess {
   /** The persisted folder claim of a series (undefined = never resolved). */
   getSeriesFolder(moduleId: string, mangaUrl: string): string | undefined;
   /**
+   * Every folder name recorded for ONE series (either url form): its
+   * folder claims and the folder its favorite uses — the rescan's
+   * same-series re-link scope (story 63, the split-series hand merge).
+   */
+  seriesFolderNames(moduleId: string, mangaUrl: string): string[];
+  /**
    * [library-layout] Persist the effective folder onto a favorite row
    * (UPDATE-only — never creates a row; a no-op when the favorite is
    * absent or already records the value).
@@ -889,6 +895,19 @@ export class SqliteLibraryStore implements LibraryStore {
       .prepare('SELECT folder FROM library_series_folder WHERE series_key = ?')
       .get(downloadedChaptersKey(moduleId, mangaUrl)) as { readonly folder: string } | undefined;
     return row?.folder;
+  }
+
+  public seriesFolderNames(moduleId: string, mangaUrl: string): string[] {
+    const relative = hostRelativeMangaUrl(mangaUrl);
+    const names = [this.getSeriesFolder(moduleId, mangaUrl)];
+    if (relative !== '' && relative !== mangaUrl) {
+      names.push(this.getSeriesFolder(moduleId, relative));
+    }
+    const { favorite } = this.favoriteOfSeries(moduleId, mangaUrl);
+    if (favorite !== undefined) {
+      names.push(this.favoriteFolder(favorite));
+    }
+    return [...new Set(names.filter((name): name is string => name !== undefined && name !== ''))];
   }
 
   public resolveMangaFolder(input: {

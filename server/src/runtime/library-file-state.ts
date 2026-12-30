@@ -262,7 +262,26 @@ export class SqliteLibraryFileStateService {
     const rows = titleScoped === undefined
       ? this.store.allLibraryLedgerRows()
       : this.rowsForTitle(titleScoped.moduleId, titleScoped.url, opts?.manga);
-    const result = reconcileLibrary({ root: this.root, rows, disk });
+    // Rule 2b scope (story 63): the folders recorded for each row's own
+    // series, so a split series merged by hand re-links; the paths other
+    // rows record are never candidates (a title-scoped rescan does not
+    // load those rows).
+    const scopedIds = new Set(rows.map((row): number => row.id));
+    const recordedElsewhere = new Set<string>();
+    for (const other of titleScoped === undefined ? [] : this.store.allLibraryLedgerRows()) {
+      const rel = scopedIds.has(other.id) ? undefined : lexicalRelFromRoot(this.root, other.path);
+      if (rel !== undefined) {
+        recordedElsewhere.add(rel);
+      }
+    }
+    const result = reconcileLibrary({
+      root: this.root,
+      rows,
+      disk,
+      seriesFolders: (row): readonly string[] =>
+        row.mangaUrl === null ? [] : this.store.seriesFolderNames(row.moduleId, row.mangaUrl),
+      recordedElsewhere,
+    });
 
     const now = Date.now();
     const relinkPersist = this.store.relinkLibraryFile.bind(this.store);
@@ -297,8 +316,12 @@ export class SqliteLibraryFileStateService {
       ? result.orphans
       : (() => {
           const dirs = this.titleConventionDirs(rows, titleScoped.moduleId, opts?.manga, titleScoped.url);
-          return result.orphans.filter((file): boolean =>
-            dirs.some((dir): boolean => file.relPath === dir || file.relPath.startsWith(`${dir}/`)),
+          // claimed = ANY row recording the file (as titleOrphans): a
+          // file another series' row records is not this title's orphan
+          return result.orphans.filter(
+            (file): boolean =>
+              !recordedElsewhere.has(file.relPath) &&
+              dirs.some((dir): boolean => file.relPath === dir || file.relPath.startsWith(`${dir}/`)),
           );
         })();
     const report: RescanReport = {

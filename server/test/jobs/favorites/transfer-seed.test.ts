@@ -23,7 +23,7 @@
  * 4. a transfer while the new site is unreachable still moves the row,
  *    and its first successful check seeds instead of flooding.
  */
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
@@ -37,6 +37,7 @@ import {
   titleOfLibraryFileName,
 } from '../../../src/jobs/favorites/transfer-match.js';
 import { transferSeedPorts } from '../../../src/runtime/transfer-seed-ports.js';
+import { SqliteLibraryFileStateService } from '../../../src/runtime/library-file-state.js';
 import type { NormalizedInfo } from '../../../src/api/services.js';
 import { mkTmpDir, rmDir } from '../helpers.js';
 
@@ -418,6 +419,48 @@ describe('a transferred favorite keeps its library folder (audit GAP 4)', (): vo
     expect(h.store.getSeriesFolder(NEW_MODULE, NEW_ABS)).toBe(split);
     expect(existsSync(splitFile)).toBe(true);
   });
+
+  for (const scope of ['library', 'title'] as const) {
+    it(`the runbook hand merge of a split series: move the files, Rescan (${scope}) re-links them`, async (): Promise<void> => {
+      const h = harness();
+      await h.engine.addFavorite({ moduleId: OLD_MODULE, url: OLD_URL, title: 'One Piece' });
+      expect(download(h, OLD_MODULE, OLD_URL, 1)).toBe('One Piece');
+      await h.engine.transferFavorite(OLD_KEY, { moduleId: NEW_MODULE, url: NEW_URL, clearDownloadedList: false });
+      // the v0.7.0 split: claim + a recorded chapter file in the suffixed folder
+      const split = `One Piece [${NEW_MODULE}]`;
+      const raw = new Database(path.join(dir, 'app.db'));
+      raw
+        .prepare('INSERT INTO library_series_folder (series_key, module_id, manga_url, folder, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(downloadedChaptersKey(NEW_MODULE, NEW_ABS), NEW_MODULE, NEW_ABS, split, Date.now());
+      raw.close();
+      expect(download(h, NEW_MODULE, NEW_ABS, 2)).toBe('One Piece');
+      const before = path.join(dir, 'library', split, '0003 Chapter 3.cbz');
+      mkdirSync(path.dirname(before), { recursive: true });
+      writeFileSync(before, Buffer.alloc(10, 1));
+      h.store.recordLibraryFile({
+        moduleId: NEW_MODULE, manga: split, fileName: '0003 Chapter 3.cbz', path: before, bytes: 10,
+        mangaUrl: NEW_ABS, chapterLink: '/c3',
+      });
+
+      // runbook step 2: the operator moves the file into the original folder
+      const after = path.join(dir, 'library', 'One Piece', '0003 Chapter 3.cbz');
+      renameSync(before, after);
+      rmSync(path.dirname(before), { recursive: true });
+
+      // step 3: Rescan
+      const files = new SqliteLibraryFileStateService({ store: h.store, root: path.join(dir, 'library') });
+      const report = scope === 'library' ? files.rescan() : files.rescan({ moduleId: NEW_MODULE, url: NEW_ABS });
+      expect(report.counts).toMatchObject({ relinked: 1, missing: 0, orphans: 0 });
+      expect(report.relinked.map((r) => [r.fromPath, r.toPath])).toEqual([
+        [`${split}/0003 Chapter 3.cbz`, 'One Piece/0003 Chapter 3.cbz'],
+      ]);
+      const listed = files.titleFiles({ moduleId: NEW_MODULE, url: NEW_ABS, refresh: true });
+      expect(listed.files.find((f) => f.chapterLink === '/c3')).toMatchObject({
+        state: 'downloaded',
+        path: 'One Piece/0003 Chapter 3.cbz',
+      });
+    });
+  }
 
   it('another series with the same title on another site still gets the suffixed folder', async (): Promise<void> => {
     const h = harness();
