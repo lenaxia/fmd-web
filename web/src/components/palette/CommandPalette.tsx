@@ -62,7 +62,6 @@ import { categoryLabel } from '../../state/module-facets';
 import { siteRowDisabledReason } from '@/components/SiteRow';
 import {
   CommandDialog,
-  CommandEmpty,
   CommandGroup,
   CommandInput,
   CommandItem,
@@ -293,9 +292,7 @@ export function CommandPalette(props: {
         onValueChange={setQuery}
         data-testid="palette-input"
       />
-      <CommandList data-testid="palette-list">
-        <CommandEmpty>No results found.</CommandEmpty>
-
+      <CommandList data-testid="palette-list" empty="No results found.">
         <CommandGroup heading="Navigate">
           {NAV_ITEMS.map((item): ReactElement => {
             const Icon = item.icon;

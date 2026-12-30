@@ -314,9 +314,10 @@ export function ImportFromFmd2Card(): ReactElement {
                 ) : null}
               </div>
 
-              <label className="flex items-center gap-2 text-sm font-medium">
+              <label className="flex items-center gap-2 text-sm font-medium max-md:min-h-touch-target">
                 <input
                   type="checkbox"
+                  className="size-6 shrink-0 accent-(--primary)"
                   checked={importFavorites}
                   onChange={(): void => setImportFavorites((prev): boolean => !prev)}
                   data-testid="fmd2-select-favorites"
@@ -328,9 +329,10 @@ export function ImportFromFmd2Card(): ReactElement {
                 <fieldset className="grid gap-1" data-testid="fmd2-settings-group">
                   <legend className="text-sm font-medium">Settings</legend>
                   {preview.settings.mappable.map((item): ReactElement => (
-                    <label key={item.key} className="flex items-start gap-2 text-sm">
+                    <label key={item.key} className="flex items-start gap-2 text-sm max-md:min-h-touch-target">
                       <input
                         type="checkbox"
+                        className="size-6 shrink-0 accent-(--primary)"
                         checked={settingKeys.has(item.key)}
                         onChange={(): void => setSettingKeys((prev): Set<string> => toggle(prev, item.key))}
                         data-testid={`fmd2-setting-${item.key}`}
@@ -356,9 +358,10 @@ export function ImportFromFmd2Card(): ReactElement {
                     account store. Leave unchecked to skip them.
                   </p>
                   {preview.credentials.sites.map((site): ReactElement => (
-                    <label key={site.moduleId} className="flex items-start gap-2 text-sm">
+                    <label key={site.moduleId} className="flex items-start gap-2 text-sm max-md:min-h-touch-target">
                       <input
                         type="checkbox"
+                        className="size-6 shrink-0 accent-(--primary)"
                         checked={credentialKeys.has(site.moduleId)}
                         onChange={(): void => setCredentialKeys((prev): Set<string> => toggle(prev, site.moduleId))}
                         data-testid={`fmd2-credential-${site.moduleId}`}
@@ -369,9 +372,10 @@ export function ImportFromFmd2Card(): ReactElement {
                     </label>
                   ))}
                   {preview.credentials.globalProxyAuth ? (
-                    <label className="flex items-start gap-2 text-sm">
+                    <label className="flex items-start gap-2 text-sm max-md:min-h-touch-target">
                       <input
                         type="checkbox"
+                        className="size-6 shrink-0 accent-(--primary)"
                         checked={credentialKeys.has('proxy')}
                         onChange={(): void => setCredentialKeys((prev): Set<string> => toggle(prev, 'proxy'))}
                         data-testid="fmd2-credential-proxy"

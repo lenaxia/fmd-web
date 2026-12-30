@@ -149,7 +149,7 @@ export function OutputDefaultsForm(): ReactElement {
               <input
                 id="output-remove-manga"
                 type="checkbox"
-                className="size-4 accent-(--primary)"
+                className="size-6 shrink-0 accent-(--primary)"
                 checked={draft.removeMangaName}
                 onChange={(e): void => {
                   setDraft({ ...draft, removeMangaName: e.target.checked });
@@ -161,7 +161,7 @@ export function OutputDefaultsForm(): ReactElement {
               <input
                 id="output-unicode"
                 type="checkbox"
-                className="size-4 accent-(--primary)"
+                className="size-6 shrink-0 accent-(--primary)"
                 checked={draft.unicodeReplacement}
                 onChange={(e): void => {
                   setDraft({ ...draft, unicodeReplacement: e.target.checked });

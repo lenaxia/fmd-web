@@ -191,11 +191,11 @@ export function WebhookNotifyForm(props: {
         </p>
       ) : null}
       {secretSet ? (
-        <label htmlFor={id('secret-clear')} className="flex items-center gap-2 text-sm">
+        <label htmlFor={id('secret-clear')} className="flex items-center gap-2 text-sm max-md:min-h-touch-target">
           <input
             id={id('secret-clear')}
             type="checkbox"
-            className="size-4 accent-(--primary)"
+            className="size-6 shrink-0 accent-(--primary)"
             data-testid={id('secret-clear')}
             checked={clearSecret}
             onChange={(event): void => {
@@ -221,7 +221,7 @@ export function WebhookNotifyForm(props: {
                 id={id(`event-${key}`)}
                 type="checkbox"
                 role="switch"
-                className="size-4 accent-(--primary)"
+                className="size-6 shrink-0 accent-(--primary)"
                 data-testid={id(`event-${key}`)}
                 checked={events[key]}
                 disabled={settings.isPending}

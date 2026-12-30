@@ -29,6 +29,7 @@ import {
   installMockApi,
   job as jobFixture,
   module as moduleFixture,
+  settingsFixture,
 } from './fixtures';
 import type { FavoriteT } from '../src/api/hooks';
 
@@ -418,11 +419,20 @@ test.beforeEach(async ({ page }: { page: Page }): Promise<void> => {
   );
 });
 
-/** axe's default rule set (every WCAG 2.0–2.2 A/AA rule plus best
- * practices; experimental rules off, as axe ships them), reduced to the
- * serious/critical findings with enough context to act on. */
+/** axe's default rule set (WCAG 2.0/2.1 A/AA plus best practices) PLUS
+ * WCAG 2.2 AA target-size (2.5.8), reduced to the serious/critical
+ * findings with enough context to act on. axe ships target-size off by
+ * default: without it here no case could see an undersized control
+ * (the palette's 16 px close button passed every overlay case — PR #57
+ * review). The run fails if target-size did not actually run. */
 async function axeBlocking(page: Page): Promise<string[]> {
-  const results = await new AxeBuilder({ page }).analyze();
+  const results = await new AxeBuilder({ page }).options({ rules: { 'target-size': { enabled: true } } }).analyze();
+  const ran = [...results.passes, ...results.violations, ...results.incomplete, ...results.inapplicable].some(
+    (r): boolean => r.id === 'target-size',
+  );
+  if (!ran) {
+    return ['target-size (critical): the rule did not run — the axe options no longer enable it'];
+  }
   return results.violations
     .filter((v): boolean => v.impact === 'serious' || v.impact === 'critical')
     .map(
@@ -921,6 +931,336 @@ for (const theme of ['dark', 'light'] as const) {
         await expect(row.getByText(/Site proxy override/)).toBeVisible();
         await page.waitForTimeout(300);
         expect(await axeWcagBlocking(page), `configure @${String(width)} ${theme}`).toEqual([]);
+      }
+    });
+  });
+}
+
+/**
+ * STORY 71 (1.0 a11y lens, GAP-B — tsk-robust-engine-tasks): the two
+ * axe findings the PR #39/#40 reviews deferred, plus the same classes
+ * everywhere else, at every width (390/360 phone, 1280 desktop) in both
+ * themes.
+ *
+ *  - cmdk empty state: the shadcn recipe rendered the "no results" text
+ *    INSIDE cmdk's role="listbox", which axe reports as
+ *    aria-required-children (critical). Reachable today in the Transfer
+ *    site picker; the palette's own Search-all row (D-29) keeps it from
+ *    ever emptying, so its case pins the structure instead.
+ *  - toggle targets (WCAG 2.5.8): the webhook-event switches and the
+ *    other STACKED toggles were 16 px boxes on a 24 px pitch, passing
+ *    the spacing exception by exactly 0.00 px (any sub-pixel layout
+ *    change, e.g. another font, turned it into axe target-size, serious).
+ *    Stacked toggles are now 24 px targets of their own; a lone 16 px
+ *    box must clear the spacing exception with real slack.
+ */
+const WEBHOOK_SETTINGS = {
+  ...settingsFixture,
+  // A stored secret: the "Remove the stored secret" checkbox renders too.
+  webhook: {
+    url: 'https://hooks.example/fmd',
+    secretSet: true,
+    secretState: 'sealed',
+    events: { chapterNew: true, chapterDownloaded: true, favoritesDigest: false, failureDigest: true, jobFailed: false },
+  },
+};
+
+async function installWebhookSettings(page: Page): Promise<void> {
+  await page.route(/^https?:\/\/[^/]+\/api\/settings$/, (route: Route): void => {
+    void route.fulfill(json(WEBHOOK_SETTINGS));
+  });
+}
+
+const FMD2_PREVIEW = {
+  files: ['favorites.db', 'settings.json', 'accounts.db'],
+  ignored: [],
+  favorites: { total: 1, importable: 1, bySite: [{ moduleId: SITE_ID, siteName: 'CleanReader', count: 1, mapped: true }], unmappedSiteIds: [] },
+  downloadedLedger: { rows: 0, matched: 0 },
+  settings: {
+    mappable: [
+      { key: 'favorites-scheduler', label: 'Favorites check schedule', source: 'settings.json [update]', preview: 'every 45 min', requiresCredentials: false },
+      { key: 'proxy', label: 'Global proxy', source: 'settings.json [connections]', preview: 'http proxy.lan:3128', requiresCredentials: true },
+    ],
+    notImportable: [],
+  },
+  credentials: { sites: [{ moduleId: SITE_ID, siteName: 'CleanReader', fields: ['username', 'password'] }], globalProxyAuth: true },
+  analyzeToken: 'a11y-token',
+};
+
+interface ToggleTarget {
+  readonly name: string;
+  readonly w: number;
+  readonly h: number;
+  /** Height of the toggle's <label> (its touch row). */
+  readonly labelH: number;
+  /**
+   * WCAG 2.5.8 spacing slack for an undersized (< 24 px) target: how far
+   * its 24 px circle stays clear of every other target (the nearest
+   * target's box, or an undersized neighbour's own circle). Infinity for
+   * a target that is 24 px or larger.
+   */
+  readonly slack: number;
+  /** The target that sets `slack`. */
+  readonly nearest: string;
+}
+
+/** Every visible checkbox / switch / radio inside `scope`, measured. */
+async function toggleTargets(page: Page, scope: string): Promise<ToggleTarget[]> {
+  return await page.evaluate((root: string): ToggleTarget[] => {
+    const visible = (el: Element): boolean => {
+      const box = el.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && el.closest('[hidden],[aria-hidden="true"],[inert]') === null;
+    };
+    // Page chrome that floats over scrolled content (the skip link, the
+    // sticky section nav, the bottom tab bar): how close it comes to a
+    // toggle depends on the scroll position, not on the layout under test.
+    const floating = (el: Element): boolean => {
+      for (let node: Element | null = el; node !== null; node = node.parentElement) {
+        const position = window.getComputedStyle(node).position;
+        if (position === 'fixed' || position === 'sticky') {
+          return true;
+        }
+      }
+      return false;
+    };
+    const targets = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        'a[href],button,input:not([type="hidden"]),select,textarea,[role="switch"],[role="checkbox"],[role="radio"],[tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter(visible);
+    const boxes = targets.map((el): DOMRect => el.getBoundingClientRect());
+    const small = (b: DOMRect): boolean => b.width < 24 || b.height < 24;
+    const out: ToggleTarget[] = [];
+    targets.forEach((el, i): void => {
+      const kind = `${el.getAttribute('type') ?? ''} ${el.getAttribute('role') ?? ''}`;
+      if (!/checkbox|radio|switch/.test(kind) || el.closest(root) === null) {
+        return;
+      }
+      const b = boxes[i] as DOMRect;
+      let slack = Number.POSITIVE_INFINITY;
+      let nearest = '';
+      if (small(b)) {
+        const cx = b.x + b.width / 2;
+        const cy = b.y + b.height / 2;
+        boxes.forEach((o, j): void => {
+          const other = targets[j] as HTMLElement;
+          if (j === i || other.contains(el) || el.contains(other) || (floating(other) && !floating(el))) {
+            return;
+          }
+          const reach = small(o)
+            ? Math.hypot(o.x + o.width / 2 - cx, o.y + o.height / 2 - cy) / 2
+            : Math.hypot(Math.max(o.x - cx, 0, cx - o.right), Math.max(o.y - cy, 0, cy - o.bottom));
+          if (reach - 12 < slack) {
+            slack = reach - 12;
+            nearest = other.outerHTML.slice(0, 100);
+          }
+        });
+      }
+      const label = el.closest('label') ?? (el.id !== '' ? document.querySelector(`label[for="${el.id}"]`) : null);
+      out.push({
+        name: el.id !== '' ? el.id : (el.getAttribute('data-testid') ?? el.outerHTML.slice(0, 80)),
+        w: Math.round(b.width * 100) / 100,
+        h: Math.round(b.height * 100) / 100,
+        labelH: Math.round((label?.getBoundingClientRect().height ?? 0) * 100) / 100,
+        slack: Math.round(slack * 100) / 100,
+        nearest,
+      });
+    });
+    return out;
+  }, scope);
+}
+
+/** Text a listbox shows outside its options (axe aria-required-children). */
+async function listboxStrays(page: Page): Promise<string[]> {
+  return await page.locator('[role="listbox"]').evaluateAll((lists): string[] =>
+    lists.flatMap((list): string[] => {
+      const strays: string[] = [];
+      const walker = document.createTreeWalker(list, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        const parent = node.parentElement;
+        if (
+          parent !== null &&
+          (node.textContent ?? '').trim() !== '' &&
+          parent.closest('[role="option"],[aria-hidden="true"],[hidden]') === null &&
+          parent.getClientRects().length > 0
+        ) {
+          strays.push((node.textContent ?? '').trim());
+        }
+      }
+      return strays;
+    }),
+  );
+}
+
+/** Stacked toggles: a 24 px target of their own, and a 44 px row on a phone. */
+function expectToggleTargets(targets: readonly ToggleTarget[], at: string, isMobile: boolean, min: number): void {
+  check(targets.length, `${at}: the audit must see the toggles`).toBeGreaterThanOrEqual(min);
+  for (const t of targets) {
+    check(Math.min(t.w, t.h), `${at}: ${t.name} is a ${String(t.w)}x${String(t.h)} target (WCAG 2.5.8 wants 24)`).toBeGreaterThanOrEqual(23.5);
+    if (isMobile) {
+      check(t.labelH, `${at}: ${t.name}'s label row on a phone`).toBeGreaterThanOrEqual(43.5);
+    }
+  }
+}
+
+const SETTINGS_SECTIONS = [
+  'websites', 'proxy', 'api-token', 'performance', 'retention', 'filename-policy',
+  'output', 'favorites', 'webhook', 'accounts', 'diagnostics', 'about', 'import',
+] as const;
+
+for (const theme of ['dark', 'light'] as const) {
+  test.describe(`story 71: empty states and toggle targets theme=${theme}`, (): void => {
+    test.beforeEach(async ({ page }): Promise<void> => {
+      await page.addInitScript((t): void => {
+        window.localStorage.setItem('fmd-web-theme', t);
+      }, theme);
+    });
+
+    test('Transfer site picker with no matching site: the empty state is outside the listbox, axe clean', async ({ page }, testInfo): Promise<void> => {
+      for (const width of widthsFor(testInfo.project.name)) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto('about:blank');
+        await page.goto('/#/favorites');
+        await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`));
+        await page.getByTestId(`favorite-menu-${FAVORITE.id}`).click();
+        await page.getByTestId(`favorite-menu-transfer-${FAVORITE.id}`).click();
+        await page.getByTestId('transfer-target-search').fill('zzzz-no-such-site');
+        const at = `transfer picker, no match @${String(width)}px ${theme}`;
+        await expect(page.getByText('No site matches “zzzz-no-such-site”.')).toBeVisible();
+        await page.waitForTimeout(450);
+        check(await listboxStrays(page), `${at}: text inside the listbox outside any option`).toEqual([]);
+        check(await axeBlocking(page), `${at}: axe serious/critical violations`).toEqual([]);
+        check(await axeWcagBlocking(page), `${at}: axe WCAG 2.2 AA serious/critical`).toEqual([]);
+        // Announced: a polite live region, not text inside the listbox.
+        await check(page.getByRole('status').filter({ hasText: 'No site matches “zzzz-no-such-site”.' }), `${at}: announced`).toBeVisible();
+      }
+    });
+
+    test('command palette with a query nothing matches: only options in the listbox, axe clean', async ({ page }, testInfo): Promise<void> => {
+      for (const width of widthsFor(testInfo.project.name)) {
+        for (const query of ['zzzz-nothing-matches', 'https://unknown-site.example/manga/x']) {
+          await page.setViewportSize({ width, height: 800 });
+          await page.goto('about:blank');
+          await page.goto('/#/browse');
+          await expect(page.locator('h1')).toBeVisible();
+          await page.getByRole('button', { name: /open command palette/i }).click();
+          await page.getByTestId('palette-input').fill(query);
+          await page.waitForTimeout(450);
+          const at = `palette "${query}" @${String(width)}px ${theme}`;
+          check(await listboxStrays(page), `${at}: text inside the listbox outside any option`).toEqual([]);
+          check(await axeBlocking(page), `${at}: axe serious/critical violations`).toEqual([]);
+          check(await axeWcagBlocking(page), `${at}: axe WCAG 2.2 AA serious/critical`).toEqual([]);
+        }
+      }
+    });
+
+    test('Settings → Webhook (secret stored): every switch and checkbox is a 24 px target, axe clean', async ({ page, isMobile }, testInfo): Promise<void> => {
+      await installWebhookSettings(page);
+      for (const width of widthsFor(testInfo.project.name)) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto('about:blank');
+        await page.goto('/#/settings?section=webhook');
+        await expect(page.getByTestId('settings-webhook-secret-clear')).toBeVisible();
+        await expect(page.getByTestId('settings-webhook-event-jobFailed')).toBeVisible();
+        await page.waitForTimeout(300);
+        const at = `settings webhook @${String(width)}px ${theme}`;
+        // 5 event switches + the "remove the stored secret" checkbox.
+        expectToggleTargets(await toggleTargets(page, '#settings-section-webhook'), at, isMobile, 6);
+        check(await axeBlocking(page), `${at}: axe serious/critical violations`).toEqual([]);
+        check(await axeWcagBlocking(page), `${at}: axe WCAG 2.2 AA serious/critical`).toEqual([]);
+      }
+    });
+
+    test('first-run Notify step (secret stored): the webhook form toggles are 24 px targets, axe clean', async ({ page, isMobile }, testInfo): Promise<void> => {
+      await installWebhookSettings(page);
+      for (const width of widthsFor(testInfo.project.name)) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto('about:blank');
+        await page.goto('/#/inbox?welcome=1&step=notify');
+        await expect(page.getByTestId('onboarding-webhook-form')).toBeVisible();
+        await expect(page.getByTestId('onboarding-webhook-secret-clear')).toBeVisible();
+        await page.waitForTimeout(300);
+        const at = `onboarding notify @${String(width)}px ${theme}`;
+        expectToggleTargets(await toggleTargets(page, '[data-testid="onboarding-webhook-form"]'), at, isMobile, 1);
+        check(await axeBlocking(page), `${at}: axe serious/critical violations`).toEqual([]);
+        check(await axeWcagBlocking(page), `${at}: axe WCAG 2.2 AA serious/critical`).toEqual([]);
+      }
+    });
+
+    test('Settings → Import from FMD2 preview: every opt-in checkbox is a 24 px target, axe clean', async ({ page, isMobile }, testInfo): Promise<void> => {
+      await page.route(/^https?:\/\/[^/]+\/api\/import\/fmd2\/analyze$/, (route: Route): void => {
+        void route.fulfill(json(FMD2_PREVIEW));
+      });
+      for (const width of widthsFor(testInfo.project.name)) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto('about:blank');
+        await page.goto('/#/settings?section=import');
+        const section = page.getByTestId('fmd2-import-section');
+        await section.getByTestId('fmd2-file-input').setInputFiles({
+          name: 'favorites.db',
+          mimeType: 'application/octet-stream',
+          buffer: Buffer.from('SQLite format 3\0-a11y-fixture'),
+        });
+        await expect(section.getByTestId('fmd2-credential-proxy')).toBeVisible();
+        await page.waitForTimeout(300);
+        const at = `fmd2 import preview @${String(width)}px ${theme}`;
+        // favorites + 2 settings + 1 site login + the proxy login.
+        expectToggleTargets(await toggleTargets(page, '[data-testid="fmd2-preview"]'), at, isMobile, 5);
+        check(await axeBlocking(page), `${at}: axe serious/critical violations`).toEqual([]);
+        check(await axeWcagBlocking(page), `${at}: axe WCAG 2.2 AA serious/critical`).toEqual([]);
+      }
+    });
+
+    test('Settings → Sites → Configure (options + site proxy override on): toggles keep a square box and 2.5.8 slack, axe clean', async ({ page }, testInfo): Promise<void> => {
+      // A real module's option label (Comix, PR #57 review) wraps on a phone.
+      const longOption = { name: 'deduplicatechapters', caption: 'Deduplicate chapters that share a number across scanlation groups', kind: 'checkbox', defaultValue: false };
+      await page.route(/^https?:\/\/[^/]+\/api\/modules$/, (route: Route): void => {
+        const modules = MODULES.map((m) => ({ ...m, options: [longOption, ...m.options] }));
+        void route.fulfill(json({ modules, count: modules.length }));
+      });
+      for (const width of widthsFor(testInfo.project.name)) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto('about:blank');
+        await page.goto('/#/settings?section=websites');
+        const row = page.locator('div.module-row').first();
+        await row.getByRole('button', { name: 'Configure' }).click();
+        const override = row.getByText(/Site proxy override/);
+        await expect(override).toBeVisible();
+        await override.click();
+        await expect(row.getByText('Host', { exact: true })).toBeVisible();
+        await page.waitForTimeout(300);
+        const at = `settings configure @${String(width)}px ${theme}`;
+        const targets = await toggleTargets(page, 'div.module-row');
+        check(targets.length, `${at}: the audit must see the option + override toggles`).toBeGreaterThanOrEqual(2);
+        for (const t of targets) {
+          // A wrapping label used to flex-shrink the box to 13 px wide.
+          check(t.w, `${at}: ${t.name} is ${String(t.w)}x${String(t.h)} (squeezed by its label)`).toBe(t.h);
+          check(t.slack, `${at}: ${t.name} 2.5.8 spacing slack (nearest: ${t.nearest})`).toBeGreaterThanOrEqual(2);
+        }
+        check(await axeBlocking(page), `${at}: axe serious/critical violations`).toEqual([]);
+        check(await axeWcagBlocking(page), `${at}: axe WCAG 2.2 AA serious/critical`).toEqual([]);
+      }
+    });
+
+    test('Settings, every section: a toggle under 24 px clears the WCAG 2.5.8 spacing exception with slack', async ({ page, isMobile }, testInfo): Promise<void> => {
+      test.setTimeout(120_000); // a phone walks 13 sections at two widths
+      await installWebhookSettings(page);
+      for (const width of widthsFor(testInfo.project.name)) {
+        await page.setViewportSize({ width, height: 800 });
+        // Desktop renders every section on one page; a phone shows one.
+        for (const section of isMobile ? SETTINGS_SECTIONS : (['all'] as const)) {
+          await page.goto('about:blank');
+          await page.goto(section === 'all' ? '/#/settings' : `/#/settings?section=${section}`);
+          await expect(
+            section === 'all' ? page.getByTestId('settings-webhook-event-jobFailed') : page.locator(`#settings-section-${section}`),
+          ).toBeVisible();
+          await page.waitForTimeout(300);
+          const at = `settings ${section} @${String(width)}px ${theme}`;
+          for (const t of await toggleTargets(page, 'main')) {
+            // 2 px of slack: a 0.00 px pass is one sub-pixel away from axe target-size.
+            check(t.slack, `${at}: ${t.name} (${String(t.w)}x${String(t.h)}) 2.5.8 spacing slack (nearest: ${t.nearest})`).toBeGreaterThanOrEqual(2);
+          }
+        }
       }
     });
   });

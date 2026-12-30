@@ -73,8 +73,10 @@ function DialogContent({
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
-            // VENDORED PATCH (R3): 44px close target below md.
-            className="absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 max-md:top-3 max-md:right-3 max-md:size-touch-target"
+            // VENDORED PATCH (R3): 44px close target below md. Story 71: a
+            // 24px box from md up (WCAG 2.5.8; the bare 16px icon was axe
+            // target-size, serious), the icon still 16px at the same spot.
+            className="absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 max-md:top-3 max-md:right-3 max-md:size-touch-target md:top-3 md:right-3 md:grid md:size-6 md:place-items-center"
           >
             <XIcon />
             <span className="sr-only">Close</span>

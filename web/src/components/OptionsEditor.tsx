@@ -145,7 +145,7 @@ export function OptionsEditor(props: {
                     <input
                       id={controlId}
                       type="checkbox"
-                      className="size-4 accent-(--primary)"
+                      className="size-4 shrink-0 accent-(--primary)"
                       checked={checked}
                       onChange={(e): void => {
                         setDraft(descriptor.name, e.target.checked);

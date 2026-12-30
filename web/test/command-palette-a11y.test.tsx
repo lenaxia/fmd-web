@@ -16,6 +16,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CommandPalette } from '../src/components/palette/CommandPalette';
+import { TargetSitePicker } from '../src/components/favorites/TargetSitePicker';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../src/components/ui/dialog';
 import {
   DropdownMenu,
@@ -138,5 +139,42 @@ describe('command palette ARIA + focus (P2-4)', () => {
     await waitFor((): void => {
       expect(document.activeElement).toBe(trigger);
     });
+  });
+});
+
+/**
+ * Story 71 (axe aria-required-children, critical): a cmdk list is a
+ * role="listbox", so its "no results" text must not live inside it. The
+ * Transfer site picker is the cmdk list a user can actually empty.
+ */
+describe('cmdk empty state sits outside the listbox (story 71)', () => {
+  it('the Transfer site picker announces "no site matches" from a live region after the listbox', async () => {
+    renderWithProviders(
+      <TargetSitePicker modules={modules} excludeModuleId={undefined} value="" onChange={(): void => undefined} />,
+    );
+    await userEvent.type(screen.getByTestId('transfer-target-search'), 'zzzz-no-such-site');
+    const message = await screen.findByText('No site matches “zzzz-no-such-site”.');
+    const listbox = screen.getByRole('listbox');
+    expect(listbox.contains(message)).toBe(false);
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+    const status = message.closest('[role="status"]');
+    expect(status).not.toBeNull();
+    // After the listbox, inside the same cmdk root (the empty state reads cmdk's filtered count).
+    expect(listbox.compareDocumentPosition(status as Element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(status?.closest('[cmdk-root]')).toBe(listbox.closest('[cmdk-root]'));
+    await userEvent.clear(screen.getByTestId('transfer-target-search'));
+    await waitFor((): void => {
+      expect(screen.queryByText(/No site matches/)).not.toBeInTheDocument();
+    });
+    expect(screen.getAllByRole('option').length).toBeGreaterThan(0);
+  });
+
+  it('the palette keeps the same structure: the listbox never owns the empty message', async () => {
+    const { fetch } = mockFetch(routes);
+    renderWithProviders(<Harness />, { fetch });
+    await userEvent.click(screen.getByRole('button', { name: 'Open command palette' }));
+    const listbox = await screen.findByTestId('palette-list');
+    expect(listbox.querySelector('[cmdk-empty]')).toBeNull();
+    expect(listbox.parentElement?.querySelector(':scope > [role="status"]')).not.toBeNull();
   });
 });
