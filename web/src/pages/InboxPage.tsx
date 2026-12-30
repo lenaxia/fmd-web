@@ -246,7 +246,9 @@ function InboxGroupHeader(props: {
       </a>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <h3 className="m-0 min-w-0 truncate text-sm font-semibold">
-          <a href={href} className="underline-offset-2 hover:underline" data-testid={`inbox-group-title-${group.mangaKey}`}>
+          {/* block: an inline link kept its full-title box past the h3's
+           * clip, over the Download all button (axe target-size). */}
+          <a href={href} className="block truncate underline-offset-2 hover:underline" data-testid={`inbox-group-title-${group.mangaKey}`}>
             {title}
           </a>
         </h3>

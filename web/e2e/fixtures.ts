@@ -100,6 +100,30 @@ function json(body: unknown, status = 200): { status: number; contentType: strin
   return { status, contentType: 'application/json', body: JSON.stringify(body) };
 }
 
+/** The default GET /api/settings body (every Settings section's groups). */
+export const settingsFixture = {
+  proxy: { type: '', host: '', port: '', user: '', passSet: false, passState: 'unset' },
+  output: {
+    format: 'zip',
+    chapterNameTemplate: '',
+    unicodeReplacement: false,
+    unicodeReplacementChar: '_',
+    digitPadding: 0,
+    removeMangaName: false,
+  },
+  favorites: { intervalMinutes: 60, checkAtStartup: true },
+  performance: { requestTimeoutSeconds: 15, retryCount: 2, parallelChapters: 1, threadsPerChapter: 1 },
+  retention: { days: 30 },
+  filenamePolicy: { normalizePaths: false },
+  diagnostics: { logEnabled: true, logLevel: 'info' },
+  // [salted-pintail-shines] the onboarding group rides settings:
+  // COMPLETED by default so no unrelated spec ever sees the
+  // first-run card (the onboarding spec overrides this route
+  // with its own stateful false→true mock).
+  onboarding: { completed: true },
+  browser: { enabled: false, url: '' },
+};
+
 // Route patterns are ANCHORED to the API root so they never match the
 // SPA's own /src/api/* modules (a bare '**/api/**' glob would).
 const API = (suffix: string): RegExp => new RegExp(`^https?://[^/]+/api/${suffix}`);
@@ -168,30 +192,7 @@ export async function installMockApi(page: Page): Promise<void> {
   // /api/settings/api-token with this body (no token/mode fields) and
   // crash ApiTokenSection's mask(); the subpath gets its own route.
   await page.route(API('settings$'), (route): void => {
-    void route.fulfill(
-      json({
-        proxy: { type: '', host: '', port: '', user: '', passSet: false, passState: 'unset' },
-        output: {
-          format: 'zip',
-          chapterNameTemplate: '',
-          unicodeReplacement: false,
-          unicodeReplacementChar: '_',
-          digitPadding: 0,
-          removeMangaName: false,
-        },
-        favorites: { intervalMinutes: 60, checkAtStartup: true },
-        performance: { requestTimeoutSeconds: 15, retryCount: 2, parallelChapters: 1, threadsPerChapter: 1 },
-        retention: { days: 30 },
-        filenamePolicy: { normalizePaths: false },
-        diagnostics: { logEnabled: true, logLevel: 'info' },
-        // [salted-pintail-shines] the onboarding group rides settings:
-        // COMPLETED by default so no unrelated spec ever sees the
-        // first-run card (the onboarding spec overrides this route
-        // with its own stateful false→true mock).
-        onboarding: { completed: true },
-        browser: { enabled: false, url: '' },
-      }),
-    );
+    void route.fulfill(json(settingsFixture));
   });
   // [salted-pintail-shines] per-site catalog provision (the onboarding
   // installer + any auto-provision flow): echo the module id back in

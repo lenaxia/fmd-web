@@ -176,7 +176,7 @@ function ModuleProxyEditor(props: { module: ModuleSummaryT }): ReactElement {
         <input
           id={`proxy-override-${props.module.id}`}
           type="checkbox"
-          className="size-4 accent-(--primary)"
+          className="size-4 shrink-0 accent-(--primary)"
           checked={override}
           onChange={(e): void => {
             setOverride(e.target.checked);

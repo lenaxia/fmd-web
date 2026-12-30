@@ -12,7 +12,7 @@
 import { useMemo, useState, type ReactElement } from 'react';
 import { Command as CommandPrimitive } from 'cmdk';
 import { Check, SearchIcon } from 'lucide-react';
-import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList } from '@/components/ui/command';
+import { Command, CommandGroup, CommandItem, CommandList } from '@/components/ui/command';
 import type { ModuleSummaryT } from '../../api/hooks';
 import { isAdultCategory } from '../../state/module-facets';
 import { cn } from 'cn';
@@ -87,8 +87,7 @@ export function TargetSitePicker(props: {
             className="flex h-10 w-full bg-transparent text-sm outline-hidden placeholder:text-muted-foreground max-md:min-h-touch-target"
           />
         </div>
-        <CommandList className="max-h-56">
-          <CommandEmpty>No site matches “{query.trim()}”.</CommandEmpty>
+        <CommandList className="max-h-56" empty={<>No site matches “{query.trim()}”.</>}>
           {groups.map(
             (group): ReactElement => (
               <CommandGroup key={group.label} heading={`${group.label} (${String(group.sites.length)})`}>

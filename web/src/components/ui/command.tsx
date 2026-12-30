@@ -121,31 +121,43 @@ function CommandInput({
   )
 }
 
+/**
+ * VENDORED PATCH (axe aria-required-children, critical — story 71): the
+ * shadcn recipe puts `<CommandEmpty>` INSIDE the list, which cmdk renders
+ * as `role="listbox"`. With no match the listbox then holds only its
+ * hidden groups and the empty message — text a listbox may not own. The
+ * empty state is now the list's `empty` prop and renders AFTER the
+ * listbox, in a polite live region, so a screen reader also hears it.
+ * `CommandEmpty` is no longer exported: it cannot be put back inside.
+ */
 function CommandList({
   className,
+  empty,
   ...props
-}: React.ComponentProps<typeof CommandPrimitive.List>) {
+}: React.ComponentProps<typeof CommandPrimitive.List> & {
+  empty?: React.ReactNode
+}) {
   return (
-    <CommandPrimitive.List
-      data-slot="command-list"
-      className={cn(
-        "max-h-[300px] scroll-py-1 overflow-x-hidden overflow-y-auto",
-        className
-      )}
-      {...props}
-    />
-  )
-}
-
-function CommandEmpty({
-  ...props
-}: React.ComponentProps<typeof CommandPrimitive.Empty>) {
-  return (
-    <CommandPrimitive.Empty
-      data-slot="command-empty"
-      className="py-6 text-center text-sm"
-      {...props}
-    />
+    <>
+      <CommandPrimitive.List
+        data-slot="command-list"
+        className={cn(
+          "max-h-[300px] scroll-py-1 overflow-x-hidden overflow-y-auto",
+          className
+        )}
+        {...props}
+      />
+      {empty !== undefined ? (
+        <div role="status" data-slot="command-empty-status">
+          <CommandPrimitive.Empty
+            data-slot="command-empty"
+            className="py-6 text-center text-sm"
+          >
+            {empty}
+          </CommandPrimitive.Empty>
+        </div>
+      ) : null}
+    </>
   )
 }
 
@@ -217,7 +229,6 @@ export {
   CommandDialog,
   CommandInput,
   CommandList,
-  CommandEmpty,
   CommandGroup,
   CommandItem,
   CommandShortcut,
