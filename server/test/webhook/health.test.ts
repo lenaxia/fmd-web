@@ -6,7 +6,7 @@
  * lasts — and a restart inside the episode sends no second
  * `health.degraded` (app_settings `webhook.healthEpisodes`).
  */
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HealthDegradedDataSchema, HealthRecoveredDataSchema } from '@fmd/contract';
@@ -135,6 +135,31 @@ describe('stalled scheduler → one health.degraded + one health.recovered', () 
     ]);
   });
 
+  it('a stall verdict after only 1–2 failed passes is held back and JOINS the database episode at the 3rd (one pair per outage)', () => {
+    const clock = { now: T0 };
+    const { health, emitted } = alerts(clock);
+    failPasses(health, clock, 1, 2);
+    health.stalled({ lastCheckAt: T0 - 3 * MIN, thresholdMs: 3 * MIN, listFailures: 2 });
+    expect(emitted).toEqual([]);
+    failPasses(health, clock, 3, 20);
+    health.checksRunning(); // the repair: a check starts …
+    health.listSucceeded(); // … and the pass listed
+    expect(emitted.map((e) => [e.event, e.data.cause])).toEqual([
+      ['health.degraded', 'db_unavailable'],
+      ['health.recovered', 'db_unavailable'],
+    ]);
+  });
+
+  it('a held-back stall verdict is dropped when checks run before the streak reaches the threshold', () => {
+    const clock = { now: T0 };
+    const { health, emitted } = alerts(clock);
+    failPasses(health, clock, 1, 1);
+    health.stalled({ lastCheckAt: T0 - 3 * MIN, thresholdMs: 3 * MIN, listFailures: 1 });
+    health.checksRunning();
+    health.listSucceeded();
+    expect(emitted).toEqual([]);
+  });
+
   it('nothing scheduled any more (all favorites disabled/removed) ends an open stall episode once', () => {
     const clock = { now: T0 };
     const { health, emitted } = alerts(clock);
@@ -218,6 +243,13 @@ describe('episodes are durable across a restart (data-dir file, never app.db)', 
     second.health.stalled({ lastCheckAt: undefined, thresholdMs: 30 * MIN, listFailures: 0 });
     second.health.checksRunning();
     expect(second.emitted.map((e) => [e.event, e.data.cause])).toEqual([['health.recovered', 'scheduler_stalled']]);
+  });
+
+  it('a failed write throws to the caller and leaves no temp file behind', () => {
+    const dir = newDir();
+    mkdirSync(path.join(dir, HEALTH_EPISODES_FILE)); // rename over a directory fails
+    expect(() => fileHealthEpisodeStore(dir).save([{ cause: 'db_unavailable', since: T0 }])).toThrow();
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
   });
 
   it('a missing, empty or corrupt file reads as no open episode', () => {

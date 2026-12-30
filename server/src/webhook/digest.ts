@@ -19,6 +19,12 @@
  * re-arms each one for its remaining time (an expired one is delivered
  * on the next tick). The snapshot is rewritten BEFORE the entry is
  * emitted, so a restored window is delivered at most once (story 72).
+ * If that rewrite FAILS while the store still holds the window (app.db
+ * is dead at the close), the entry is NOT emitted: the window stays
+ * open and the close is retried every {@link FAILURE_FLUSH_RETRY_MS}, so
+ * it is sent once the store accepts the clear — or, after a restart,
+ * once by the boot that restores it (PR #55 review round 2). A window
+ * the store never held is emitted at once (nothing could repeat it).
  */
 
 import { z } from 'zod';
@@ -29,6 +35,9 @@ export const FAILURE_DIGEST_WINDOWS_SETTING = 'webhook.failureDigestWindows';
 
 /** The digest window length (ms) — 15 minutes per site, charter-frozen. */
 export const FAILURE_DIGEST_WINDOW_MS = 15 * 60 * 1000;
+
+/** Retry cadence of a window close whose snapshot rewrite failed. */
+export const FAILURE_FLUSH_RETRY_MS = 60_000;
 
 /** Cap on the affected-favorites sample riding a digest entry. */
 export const FAILURE_DIGEST_SAMPLE_CAP = 5;
@@ -172,7 +181,14 @@ export class SiteFailureCoalescer {
     }
     open.timer.cancel();
     this.windows.delete(moduleId);
-    this.save();
+    if (!this.save() && this.stored.has(moduleId)) {
+      // The store still holds this window and could not be told it was
+      // sent: emitting now would repeat it after a restart. Keep it open
+      // and retry the close; the next boot delivers it otherwise.
+      open.timer = this.schedule((): void => this.flush(moduleId), FAILURE_FLUSH_RETRY_MS);
+      this.windows.set(moduleId, open);
+      return;
+    }
     const endedAt = at ?? this.now();
     this.deps.onDigest({
       moduleId: open.moduleId,
@@ -234,12 +250,14 @@ export class SiteFailureCoalescer {
         lastError: row.lastError,
         timer,
       });
+      this.stored.add(moduleId);
     }
   }
 
-  private save(): void {
+  /** Rewrite the snapshot; false = the store refused (it keeps its last snapshot). */
+  private save(): boolean {
     if (this.deps.persist === undefined) {
-      return;
+      return true;
     }
     try {
       this.deps.persist.save(
@@ -254,10 +272,15 @@ export class SiteFailureCoalescer {
           }),
         ),
       );
+      this.stored = new Set(this.windows.keys());
+      return true;
     } catch {
       // a store error never reaches the check; the window stays in memory
+      return false;
     }
   }
 
   private readonly windows = new Map<string, OpenWindow>();
+  /** The sites the store's last accepted snapshot holds. */
+  private stored = new Set<string>();
 }

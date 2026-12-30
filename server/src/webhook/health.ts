@@ -28,7 +28,7 @@
  * Every entry point is total: an alert path never throws into the loop.
  */
 
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
@@ -85,14 +85,30 @@ export function fileHealthEpisodeStore(dataDir: string): HealthEpisodeStore {
     },
     save: (episodes): void => {
       const tmp = `${file}.tmp-${String(process.pid)}`;
-      const fd = openSync(tmp, 'w');
       try {
-        writeSync(fd, `${JSON.stringify(episodes)}\n`);
-        fsyncSync(fd);
-      } finally {
-        closeSync(fd);
+        const fd = openSync(tmp, 'w');
+        try {
+          writeSync(fd, `${JSON.stringify(episodes)}\n`);
+          fsyncSync(fd);
+        } finally {
+          closeSync(fd);
+        }
+        renameSync(tmp, file);
+      } catch (error: unknown) {
+        rmSync(tmp, { force: true });
+        throw error;
       }
-      renameSync(tmp, file);
+      // the rename itself is durable once the directory entry is synced
+      try {
+        const dir = openSync(dataDir, 'r');
+        try {
+          fsyncSync(dir);
+        } finally {
+          closeSync(dir);
+        }
+      } catch {
+        // platforms that cannot fsync a directory keep the renamed file
+      }
     },
   };
 }
@@ -119,6 +135,14 @@ export class HealthAlerts {
   private readonly open = new Map<HealthCauseT, number>();
   /** Start of the current failed-listing streak (undefined = none). */
   private streakSince: number | undefined;
+  /**
+   * A stall verdict held back because the listing had failed, but fewer
+   * than {@link DB_FAILURE_ALERT_PASSES} times: the outage may be its
+   * cause. It joins the database episode if the streak reaches the
+   * threshold; it becomes a stall episode if a pass lists again and no
+   * check starts (checks still hung); it is dropped when checks run.
+   */
+  private pendingStall: StallSnapshot | undefined;
 
   public constructor(private readonly deps: HealthAlertsDeps) {
     this.now = deps.now ?? ((): number => Date.now());
@@ -134,6 +158,8 @@ export class HealthAlerts {
         this.streakSince = now;
       }
       if (info.failedPasses >= this.dbFailurePasses) {
+        // a held-back stall verdict was this outage: one episode, not two
+        this.pendingStall = undefined;
         this.degraded('db_unavailable', this.streakSince, {
           message: `the favorites scheduler could not read the favorites from the database for ${String(info.failedPasses)} passes in a row: ${errorText(info.error)}`,
           failedPasses: info.failedPasses,
@@ -148,6 +174,13 @@ export class HealthAlerts {
   public listSucceeded(): void {
     this.streakSince = undefined;
     this.recovered('db_unavailable', 'the favorites scheduler reads the favorites from the database again');
+    const pending = this.pendingStall;
+    if (pending !== undefined) {
+      // The listing works again and this pass started no check (that
+      // would have cleared the verdict first): the stall is not the DB's.
+      this.pendingStall = undefined;
+      this.stalled({ ...pending, listFailures: 0 });
+    }
   }
 
   /** The stall watchdog's verdict (fires once per stall). */
@@ -160,6 +193,12 @@ export class HealthAlerts {
           failedPasses: health.listFailures,
           ...stallFields(health),
         });
+        return;
+      }
+      if (health.listFailures > 0) {
+        // 1–2 failed passes: maybe the start of a database outage —
+        // decide once the streak either reaches the threshold or ends.
+        this.pendingStall = health;
         return;
       }
       const since =
@@ -176,6 +215,7 @@ export class HealthAlerts {
 
   /** A scheduled check started, or the watchdog cleared the stall. */
   public checksRunning(): void {
+    this.pendingStall = undefined;
     this.recovered('scheduler_stalled', 'scheduled favorites checks are running again');
   }
 
@@ -185,6 +225,7 @@ export class HealthAlerts {
    * e.g. one restored after a restart — ends here.
    */
   public nothingScheduled(): void {
+    this.pendingStall = undefined;
     this.recovered('scheduler_stalled', 'no favorites are scheduled any more, so the scheduler cannot be stalled');
   }
 

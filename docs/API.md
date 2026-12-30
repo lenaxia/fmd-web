@@ -581,7 +581,10 @@ Event classes (the `event` field every envelope carries):
   persisted (app_settings `webhook.failureDigestWindows`) and survives a
   restart, upgrade or crash exactly like `job.failed`'s: re-armed for its
   remaining time, or delivered right after boot if it closed while the
-  app was down — at most once.
+  app was down — at most once. If `app.db` cannot record the close (the
+  database is down when the window ends), the entry is held, not sent:
+  the close is retried every 60 s, and the boot after a repair delivers
+  it otherwise — still once.
 - `chapter.new` — ONE per favorites check that found new chapters
   (scheduler sweep, check-now or batch check), listing them. Fired when
   the chapters enter the inbox, so each chapter is announced once. It is
@@ -610,8 +613,11 @@ Event classes (the `event` field every envelope carries):
     has started for 3 × the shortest interval + the jitter (the same
     condition as `fmd_favorites_scheduler_stalled` and the `… looks
     stalled` log line). Recovered when the next scheduled check starts.
-    A stall whose last 3+ passes failed to read the favorites is
-    reported as the `db_unavailable` episode, not as a second one.
+    A stall that comes with failing reads is the `db_unavailable`
+    episode, never a second one: when the watchdog fires after only 1–2
+    failed passes, the verdict waits until the streak reaches 3 (it
+    joins the database episode) or a pass reads again without starting
+    a check (then it is a stall of its own).
 
   `health.degraded` carries `since` (when the condition began),
   `detectedAt`, `message`, `failedPasses` and, for a stall, `lastCheckAt`

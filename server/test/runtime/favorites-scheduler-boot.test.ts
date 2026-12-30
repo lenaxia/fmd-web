@@ -103,6 +103,10 @@ class FakeClock implements FavoriteClock {
       this.timers.sort((a, b) => a.at - b.at);
     });
   }
+  /** Time spent inside a call (a slow SQLite error: the busy timeout). */
+  bump(ms: number): void {
+    this.t += ms;
+  }
   /** Fire every timer due within `ms` (the scheduler's wake dispatches). */
   async advance(ms: number): Promise<void> {
     const target = this.t + ms;
@@ -521,6 +525,45 @@ describe('headless health alerts + durable failure.digest on the real assembly (
     expect(events('health.degraded')).toHaveLength(1);
     expect(events('health.recovered')).toHaveLength(1);
     expect(events('health.recovered')[0]?.data).toMatchObject({ cause: 'db_unavailable', since });
+  });
+
+  it('interval 1 min, slow DB errors: ONE outage = ONE db_unavailable pair, no scheduler_stalled episode (PR #55 review round 2)', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const stub = new CountingStub(() => 'http://127.0.0.1:9', { registryReleased: true });
+    const rt = await boot(stub, clock);
+    await rt.bootstrap.run();
+    await putSettings(rt, '/api/settings/favorites', { intervalMinutes: 1, checkAtStartup: false });
+    await putSettings(rt, '/api/settings/webhook', { url: receiverUrl, secret: '' });
+    const id = await addFavorite(rt);
+    await clock.advance(MIN);
+    await waitFor(() => lastCheck(rt, id) !== null);
+    // Healthy for 20 min: the watchdog (15-min cap) settles onto the
+    // 1-min cadence and wakes at each 3-min stall deadline.
+    await clock.advance(20 * MIN);
+    const checksBefore = stub.getInfoCalls;
+
+    // Every failed read takes 30 s (SQLITE_BUSY after the busy timeout), so
+    // the 3 × 1 min stall deadline arrives after only 2 failed passes.
+    const spy = vi.spyOn(FavoritesEngine.prototype, 'listFavorites').mockImplementation((): never => {
+      clock.bump(30_000);
+      throw new Error('SQLITE_BUSY: database is locked');
+    });
+    try {
+      await clock.advance(20 * MIN);
+      await waitFor(() => events('health.degraded').length > 0);
+      await sleep(200);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(logs.filter((l) => l.includes('looks stalled'))).toHaveLength(1);
+    await clock.advance(2 * MIN);
+    await waitFor(() => stub.getInfoCalls > checksBefore);
+    await waitFor(() => events('health.recovered').length > 0);
+    await clock.advance(5 * MIN);
+    await sleep(200);
+    // b4ea1f3: scheduler_stalled degraded (stall after 2 failed passes) + db_unavailable degraded, then 2 recovered
+    expect(events('health.degraded').map((d) => d.data.cause)).toEqual(['db_unavailable']);
+    expect(events('health.recovered').map((d) => d.data.cause)).toEqual(['db_unavailable']);
   });
 
   it('a hung check stalls the scheduler: ONE health.degraded (scheduler_stalled), ONE health.recovered when checks run again', async (): Promise<void> => {

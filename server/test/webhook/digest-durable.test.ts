@@ -10,12 +10,13 @@
  * with a restart = dispose + close the db + reopen it + a fresh coalescer.
  */
 import * as path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { FailureDigestDataSchema, type FailureDigestData } from '@fmd/contract';
 import { SqliteLibraryStore } from '../../src/jobs/library/store.js';
 import {
   FAILURE_DIGEST_WINDOWS_SETTING,
+  FAILURE_FLUSH_RETRY_MS,
   SiteFailureCoalescer,
   settingsFailureWindowStore,
   type ScheduleFlush,
@@ -166,6 +167,65 @@ describe('failure.digest windows are durable across a restart (story 72)', () =>
     const third = boot(dir, clock);
     expect(third.coalescer.openSites()).toEqual([]);
     third.stop();
+  });
+
+  it('app.db dead at the window close: NOT emitted then; the boot after the repair sends it once (PR #55 review round 2)', () => {
+    const dir = newDir();
+    const clock = { now: T0 };
+    const first = boot(dir, clock);
+    first.coalescer.record(SITE_A, 'fav-1', new Error('HTTP 503'));
+    first.coalescer.record(SITE_A, 'fav-2', new Error('HTTP 503'));
+    clock.now = T0 + WINDOW_MS;
+    const dead = vi.spyOn(SqliteLibraryStore.prototype, 'setSetting').mockImplementation((): never => {
+      throw new Error('SQLITE_PROTOCOL: locking protocol');
+    });
+    try {
+      fireAll(first);
+      expect(first.emitted).toEqual([]); // the store still holds it: sending now would repeat it
+      expect([...first.armed].map((a) => a.ms)).toEqual([FAILURE_FLUSH_RETRY_MS]);
+      clock.now += FAILURE_FLUSH_RETRY_MS;
+      fireAll(first); // still dead: still held
+      expect(first.emitted).toEqual([]);
+    } finally {
+      dead.mockRestore();
+    }
+    first.stop(); // SIGTERM while dead
+
+    const second = boot(dir, clock); // repaired
+    fireAll(second);
+    expect(second.emitted).toHaveLength(1);
+    expect(second.emitted[0]).toMatchObject({ moduleId: SITE_A, windowStartedAt: new Date(T0).toISOString(), failureCount: 2 });
+    second.stop();
+    const third = boot(dir, clock);
+    fireAll(third);
+    expect(third.emitted).toEqual([]);
+    third.stop();
+  });
+
+  it('app.db back before the restart: the retried close sends it once and clears the row', () => {
+    const dir = newDir();
+    const clock = { now: T0 };
+    const first = boot(dir, clock);
+    first.coalescer.record(SITE_A, 'fav-1', new Error('HTTP 503'));
+    clock.now = T0 + WINDOW_MS;
+    const dead = vi.spyOn(SqliteLibraryStore.prototype, 'setSetting').mockImplementation((): never => {
+      throw new Error('SQLITE_PROTOCOL: locking protocol');
+    });
+    try {
+      fireAll(first);
+    } finally {
+      dead.mockRestore();
+    }
+    expect(first.emitted).toEqual([]);
+    clock.now += FAILURE_FLUSH_RETRY_MS;
+    fireAll(first);
+    expect(first.emitted).toHaveLength(1);
+    expect(first.store.getSetting(FAILURE_DIGEST_WINDOWS_SETTING)).toBe('[]');
+    first.stop();
+    const second = boot(dir, clock);
+    fireAll(second);
+    expect(second.emitted).toEqual([]);
+    second.stop();
   });
 
   it('a malformed stored row is ignored (boot never throws)', () => {
