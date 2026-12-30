@@ -21,13 +21,14 @@
  * `BuildRuntimeOptions.favoritesClock`; webhook deliveries land on a
  * loopback receiver — fully offline.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { NormalizedInfo } from '@fmd/contract';
 import { buildRuntime } from '../../src/runtime/assembly.js';
+import { FavoritesEngine } from '../../src/jobs/favorites/engine.js';
 import type { EngineInfoOptions, ModuleHostFactory, ModuleInfoPort } from '../../src/engine/facade.js';
 import type { LuaChunkCache, LuaHost } from '../../src/engine/contract.js';
 import type { FavoriteClock } from '../../src/jobs/favorites/scheduler.js';
@@ -366,5 +367,62 @@ describe('bootstrap disabled: the scheduler starts when POST /api/sync/modules p
     await waitFor(() => lastCheck(rt, id) !== null);
     expect(stub.getInfoCalls).toBe(1);
     expect(logs.filter((line) => line.includes('favorites: check failed'))).toEqual([]);
+  });
+});
+
+/**
+ * Story 68 on the real assembly: the favorites read the scheduler does
+ * (FavoritesEngine.listFavorites — SQLite) starts throwing. One log line
+ * for the streak, the stall warning once no scheduled check has run for
+ * 3 × the interval, the same state on GET /api/metrics — and the checks
+ * resume by themselves once the database answers again.
+ */
+describe('a DB error while the scheduler lists favorites (story 68)', (): void => {
+  function gauge(text: string, name: string): number {
+    const line = text.split('\n').find((l) => l.startsWith(`${name} `));
+    return Number(line?.split(' ')[1]);
+  }
+
+  it('logged once per streak, a stall warning + metrics after 3 × the interval, then the cadence resumes', async (): Promise<void> => {
+    const MIN = 60 * 1000;
+    const clock = new FakeClock();
+    const stub = new CountingStub(() => 'http://127.0.0.1:9', { registryReleased: true });
+    const rt = await boot(stub, clock);
+    await rt.bootstrap.run();
+    await putSettings(rt, '/api/settings/favorites', { intervalMinutes: 10, checkAtStartup: false });
+    const id = await addFavorite(rt);
+    await clock.advance(10 * MIN);
+    await waitFor(() => lastCheck(rt, id) !== null);
+    const checksBefore = stub.getInfoCalls;
+    const metricsText = async (): Promise<string> =>
+      (await rt.app.inject({ method: 'GET', url: '/api/metrics' })).body;
+    expect(gauge(await metricsText(), 'fmd_favorites_scheduler_stalled')).toBe(0);
+    expect(gauge(await metricsText(), 'fmd_favorites_scheduler_last_check_timestamp_seconds')).toBeGreaterThan(0);
+
+    const spy = vi.spyOn(FavoritesEngine.prototype, 'listFavorites').mockImplementation((): never => {
+      throw new Error('SQLITE_BUSY: database is locked');
+    });
+    try {
+      await clock.advance(40 * MIN);
+      expect(stub.getInfoCalls).toBe(checksBefore);
+      expect(logs.filter((l) => l.includes('scheduler could not list the favorites'))).toHaveLength(1);
+      expect(logs.filter((l) => l.includes('looks stalled'))).toHaveLength(1);
+      const text = await metricsText();
+      expect(gauge(text, 'fmd_favorites_scheduler_stalled')).toBe(1);
+      expect(gauge(text, 'fmd_favorites_scheduler_list_failures')).toBeGreaterThan(10);
+    } finally {
+      spy.mockRestore();
+    }
+    await clock.advance(MIN);
+    await waitFor(() => stub.getInfoCalls > checksBefore);
+    await clock.advance(20 * MIN);
+    await waitFor(() => stub.getInfoCalls >= checksBefore + 3);
+    expect(logs.filter((l) => l.includes('scheduler lists the favorites again'))).toHaveLength(1);
+    expect(logs.filter((l) => l.includes('scheduled checks are running again'))).toHaveLength(1);
+    expect(logs.filter((l) => l.includes('scheduler could not list the favorites'))).toHaveLength(1);
+    expect(logs.filter((l) => l.includes('looks stalled'))).toHaveLength(1);
+    const text = await metricsText();
+    expect(gauge(text, 'fmd_favorites_scheduler_stalled')).toBe(0);
+    expect(gauge(text, 'fmd_favorites_scheduler_list_failures')).toBe(0);
   });
 });

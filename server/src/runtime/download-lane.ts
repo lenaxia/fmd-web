@@ -1574,7 +1574,8 @@ export interface LaneBootGate {
   readonly onOpen?: () => void;
 }
 
-class BootGatedLaneRunner extends LaneRunner {
+/** Exported for the gate's own tests; the runtime builds it via {@link startDownloadLane}. */
+export class BootGatedLaneRunner extends LaneRunner {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
   private held = false;
@@ -1591,16 +1592,33 @@ class BootGatedLaneRunner extends LaneRunner {
     if (this.stopped) {
       return;
     }
-    if (this.gate.ready()) {
+    // Story 68: a throwing gate seam (ready() or a log hook) must never
+    // skip the re-poll below or the start — the lane would stay held
+    // forever (from a timer tick the throw was an uncaught exception).
+    let ready = false;
+    try {
+      ready = this.gate.ready();
+    } catch {
+      ready = false;
+    }
+    if (ready) {
       if (this.held) {
-        this.gate.onOpen?.();
+        try {
+          this.gate.onOpen?.();
+        } catch {
+          // a log hook never blocks the lane
+        }
       }
       super.start();
       return;
     }
     if (!this.held) {
       this.held = true;
-      this.gate.onHold?.();
+      try {
+        this.gate.onHold?.();
+      } catch {
+        // a log hook never blocks the lane
+      }
     }
     this.timer = setTimeout((): void => {
       this.timer = undefined;

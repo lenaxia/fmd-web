@@ -20,6 +20,9 @@ import { PerformanceObserver, type PerformanceObserverCallback, performance } fr
  *   process-level and GC pauses come from the perf_hooks gc observer;
  * - sync progress (`fmd_sync_operations_total`, `fmd_sync_in_progress`,
  *   `fmd_sync_progress_ratio`, `fmd_sync_last_success_timestamp_seconds`);
+ * - favorites scheduler liveness (`fmd_favorites_scheduler_stalled`,
+ *   `fmd_favorites_scheduler_last_check_timestamp_seconds`,
+ *   `fmd_favorites_scheduler_list_failures`) — story 68;
  * - expression-failure WARN dedup counters (§5.6 review bound) re-exported
  *   from the structured logger (`fmd_log_expression_warns_total`,
  *   `fmd_log_expression_suppressed_total`).
@@ -286,6 +289,9 @@ export function declareFmdFamilies(registry: MetricsRegistry): MetricsRegistry {
     { name: 'fmd_sync_last_success_timestamp_seconds', type: 'gauge', help: 'Last successful sync per kind (unix seconds).', labelNames: ['kind'] },
     { name: 'fmd_log_expression_warns_total', type: 'counter', help: 'Distinct (module, expression-template) WARNs this run (dedup bound, §5.6).', labelNames: [] },
     { name: 'fmd_log_expression_suppressed_total', type: 'counter', help: 'Repeat expression failures suppressed by the deduper this run.', labelNames: [] },
+    { name: 'fmd_favorites_scheduler_stalled', type: 'gauge', help: 'Favorites scheduler stalled (1): scheduled favorites exist and no scheduled check started for 3 x the interval (+ jitter).', labelNames: [] },
+    { name: 'fmd_favorites_scheduler_last_check_timestamp_seconds', type: 'gauge', help: 'Start of the last scheduled favorites check (unix seconds; 0 = none yet).', labelNames: [] },
+    { name: 'fmd_favorites_scheduler_list_failures', type: 'gauge', help: 'Consecutive favorites scheduler passes that could not list the favorites (0 = healthy).', labelNames: [] },
     { name: 'fmd_http_requests_total', type: 'counter', help: 'HTTP requests by auth mode (none|token), method, route and status (R4).', labelNames: ['auth', 'method', 'route', 'status'] },
   ]);
   return registry;
@@ -325,6 +331,16 @@ export class FmdMetrics {
     this.registry.setGaugeFn('fmd_engine_pool_rss_bytes', undefined, () => process.memoryUsage().rss);
     this.registry.setGaugeFn('fmd_process_heap_used_bytes', undefined, () => process.memoryUsage().heapUsed);
     this.registry.setGaugeFn('fmd_process_external_bytes', undefined, () => process.memoryUsage().external);
+    return this;
+  }
+
+  /** Bind the favorites scheduler's liveness (story 68), read live at scrape. */
+  bindFavoritesScheduler(health: () => { stalled: boolean; lastCheckAt: number | undefined; listFailures: number }): this {
+    this.registry.setGaugeFn('fmd_favorites_scheduler_stalled', undefined, () => (health().stalled ? 1 : 0));
+    this.registry.setGaugeFn('fmd_favorites_scheduler_last_check_timestamp_seconds', undefined, () =>
+      Math.floor((health().lastCheckAt ?? 0) / 1000),
+    );
+    this.registry.setGaugeFn('fmd_favorites_scheduler_list_failures', undefined, () => health().listFailures);
     return this;
   }
 

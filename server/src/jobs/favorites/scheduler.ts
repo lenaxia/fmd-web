@@ -68,6 +68,45 @@ export interface FavoriteSchedulerOptions {
    * absent = no sweep boundary observed.
    */
   readonly onSweepIdle?: () => void;
+  /**
+   * A dispatch pass could not read the favorites (a SQLite error inside
+   * `list()`): told ONCE per failure streak — the first failed pass —
+   * never once per retry tick. The pass still ends with a timer armed
+   * ({@link LIST_RETRY_MS}), so the loop outlives the outage.
+   */
+  readonly onListError?: (error: unknown) => void;
+  /** The first pass that read the favorites again after a streak. */
+  readonly onListRecovered?: (info: { readonly failedPasses: number }) => void;
+  /**
+   * Stall watchdog: its LONGEST sleep (ms; absent/<= 0 = no watchdog).
+   * It wakes at the stall deadline (or after this cap, whichever comes
+   * first — so a shortened interval is picked up) and judges
+   * {@link FavoriteScheduler.health}; `onStall` fires once when the
+   * scheduler turns stalled, `onStallCleared` once when a check runs
+   * again. The watchdog has its own timer — it does not ride the wake
+   * chain it is watching.
+   */
+  readonly watchdogMs?: number;
+  readonly onStall?: (health: SchedulerHealth) => void;
+  readonly onStallCleared?: (health: SchedulerHealth) => void;
+}
+
+/** Liveness snapshot: is the periodic check still running? */
+export interface SchedulerHealth {
+  /**
+   * Scheduled favorites exist (as of the last successful listing) and no
+   * scheduled check has STARTED for {@link SchedulerHealth.thresholdMs}.
+   */
+  readonly stalled: boolean;
+  /** Start time of the last scheduled check (undefined = none yet). */
+  readonly lastCheckAt: number | undefined;
+  /**
+   * `STALL_INTERVALS` × the shortest interval among the scheduled
+   * favorites, plus the jitter term (undefined = nothing scheduled).
+   */
+  readonly thresholdMs: number | undefined;
+  /** Consecutive dispatch passes that could not list the favorites. */
+  readonly listFailures: number;
 }
 
 export interface SchedulerStats {
@@ -85,6 +124,12 @@ export const DEFAULT_INTERVAL_MS = 60 * 60 * 1_000;
 export const DEFAULT_JITTER_MS = 30_000;
 /** Backstop re-check while a favorite is due but every slot is busy. */
 export const BACKSTOP_RECHECK_MS = 60_000;
+/** Retry cadence after a pass that could not list the favorites. */
+export const LIST_RETRY_MS = 60_000;
+/** No scheduled check for this many intervals = stalled (watchdog). */
+export const STALL_INTERVALS = 3;
+/** The runtime's longest watchdog sleep (it otherwise wakes at the stall deadline). */
+export const DEFAULT_WATCHDOG_MS = 15 * 60_000;
 
 export class FavoriteScheduler {
   private readonly clock: FavoriteClock;
@@ -94,6 +139,7 @@ export class FavoriteScheduler {
   private readonly jitter: () => number;
   private readonly onError: (favorite: SchedulerFavorite, error: unknown) => void;
   private readonly onSweepIdle: () => void;
+  private readonly watchdogMs: number;
 
   private readonly nextDue = new Map<string, number>();
   private readonly running = new Set<string>();
@@ -111,6 +157,21 @@ export class FavoriteScheduler {
   private armedAt: number | undefined;
   /** A full-slots backstop timer is pending (at most one). */
   private backstopArmed = false;
+  /** A list-failure retry timer is pending (at most one). */
+  private retryArmed = false;
+  /** start() still owes the first listing (it failed, or runs in the pass). */
+  private seedPending: { readonly immediate: boolean } | undefined;
+  /** setDefaultIntervalMs() still owes the re-stamp of default-interval favorites. */
+  private restampPending = false;
+  /** Consecutive passes whose listing threw (the error streak). */
+  private listFailures = 0;
+  /** Start time of the last scheduled check. */
+  private lastCheckAt: number | undefined;
+  /** Shortest interval among the listed scheduled favorites. */
+  private minIntervalMs: number | undefined;
+  /** Stall clock origin: start, or the last change of {@link minIntervalMs}. */
+  private watchSince = 0;
+  private stallReported = false;
   private drained: (() => void) | undefined;
 
   public constructor(
@@ -126,6 +187,7 @@ export class FavoriteScheduler {
     this.jitter = deps.jitter ?? Math.random;
     this.onError = deps.onError ?? ((): void => {});
     this.onSweepIdle = deps.onSweepIdle ?? ((): void => {});
+    this.watchdogMs = deps.watchdogMs ?? 0;
   }
 
   /**
@@ -139,21 +201,22 @@ export class FavoriteScheduler {
    * - otherwise: every favorite is first due one interval (+jitter) from
    *   now (the timer's first tick).
    * The first dispatch runs synchronously; the wake timer arms for the
-   * following due points.
+   * following due points. The first listing runs inside that pass, so a
+   * database error at boot is retried like any other failed pass (and
+   * the startup check still runs once the listing succeeds) instead of
+   * throwing out of start() with nothing armed.
    */
   public start(options: { readonly immediate?: boolean } = {}): void {
     if (!this.stopped || this.disposed) {
       return;
     }
     this.stopped = false;
-    const now = this.clock.now();
-    const immediate = options.immediate !== false;
-    for (const favorite of this.deps.list()) {
-      if (!this.nextDue.has(favorite.mangaKey) && this.intervalFor(favorite) > 0) {
-        this.nextDue.set(favorite.mangaKey, immediate ? now : now + this.nextDelayMs(favorite));
-      }
-    }
+    this.watchSince = this.clock.now();
+    this.seedPending = { immediate: options.immediate !== false };
     this.dispatch();
+    if (this.watchdogMs > 0) {
+      void this.watch();
+    }
   }
 
   /**
@@ -197,6 +260,9 @@ export class FavoriteScheduler {
     this.defaultIntervalMsField = ms;
     if (ms <= 0) {
       this.nextDue.clear();
+      // paused: nothing is scheduled, so nothing can stall
+      this.minIntervalMs = undefined;
+      this.watchSince = this.clock.now();
       return;
     }
     if (this.stopped) {
@@ -207,12 +273,9 @@ export class FavoriteScheduler {
     // Re-arm everything without an explicit per-favorite override at
     // `now` — the dispatch loop claims only what slots allow, so a
     // shorter interval surfaces immediately without a check storm.
-    const now = this.clock.now();
-    for (const favorite of this.deps.list()) {
-      if (favorite.intervalMs === undefined || favorite.intervalMs <= 0) {
-        this.nextDue.set(favorite.mangaKey, now);
-      }
-    }
+    // The re-stamp itself runs inside the dispatch pass (a listing that
+    // throws there is retried; it never escapes into the settings PUT).
+    this.restampPending = true;
     this.dispatch();
   }
 
@@ -243,7 +306,14 @@ export class FavoriteScheduler {
     // Date.now()) plus a clock tick during rescan() left the favorite
     // neither claimed nor armed — the loop stopped for good.
     const now = this.clock.now();
+    // Every pass ends with a timer armed, whatever the listing does: a
+    // `list()` that throws (SQLite busy/corrupt/closed) used to escape
+    // here — before arm() — so a timer-fired pass rejected unhandled and
+    // nothing was ever armed again (PR #50 review follow-up 1).
+    let listed = true;
     try {
+      this.seed(now);
+      this.restamp(now);
       this.rescan(now);
       const due = [...this.nextDue.entries()]
         .filter(([key, at]) => at <= now && !this.running.has(key))
@@ -254,10 +324,38 @@ export class FavoriteScheduler {
         }
         this.claim(key, now);
       }
+    } catch (error: unknown) {
+      listed = false;
+      this.listFailed(error);
     } finally {
       this.dispatching = false;
     }
-    void this.arm(now);
+    if (listed) {
+      this.listRecovered();
+      void this.arm(now);
+    } else {
+      void this.armRetry();
+    }
+  }
+
+  /**
+   * Liveness (the watchdog's and the metrics' input): stalled when
+   * scheduled favorites exist and no scheduled check has started for
+   * {@link STALL_INTERVALS} × the shortest interval (+ jitter) — counted
+   * from the later of the last check, start(), and the last change of
+   * that shortest interval (a favorite added to an empty scheduler, or a
+   * new default, starts a fresh window).
+   */
+  public health(): SchedulerHealth {
+    const thresholdMs =
+      this.minIntervalMs === undefined ? undefined : STALL_INTERVALS * this.minIntervalMs + this.jitterMs;
+    const since = Math.max(this.watchSince, this.lastCheckAt ?? Number.NEGATIVE_INFINITY);
+    return {
+      stalled: !this.stopped && thresholdMs !== undefined && this.clock.now() - since >= thresholdMs,
+      lastCheckAt: this.lastCheckAt,
+      thresholdMs,
+      listFailures: this.listFailures,
+    };
   }
 
   /** Scheduling snapshot (test/observability seam). */
@@ -275,6 +373,109 @@ export class FavoriteScheduler {
       pending,
       nextWakeAt: idle.length > 0 ? Math.min(...idle) : undefined,
     };
+  }
+
+  /** start()'s first listing: every favorite's first due point. */
+  private seed(now: number): void {
+    if (this.seedPending === undefined) {
+      return;
+    }
+    const { immediate } = this.seedPending;
+    for (const favorite of this.deps.list()) {
+      if (!this.nextDue.has(favorite.mangaKey) && this.intervalFor(favorite) > 0) {
+        this.nextDue.set(favorite.mangaKey, immediate ? now : now + this.nextDelayMs(favorite));
+      }
+    }
+    this.seedPending = undefined;
+  }
+
+  /** A new default interval: default-interval favorites are due now. */
+  private restamp(now: number): void {
+    if (!this.restampPending) {
+      return;
+    }
+    for (const favorite of this.deps.list()) {
+      if (favorite.intervalMs === undefined || favorite.intervalMs <= 0) {
+        this.nextDue.set(favorite.mangaKey, now);
+      }
+    }
+    this.restampPending = false;
+  }
+
+  /** One failed pass: told once per streak, never once per retry tick. */
+  private listFailed(error: unknown): void {
+    this.listFailures += 1;
+    if (this.listFailures === 1) {
+      try {
+        this.deps.onListError?.(error);
+      } catch {
+        // a log seam must never break the loop
+      }
+    }
+  }
+
+  private listRecovered(): void {
+    if (this.listFailures === 0) {
+      return;
+    }
+    const failedPasses = this.listFailures;
+    this.listFailures = 0;
+    try {
+      this.deps.onListRecovered?.({ failedPasses });
+    } catch {
+      // a log seam must never break the loop
+    }
+  }
+
+  /**
+   * The pass after a failed listing: ONE pending retry, never the normal
+   * wake — the stale due stamps would otherwise re-dispatch at once
+   * (delay(0)) into the same error, a hot loop.
+   */
+  private async armRetry(): Promise<void> {
+    if (this.stopped || this.retryArmed) {
+      return;
+    }
+    this.retryArmed = true;
+    await this.clock.delay(LIST_RETRY_MS);
+    this.retryArmed = false;
+    if (this.stopped) {
+      return;
+    }
+    this.dispatch();
+  }
+
+  /** The stall watchdog loop (own timer; one report per stall). */
+  private async watch(): Promise<void> {
+    while (!this.stopped) {
+      await this.clock.delay(this.watchdogSleepMs());
+      if (this.stopped) {
+        return;
+      }
+      try {
+        const health = this.health();
+        if (health.stalled && !this.stallReported) {
+          this.stallReported = true;
+          this.deps.onStall?.(health);
+        } else if (!health.stalled && this.stallReported) {
+          this.stallReported = false;
+          this.deps.onStallCleared?.(health);
+        }
+      } catch {
+        // a log seam must never stop the watchdog
+      }
+    }
+  }
+
+  /** Until the stall deadline, capped at {@link watchdogMs}. */
+  private watchdogSleepMs(): number {
+    const health = this.health();
+    if (health.stalled || health.thresholdMs === undefined) {
+      return this.watchdogMs;
+    }
+    const since = Math.max(this.watchSince, health.lastCheckAt ?? Number.NEGATIVE_INFINITY);
+    const untilDeadline = since + health.thresholdMs - this.clock.now();
+    return Math.min(this.watchdogMs, Math.max(1, untilDeadline));
   }
 
   /** Interval for one favorite: override > scheduler default (<= 0 = never auto). */
@@ -330,10 +531,21 @@ export class FavoriteScheduler {
         this.nextDue.delete(key);
       }
     }
+    let minIntervalMs: number | undefined;
     for (const favorite of this.deps.list()) {
-      if (!this.nextDue.has(favorite.mangaKey) && !this.running.has(favorite.mangaKey) && this.intervalFor(favorite) > 0) {
+      const interval = this.intervalFor(favorite);
+      if (interval > 0) {
+        minIntervalMs = minIntervalMs === undefined ? interval : Math.min(minIntervalMs, interval);
+      }
+      if (!this.nextDue.has(favorite.mangaKey) && !this.running.has(favorite.mangaKey) && interval > 0) {
         this.nextDue.set(favorite.mangaKey, now + this.nextDelayMs(favorite));
       }
+    }
+    if (minIntervalMs !== this.minIntervalMs) {
+      // a new cadence (or the first scheduled favorite) opens a fresh
+      // stall window — the old gap is not this cadence's stall
+      this.minIntervalMs = minIntervalMs;
+      this.watchSince = now;
     }
   }
 
@@ -345,10 +557,22 @@ export class FavoriteScheduler {
       return;
     }
     this.running.add(key);
-    void this.deps
-      .check(favorite)
+    this.lastCheckAt = startedAt;
+    let run: Promise<void>;
+    try {
+      run = this.deps.check(favorite);
+    } catch (error: unknown) {
+      run = Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+    void run
       .catch((error: unknown): void => {
-        this.onError(favorite, error);
+        // a throwing failure sink (its own DB read) must not skip the
+        // completion below — the slot would stay `running` forever
+        try {
+          this.onError(favorite, error);
+        } catch {
+          // swallowed: the loop outlives its log seam
+        }
       })
       .then((): void => {
         this.running.delete(key);
@@ -387,7 +611,6 @@ export class FavoriteScheduler {
         }
         this.dispatch();
       });
-    void startedAt;
   }
 
   /**
