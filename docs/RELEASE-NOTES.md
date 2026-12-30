@@ -230,6 +230,8 @@ Dev-only advisories are out of the gate.
 
 ### What changed
 
+- **Favorites checks** — scheduled checks no longer stop silently, as they
+  could in 0.6.0 when a wake timer fired 1 ms early (story 66).
 - **Truthful failures** — check failures shown and retried, proxy
   failures blamed on the proxy, plain error panels, the failing hop in
   download errors (story 53); durable `job.failed` (story 50).

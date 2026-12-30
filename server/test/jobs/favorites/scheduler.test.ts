@@ -24,6 +24,7 @@ import {
   DEFAULT_INTERVAL_MS,
   DEFAULT_JITTER_MS,
   DEFAULT_MAX_CONCURRENT,
+  BACKSTOP_RECHECK_MS,
   type FavoriteClock,
   type SchedulerFavorite,
 } from '../../../src/jobs/favorites/scheduler.js';
@@ -788,5 +789,111 @@ describe('FavoriteScheduler lifecycle (start mode, poke, final stop)', (): void 
     h.scheduler.start();
     await h.clock.advance(10 * HOUR);
     expect(h.checked).toEqual([]);
+  });
+});
+
+/**
+ * Lost-wake regression (P0, PR #49 soak): Node timers run on libuv's
+ * monotonic loop clock, so ~10% of long timers fire 1 ms EARLY relative
+ * to Date.now(); when the clock then ticks during rescan()'s favorites
+ * read, a second clock read in arm() saw the favorite due and returned
+ * WITHOUT a timer — nothing running, nothing armed, checks stopped for
+ * good. This clock reproduces exactly that: delay(ms) resolves at
+ * `now + ms - 1`, and the first list() after each wake ticks 1 ms.
+ */
+class EarlyFireClock implements FavoriteClock {
+  t = 1_000_000;
+  tickOnNextList = false;
+  readonly timers: Array<{ at: number; resolve: () => void }> = [];
+
+  now(): number {
+    return this.t;
+  }
+
+  delay(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      this.timers.push({ at: this.t + (ms > 1 ? ms - 1 : ms), resolve });
+    });
+  }
+
+  /** Fire the earliest timer (early by 1 ms); false = nothing armed. */
+  async fireNext(): Promise<boolean> {
+    await settle();
+    this.timers.sort((a, b) => a.at - b.at);
+    const next = this.timers.shift();
+    if (next === undefined) {
+      return false;
+    }
+    this.t = Math.max(this.t, next.at);
+    this.tickOnNextList = true;
+    next.resolve();
+    await settle();
+    return true;
+  }
+}
+
+describe('FavoriteScheduler — a timer that fires 1 ms early never stalls the loop', (): void => {
+  it('keeps checking when every wake fires 1 ms early and the clock ticks during the favorites read', async (): Promise<void> => {
+    const clock = new EarlyFireClock();
+    let checks = 0;
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => {
+        if (clock.tickOnNextList) {
+          clock.tickOnNextList = false;
+          clock.t += 1;
+        }
+        return favorites('k');
+      },
+      check: (): Promise<void> => {
+        checks += 1;
+        return Promise.resolve();
+      },
+      clock,
+      intervalMs: 180_000,
+      jitterMs: 0,
+    });
+    scheduler.start({ immediate: true });
+    for (let wake = 0; wake < 40; wake += 1) {
+      const fired = await clock.fireNext();
+      // on 90c864c: "nothing armed" after the first check, stats
+      // { running: [], pending: ['k'] } — a dead scheduler
+      expect({ wake, fired, stats: fired ? 'ok' : scheduler.stats() }).toEqual({ wake, fired: true, stats: 'ok' });
+    }
+    expect(checks).toBeGreaterThanOrEqual(20);
+    scheduler.stop();
+  });
+
+  it('with every slot busy and a favorite due, ONE backstop timer is pending (no delay(0) busy-loop)', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const delays: number[] = [];
+    const checks = new GatedChecks();
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => favorites('a', 'b', 'c'),
+      check: (favorite): Promise<void> => checks.run(favorite),
+      clock: {
+        now: (): number => clock.now(),
+        delay: (ms: number): Promise<void> => {
+          delays.push(ms);
+          return clock.delay(ms);
+        },
+      },
+      intervalMs: 60_000,
+      jitterMs: 0,
+    });
+    scheduler.start();
+    await settle();
+    expect(checks.started).toEqual(['a']);
+    scheduler.poke();
+    scheduler.poke();
+    await settle();
+    expect(delays).toEqual([BACKSTOP_RECHECK_MS]);
+    // a hung check: the backstop re-checks once per BACKSTOP_RECHECK_MS and claims nothing
+    await clock.advance(10 * BACKSTOP_RECHECK_MS);
+    expect(checks.started).toEqual(['a']);
+    expect(delays).toEqual(Array.from({ length: 11 }, () => BACKSTOP_RECHECK_MS));
+    checks.release('a');
+    await settle();
+    expect(checks.started).toEqual(['a', 'b']);
+    scheduler.stop();
   });
 });

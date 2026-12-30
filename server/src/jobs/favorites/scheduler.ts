@@ -83,6 +83,8 @@ export interface SchedulerStats {
 export const DEFAULT_MAX_CONCURRENT = 1;
 export const DEFAULT_INTERVAL_MS = 60 * 60 * 1_000;
 export const DEFAULT_JITTER_MS = 30_000;
+/** Backstop re-check while a favorite is due but every slot is busy. */
+export const BACKSTOP_RECHECK_MS = 60_000;
 
 export class FavoriteScheduler {
   private readonly clock: FavoriteClock;
@@ -107,6 +109,8 @@ export class FavoriteScheduler {
   private dispatching = false;
   /** The wake time the pending delay timer targets (dedupe). */
   private armedAt: number | undefined;
+  /** A full-slots backstop timer is pending (at most one). */
+  private backstopArmed = false;
   private drained: (() => void) | undefined;
 
   public constructor(
@@ -233,8 +237,13 @@ export class FavoriteScheduler {
       return;
     }
     this.dispatching = true;
+    // ONE clock read per pass: arm() must judge "already due" at the same
+    // instant the claim loop did. With a second read, a timer that fires
+    // 1 ms early (Node timers run on the monotonic loop clock, not
+    // Date.now()) plus a clock tick during rescan() left the favorite
+    // neither claimed nor armed — the loop stopped for good.
+    const now = this.clock.now();
     try {
-      const now = this.clock.now();
       this.rescan(now);
       const due = [...this.nextDue.entries()]
         .filter(([key, at]) => at <= now && !this.running.has(key))
@@ -248,7 +257,7 @@ export class FavoriteScheduler {
     } finally {
       this.dispatching = false;
     }
-    void this.arm();
+    void this.arm(now);
   }
 
   /** Scheduling snapshot (test/observability seam). */
@@ -382,17 +391,17 @@ export class FavoriteScheduler {
   }
 
   /**
-   * Arm the wake timer for the earliest due idle favorite. When the
-   * earliest idle favorite is ALREADY due the slots are necessarily
-   * full (dispatch just claimed everything it could) — the completion
-   * continuation re-dispatches, so no timer is armed (this is what
-   * keeps a full scheduler from busy-looping on delay(0) fires).
+   * Arm the wake timer for the earliest due idle favorite, judged at the
+   * dispatch pass's own `now`. Never returns without a timer while an
+   * idle favorite exists. An ALREADY-due one with every slot busy waits
+   * for a completion (which re-dispatches), backed by ONE pending
+   * {@link BACKSTOP_RECHECK_MS} timer instead of a delay(0) busy-loop; an
+   * already-due one with a free slot (clock skew) re-dispatches at once.
    */
-  private async arm(): Promise<void> {
+  private async arm(now: number): Promise<void> {
     if (this.stopped) {
       return;
     }
-    const now = this.clock.now();
     const idle = [...this.nextDue.entries()]
       .filter(([key]) => !this.running.has(key))
       .map(([, at]) => at);
@@ -400,15 +409,21 @@ export class FavoriteScheduler {
       return;
     }
     const wake = Math.min(...idle);
-    if (wake <= now) {
-      return;
+    if (wake <= now && this.running.size >= this.maxConcurrent) {
+      if (this.backstopArmed) {
+        return;
+      }
+      this.backstopArmed = true;
+      await this.clock.delay(BACKSTOP_RECHECK_MS);
+      this.backstopArmed = false;
+    } else {
+      if (this.armedAt === wake) {
+        return;
+      }
+      this.armedAt = wake;
+      await this.clock.delay(Math.max(0, wake - now));
+      this.armedAt = undefined;
     }
-    if (this.armedAt === wake) {
-      return;
-    }
-    this.armedAt = wake;
-    await this.clock.delay(wake - now);
-    this.armedAt = undefined;
     if (this.stopped) {
       return;
     }
