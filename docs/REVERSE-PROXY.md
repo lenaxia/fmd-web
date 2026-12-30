@@ -321,10 +321,11 @@ the request reaches fmd-web unauthenticated. So every recipe below sets
 these headers **from the real request** and never passes a client's:
 
 - **Caddy**: `header_up X-Forwarded-Host {hostport}`, `-Proto {scheme}`,
-  `-For {remote_host}`, `X-Original-URL` and `X-Original-Method` in every
-  `forward_auth` (and on the proxied `/outpost.goauthentik.io/*` and
-  `/oauth2/*` paths); `forward_auth` itself sets `X-Forwarded-Method`
-  and `-Uri`. **Do not add `trusted_proxies private_ranges`** (Authentik's
+  `-For {remote_host}`, `X-Original-URL`, `X-Original-Method` and
+  `X-Real-IP` in every `forward_auth`, with the client's `Forwarded`,
+  `X-Forwarded-Prefix` and `X-Original-URI` dropped; the first three
+  also on the proxied `/outpost.goauthentik.io/*` and `/oauth2/*` paths.
+  `forward_auth` itself sets `X-Forwarded-Method` and `-Uri`. **Do not add `trusted_proxies private_ranges`** (Authentik's
   Caddy example has it, and fmd-web 0.5.0 and 0.6.0 shipped it): it
   makes every LAN client, and under Docker's userland proxy every
   client, a "trusted proxy" whose headers Caddy passes on. A global
@@ -336,7 +337,12 @@ these headers **from the real request** and never passes a client's:
   (or `insecure: true`) can send its own.
 - **nginx**: `auth_request` passes every client header to the auth
   server; the auth location must `proxy_set_header` each forwarded
-  header itself.
+  header itself, and build the host from **`$host`, never
+  `$http_host`**. With an absolute-form request line
+  (`GET http://fmd.example.com/… HTTP/1.1`) nginx picks the server block
+  by the request-line host, while `$http_host` is the client's raw
+  `Host` header, which can name another application. `$host` has no
+  port: on a non-default port use `$host:$server_port`.
 
 **A proxy or CDN in front of this one** (it terminates TLS and forwards
 to Caddy): keep the `X-Forwarded-Host` line, and trust only that edge's
@@ -366,6 +372,10 @@ fmd.example.com {
 			header_up X-Forwarded-For {remote_host}
 			header_up X-Original-URL {scheme}://{hostport}{uri}
 			header_up X-Original-Method {method}
+			header_up X-Real-IP {remote_host}
+			header_up -Forwarded
+			header_up -X-Forwarded-Prefix
+			header_up -X-Original-URI
 		}
 		reverse_proxy app:3000
 	}
@@ -394,13 +404,18 @@ location /internal/authelia/authz {
   internal;
   proxy_pass http://authelia:9091/api/authz/auth-request;
   proxy_set_header X-Original-Method $request_method;
-  proxy_set_header X-Original-URL $scheme://$http_host$request_uri;
-  # overwrite what the client sent (auth_request passes its headers on)
-  proxy_set_header X-Forwarded-Host $http_host;
+  proxy_set_header X-Original-URL $scheme://$host$request_uri;
+  # overwrite what the client sent (auth_request passes its headers on);
+  # $host, never $http_host: see "Forwarded headers" above
+  proxy_set_header X-Forwarded-Host $host;
   proxy_set_header X-Forwarded-Proto $scheme;
   proxy_set_header X-Forwarded-Uri $request_uri;
   proxy_set_header X-Forwarded-Method $request_method;
   proxy_set_header X-Forwarded-For $remote_addr;
+  proxy_set_header X-Real-IP $remote_addr;
+  proxy_set_header Forwarded "";
+  proxy_set_header X-Forwarded-Prefix "";
+  proxy_set_header X-Original-URI "";
   proxy_set_header Content-Length "";
   proxy_pass_request_body off;
 }
@@ -451,6 +466,10 @@ fmd.example.com {
 			header_up X-Forwarded-For {remote_host}
 			header_up X-Original-URL {scheme}://{hostport}{uri}
 			header_up X-Original-Method {method}
+			header_up X-Real-IP {remote_host}
+			header_up -Forwarded
+			header_up -X-Forwarded-Prefix
+			header_up -X-Original-URI
 		}
 
 		reverse_proxy app:3000
@@ -470,11 +489,16 @@ picks the application by it:
 location /outpost.goauthentik.io {
   proxy_pass http://authentik-server:9000/outpost.goauthentik.io;
   proxy_set_header Host $host;
-  proxy_set_header X-Original-URL $scheme://$http_host$request_uri;
-  proxy_set_header X-Forwarded-Host $http_host;
+  # $host, never $http_host: see "Forwarded headers" above
+  proxy_set_header X-Original-URL $scheme://$host$request_uri;
+  proxy_set_header X-Forwarded-Host $host;
   proxy_set_header X-Forwarded-Proto $scheme;
   proxy_set_header X-Forwarded-Uri $request_uri;
   proxy_set_header X-Forwarded-For $remote_addr;
+  proxy_set_header X-Real-IP $remote_addr;
+  proxy_set_header Forwarded "";
+  proxy_set_header X-Forwarded-Prefix "";
+  proxy_set_header X-Original-URI "";
   add_header Set-Cookie $auth_cookie;
   auth_request_set $auth_cookie $upstream_http_set_cookie;
   proxy_pass_request_body off;
@@ -483,7 +507,7 @@ location /outpost.goauthentik.io {
 location @goauthentik_proxy_signin {
   internal;
   add_header Set-Cookie $auth_cookie;
-  return 302 /outpost.goauthentik.io/start?rd=$scheme://$http_host$request_uri;
+  return 302 /outpost.goauthentik.io/start?rd=$scheme://$host$request_uri;
 }
 location / {
   auth_request /outpost.goauthentik.io/auth/nginx;
@@ -535,6 +559,10 @@ fmd.example.com {
 			header_up X-Forwarded-For {remote_host}
 			header_up X-Original-URL {scheme}://{hostport}{uri}
 			header_up X-Original-Method {method}
+			header_up X-Real-IP {remote_host}
+			header_up -Forwarded
+			header_up -X-Forwarded-Prefix
+			header_up -X-Original-URI
 			@unauthorized status 401
 			handle_response @unauthorized {
 				redir * /oauth2/sign_in?rd={scheme}://{hostport}{uri}

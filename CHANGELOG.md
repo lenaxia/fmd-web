@@ -482,12 +482,15 @@ favorites `unseenCount`) and story 50 (Operator dry-run fixes: durable
   `trusted_proxies` cannot reopen it either. The documented Traefik
   middlewares use `trustForwardHeader: false` (was `true`), and the
   nginx `auth_request` locations overwrite the forwarded headers nginx
-  would otherwise pass on (Authentik's nginx recipe is now spelled out).
+  would otherwise pass on, from `$host` (the documented Authelia
+  location used `$http_host`, the client's raw `Host`, which an
+  absolute-form request line can point at another application);
+  Authentik's nginx recipe is now spelled out.
   `docs/REVERSE-PROXY.md` gains "Forwarded headers and the auth server"
   (an edge in front: trust its exact address only). New
   `server/test/docker/sso-forwarded-headers.test.ts` checks every recipe
-  and, with Caddy 2.11.9 (now installed in the CI gates job), replays the
-  spoof against a stub outpost. **Users of the Authentik recipe must
+  and, with Caddy 2.11.9 and nginx (now installed in the CI gates job),
+  replays the spoofs against a stub outpost. **Users of the Authentik recipe must
   update their Caddyfile** (`docs/RELEASE-NOTES.md`, 0.7.0 upgrade
   notes).
 

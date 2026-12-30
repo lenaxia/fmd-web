@@ -89,7 +89,10 @@ fmd-web without signing in.
   address only ("Forwarded headers and the auth server").
 - **Traefik**: set `trustForwardHeader: false` on the `forwardAuth`
   middleware. **nginx**: overwrite `X-Forwarded-Host`/`-Proto`/`-Uri`/
-  `-For` in the auth location (`auth_request` passes the client's on).
+  `-For` and `X-Original-URL` in the auth location (`auth_request`
+  passes the client's on), built from `$host`, never `$http_host` (an
+  absolute-form request line with a spoofed `Host` gets through
+  `$http_host`).
 - Check: `curl -H 'X-Forwarded-Host: <another app's host>'
   https://fmd.example.com/api/settings` must redirect to sign-in.
 
@@ -355,8 +358,8 @@ value reaches `GetOption` through every engine service).
   identity provider. The forwarded-header fix (story 64, upgrade note
   "Security") is proven with Caddy 2.11.9 against a stub outpost that,
   like Authentik's, picks the application by `X-Forwarded-Host`; the
-  Traefik and nginx recipes were run against the same stub by hand, not
-  in CI.
+  nginx recipes (Debian's nginx) run against the same stub in CI; the
+  Traefik ones were run by hand only.
 - The release workflow does not run the compose stack itself: the
   `docker` job (image build and compose e2e through Caddy) runs on every
   PR and main push in `ci.yml`, and the release `image` job builds the

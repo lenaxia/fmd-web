@@ -6,7 +6,7 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 /**
  * GAP-1 (story 64, acceptance-battery dry run on 32b9c7d): the Authentik
@@ -19,10 +19,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
  * Every SSO recipe, bundled (docker/caddy-auth/) and in
  * docs/REVERSE-PROXY.md, must hand the auth server forwarded headers taken
  * from the real request. The static leg checks the text of every recipe.
- * The live leg runs Caddy (CADDY_BIN or `caddy` on PATH; CI installs the
- * pinned 2.11.9 and sets FMD_REQUIRE_CADDY=1, so it cannot skip there) in
- * front of a stub auth server that, like the real outpost, authorizes by
- * X-Forwarded-Host, with and without a global `trusted_proxies`.
+ * The live legs run Caddy (CADDY_BIN or `caddy` on PATH) and nginx
+ * (NGINX_BIN or `nginx` on PATH) in front of a stub auth server that, like
+ * the real outpost, authorizes by X-Forwarded-Host (Authelia: by the
+ * X-Original-URL / X-Forwarded-Host it is handed). CI installs both and
+ * sets FMD_REQUIRE_CADDY=1 / FMD_REQUIRE_NGINX=1, so neither can skip
+ * there. Each recipe gets the header spoof and the absolute-form spoof
+ * (`GET http://<real host>/… HTTP/1.1` + `Host: <other app>`: PR #48
+ * review, nginx's `$http_host` carried that Host to the auth server).
  */
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -82,6 +86,10 @@ const REQUIRED_FORWARD_AUTH = [
   'header_up X-Forwarded-For {remote_host}',
   'header_up X-Original-URL {scheme}://{hostport}{uri}',
   'header_up X-Original-Method {method}',
+  'header_up X-Real-IP {remote_host}',
+  'header_up -Forwarded',
+  'header_up -X-Forwarded-Prefix',
+  'header_up -X-Original-URI',
 ];
 
 describe('static: no SSO recipe forwards client-set X-Forwarded-* to the auth server', (): void => {
@@ -118,7 +126,7 @@ describe('static: no SSO recipe forwards client-set X-Forwarded-* to the auth se
     }
   });
 
-  it('docs nginx auth locations overwrite every forwarded header (auth_request passes the client headers on)', (): void => {
+  it('docs nginx auth locations overwrite every forwarded header from $host (auth_request passes the client headers on)', (): void => {
     const authLocations = docBlocks('nginx').flatMap((b): string[] =>
       [...b.matchAll(/location [^{]*\{([^}]*)\}/g)]
         .map((m): string => m[1] ?? '')
@@ -126,31 +134,51 @@ describe('static: no SSO recipe forwards client-set X-Forwarded-* to the auth se
     );
     expect(authLocations.length).toBeGreaterThanOrEqual(2);
     for (const body of authLocations) {
-      for (const h of ['X-Forwarded-Host $http_host', 'X-Forwarded-Proto $scheme', 'X-Forwarded-Uri $request_uri', 'X-Forwarded-For $remote_addr', 'X-Original-URL $scheme://$http_host$request_uri']) {
-        expect(body, body).toContain(`proxy_set_header ${h};`);
+      const code = body
+        .split('\n')
+        .filter((l): boolean => !l.trim().startsWith('#'))
+        .join('\n');
+      // $http_host is the client's raw Host: an absolute-form request line
+      // picks the server block while Host names another application.
+      expect(code, code).not.toContain('$http_host');
+      for (const h of [
+        'X-Forwarded-Host $host',
+        'X-Forwarded-Proto $scheme',
+        'X-Forwarded-Uri $request_uri',
+        'X-Forwarded-For $remote_addr',
+        'X-Original-URL $scheme://$host$request_uri',
+        'X-Real-IP $remote_addr',
+        'Forwarded ""',
+        'X-Forwarded-Prefix ""',
+        'X-Original-URI ""',
+      ]) {
+        expect(code, code).toContain(`proxy_set_header ${h};`);
       }
     }
   });
 });
 
-// ── live leg ────────────────────────────────────────────────────────────
+// ── live legs ───────────────────────────────────────────────────────────
 
-function caddyBinary(): string | undefined {
-  const candidates = [process.env['CADDY_BIN'], 'caddy'].filter((c): c is string => c !== undefined && c !== '');
+function binary(envName: string, name: string): string | undefined {
+  const candidates = [process.env[envName], name, `/usr/sbin/${name}`].filter((c): c is string => c !== undefined && c !== '');
   for (const bin of candidates) {
-    if (spawnSync(bin, ['version'], { encoding: 'utf8' }).status === 0) {
+    if (spawnSync(bin, name === 'nginx' ? ['-v'] : ['version'], { encoding: 'utf8' }).status === 0) {
       return bin;
     }
   }
   return undefined;
 }
 
-const caddy = caddyBinary();
-const requireCaddy = process.env['FMD_REQUIRE_CADDY'] === '1';
+const caddy = binary('CADDY_BIN', 'caddy');
+const nginx = binary('NGINX_BIN', 'nginx');
 
-it('a caddy binary is present when FMD_REQUIRE_CADDY=1 (CI)', (): void => {
-  if (requireCaddy) {
+it('the proxy binaries are present when CI requires them (FMD_REQUIRE_CADDY / FMD_REQUIRE_NGINX)', (): void => {
+  if (process.env['FMD_REQUIRE_CADDY'] === '1') {
     expect(caddy, 'FMD_REQUIRE_CADDY=1 but no caddy (CADDY_BIN / PATH)').toBeDefined();
+  }
+  if (process.env['FMD_REQUIRE_NGINX'] === '1') {
+    expect(nginx, 'FMD_REQUIRE_NGINX=1 but no nginx (NGINX_BIN / PATH)').toBeDefined();
   }
 });
 
@@ -162,27 +190,45 @@ interface Seen {
   readonly headers: http.IncomingHttpHeaders;
 }
 
+const hostname = (hostport: string): string => hostport.replace(/:\d+$/, '').toLowerCase();
+const urlHost = (url: string): string => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+};
+
 /** Stub auth server: the documented forward-auth contracts, authorizing OPEN_HOST like a second, open app. */
 function startStubAuth(seen: Seen[]): Promise<http.Server> {
   const server = http.createServer((req, res): void => {
     const path = new URL(req.url ?? '/', 'http://stub').pathname;
     seen.push({ path, headers: req.headers });
     const xfh = String(req.headers['x-forwarded-host'] ?? '');
-    const open = xfh.split(':')[0] === OPEN_HOST;
+    const original = String(req.headers['x-original-url'] ?? '');
     const reply = (status: number, headers: Record<string, string> = {}): void => {
       res.writeHead(status, { 'content-type': 'text/plain', ...headers });
-      res.end(`stub ${status}`);
+      res.end(`stub ${String(status)}`);
     };
     if (path === '/outpost.goauthentik.io/auth/caddy') {
       // The outpost looks the application up by X-Forwarded-Host.
-      return open ? reply(200, { 'X-Authentik-Username': 'anonymous-open-app' }) : reply(302, { Location: `http://${xfh}/outpost.goauthentik.io/start` });
+      return hostname(xfh) === OPEN_HOST ? reply(200, { 'X-Authentik-Username': 'anonymous-open-app' }) : reply(302, { Location: `http://${xfh}/outpost.goauthentik.io/start` });
+    }
+    if (path === '/outpost.goauthentik.io/auth/nginx') {
+      // nginx flavor: the application by X-Forwarded-Host, else Host.
+      const host = xfh !== '' ? xfh : String(req.headers.host ?? '');
+      return hostname(host) === OPEN_HOST ? reply(200, { 'X-Authentik-Username': 'anonymous-open-app' }) : reply(401);
     }
     if (path === '/api/authz/forward-auth') {
       // An access_control `policy: bypass` rule for another domain.
-      return open ? reply(200, { 'Remote-User': 'anonymous' }) : reply(302, { Location: 'https://auth.fmd.test/' });
+      return hostname(xfh) === OPEN_HOST ? reply(200, { 'Remote-User': 'anonymous' }) : reply(302, { Location: 'https://auth.fmd.test/' });
+    }
+    if (path === '/api/authz/auth-request') {
+      const open = urlHost(original) === OPEN_HOST || hostname(xfh) === OPEN_HOST;
+      return open ? reply(200, { 'Remote-User': 'anonymous' }) : reply(401, { Location: 'https://auth.fmd.test/' });
     }
     if (path === '/oauth2/auth') {
-      return reply(open ? 202 : 401);
+      return reply(hostname(xfh) === OPEN_HOST ? 202 : 401);
     }
     return reply(200);
   });
@@ -202,7 +248,7 @@ function startApp(hits: string[]): Promise<http.Server> {
   });
 }
 
-const portOf = (s: http.Server): number => (s.address() as AddressInfo).port;
+const portOf = (s: http.Server | undefined): number => (s?.address() as AddressInfo).port;
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject): void => {
@@ -218,7 +264,7 @@ function freePort(): Promise<number> {
 async function waitListening(port: number, proc: ChildProcess, log: () => string): Promise<void> {
   for (let i = 0; i < 100; i++) {
     if (proc.exitCode !== null) {
-      throw new Error(`caddy exited ${String(proc.exitCode)}: ${log()}`);
+      throw new Error(`proxy exited ${String(proc.exitCode)}: ${log()}`);
     }
     const up = await new Promise<boolean>((resolve): void => {
       const sock = net.connect(port, '127.0.0.1');
@@ -235,7 +281,32 @@ async function waitListening(port: number, proc: ChildProcess, log: () => string
       setTimeout(r, 50);
     });
   }
-  throw new Error(`caddy did not listen on ${String(port)}: ${log()}`);
+  throw new Error(`proxy did not listen on ${String(port)}: ${log()}`);
+}
+
+/** Runs a proxy (our own child: killed by its handle) while `body` runs. */
+async function withProxy(cmd: string, args: string[], env: NodeJS.ProcessEnv, port: number, body: () => Promise<void>): Promise<void> {
+  let log = '';
+  const proc = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  proc.stdout?.on('data', (c: Buffer): void => {
+    log += c.toString();
+  });
+  proc.stderr?.on('data', (c: Buffer): void => {
+    log += c.toString();
+  });
+  try {
+    await waitListening(port, proc, (): string => log);
+    await body();
+  } finally {
+    proc.kill('SIGTERM');
+    await new Promise<void>((r): void => {
+      if (proc.exitCode !== null || proc.signalCode !== null) {
+        r();
+      } else {
+        proc.once('exit', (): void => r());
+      }
+    });
+  }
 }
 
 interface Reply {
@@ -243,9 +314,10 @@ interface Reply {
   readonly body: string;
 }
 
+/** `path` may be absolute-form (`http://host/…`): node sends it as the request line. */
 function get(port: number, path: string, headers: Record<string, string>): Promise<Reply> {
   return new Promise((resolve, reject): void => {
-    const req = http.request({ host: '127.0.0.1', port, path, method: 'GET', headers }, (res): void => {
+    const req = http.request({ host: '127.0.0.1', port, path, method: 'GET', headers, setHost: false }, (res): void => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', (c: string): void => {
@@ -263,24 +335,37 @@ const SPOOF = {
   'X-Forwarded-Host': OPEN_HOST,
   'X-Forwarded-Proto': 'https',
   'X-Forwarded-For': '203.0.113.9',
+  'X-Forwarded-Uri': '/public',
   'X-Original-URL': `https://${OPEN_HOST}/`,
   'X-Original-Method': 'GET',
+  'X-Real-IP': '203.0.113.9',
+  Forwarded: `for=203.0.113.9;host=${OPEN_HOST};proto=https`,
+  'X-Forwarded-Prefix': '/evil',
+  'X-Original-URI': '/public',
 };
 
-type Source = 'bundled' | 'docs';
-type Globals = 'default' | 'global-trusted_proxies';
+/** The two spoofs: forwarded headers, and an absolute-form line naming the real site with Host naming the open app. */
+function spoofs(site: string): { name: string; path: string; headers: Record<string, string> }[] {
+  return [
+    { name: 'header spoof', path: '/api/settings', headers: { Host: site, ...SPOOF } },
+    { name: 'absolute-form + Host spoof', path: `http://${site}/api/settings`, headers: { Host: OPEN_HOST, ...SPOOF } },
+  ];
+}
 
-const work = caddy !== undefined ? mkdtempSync(join(tmpdir(), 'fmd-sso-xfh-')) : '';
+const seen: Seen[] = [];
+const hits: string[] = [];
+let stub: http.Server | undefined;
+let app: http.Server | undefined;
+const work = caddy !== undefined || nginx !== undefined ? mkdtempSync(join(tmpdir(), 'fmd-sso-xfh-')) : '';
 
-describe.skipIf(caddy === undefined)('live: a client-set X-Forwarded-Host never reaches the auth server (Caddy)', (): void => {
-  const seen: Seen[] = [];
-  const hits: string[] = [];
-  let stub: http.Server | undefined;
-  let app: http.Server | undefined;
-
+describe.skipIf(caddy === undefined && nginx === undefined)('live', (): void => {
   beforeAll(async (): Promise<void> => {
     stub = await startStubAuth(seen);
     app = await startApp(hits);
+  });
+  beforeEach((): void => {
+    seen.length = 0;
+    hits.length = 0;
   });
   afterAll(async (): Promise<void> => {
     await Promise.all([stub, app].map((s): Promise<void> => new Promise((r): void => void (s ? s.close((): void => r()) : r()))));
@@ -289,93 +374,124 @@ describe.skipIf(caddy === undefined)('live: a client-set X-Forwarded-Host never 
     }
   });
 
-  /** Caddyfile under test: the shipped one (as run-caddy.sh builds it) or the docs snippet, upstreams pointed at the stubs. */
-  function config(source: Source, vendor: Vendor, globals: Globals, port: number, dir: string): { file: string; env: NodeJS.ProcessEnv } {
-    const stubAddr = `127.0.0.1:${String(portOf(stub as http.Server))}`;
-    const appAddr = `127.0.0.1:${String(portOf(app as http.Server))}`;
-    const site = `http://fmd.test:${String(port)}`;
-    const global = `{\n\tadmin off\n${globals === 'default' ? '' : '\tservers {\n\t\ttrusted_proxies static private_ranges\n\t}\n'}}\n`;
-    const env: NodeJS.ProcessEnv = { ...process.env, XDG_DATA_HOME: dir, XDG_CONFIG_HOME: dir };
-    let body: string;
-    if (source === 'bundled') {
-      const auth = join(dir, 'auth');
-      cpSync(join(ROOT, 'docker/caddy-auth'), auth, { recursive: true });
-      body = read('docker/Caddyfile')
-        .replaceAll('/etc/caddy/auth/', `${auth}/`)
-        .replace('reverse_proxy app:3000', `reverse_proxy ${appAddr}`);
-      Object.assign(env, { FMD_SITE_ADDRESS: site, FMD_AUTH: vendor, FMD_AUTH_UPSTREAM: stubAddr });
-    } else {
-      body = docCaddySnippet(vendor)
-        .replace(/^fmd\.example\.com \{/m, `${site} {`)
-        .replace(/(http:\/\/)?(authelia:9091|authentik-server:9000|oauth2-proxy:4180)/g, stubAddr)
-        .replace('reverse_proxy app:3000', `reverse_proxy ${appAddr}`);
-    }
-    const file = join(dir, 'Caddyfile');
-    writeFileSync(file, global + body);
-    return { file, env };
+  /** The check the auth server answered (not its own paths). */
+  const authCheck = (): Seen | undefined => seen.find((s): boolean => /\/(auth\/caddy|auth\/nginx|forward-auth|auth-request|oauth2\/auth)$/.test(s.path));
+
+  function expectDeniedWithRealHeaders(res: Reply, forwardedHost: string, originalUrl: string): void {
+    expect(hits, `the app was reached (${String(res.status)} ${res.body})`).toEqual([]);
+    expect([302, 401]).toContain(res.status);
+    const check = authCheck();
+    expect(check, 'the auth server was asked').toBeDefined();
+    const h = check?.headers ?? {};
+    expect(h['x-forwarded-host']).toBe(forwardedHost);
+    expect(h['x-forwarded-proto']).toBe('http');
+    expect(h['x-forwarded-for']).toBe('127.0.0.1');
+    expect(h['x-forwarded-uri']).toBe('/api/settings');
+    expect(h['x-original-url']).toBe(originalUrl);
+    expect(h['x-real-ip']).toBe('127.0.0.1');
+    expect(h['forwarded'] ?? '').toBe('');
+    expect(h['x-forwarded-prefix'] ?? '').toBe('');
+    expect(h['x-original-uri'] ?? '').toBe('');
   }
 
-  const cases: [Source, Vendor, Globals][] = [];
-  for (const source of ['bundled', 'docs'] as const) {
-    for (const vendor of VENDORS) {
-      for (const globals of ['default', 'global-trusted_proxies'] as const) {
-        cases.push([source, vendor, globals]);
+  type Source = 'bundled' | 'docs';
+  type Globals = 'default' | 'global-trusted_proxies';
+
+  describe.skipIf(caddy === undefined)('Caddy: a client-set host never reaches the auth server', (): void => {
+    /** Caddyfile under test: the shipped one (as run-caddy.sh builds it) or the docs snippet, upstreams pointed at the stubs. */
+    function config(source: Source, vendor: Vendor, globals: Globals, port: number, dir: string): { file: string; env: NodeJS.ProcessEnv } {
+      const stubAddr = `127.0.0.1:${String(portOf(stub))}`;
+      const appAddr = `127.0.0.1:${String(portOf(app))}`;
+      const site = `http://fmd.test:${String(port)}`;
+      const global = `{\n\tadmin off\n${globals === 'default' ? '' : '\tservers {\n\t\ttrusted_proxies static private_ranges\n\t}\n'}}\n`;
+      const env: NodeJS.ProcessEnv = { ...process.env, XDG_DATA_HOME: dir, XDG_CONFIG_HOME: dir };
+      let body: string;
+      if (source === 'bundled') {
+        const auth = join(dir, 'auth');
+        cpSync(join(ROOT, 'docker/caddy-auth'), auth, { recursive: true });
+        body = read('docker/Caddyfile')
+          .replaceAll('/etc/caddy/auth/', `${auth}/`)
+          .replace('reverse_proxy app:3000', `reverse_proxy ${appAddr}`);
+        Object.assign(env, { FMD_SITE_ADDRESS: site, FMD_AUTH: vendor, FMD_AUTH_UPSTREAM: stubAddr });
+      } else {
+        body = docCaddySnippet(vendor)
+          .replace(/^fmd\.example\.com \{/m, `${site} {`)
+          .replace(/(http:\/\/)?(authelia:9091|authentik-server:9000|oauth2-proxy:4180)/g, stubAddr)
+          .replace('reverse_proxy app:3000', `reverse_proxy ${appAddr}`);
       }
+      const file = join(dir, 'Caddyfile');
+      writeFileSync(file, global + body);
+      return { file, env };
     }
-  }
 
-  for (const [source, vendor, globals] of cases) {
-    it(`${source} ${vendor} (${globals}): spoofed X-Forwarded-Host is denied; the auth server sees the real request`, async (): Promise<void> => {
-      const dir = mkdtempSync(join(work, `${source}-${vendor}-`));
-      const port = await freePort();
-      const { file, env } = config(source, vendor, globals, port, dir);
-      let log = '';
-      const proc = spawn(caddy ?? 'caddy', ['run', '--config', file, '--adapter', 'caddyfile'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-      proc.stdout?.on('data', (c: Buffer): void => {
-        log += c.toString();
-      });
-      proc.stderr?.on('data', (c: Buffer): void => {
-        log += c.toString();
-      });
-      try {
-        await waitListening(port, proc, (): string => log);
-        const hostport = `fmd.test:${String(port)}`;
-        seen.length = 0;
-        hits.length = 0;
-
-        const res = await get(port, '/api/settings', { Host: hostport, ...SPOOF });
-        expect(hits, `the app was reached (${String(res.status)} ${res.body})`).toEqual([]);
-        expect([302, 401]).toContain(res.status);
-
-        const check = seen.find((s): boolean => /\/(auth\/caddy|forward-auth|oauth2\/auth)$/.test(s.path));
-        expect(check, 'the auth server was asked').toBeDefined();
-        const h = check?.headers ?? {};
-        expect(h['x-forwarded-host']).toBe(hostport);
-        expect(h['x-forwarded-proto']).toBe('http');
-        expect(h['x-forwarded-for']).toBe('127.0.0.1');
-        expect(h['x-forwarded-uri']).toBe('/api/settings');
-        expect(h['x-original-url']).toBe(`http://${hostport}/api/settings`);
-
-        // The auth server's own paths (outpost start/callback, oauth2 sign-in) get the real host too.
-        const own = { authelia: undefined, authentik: '/outpost.goauthentik.io/start', 'oauth2-proxy': '/oauth2/sign_in' }[vendor];
-        if (own !== undefined) {
-          seen.length = 0;
-          await get(port, own, { Host: hostport, ...SPOOF });
-          expect(seen.map((s): string => s.path)).toEqual([own]);
-          expect(seen[0]?.headers['x-forwarded-host']).toBe(hostport);
-          expect(seen[0]?.headers['x-forwarded-proto']).toBe('http');
-          expect(seen[0]?.headers['x-forwarded-for']).toBe('127.0.0.1');
+    for (const source of ['bundled', 'docs'] as const) {
+      for (const vendor of VENDORS) {
+        for (const globals of ['default', 'global-trusted_proxies'] as const) {
+          it(`${source} ${vendor} (${globals}): both spoofs denied; the auth server sees the real request`, async (): Promise<void> => {
+            const dir = mkdtempSync(join(work, `caddy-${source}-${vendor}-`));
+            const port = await freePort();
+            const { file, env } = config(source, vendor, globals, port, dir);
+            await withProxy(caddy ?? 'caddy', ['run', '--config', file, '--adapter', 'caddyfile'], env, port, async (): Promise<void> => {
+              const site = `fmd.test:${String(port)}`;
+              for (const spoof of spoofs(site)) {
+                seen.length = 0;
+                const res = await get(port, spoof.path, spoof.headers);
+                expectDeniedWithRealHeaders(res, site, `http://${site}/api/settings`);
+              }
+              // The auth server's own paths (outpost start/callback, oauth2 sign-in) get the real host too.
+              const own = { authelia: undefined, authentik: '/outpost.goauthentik.io/start', 'oauth2-proxy': '/oauth2/sign_in' }[vendor];
+              if (own !== undefined) {
+                seen.length = 0;
+                await get(port, own, { Host: site, ...SPOOF });
+                expect(seen.map((s): string => s.path)).toEqual([own]);
+                expect(seen[0]?.headers['x-forwarded-host']).toBe(site);
+                expect(seen[0]?.headers['x-forwarded-proto']).toBe('http');
+                expect(seen[0]?.headers['x-forwarded-for']).toBe('127.0.0.1');
+              }
+            });
+          }, 30_000);
         }
-      } finally {
-        proc.kill('SIGTERM');
-        await new Promise<void>((r): void => {
-          if (proc.exitCode !== null) {
-            r();
-          } else {
-            proc.once('exit', (): void => r());
-          }
-        });
       }
-    }, 30_000);
-  }
+    }
+  });
+
+  describe.skipIf(nginx === undefined)('nginx (docs auth_request recipes): a client-set host never reaches the auth server', (): void => {
+    /** The docs/REVERSE-PROXY.md nginx SSO blocks: [Authelia, Authentik]. */
+    const blocks = docBlocks('nginx');
+
+    for (const [index, vendor] of [[0, 'authelia'], [1, 'authentik']] as const) {
+      for (const which of [0, 1] as const) {
+        it(`docs ${vendor}: ${which === 0 ? 'header spoof' : 'absolute-form + Host spoof'} denied by the auth server; it sees the real host`, async (): Promise<void> => {
+          const recipe = blocks[index] ?? '';
+          expect(recipe).toContain(vendor === 'authelia' ? '/api/authz/auth-request' : '/outpost.goauthentik.io/auth/nginx');
+          const dir = mkdtempSync(join(work, `nginx-${vendor}-`));
+          const port = await freePort();
+          const locations = recipe
+            .replace(/http:\/\/(authelia:9091|authentik-server:9000)/g, `http://127.0.0.1:${String(portOf(stub))}`)
+            .replace(/^\s*# … the proxy_pass block from the nginx section above …$/m, `  proxy_pass http://127.0.0.1:${String(portOf(app))};\n  proxy_set_header Host $host;`);
+          const conf = [
+            `pid ${dir}/nginx.pid;`,
+            `error_log ${dir}/error.log;`,
+            'daemon off;',
+            'master_process off;',
+            'events {}',
+            'http {',
+            '  access_log off;',
+            ...['client_body', 'proxy', 'fastcgi', 'uwsgi', 'scgi'].map((t): string => `  ${t}_temp_path ${dir};`),
+            // As the docs: anything that is not the site gets no answer.
+            `  server { listen 127.0.0.1:${String(port)} default_server; return 444; }`,
+            `  server {\n    listen 127.0.0.1:${String(port)};\n    server_name fmd.test;\n${locations}\n  }`,
+            '}',
+          ].join('\n');
+          writeFileSync(join(dir, 'nginx.conf'), conf);
+          await withProxy(nginx ?? 'nginx', ['-p', dir, '-e', join(dir, 'error.log'), '-c', join(dir, 'nginx.conf')], process.env, port, async (): Promise<void> => {
+            const spoof = spoofs(`fmd.test:${String(port)}`)[which];
+            const res = await get(port, spoof?.path ?? '', spoof?.headers ?? {});
+            // $host has no port (the docs: 443, or $host:$server_port).
+            expectDeniedWithRealHeaders(res, 'fmd.test', 'http://fmd.test/api/settings');
+          });
+        }, 30_000);
+      }
+    }
+  });
 });
