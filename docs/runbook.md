@@ -1007,6 +1007,56 @@ inbox and triage routes).
 | Catalog sync `failed` with `invalid-catalog: <reason>` | The downloaded catalog failed the pre-install probe (zero-byte, not SQLite, `quick_check` failure, no `masterlist` table) | Nothing was replaced: the previous catalog (if any) keeps serving. The batch keeps the old ETag, so the next sync retries the upstream file; persistent failures = a broken FMD2-DB upload upstream |
 | Queue depth grows, nothing claims | Lane stopped / worker drain stuck | `GET /api/jobs?state=queued` for the lane; restart is safe: a SIGTERM drain hands in-flight downloads back to the queue (`retry`, never `failed`), and after a SIGKILL/crash the orphaned `running` rows re-enter as `retry` at boot — progress (resume markers) preserved either way |
 
+### Library: a series split into two folders
+
+In 0.7.0 and earlier, a download started from the manga page after
+**Favorites → Transfer site** could open a second folder,
+`<title> [<site id>]`, next to the series' folder (`<title>`). Favorite-made
+auto-downloads kept going to the original folder. From story 63 on, both
+kinds of download go to the folder the favorite already uses. fmd-web never
+moves, merges or deletes files on its own, so a series that was already split
+keeps both folders until you merge them:
+
+1. Look up the two folders: the manga page's Files section (each row shows
+   its path), or `GET /api/library/title-files?moduleId=…&url=…`.
+2. Move the chapter files from `library/<title> [<site id>]/` into
+   `library/<title>/` (the server can keep running). If `library/<title>/`
+   already holds a file with the same name (both sites name chapters
+   "Chapter N"), do not move that one: keep the copy in `library/<title>/`
+   and delete the duplicate folder's copy.
+3. Library → **Rescan** (or `POST /api/library/rescan`; the manga page's
+   per-title Rescan works too). Rescan re-links a file moved between two
+   folders of the SAME series when exactly one file of that name is there:
+   the report counts it under `relinked` and the chapter reads `downloaded` at
+   its new path. Rescan knows which folders belong to the series from the
+   folder names it recorded for it and from the favorite's folder.
+4. Same-name files from step 2: the kept file stays linked to the chapter
+   of the site that downloaded it into `library/<title>/`. A file is never
+   linked to two entries, so the other site's chapter stays `missing`, and
+   no Rescan changes that. Delete that leftover entry: Library →
+   **Missing** filter → the row's ⋯ menu → **Delete file…**, or
+   `DELETE /api/library/<id>` (the `id` in title-files or in the Rescan
+   report's `missing`). Its file is gone, so only the entry is removed; the
+   kept file is not touched. The chapter then reads **no file recorded**
+   on the new site's manga page. It stays in the downloaded list, so it is
+   not downloaded again.
+5. Remove the empty `<title> [<site id>]` folder.
+
+What a leftover means after step 3:
+- A chapter that reads `missing`, with no orphan file, after the same-name
+  case of step 2: that is step 4.
+- A missing + orphan pair (listed by a full Library Rescan; the per-title
+  Rescan only lists orphans in the series' own folders): Rescan found two or
+  more files with that name, or the file went into a folder that is not one
+  of the series' folders. Leave exactly one copy in `library/<title>/` and
+  run Rescan again.
+
+The duplicate folder name stays recorded for the new site's absolute URL.
+While the series is followed, the favorite's folder takes priority over it,
+so no download recreates the duplicate. If you unfollow the series and then
+download from its manga page, that download goes to `<title> [<site id>]`
+again.
+
 ### Phase-3 e2e gate (`scripts/e2e.sh --phase3`) — failure artifacts
 
 The download-engine gate runs after the Phase-2 scenario in the same

@@ -114,7 +114,7 @@ describe('titleFiles — lazy verify + the state contract', (): void => {
     expect((rows[0]?.verifiedAt ?? 0)).toBeGreaterThan(Date.now() - VERIFY_STALE_MS);
   });
 
-  it('not_downloaded chapters stay OUT of the tracked listing (ledger-first); imported links without rows render missing', (): void => {
+  it('not_downloaded chapters stay OUT of the tracked listing (ledger-first); imported links without rows render ledger_only, not missing (audit GAP 2: FMD2 paints them downloaded)', (): void => {
     const h = open();
     h.store.setDownloadedChapters(
       MODULE,
@@ -125,7 +125,7 @@ describe('titleFiles — lazy verify + the state contract', (): void => {
     const result = h.service.titleFiles({ moduleId: MODULE, url: URL });
     expect(result.files).toHaveLength(2);
     const imported = result.files.find((f) => f.chapterLink === 'https://ex.org/manga/x/imported-only');
-    expect(imported?.state).toBe('missing');
+    expect(imported?.state).toBe('ledger_only');
     expect(imported?.fileName).toBeUndefined();
     expect(imported?.path).toBeUndefined();
   });

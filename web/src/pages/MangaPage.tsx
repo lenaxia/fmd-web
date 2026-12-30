@@ -26,6 +26,7 @@ import {
 } from '../state/chapter-view-state';
 import { coverSrc } from '../api/cover';
 import { FilesSection } from '@/components/library/FilesSection';
+import { LEDGER_ONLY_HINT } from '@/components/library/FileStateBadge';
 import { DeleteFavoriteDialog } from '@/components/favorites/DeleteFavoriteDialog';
 import { CoverImage } from '@/components/manga/CoverImage';
 import { ChapterToolbar } from '@/components/manga/ChapterToolbar';
@@ -74,6 +75,9 @@ export function knownTitle(infoTitle: string | undefined, routeTitle: string): s
   return routeTitle;
 }
 
+/** A chapter row's title-files state (absent = not downloaded). */
+type ChapterFileState = 'downloaded' | 'missing' | 'ledger_only';
+
 export function MangaPage(props: { route: Route }): ReactElement {
   const moduleId = props.route.query['module'] ?? '';
   const url = props.route.query['url'] ?? '';
@@ -89,8 +93,8 @@ export function MangaPage(props: { route: Route }): ReactElement {
     url === '' ? undefined : url,
     title !== '' ? { manga: title } : {},
   );
-  const fileStates = useMemo((): Map<string, 'downloaded' | 'missing'> => {
-    const map = new Map<string, 'downloaded' | 'missing'>();
+  const fileStates = useMemo((): Map<string, ChapterFileState> => {
+    const map = new Map<string, ChapterFileState>();
     for (const entry of titleFiles.data?.files ?? []) {
       if (entry.chapterLink !== undefined) {
         map.set(entry.chapterLink, entry.state);
@@ -301,7 +305,13 @@ export function MangaPage(props: { route: Route }): ReactElement {
         </Card>
       ) : null}
       {info.isError ? (
-        <ErrorBanner error={info.error} onRetry={(): void => void info.refetch()} retrying={info.isFetching} />
+        <>
+          {/* v0.7.0 audit GAP 3: the error state keeps the page's one h1
+           * (and so the tab title) — the title the page was opened with,
+           * since the site never answered with its own. */}
+          {info.data === undefined ? <PageHeader title={title !== '' ? title : 'Manga'} /> : null}
+          <ErrorBanner error={info.error} onRetry={(): void => void info.refetch()} retrying={info.isFetching} />
+        </>
       ) : null}
 
       {info.data !== undefined ? (
@@ -489,11 +499,15 @@ export function MangaPage(props: { route: Route }): ReactElement {
               const link = chapterLinks[i] ?? '';
               const isDownloaded = isDownloadedChapter(link, downloaded);
               // [file-state] the verified truth wins when loaded: a
-              // ledger chapter whose file is gone shows 'missing'; a
-              // chapter with no ledger entry stays badge-less
+              // chapter whose recorded file is gone shows 'missing'; a
+              // ledger chapter fmd-web never recorded a file for (FMD2
+              // history import, transfer, queued) shows 'no file
+              // recorded' — FMD2 paints it downloaded from the ledger
+              // alone (uDownloadsManager.pas:1747), so it is no lost
+              // file; a chapter with no ledger entry stays badge-less
               // (not_downloaded — FMD2 parity, the muted row).
               const verifiedState = fileStates.get(link);
-              const badgeState: 'downloaded' | 'missing' | null = titleFiles.isSuccess
+              const badgeState: ChapterFileState | null = titleFiles.isSuccess
                 ? (verifiedState ?? (isDownloaded ? 'downloaded' : null))
                 : isDownloaded
                   ? 'downloaded'
@@ -534,14 +548,20 @@ export function MangaPage(props: { route: Route }): ReactElement {
                       title={
                         badgeState === 'missing'
                           ? 'Marked downloaded in the ledger, but the file is not at its recorded path (see Files)'
-                          : undefined
+                          : badgeState === 'ledger_only'
+                            ? LEDGER_ONLY_HINT
+                            : undefined
                       }
                       className={cn(
                         'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium',
-                        badgeState === 'downloaded' ? 'bg-primary/10 text-primary' : 'bg-destructive/10 text-destructive',
+                        badgeState === 'downloaded'
+                          ? 'bg-primary/10 text-primary'
+                          : badgeState === 'ledger_only'
+                            ? 'bg-muted text-muted-foreground'
+                            : 'bg-destructive/10 text-destructive',
                       )}
                     >
-                      {badgeState}
+                      {badgeState === 'ledger_only' ? 'no file recorded' : badgeState}
                     </span>
                   ) : null}
                 </div>

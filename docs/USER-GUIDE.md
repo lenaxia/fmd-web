@@ -403,7 +403,10 @@ gone) and a **Copy path** action for the recorded server path.
   the ledger against what is actually on disk. Files that MOVED within
   the root are re-linked automatically when the match is confident
   (same file name in a subfolder of the chapter's OWN series folder,
-  or exactly the app's own `<title>/<file>` output slot). A file moved
+  or exactly the app's own `<title>/<file>` output slot). A series can
+  own two folders (`<title>` and `<title> [<site id>]`, after a site
+  transfer in 0.7.0): a file moved between the two folders of the SAME
+  series is re-linked too when exactly one file matches. A file moved
   into ANOTHER series' folder is never re-linked — chapter names like
   `0001 Chapter 1.cbz` repeat in every series, so that would be a
   guess; ambiguous cases are never
@@ -580,7 +583,9 @@ and/or `settings.json` and/or `modules.json`, or a **zip of the whole FMD2
 data folder**, and the server parses them read-only into a preview: how many
 favorites per site, your downloaded-chapter history (for every series on
 an installed site, followed or not — chapter lists mark them downloaded and
-nothing re-downloads), which settings
+nothing re-downloads; the manga page labels such a chapter **no file
+recorded**, since its file is on the desktop, not on this server — never
+the red **missing**, which means a file this server stored is gone), which settings
 map onto the server's, and which sites are **no longer in the catalog**
 (dead or renamed ids are listed and skipped — the rest still imports).
 

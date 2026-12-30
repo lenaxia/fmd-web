@@ -30,6 +30,7 @@ import { downloadedChaptersKey, linesToText, mergeCaseInsensitive } from './merg
 import { sanitizeFileName } from './filenames.js';
 import { legacySeriesSegment, seriesFolderCandidates } from './layout.js';
 import { isUnderRoot, lexicalRelFromRoot, rootAnchor } from '../../fs-walk.js';
+import { hostRelativeMangaUrl } from '../links.js';
 import type { LibraryLedgerRow } from './reconcile.js';
 import type { FinalizeRequest, FinalizeResult } from './finalize.js';
 import { LibraryFinalizer } from './finalize.js';
@@ -248,6 +249,12 @@ export interface LibraryStore extends DownloadedChaptersAccess {
   }): string;
   /** The persisted folder claim of a series (undefined = never resolved). */
   getSeriesFolder(moduleId: string, mangaUrl: string): string | undefined;
+  /**
+   * Every folder name recorded for ONE series (either url form): its
+   * folder claims and the folder its favorite uses — the rescan's
+   * same-series re-link scope (story 63, the split-series hand merge).
+   */
+  seriesFolderNames(moduleId: string, mangaUrl: string): string[];
   /**
    * [library-layout] Persist the effective folder onto a favorite row
    * (UPDATE-only — never creates a row; a no-op when the favorite is
@@ -890,6 +897,19 @@ export class SqliteLibraryStore implements LibraryStore {
     return row?.folder;
   }
 
+  public seriesFolderNames(moduleId: string, mangaUrl: string): string[] {
+    const relative = hostRelativeMangaUrl(mangaUrl);
+    const names = [this.getSeriesFolder(moduleId, mangaUrl)];
+    if (relative !== '' && relative !== mangaUrl) {
+      names.push(this.getSeriesFolder(moduleId, relative));
+    }
+    const { favorite } = this.favoriteOfSeries(moduleId, mangaUrl);
+    if (favorite !== undefined) {
+      names.push(this.favoriteFolder(favorite));
+    }
+    return [...new Set(names.filter((name): name is string => name !== undefined && name !== ''))];
+  }
+
   public resolveMangaFolder(input: {
     readonly moduleId: string;
     readonly mangaUrl: string;
@@ -903,8 +923,22 @@ export class SqliteLibraryStore implements LibraryStore {
     // row existed).
     const resolve = this.options.db.transaction((): string => {
       const key = downloadedChaptersKey(input.moduleId, input.mangaUrl);
-      const favorite = this.getFavorite(key);
+      const { favorite, otherUrlForm } = this.favoriteOfSeries(input.moduleId, input.mangaUrl);
       const persisted = this.getSeriesFolder(input.moduleId, input.mangaUrl);
+      // 0. A series v0.7.0 already SPLIT (audit GAP 4): its favorite is
+      //    stored in the OTHER url form, so the claim under this form was
+      //    made by a lookup that never saw the favorite. The folder the
+      //    favorite already uses (its own column, else the claim of the
+      //    site it was transferred from) stays the series' folder: the
+      //    favorite is not re-pointed at the duplicate and the split claim
+      //    is left as it is — nothing is moved or deleted (runbook
+      //    § "Library: a series split into two folders").
+      if (persisted !== undefined && favorite !== undefined && otherUrlForm) {
+        const original = this.favoriteFolder(favorite);
+        if (original !== undefined && original.toLowerCase() !== persisted.toLowerCase()) {
+          return original;
+        }
+      }
       // 1. The persisted claim — never recomputed (title change, a
       //    collision discovered later, an unfavorite: NORTHSTAR §3).
       if (persisted !== undefined) {
@@ -939,8 +973,9 @@ export class SqliteLibraryStore implements LibraryStore {
     input: { readonly moduleId: string; readonly mangaUrl: string; readonly segment: string; readonly title?: string },
     favorite: FavoriteRow | undefined,
   ): string | undefined {
-    if (favorite?.libraryFolder !== undefined && favorite.libraryFolder !== '') {
-      return favorite.libraryFolder;
+    const kept = favorite === undefined ? undefined : this.favoriteFolder(favorite);
+    if (kept !== undefined) {
+      return kept;
     }
     const root = this.options.libraryRoot;
     if (root === undefined) {
@@ -959,6 +994,48 @@ export class SqliteLibraryStore implements LibraryStore {
       }
     }
     return recorded;
+  }
+
+  /**
+   * The favorite of a series, whichever form its url was stored in: a
+   * favorite made from a catalog link or a transfer target is stored
+   * HOST-RELATIVE, while a manga-page download records the ABSOLUTE
+   * url (links.ts) — the same series either way (v0.7.0 audit GAP 4: a
+   * transferred favorite's manga-page download missed the favorite and
+   * opened a suffixed folder beside its `library_folder`).
+   */
+  private favoriteOfSeries(
+    moduleId: string,
+    mangaUrl: string,
+  ): { readonly favorite: FavoriteRow | undefined; readonly otherUrlForm: boolean } {
+    const exact = this.getFavorite(downloadedChaptersKey(moduleId, mangaUrl));
+    if (exact !== undefined) {
+      return { favorite: exact, otherUrlForm: false };
+    }
+    const relative = hostRelativeMangaUrl(mangaUrl);
+    const other =
+      relative === '' || relative === mangaUrl ? undefined : this.getFavorite(downloadedChaptersKey(moduleId, relative));
+    return { favorite: other, otherUrlForm: other !== undefined };
+  }
+
+  /**
+   * The folder a favorite already uses: 2. its computed-once
+   * `library_folder`; 2b. for a transferred favorite whose column was
+   * never filled, the folder the site it left claimed (FMD2's transfer
+   * carries the favorite's SaveTo over: frmTransferFavorites.pas:249-268).
+   */
+  private favoriteFolder(favorite: FavoriteRow): string | undefined {
+    if (favorite.libraryFolder !== undefined && favorite.libraryFolder !== '') {
+      return favorite.libraryFolder;
+    }
+    for (const site of favorite.priorSites ?? []) {
+      const claimed =
+        this.getSeriesFolder(site.moduleId, site.url) ?? this.getSeriesFolder(site.moduleId, hostRelativeMangaUrl(site.url));
+      if (claimed !== undefined) {
+        return claimed;
+      }
+    }
+    return undefined;
   }
 
   /** 4. The first free name of the candidate ladder (layout.ts). */

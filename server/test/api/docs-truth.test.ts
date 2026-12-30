@@ -7,12 +7,19 @@
  *  - the runbook's /readyz section names the `startup:` reasons a
  *    restart reports (bootstrap.ts readiness(): `label = firstRun ?
  *    'bootstrap' : 'startup'`);
- *  - the webhook docs tell consumers that payloads may gain fields.
+ *  - the webhook docs tell consumers that payloads may gain fields;
+ *  - v0.7.0 audit P3s (story 63): the webhook route + OpenAPI say a
+ *    proxy-failed delivery is parked, not dropped (webhook/delivery.ts
+ *    PARKED_MAX / PARKED_MAX_AGE_MS); API.md documents the served
+ *    `lastCheckFailure`, `options[].caption`, the title-files
+ *    `ledger_only` state, that union facet counts are pre-dedup, and
+ *    that a foreign-host absolute chapterLink is re-targeted.
  */
 import * as fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { API_ROUTES } from '../../src/api/routes.js';
+import { PARKED_MAX, PARKED_MAX_AGE_MS } from '../../src/webhook/delivery.js';
 
 const read = (rel: string): string => fs.readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
 const snapshot = JSON.parse(read('../../src/api/openapi.snapshot.json')) as {
@@ -53,5 +60,29 @@ describe('docs tell the truth', (): void => {
       expect(text).toMatch(/favorites\.digest[^)]*SCHEDULED/);
       expect(text).toMatch(/never emits? a digest/);
     }
+  });
+
+  it('the webhook route + OpenAPI say a proxy-failed delivery is parked, with the real bounds (story 63)', (): void => {
+    expect(PARKED_MAX).toBe(100);
+    expect(PARKED_MAX_AGE_MS).toBe(24 * 60 * 60 * 1000);
+    const route = API_ROUTES.find((r): boolean => r.method === 'PUT' && r.path === '/api/settings/webhook');
+    const op = snapshot.paths['/api/settings/webhook']?.['put'];
+    for (const text of [route?.description ?? '', op?.description ?? '']) {
+      expect(text).toMatch(/failed on the global proxy is parked/);
+      expect(text).toMatch(/at most 100 events, 24 h each/);
+    }
+  });
+
+  it('API.md documents the served fields the v0.7.0 audit found missing (story 63)', (): void => {
+    const api = read('../../../docs/API.md');
+    const served = JSON.stringify(snapshot);
+    for (const field of ['lastCheckFailure', 'caption', 'ledger_only']) {
+      expect(served).toContain(field);
+    }
+    expect(api).toMatch(/lastCheckFailure[^\n]*\n#? ?\{at, cause, message\}/);
+    expect(api).toContain('`options[].caption`');
+    expect(api).toMatch(/`ledger_only` \(marked\s+downloaded/);
+    expect(api).toMatch(/`facets\[\]\.count`[^.]*counted\s+before duplicates are merged/);
+    expect(api).toMatch(/an absolute\s+# chapterLink on another host/);
   });
 });

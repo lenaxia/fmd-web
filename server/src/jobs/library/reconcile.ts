@@ -29,6 +29,15 @@
  * NORTHSTAR §3: "ambiguity → the orphan+missing pair, never a guess".
  * A file moved to ANOTHER series folder surfaces as that pair.
  *
+ *   2b. SAME SERIES, OTHER FOLDER — when the row's own folder has no
+ *      candidate: exactly ONE unclaimed same-name file inside a folder
+ *      the caller names as THIS series' (`seriesFolders`: the folder its
+ *      favorite uses and the series' recorded folder claims). That is
+ *      the hand merge of a series v0.7.0 split into `<title>` and
+ *      `<title> [<site id>]` (story 63; runbook § "Library: a series
+ *      split into two folders"). Same series by construction, so F6's
+ *      cross-series guess cannot happen; 2+ candidates stay the pair.
+ *
  * Anything ambiguous (two+ same-name candidates, none of them at the
  * convention slot) surfaces as an orphan+missing PAIR: the row stays
  * `missing` with the candidate paths listed, the files stay unclaimed
@@ -105,6 +114,16 @@ export interface ReconcileInput {
   readonly root: string;
   readonly rows: readonly LibraryLedgerRow[];
   readonly disk: readonly WalkedFile[];
+  /**
+   * Rule 2b: the root-relative folders that belong to the row's OWN
+   * series besides its recorded directory (omitted = none).
+   */
+  readonly seriesFolders?: (row: LibraryLedgerRow) => readonly string[];
+  /**
+   * Root-relative paths other ledger rows record (a title-scoped rescan
+   * does not see those rows): never a rule 2b candidate.
+   */
+  readonly recordedElsewhere?: ReadonlySet<string>;
 }
 
 /**
@@ -128,7 +147,7 @@ function baseName(relPath: string): string {
 
 /** Pure ledger↔disk reconcile (see module doc for the match rules). */
 export function reconcileLibrary(input: ReconcileInput): ReconcileResult {
-  const { root, rows, disk } = input;
+  const { root, rows, disk, seriesFolders, recordedElsewhere } = input;
   const diskByRel = new Map<string, WalkedFile>(disk.map((file): [string, WalkedFile] => [file.relPath, file]));
   // Claimed = rel paths bound to a ledger row (present or re-linked) —
   // candidates draw ONLY from unclaimed files.
@@ -189,8 +208,21 @@ export function reconcileLibrary(input: ReconcileInput): ReconcileResult {
       ownFolder === undefined
         ? []
         : candidates.filter((file): boolean => file.relPath.startsWith(`${ownFolder}/`));
-    if (ownCandidates.length === 1) {
-      const only = ownCandidates[0] as WalkedFile;
+    // Rule 2b — only when the row's own folder offers no candidate.
+    const sameSeries =
+      ownCandidates.length > 0 || seriesFolders === undefined
+        ? []
+        : (() => {
+            const folders = seriesFolders(row).filter((folder): boolean => folder !== '' && folder !== ownFolder);
+            return candidates.filter(
+              (file): boolean =>
+                recordedElsewhere?.has(file.relPath) !== true &&
+                folders.some((folder): boolean => file.relPath.startsWith(`${folder}/`)),
+            );
+          })();
+    const confident = ownCandidates.length > 0 ? ownCandidates : sameSeries;
+    if (confident.length === 1) {
+      const only = confident[0] as WalkedFile;
       claimed.add(only.relPath);
       relinked.push({
         id: row.id,
