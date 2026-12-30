@@ -4,4 +4,13 @@
 forward_auth {$FMD_AUTH_UPSTREAM:authelia:9091} {
 	uri /api/authz/forward-auth
 	copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+	# Forwarded headers come from the real request, never from the client:
+	# the auth server decides by them (the Authentik outpost picks the
+	# application by X-Forwarded-Host). Do not add trusted_proxies here
+	# (docs/REVERSE-PROXY.md, "Forwarded headers and the auth server").
+	header_up X-Forwarded-Host {hostport}
+	header_up X-Forwarded-Proto {scheme}
+	header_up X-Forwarded-For {remote_host}
+	header_up X-Original-URL {scheme}://{hostport}{uri}
+	header_up X-Original-Method {method}
 }

@@ -3,11 +3,24 @@
 # https://oauth2-proxy.github.io/oauth2-proxy/configuration/integration#configuring-for-use-with-the-caddy-v2-forward_auth-directive
 # and was exercised only against a stub oauth2-proxy.
 handle /oauth2/* {
-	reverse_proxy {$FMD_AUTH_UPSTREAM:oauth2-proxy:4180}
+	reverse_proxy {$FMD_AUTH_UPSTREAM:oauth2-proxy:4180} {
+		header_up X-Forwarded-Host {hostport}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-For {remote_host}
+	}
 }
 forward_auth {$FMD_AUTH_UPSTREAM:oauth2-proxy:4180} {
 	uri /oauth2/auth
 	copy_headers X-Auth-Request-User X-Auth-Request-Email
+	# Forwarded headers come from the real request, never from the client:
+	# the auth server decides by them (the Authentik outpost picks the
+	# application by X-Forwarded-Host). Do not add trusted_proxies here
+	# (docs/REVERSE-PROXY.md, "Forwarded headers and the auth server").
+	header_up X-Forwarded-Host {hostport}
+	header_up X-Forwarded-Proto {scheme}
+	header_up X-Forwarded-For {remote_host}
+	header_up X-Original-URL {scheme}://{hostport}{uri}
+	header_up X-Original-Method {method}
 	@unauthorized status 401
 	handle_response @unauthorized {
 		redir * /oauth2/sign_in?rd={scheme}://{hostport}{uri}

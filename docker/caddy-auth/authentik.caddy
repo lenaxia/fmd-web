@@ -3,10 +3,22 @@
 # https://docs.goauthentik.io/add-secure-apps/providers/proxy/server_caddy/
 # (inside the site's `route`, so the outpost path is proxied BEFORE
 # forward_auth runs) and was exercised only against a stub outpost.
-reverse_proxy /outpost.goauthentik.io/* {$FMD_AUTH_UPSTREAM:authentik-server:9000}
+reverse_proxy /outpost.goauthentik.io/* {$FMD_AUTH_UPSTREAM:authentik-server:9000} {
+	header_up X-Forwarded-Host {hostport}
+	header_up X-Forwarded-Proto {scheme}
+	header_up X-Forwarded-For {remote_host}
+}
 forward_auth {$FMD_AUTH_UPSTREAM:authentik-server:9000} {
 	uri /outpost.goauthentik.io/auth/caddy
 	# capitalization matters (Authentik docs)
 	copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Entitlements X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
-	trusted_proxies private_ranges
+	# Forwarded headers come from the real request, never from the client:
+	# the auth server decides by them (the Authentik outpost picks the
+	# application by X-Forwarded-Host). Do not add trusted_proxies here
+	# (docs/REVERSE-PROXY.md, "Forwarded headers and the auth server").
+	header_up X-Forwarded-Host {hostport}
+	header_up X-Forwarded-Proto {scheme}
+	header_up X-Forwarded-For {remote_host}
+	header_up X-Original-URL {scheme}://{hostport}{uri}
+	header_up X-Original-Method {method}
 }

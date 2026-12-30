@@ -70,6 +70,29 @@ exit, then copy the whole dir (`cp -a`, the `-wal` file included). That
 copy is your rollback: **0.6.0 cannot use a data dir that 0.7.0 has
 sealed** (see 1).
 
+**Security: if you use the Authentik recipe, update your Caddyfile
+(story 64).** The Authentik snippet shipped with 0.5.0 and 0.6.0 (and
+its copy in `docs/REVERSE-PROXY.md`) has `trusted_proxies
+private_ranges` in `forward_auth`. Caddy then passes a LAN client's own
+`X-Forwarded-Host` to the outpost, which picks the application by it: a
+client that names another Authentik application it can pass gets into
+fmd-web without signing in.
+- **Bundled compose** (`FMD_AUTH=authentik`): pull 0.7.0's
+  `docker/caddy-auth/` and `docker compose up -d proxy`. If you copied a
+  snippet elsewhere, copy it again.
+- **Your own Caddy**: delete `trusted_proxies private_ranges` and add the
+  `header_up X-Forwarded-Host {hostport}` / `-Proto {scheme}` / `-For
+  {remote_host}` / `X-Original-URL` / `X-Original-Method` lines of
+  `docs/REVERSE-PROXY.md` §Authentik (Authelia and oauth2-proxy get the
+  same lines; they had no `trusted_proxies`, but a global one opens the
+  same hole). Behind a CDN or another proxy, trust that edge's exact
+  address only ("Forwarded headers and the auth server").
+- **Traefik**: set `trustForwardHeader: false` on the `forwardAuth`
+  middleware. **nginx**: overwrite `X-Forwarded-Host`/`-Proto`/`-Uri`/
+  `-For` in the auth location (`auth_request` passes the client's on).
+- Check: `curl -H 'X-Forwarded-Host: <another app's host>'
+  https://fmd.example.com/api/settings` must redirect to sign-in.
+
 **1. Settings secrets are sealed at rest (PR #34, story 49).**
 - At the first 0.7.0 boot every stored proxy password (global and per
   site), per-site cookie string and the webhook signing secret is sealed
@@ -329,7 +352,11 @@ value reaches `GetOption` through every engine service).
   benign): a manual missing-chapter check can fetch alongside a scheduled
   check of the same favorite.
 - The SSO snippets in `docker/caddy-auth/` are untested against a live
-  identity provider.
+  identity provider. The forwarded-header fix (story 64, upgrade note
+  "Security") is proven with Caddy 2.11.9 against a stub outpost that,
+  like Authentik's, picks the application by `X-Forwarded-Host`; the
+  Traefik and nginx recipes were run against the same stub by hand, not
+  in CI.
 - The release workflow does not run the compose stack itself: the
   `docker` job (image build and compose e2e through Caddy) runs on every
   PR and main push in `ci.yml`, and the release `image` job builds the

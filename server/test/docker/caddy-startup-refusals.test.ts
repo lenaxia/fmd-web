@@ -13,7 +13,8 @@ import { afterAll, describe, expect, it } from 'vitest';
  * name the real message per case.
  *
  * With a caddy binary (CADDY_BIN, or `caddy` on PATH) the cases are also
- * replayed live through `caddy validate`; CI has none, so that leg skips.
+ * replayed live through `caddy validate`; CI installs the pinned Caddy
+ * (gates.yml), elsewhere the leg skips without one.
  */
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));

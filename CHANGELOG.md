@@ -467,6 +467,30 @@ favorites `unseenCount`) and story 50 (Operator dry-run fixes: durable
   IPv6 host (`http://[::1]/`) keeps its brackets, so the outbound policy
   checks it instead of a mangled URL.
 
+- **SSO recipes: a client can no longer choose the host the auth server
+  checks (story 64, `tsk-warped-melon-sings`, GAP-1 of the acceptance
+  dry run)** — the Authentik snippet (`docker/caddy-auth/authentik.caddy`
+  and the `docs/REVERSE-PROXY.md` copy, since 0.5.0) had
+  `trusted_proxies private_ranges` in its `forward_auth`, so Caddy passed
+  a LAN client's own `X-Forwarded-Host` to the outpost, which picks the
+  application by it: a request naming another Authentik app the client
+  can pass was authorized and reached fmd-web unauthenticated (stub
+  repro: `GET /api/settings` → 200). The line is gone, and every Caddy
+  SSO snippet, bundled and documented, now sets `X-Forwarded-Host`,
+  `-Proto`, `-For`, `X-Original-URL` and `X-Original-Method` from the
+  real request (`header_up`) on each hop to the auth server, so a global
+  `trusted_proxies` cannot reopen it either. The documented Traefik
+  middlewares use `trustForwardHeader: false` (was `true`), and the
+  nginx `auth_request` locations overwrite the forwarded headers nginx
+  would otherwise pass on (Authentik's nginx recipe is now spelled out).
+  `docs/REVERSE-PROXY.md` gains "Forwarded headers and the auth server"
+  (an edge in front: trust its exact address only). New
+  `server/test/docker/sso-forwarded-headers.test.ts` checks every recipe
+  and, with Caddy 2.11.9 (now installed in the CI gates job), replays the
+  spoof against a stub outpost. **Users of the Authentik recipe must
+  update their Caddyfile** (`docs/RELEASE-NOTES.md`, 0.7.0 upgrade
+  notes).
+
 ### Known issues
 
 The full list, each item re-checked on the release candidate, is in
