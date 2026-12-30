@@ -159,6 +159,56 @@ describe('sitecheck sweepSites (per-site isolation)', () => {
     expect(r.ok).toBe(1);
   });
 
+  it('story 73: every attempt blocked by an anti-bot challenge is a BLOCKED week — reported, never a warn', async () => {
+    const prior: LivenessEntry = {
+      status: 'warn',
+      consecutiveWarnings: 2,
+      lastChecked: '2026-12-20T00:00:00.000Z',
+      lastOutcome: 'warn',
+      lastError: 'old',
+      successfulSeries: '',
+      attempts: 3,
+    };
+    const probe: SiteProbe = {
+      list: async (): Promise<Listing> => ({ names: ['s1', 's2', 's3'], links: ['/1', '/2', '/3'] }),
+      attempt: async (s): Promise<AttemptResult> =>
+        s.name === 'Mixed'
+          ? { ok: false, error: 'GetPageNumber failed: HTTP 404' }
+          : { ok: false, error: 'GetPageNumber failed: HTTP 403: Forbidden', blocked: true },
+    };
+    const { logs, opts } = sweepOpts({ entries: { 'id-Kakalot': prior } });
+    const r = await sweepSites([site('Kakalot'), site('Nato'), site('Mixed')], probe, opts);
+    expect(r.blocked).toBe(2);
+    expect(r.warned).toBe(1);
+    expect(r.failed).toBe(0);
+    expect(r.reportSites[0]).toEqual({
+      site: 'Kakalot',
+      outcome: 'blocked',
+      attempts: 3,
+      error: 'GetPageNumber failed: HTTP 403: Forbidden',
+    });
+    // the streak is kept: a blocked week neither escalates nor resets it
+    expect(r.entries['id-Kakalot']).toMatchObject({ status: 'blocked', consecutiveWarnings: 2, lastOutcome: 'blocked' });
+    expect(r.entries['id-Nato']).toMatchObject({ status: 'blocked', consecutiveWarnings: 0 });
+    expect(r.entries['id-Mixed']).toMatchObject({ status: 'warn', consecutiveWarnings: 1 });
+    expect(logs.some((l) => l.startsWith('Kakalot: blocked') && l.includes('not a warn'))).toBe(true);
+  });
+
+  it('story 73: one non-anti-bot failure among blocked attempts keeps the week a warn', async () => {
+    let n = 0;
+    const probe: SiteProbe = {
+      list: async (): Promise<Listing> => ({ names: ['s1', 's2', 's3'], links: ['/1', '/2', '/3'] }),
+      attempt: async (): Promise<AttemptResult> => {
+        n += 1;
+        return n === 2 ? { ok: false, error: 'chapter timeout' } : { ok: false, error: 'HTTP 403', blocked: true };
+      },
+    };
+    const r = await sweepSites([site('A')], probe, sweepOpts().opts);
+    expect(r.reportSites[0]).toMatchObject({ outcome: 'warn', attempts: 3 });
+    expect(r.blocked).toBe(0);
+    expect(r.warned).toBe(1);
+  });
+
   it('an empty directory is a skip with its reason', async () => {
     const probe: SiteProbe = {
       list: async (): Promise<Listing> => ({ names: [''], links: [''] }),

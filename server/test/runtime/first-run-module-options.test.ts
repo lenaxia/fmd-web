@@ -11,8 +11,13 @@ import { buildUpstreamTree, e2eConstants, freePort, startMock, type MockUpstream
  * "Server preference" = Server 2 (`svrpref` 1) — the default Server 1
  * CDN answers 403 (nginx Referer check; FMD2 sends no Referer). It is a
  * stored user setting in the same `modules.settings` store the Settings
- * editor writes, seeded on the first run only: an existing (0.5.x) data
- * dir is never touched and a value the user stored is kept.
+ * editor writes, seeded on the first run; a value the user stored is kept.
+ *
+ * Story 73: a data dir upgraded from 0.5.x (bootstrapped before the seed
+ * existed) gets the same value ONCE from the module-option migration —
+ * only when no value is stored (the user never chose one); a stored
+ * value of any kind is kept, and the applied migration is recorded so a
+ * later change is never revisited.
  *
  * Offline: the real e2e mock upstream on loopback; the store is read
  * from app.db (`app_settings.modules.settings`) after each boot.
@@ -106,6 +111,33 @@ function svrpref(dataDir: string): unknown {
   return storedSettings(dataDir)?.[MANGAKATANA_ID]?.options?.['svrpref'];
 }
 
+const MIGRATIONS_SETTING = 'modules.option-migrations';
+
+function readSetting(dataDir: string, key: string): string | undefined {
+  const db = new Database(path.join(dataDir, 'app.db'), { readonly: true });
+  try {
+    const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(key) as { value: string } | undefined;
+    return row?.value;
+  } finally {
+    db.close();
+  }
+}
+
+function writeSetting(dataDir: string, key: string, value: string | undefined): void {
+  const db = new Database(path.join(dataDir, 'app.db'));
+  try {
+    if (value === undefined) {
+      db.prepare('DELETE FROM app_settings WHERE key = ?').run(key);
+    } else {
+      db.prepare(
+        'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      ).run(key, value);
+    }
+  } finally {
+    db.close();
+  }
+}
+
 /** Write the store as the Settings editor would have left it (or drop it: `undefined`). */
 function writeSettings(dataDir: string, settings: StoredSettings | undefined): void {
   const db = new Database(path.join(dataDir, 'app.db'));
@@ -136,21 +168,54 @@ describe('story 44: a fresh data dir defaults MangaKatana to Server 2', (): void
     expect(svrpref(dataDir)).toBe(1);
   }, 120_000);
 
-  it('an existing 0.5.x-shaped data dir is never seeded', async (): Promise<void> => {
+  it('story 73: a 0.5.x-shaped data dir is migrated to Server 2 once, through the same store', async (): Promise<void> => {
     const dataDir = newDataDir();
     const first = await bootAndRun(dataDir);
     await first.dispose();
     // positive control: the fresh run seeded it
     expect(svrpref(dataDir)).toBe(1);
-    // Reshape into what 0.5.x leaves: no first-run marker, no seeded setting.
+    // Reshape into what 0.5.x leaves: no first-run marker, no seeded
+    // setting, no migration record.
     fs.rmSync(path.join(dataDir, BOOTSTRAP_STATE_FILE), { force: true });
     writeSettings(dataDir, undefined);
+    writeSetting(dataDir, MIGRATIONS_SETTING, undefined);
 
     const upgraded = await bootAndRun(dataDir, deadBase);
     expect(upgraded.bootstrap.isDone).toBe(true);
     expect(upgraded.bootstrap.isFirstRun).toBe(false);
     await upgraded.dispose();
+    expect(svrpref(dataDir)).toBe(1);
+    expect(readSetting(dataDir, MIGRATIONS_SETTING)).toBe(JSON.stringify(['mangakatana-svrpref-server2']));
+
+    // one-time: the user then picks Server 1 again (stored 0), or the
+    // value is gone entirely — a later boot never re-applies the migration
+    writeSettings(dataDir, { [MANGAKATANA_ID]: { options: { svrpref: 0 } } });
+    const again = await bootAndRun(dataDir, deadBase);
+    await again.dispose();
+    expect(svrpref(dataDir)).toBe(0);
+    writeSettings(dataDir, undefined);
+    const third = await bootAndRun(dataDir, deadBase);
+    await third.dispose();
     expect(svrpref(dataDir)).toBeUndefined();
+  }, 180_000);
+
+  it('story 73: a value the user stored before the upgrade is kept (and the migration is recorded)', async (): Promise<void> => {
+    const dataDir = newDataDir();
+    const first = await bootAndRun(dataDir);
+    await first.dispose();
+    fs.rmSync(path.join(dataDir, BOOTSTRAP_STATE_FILE), { force: true });
+    writeSetting(dataDir, MIGRATIONS_SETTING, undefined);
+    // 0.5.x user who explicitly chose Server 1 (and another module's options)
+    writeSettings(dataDir, {
+      [MANGAKATANA_ID]: { options: { svrpref: 0 } },
+      other: { options: { foo: true } },
+    });
+
+    const upgraded = await bootAndRun(dataDir, deadBase);
+    await upgraded.dispose();
+    expect(svrpref(dataDir)).toBe(0);
+    expect(storedSettings(dataDir)?.['other']?.options).toEqual({ foo: true });
+    expect(readSetting(dataDir, MIGRATIONS_SETTING)).toBe(JSON.stringify(['mangakatana-svrpref-server2']));
   }, 120_000);
 
   it('a value the user stored is kept: after the first run, and across a retried first run', async (): Promise<void> => {

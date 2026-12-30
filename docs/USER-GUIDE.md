@@ -62,9 +62,14 @@ Settings → Sites.
 A fresh install also sets MangaKatana's **Server preference** to
 **Server 2** (a normal setting under Settings → Sites → MangaKatana →
 **Configure**): the site's default Server 1 refuses image requests. A data
-dir upgraded from 0.5.x keeps Server 1 — switch it to Server 2 there by
-hand. MangaKakalot and MangaNato chapter pages may be behind a Cloudflare
-challenge (see the release notes' known issues).
+dir upgraded from 0.5.x is switched to Server 2 once, on its first boot of
+the new version, unless you had already saved a Server preference there
+(a saved choice is kept, and a later change is never undone). MangaKakalot
+and MangaNato chapter pages answer a Cloudflare challenge to datacenter
+IPs (seen from a cloud VM; a home connection is normally not challenged),
+so on a VPS or cloud host their downloads can fail with the "Anti-bot"
+cause while search and chapter lists still work (see the release notes'
+known issues).
 
 - While that runs, a **progress banner** sits under the header:
   `First-run bootstrap running: <stage>`, updating as stages complete. On a

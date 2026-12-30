@@ -83,6 +83,7 @@ import { ModuleTreeGuard, singleFlight } from '../sync/modules/tree-guard.js';
 import { loadModuleSyncConfig, type ModuleSyncConfig } from '../sync/modules/config.js';
 import { CatalogSync } from '../sync/db/sync-service.js';
 import { DEFAULT_BOOTSTRAP_CATALOGS, FIRST_RUN_MODULE_OPTIONS } from './catalog-defaults.js';
+import { applyModuleOptionMigrations } from './module-option-migrations.js';
 import { DEFAULT_LIVE_SCRAPE_TTL_MS, LiveScrapeCatalogStore } from '../catalog/live-scrape-store.js';
 import { UpdateLaneScrapeGate } from '../catalog/update-lane-gate.js';
 import type { CatalogFileStore } from '../sync/db/catalog-store.js';
@@ -1913,6 +1914,24 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     ...(config.bootstrapStageDelayMs > 0 ? { stageDelayMs: config.bootstrapStageDelayMs } : {}),
     ...(config.bootstrapDisabled ? { disabled: true } : {}),
   });
+
+  // Existing data dir (an upgrade, a restart): one-time option
+  // migrations for dirs that predate a first-run seed — only where the
+  // user never stored a value (module-option-migrations.ts). A first run
+  // gets the same values from seedFirstRunSettings above.
+  if (!bootstrap.isFirstRun) {
+    applyModuleOptionMigrations({
+      storedOptions: (moduleId) => moduleService.settingsState.options(moduleId),
+      storeOption: (moduleId, option, value): void => {
+        moduleService.settingsState.apply(moduleId, { options: { [option]: value } });
+      },
+      getSetting: (key) => libraryStore.getSetting(key),
+      setSetting: (key, value): void => {
+        libraryStore.setSetting(key, value);
+      },
+      log,
+    });
+  }
 
   const readiness = composeReadiness(
     (): ReadinessStatus => bootstrap.readiness(),

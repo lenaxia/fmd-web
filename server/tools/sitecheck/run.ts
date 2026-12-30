@@ -9,7 +9,9 @@
  * Try policy: up to --tries (default 3) random series per site; a site
  * whose week has zero successes is WARNED; --weeks-to-fail (default 3)
  * consecutive warn weeks mark it FAILED (a flag only — nothing gates on
- * it; a later ok week self-heals).
+ * it; a later ok week self-heals). A week whose every attempt failed
+ * with the typed `antibot` cause (a challenge page from the runner's
+ * datacenter IP) is BLOCKED: reported, never a warn (state.ts).
  *
  * NETWORK GATE (smoke-tool convention): without --live the CLI prints
  * the plan only — no server, no sockets. CI passes --live.
@@ -368,10 +370,16 @@ async function trySeries(
         await apiJson(deps.base, `/api/jobs/${jobId}/cancel`, { method: 'POST', body: '{}' }).catch((): unknown => undefined);
         return { ok: false, error: 'chapter timeout' };
       }
-      const j = await apiJson<{ job?: { state?: string; error?: string } }>(deps.base, `/api/jobs/${jobId}`);
+      const j = await apiJson<{ job?: { state?: string; error?: string; failureCause?: string | null } }>(
+        deps.base,
+        `/api/jobs/${jobId}`,
+      );
       const state = j.job?.state;
       if (state === 'done') return { ok: true };
-      if (state === 'failed') return { ok: false, error: (j.job?.error ?? 'download failed').slice(0, 120) };
+      if (state === 'failed') {
+        const error = (j.job?.error ?? 'download failed').slice(0, 120);
+        return j.job?.failureCause === 'antibot' ? { ok: false, error, blocked: true } : { ok: false, error };
+      }
       await new Promise((r): void => {
         setTimeout(r, 1500);
       });
@@ -390,6 +398,8 @@ export interface SitecheckReport {
   readonly ok: number;
   readonly warned: number;
   readonly failed: number;
+  /** Sites whose every attempt met an anti-bot challenge (not a warn). */
+  readonly blocked: number;
   readonly sites: ReadonlyArray<{
     site: string;
     outcome: string;
@@ -400,7 +410,7 @@ export interface SitecheckReport {
 }
 
 export type { Listing } from './list-child.js';
-export type AttemptResult = { ok: true } | { ok: false; error: string };
+export type AttemptResult = { ok: true } | { ok: false; error: string; blocked?: true };
 
 /** The per-site live operations the sweep drives (injected — tests stub them). */
 export interface SiteProbe {
@@ -421,6 +431,7 @@ export interface SweepResult {
   readonly ok: number;
   readonly warned: number;
   readonly failed: number;
+  readonly blocked: number;
 }
 
 function messageOf(error: unknown, max: number): string {
@@ -459,13 +470,14 @@ export async function sweepSites(
   let ok = 0;
   let warned = 0;
   let failed = 0;
+  let blocked = 0;
   let skipped = 0;
   let notRun = 0;
   let tried = 0;
 
   const siteBudgetMs = opts.siteBudgetMs ?? Number.POSITIVE_INFINITY;
   const progress = (): void => {
-    opts.onProgress?.({ entries, reportSites: [...reportSites], tried, skipped, notRun, ok, warned, failed });
+    opts.onProgress?.({ entries, reportSites: [...reportSites], tried, skipped, notRun, ok, warned, failed, blocked });
   };
 
   const skip = (site: SiteRow, reason: string): void => {
@@ -520,13 +532,18 @@ export async function sweepSites(
       } catch (error: unknown) {
         r = { ok: false, error: messageOf(error, 120) };
       }
-      attempts.push({ series: series.name !== '' ? series.name : series.link, ok: r.ok, ...(r.ok ? {} : { error: r.error }) });
+      attempts.push({
+        series: series.name !== '' ? series.name : series.link,
+        ok: r.ok,
+        ...(r.ok ? {} : { error: r.error, ...(r.blocked === true ? { blocked: true } : {}) }),
+      });
       if (r.ok) break;
     }
     const week = weekOutcome(attempts, opts.tries);
     entries = mergeWeek(entries, site.id, week, now, DEFAULT_WEEKS_TO_FAILED);
     const status = entries[site.id]?.status ?? 'ok';
     if (week.outcome === 'ok') ok += 1;
+    else if (week.outcome === 'blocked') blocked += 1;
     else if (status === 'failed') failed += 1;
     else warned += 1;
     reportSites.push({
@@ -535,15 +552,18 @@ export async function sweepSites(
       attempts: week.attempts,
       ...(week.outcome === 'ok' ? { series: week.successfulSeries } : { error: week.lastError }),
     });
-    log(`${site.name}: ${week.outcome}${week.outcome === 'ok' ? ` (${week.successfulSeries})` : ` — ${week.lastError}`}`);
+    log(
+      `${site.name}: ${week.outcome}${week.outcome === 'ok' ? ` (${week.successfulSeries})` : ` — ${week.lastError}`}` +
+        (week.outcome === 'blocked' ? ' (anti-bot challenge from this network; reported, not a warn)' : ''),
+    );
     progress();
   }
-  return { entries, reportSites, tried, skipped, notRun, ok, warned, failed };
+  return { entries, reportSites, tried, skipped, notRun, ok, warned, failed, blocked };
 }
 
 function reportOf(now: string, seed: number, swept: SweepResult): SitecheckReport {
-  const { reportSites, ok, warned, failed, skipped, notRun, tried } = swept;
-  return { ranAt: now, seed, tried, skipped, notRun, ok, warned, failed, sites: reportSites };
+  const { reportSites, ok, warned, failed, blocked, skipped, notRun, tried } = swept;
+  return { ranAt: now, seed, tried, skipped, notRun, ok, warned, failed, blocked, sites: reportSites };
 }
 
 export async function runSitecheck(
@@ -633,7 +653,7 @@ async function main(): Promise<number> {
   });
   writeStateFiles(parsed.statePath, state, report);
   log(`state written: ${parsed.statePath}`);
-  log(`ok ${String(report.ok)} | warn ${String(report.warned)} | failed ${String(report.failed)} | skipped ${String(report.skipped)} | not-run ${String(report.notRun)}`);
+  log(`ok ${String(report.ok)} | warn ${String(report.warned)} | failed ${String(report.failed)} | blocked ${String(report.blocked)} | skipped ${String(report.skipped)} | not-run ${String(report.notRun)}`);
   return 0;
 }
 

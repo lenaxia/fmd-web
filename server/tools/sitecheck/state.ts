@@ -11,10 +11,17 @@
  *   self-heals the site back to 'ok' (counters reset).
  * - 'skipped' weeks (known-broken exclusion, no directory, not run
  *   within the budget) record the outcome but never move counters.
+ * - 'blocked' weeks (story 73): no attempt downloaded and EVERY attempt
+ *   failed with the typed `antibot` cause — an anti-bot challenge (e.g.
+ *   a Cloudflare managed challenge) answered the runner. The site is
+ *   alive; the challenge depends on the network the check runs from
+ *   (CI runners are datacenter IPs). Reported as its own status, never
+ *   a warn: counters are kept, so it neither escalates to 'failed' nor
+ *   resets a real warn streak.
  */
 
-export type LivenessStatus = 'ok' | 'warn' | 'failed';
-export type WeekOutcome = 'ok' | 'warn' | 'skipped';
+export type LivenessStatus = 'ok' | 'warn' | 'failed' | 'blocked';
+export type WeekOutcome = 'ok' | 'warn' | 'blocked' | 'skipped';
 
 export interface LivenessEntry {
   readonly status: LivenessStatus;
@@ -44,10 +51,12 @@ export interface SeriesAttempt {
   readonly series: string;
   readonly ok: boolean;
   readonly error?: string;
+  /** The attempt failed with the typed `antibot` failure cause. */
+  readonly blocked?: boolean;
 }
 
 export interface WeekResult {
-  readonly outcome: 'ok' | 'warn';
+  readonly outcome: 'ok' | 'warn' | 'blocked';
   readonly attempts: number;
   readonly successfulSeries: string;
   readonly lastError: string;
@@ -57,7 +66,9 @@ export interface WeekResult {
  * Fold one site's series attempts (already executed, in try order) into
  * the week result: the FIRST ok stops the tries; a warn carries the
  * LAST attempt's error. Attempts beyond an ok are ignored (the runner
- * never executes them, but the fold is defensive).
+ * never executes them, but the fold is defensive). A week whose every
+ * attempt was blocked by an anti-bot challenge is 'blocked', not warn;
+ * one attempt failing for any other reason makes it a warn.
  */
 export function weekOutcome(
   attempts: readonly SeriesAttempt[],
@@ -71,7 +82,7 @@ export function weekOutcome(
   }
   const last = used[used.length - 1];
   return {
-    outcome: 'warn',
+    outcome: used.length > 0 && used.every((a): boolean => a.blocked === true) ? 'blocked' : 'warn',
     attempts: used.length,
     successfulSeries: '',
     lastError: last?.error ?? 'no attempts',
@@ -100,6 +111,17 @@ export function updateEntry(
   };
   if (week.outcome === 'skipped') {
     return { ...base, lastChecked: now, lastOutcome: 'skipped' };
+  }
+  if (week.outcome === 'blocked') {
+    return {
+      ...base,
+      status: 'blocked',
+      lastChecked: now,
+      lastOutcome: 'blocked',
+      lastError: week.lastError ?? '',
+      successfulSeries: '',
+      attempts: week.attempts,
+    };
   }
   if (week.outcome === 'ok') {
     return {
