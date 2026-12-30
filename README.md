@@ -358,7 +358,7 @@ changelog fragments in `changes/unreleased/` into the dated CHANGELOG.md
 section (`CONTRIBUTING.md`; the steps are in `docs/runbook.md`, "Release
 prep").
 
-A release is a **tag push** — pushing `v*` (e.g. `v0.6.0`) to the repo
+A release is a **tag push** — pushing `v*` (e.g. `v0.7.0`) to the repo
 triggers `.github/workflows/release.yml`:
 
 0. **preflight** — seconds, plain `node`, no install:

@@ -7,7 +7,8 @@ the pre-tag audit) · **Commits:** `v0.6.0..` → main `08d8106` (the v0.7
 merge train: PR #23 story 28, #28 story 46, #29 story 45, #30 story 31,
 #31 story 30, #32 story 48, #33 story 47, #34 story 49, #35 story 52,
 #36 story 50, #37 story 54, #38 story 53, #39 story 55, #40 story 56,
-#41 story 57, #42 story 59) → the release-prep commit (story 58)
+#41 story 57, #42 story 59) → the tagged commit `528c1fd` (PR #44
+release prep story 58, #46 story 62, #48 story 64, #50 story 66)
 
 The "honest UI & API" release. Four dry runs (desktop, mobile and
 accessibility, API, operator) used 0.6.0 the way people do, and this
@@ -249,7 +250,8 @@ Dev-only advisories are out of the gate.
 - **Formal** — F18 seed, lane watchdog (JobLifecycle F6), single-flight
   solve (EngineState F6) (story 48); phase-2 re-verification (story 31).
 - **UI** — desktop polish and P1s (stories 53, 54), mobile and
-  accessibility (stories 28, 56).
+  accessibility (stories 28, 56); the "missing" and "orphan" file-state
+  badges meet the 4.5:1 contrast floor in the light theme (story 62).
 - **Operations and docs** — real screenshots, env table checked against
   the code, runbook headless alerting (story 30); staging dirs bounded,
   FMD2 import checked against a real FMD2 export (story 57); P3 sweep
