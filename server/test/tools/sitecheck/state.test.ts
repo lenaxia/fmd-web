@@ -107,6 +107,41 @@ describe('sitecheck updateEntry (week-over-week folding)', () => {
     expect(e?.lastOutcome).toBe('skipped');
   });
 
+  it('story 73: blocked weeks are their own status and keep the warn counter (no escalation, no reset)', () => {
+    let e: LivenessEntry | undefined;
+    e = updateEntry(e, warn(), T(1));
+    e = updateEntry(e, warn(), T(8));
+    for (const day of [15, 22, 29]) {
+      e = updateEntry(e, { outcome: 'blocked', attempts: 3, lastError: 'HTTP 403' }, T(day));
+    }
+    expect(e).toMatchObject({ status: 'blocked', consecutiveWarnings: 2, lastOutcome: 'blocked', lastError: 'HTTP 403' });
+    // a real warn after it continues the streak; an ok resets it
+    expect(updateEntry(e, warn(), T(36))).toMatchObject({ status: 'failed', consecutiveWarnings: 3 });
+    expect(updateEntry(e, ok('back'), T(36))).toMatchObject({ status: 'ok', consecutiveWarnings: 0 });
+  });
+
+  it('story 73: weekOutcome is blocked only when EVERY attempt was blocked', () => {
+    expect(
+      weekOutcome([
+        { series: 'a', ok: false, error: '403', blocked: true },
+        { series: 'b', ok: false, error: '403', blocked: true },
+      ]).outcome,
+    ).toBe('blocked');
+    expect(
+      weekOutcome([
+        { series: 'a', ok: false, error: '403', blocked: true },
+        { series: 'b', ok: false, error: 'timeout' },
+      ]).outcome,
+    ).toBe('warn');
+    expect(
+      weekOutcome([
+        { series: 'a', ok: false, error: '403', blocked: true },
+        { series: 'b', ok: true },
+      ]).outcome,
+    ).toBe('ok');
+    expect(weekOutcome([]).outcome).toBe('warn');
+  });
+
   it('mergeWeek keys entries by module id and preserves other sites', () => {
     const entries = mergeWeek({}, 'm1', ok('s'), T(1));
     const next = mergeWeek(entries, 'm2', warn(), T(1));

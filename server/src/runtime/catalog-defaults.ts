@@ -17,7 +17,8 @@
  *    module option "Server preference" = Server 2 (`svrpref` 1, `?sv=mk`,
  *    i7.mangakatana.com) the image downloads (200, JPEG). A fresh data
  *    dir is seeded with that user setting (FIRST_RUN_MODULE_OPTIONS
- *    below); upgraded dirs switch by hand (RELEASE-NOTES known issue).
+ *    below); a dir upgraded from 0.5.x gets it once from
+ *    module-option-migrations.ts unless the user stored a value.
  *  - MangaKakalot / MangaNato (templates/MangaBox.lua): search and info
  *    (chapter list) OK; the chapter page answers a Cloudflare managed
  *    challenge (403, `cf-mitigated: challenge`) from the sandbox, so the
@@ -57,8 +58,9 @@ export const DEFAULT_BOOTSTRAP_CATALOGS: readonly string[] = [
  * Module option values a FRESH data dir starts with (seeded by the
  * first-run bootstrap into the same per-module settings store the
  * Settings → Sites → Configure editor writes, so the user sees and can
- * change them). Existing/upgraded data dirs are never touched, and a
- * value the user already stored is kept. A stored user setting, not a
+ * change them). A value the user already stored is kept. Existing data
+ * dirs that predate a seed get it from the one-time
+ * module-option-migrations.ts entry, never from this list. A stored user setting, not a
  * module edit: MODULE.GetOption returns it like FMD2's bound value
  * (LuaWebsiteModules.pas:921-950).
  *

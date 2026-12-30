@@ -1,5 +1,36 @@
 # Release notes — fmd-web
 
+## Unreleased
+
+### Known issues
+
+- **Starter sites MangaKakalot and MangaNato are challenged from
+  datacenter IPs (medium; environment, not a product bug).** Their
+  manga and chapter pages answer a Cloudflare managed challenge (HTTP
+  403, `cf-mitigated: challenge`) to datacenter networks, so a download
+  fails with the `antibot` cause ("Anti-bot" in Attention). The same
+  network gets the home page and the chapter-list JSON API with 200, and
+  a plain `curl` with a desktop Chrome User-Agent is challenged exactly
+  like the app, so the request shape is not the trigger: the IP is
+  (checked 2026-12-30 from an AWS address, AS16509). FMD2 stops at the
+  same challenge: its Cloudflare bypass only solves the old JavaScript
+  challenge and needs FlareSolverr for anything else
+  (`lua/websitebypass/cloudflare.lua:156-238`), which it ships turned off
+  (`websitebypass_config.json` `use_webdriver: false`). On a home
+  connection these sites are normally not challenged (not verified
+  here). MangaKatana, the third starter, is not affected.
+  - The weekly `site-liveness` check runs on GitHub-hosted (datacenter)
+    runners. A site whose every attempt hits an anti-bot challenge is
+    now reported as **blocked**: it is listed in the report and the
+    state file, but it is not a warning and it never escalates to
+    `failed`. A warning streak from real failures is kept as it was.
+- **Fixed: a data dir upgraded from 0.5.x no longer keeps MangaKatana on
+  Server 1.** Its first boot on this version sets *Server preference* to
+  Server 2, the value a fresh install gets, if no value was ever saved
+  for it. A saved choice, Server 1 included, is kept. The change runs
+  once per data dir (recorded in `app.db`) and is logged as `settings:
+  migration mangakatana-svrpref-server2`.
+
 ## 0.7.0 — 2026-12-30
 
 **Released:** 2026-12-30 · **Tag:** `v0.7.0` (annotated, created after
