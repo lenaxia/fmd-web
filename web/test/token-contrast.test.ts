@@ -526,7 +526,12 @@ function forbiddenFillPattern(fill: string): RegExp {
     [
       String.raw`(?<![\w-])bg-${fill}${nearSolid}?(?![\w/-])`,
       String.raw`text-${fill}-foreground`,
-      String.raw`background(?:-color)?\s*:[^;]*var\(\s*--${fill}\s*\)`,
+      // A CSS background stays inside its declaration ([^;{}]: the last
+      // one in a block may omit `;`). A bare var() is the solid fill; in
+      // color-mix() the token's share decides: 50% and up (or no share,
+      // which defaults to 50% or more) is near-solid, below is a tint.
+      String.raw`background(?:-color)?\s*:(?![^;{}]*color-mix)[^;{}]*var\(\s*--${fill}\s*\)`,
+      String.raw`background(?:-color)?\s*:[^;{}]*color-mix\([^;{}]*var\(\s*--${fill}\s*\)\s*(?:(?:[5-9]\d(?:\.\d+)?|100(?:\.0+)?)%|(?=[,)]))`,
     ].join('|'),
   );
 }
@@ -576,6 +581,9 @@ describe('forbidden fills stay unused', (): void => {
       '.ok { @apply bg-success/90 text-white; }',
       '.ok { background-color: var(--success); }',
       '.ok { background: color-mix(in oklab, var(--success) 90%, transparent); }',
+      '.ok { background: color-mix(in oklab, var(--success) 50%, transparent) }',
+      '.ok { background: color-mix(in srgb, var(--success), white) }',
+      '.ok { background: var(--success) }',
       'className="text-success-foreground"',
     ];
     const allowed = [
@@ -586,6 +594,12 @@ describe('forbidden fills stay unused', (): void => {
       'className="border-success/40 text-success"',
       'className="bg-successor"',
       '.ok { color: var(--success); }',
+      // PR #45 review: a color-mix tint, and a rule that ends without `;`
+      // followed by a text-color rule in the next block
+      '.a{background: color-mix(in oklab, var(--success) 10%, transparent);}',
+      '.a { background: color-mix(in oklab, var(--success) 49.5%, transparent) }',
+      '.a { background: var(--card) }\n.b { color: var(--success); }',
+      '.a { background: var(--card) } .b { color: var(--success) }',
     ];
     expect(caught.filter((line): boolean => !solid.test(line))).toEqual([]);
     expect(allowed.filter((line): boolean => solid.test(line))).toEqual([]);

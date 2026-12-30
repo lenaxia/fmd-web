@@ -26,6 +26,9 @@ semver (0.x = pre-1.0 development line).
     counts failing favorite checks as well as failed downloads.
   - AVIF detection reads `ftyp` boxes with a size of 0 (to the end of the
     file) or 1 (64-bit size).
+  - `package.json` `engines.node` is now `>=22.19.0`, the floor the
+    runtime dependencies declare (undici 8 needs 22.19; it said `>=20.10`).
+    The Docker image runs Node 24 and is not affected.
   - Docs: WebSocket frames may gain fields and new frame types, so clients
     ignore what they do not know (as the webhook payloads already said).
     The runbook's IPv6 sidecar firewall gets the host-resolver exception

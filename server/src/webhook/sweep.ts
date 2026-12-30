@@ -58,11 +58,6 @@ export class SweepAccumulator {
     tally.checkFailures += 1;
   }
 
-  /**
-   * Close the sweep: returns the digest payload when the sweep checked
-   * or attempted anything, else null (a no-op wake emits nothing).
-   * Resets the accumulator — the next due favorite opens a fresh sweep.
-   */
   private open(at: number): SweepTally {
     return (this.tally ??= {
       startedAt: at,
@@ -74,6 +69,11 @@ export class SweepAccumulator {
     });
   }
 
+  /**
+   * Close the sweep: returns the digest payload when the sweep checked
+   * or attempted anything, else null (a no-op wake emits nothing).
+   * Resets the accumulator — the next due favorite opens a fresh sweep.
+   */
   public take(): FavoritesDigestData | null {
     const tally = this.tally;
     this.tally = undefined;

@@ -158,9 +158,14 @@ export async function runImport(args: ImportCliArgs): Promise<SummaryBody> {
 
 /**
  * The registry the running server builds: a sweep of the installed lua
- * tree through the production engine door (ModuleSyncService, the same
- * sweep `buildRuntime` boots). No tree → no installed modules (absolute
- * links still import; host-relative rows are reported).
+ * tree through the production engine door (`createModuleRuntime()
+ * .createSweep`, the same sweep `buildRuntime` boots). It uses the
+ * default host factory where the server passes its `luaHostFactory`:
+ * registration only reads what each module's `Init` declares, and on the
+ * real 418-module tree both give the same registrations (PR #41
+ * review). No tree → no
+ * installed modules (absolute links still import; host-relative rows are
+ * reported).
  */
 async function installedModules(luaRoot: string): Promise<Map<string, LedgerModule>> {
   const out = new Map<string, LedgerModule>();
