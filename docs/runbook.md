@@ -984,20 +984,36 @@ keeps both folders until you merge them:
 1. Look up the two folders: the manga page's Files section (each row shows
    its path), or `GET /api/library/title-files?moduleId=…&url=…`.
 2. Move the chapter files from `library/<title> [<site id>]/` into
-   `library/<title>/` (the server can keep running). If both folders hold a
-   file with the same name, keep only one of them.
+   `library/<title>/` (the server can keep running). If `library/<title>/`
+   already holds a file with the same name (both sites name chapters
+   "Chapter N"), do not move that one: keep the copy in `library/<title>/`
+   and delete the duplicate folder's copy.
 3. Library → **Rescan** (or `POST /api/library/rescan`; the manga page's
    per-title Rescan works too). Rescan re-links a file moved between two
    folders of the SAME series when exactly one file of that name is there:
    the report counts it under `relinked` and the chapter reads `downloaded` at
    its new path. Rescan knows which folders belong to the series from the
    folder names it recorded for it and from the favorite's folder.
-4. Remove the empty `<title> [<site id>]` folder.
+4. Same-name files from step 2: the kept file stays linked to the chapter
+   of the site that downloaded it into `library/<title>/`. A file is never
+   linked to two entries, so the other site's chapter stays `missing`, and
+   no Rescan changes that. Delete that leftover entry: Library →
+   **Missing** filter → the row's ⋯ menu → **Delete file…**, or
+   `DELETE /api/library/<id>` (the `id` in title-files or in the Rescan
+   report's `missing`). Its file is gone, so only the entry is removed; the
+   kept file is not touched. The chapter then reads **no file recorded**
+   on the new site's manga page. It stays in the downloaded list, so it is
+   not downloaded again.
+5. Remove the empty `<title> [<site id>]` folder.
 
-If a chapter still shows as a missing + orphan pair after step 3, two files
-with that name were found (step 2) or the file went into a folder that is not
-the series' own. Leave only one copy in `library/<title>/` and run Rescan
-again.
+What a leftover means after step 3:
+- A chapter that reads `missing`, with no orphan file, after the same-name
+  case of step 2: that is step 4.
+- A missing + orphan pair (listed by a full Library Rescan; the per-title
+  Rescan only lists orphans in the series' own folders): Rescan found two or
+  more files with that name, or the file went into a folder that is not one
+  of the series' folders. Leave exactly one copy in `library/<title>/` and
+  run Rescan again.
 
 The duplicate folder name stays recorded for the new site's absolute URL.
 While the series is followed, the favorite's folder takes priority over it,

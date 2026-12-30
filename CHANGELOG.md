@@ -20,8 +20,9 @@ semver (0.x = pre-1.0 development line).
   0.7.0 already split keeps both folders, and new downloads go to the
   original folder; no file is moved. To merge them, move the files into the
   original folder and run Rescan, which now re-links a file moved between
-  two folders of the same series (runbook § "Library: a series split into
-  two folders"). docs/API.md
+  two folders of the same series. Where both folders hold a file with the
+  same name, the other site's leftover entry is deleted by hand (runbook
+  § "Library: a series split into two folders"). docs/API.md
   now covers `lastCheckFailure`, `options[].caption`, pre-dedup facet
   counts and foreign-host chapter links, and the webhook route says
   proxy-failed deliveries are parked.
