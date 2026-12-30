@@ -580,7 +580,9 @@ and/or `settings.json` and/or `modules.json`, or a **zip of the whole FMD2
 data folder**, and the server parses them read-only into a preview: how many
 favorites per site, your downloaded-chapter history (for every series on
 an installed site, followed or not — chapter lists mark them downloaded and
-nothing re-downloads), which settings
+nothing re-downloads; the manga page labels such a chapter **no file
+recorded**, since its file is on the desktop, not on this server — never
+the red **missing**, which means a file this server stored is gone), which settings
 map onto the server's, and which sites are **no longer in the catalog**
 (dead or renamed ids are listed and skipped — the rest still imports).
 

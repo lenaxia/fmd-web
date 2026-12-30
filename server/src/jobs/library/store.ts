@@ -30,6 +30,7 @@ import { downloadedChaptersKey, linesToText, mergeCaseInsensitive } from './merg
 import { sanitizeFileName } from './filenames.js';
 import { legacySeriesSegment, seriesFolderCandidates } from './layout.js';
 import { isUnderRoot, lexicalRelFromRoot, rootAnchor } from '../../fs-walk.js';
+import { removeHostFromURL } from '../../engine/normalize/fmdstrings.js';
 import type { LibraryLedgerRow } from './reconcile.js';
 import type { FinalizeRequest, FinalizeResult } from './finalize.js';
 import { LibraryFinalizer } from './finalize.js';
@@ -903,7 +904,7 @@ export class SqliteLibraryStore implements LibraryStore {
     // row existed).
     const resolve = this.options.db.transaction((): string => {
       const key = downloadedChaptersKey(input.moduleId, input.mangaUrl);
-      const favorite = this.getFavorite(key);
+      const favorite = this.favoriteOfSeries(input.moduleId, input.mangaUrl);
       const persisted = this.getSeriesFolder(input.moduleId, input.mangaUrl);
       // 1. The persisted claim — never recomputed (title change, a
       //    collision discovered later, an unfavorite: NORTHSTAR §3).
@@ -942,6 +943,15 @@ export class SqliteLibraryStore implements LibraryStore {
     if (favorite?.libraryFolder !== undefined && favorite.libraryFolder !== '') {
       return favorite.libraryFolder;
     }
+    // 2b. A transferred favorite whose column was never filled keeps the
+    //     folder the site it left claimed (FMD2's transfer carries the
+    //     favorite's SaveTo over: frmTransferFavorites.pas:249-268).
+    for (const site of favorite?.priorSites ?? []) {
+      const claimed = this.getSeriesFolder(site.moduleId, site.url) ?? this.getSeriesFolder(site.moduleId, removeHostFromURL(site.url));
+      if (claimed !== undefined) {
+        return claimed;
+      }
+    }
     const root = this.options.libraryRoot;
     if (root === undefined) {
       return undefined;
@@ -959,6 +969,25 @@ export class SqliteLibraryStore implements LibraryStore {
       }
     }
     return recorded;
+  }
+
+  /**
+   * The favorite of a series, whichever form its url was stored in: a
+   * favorite made from a catalog link or a transfer target is stored
+   * HOST-RELATIVE, while a manga-page download records the ABSOLUTE
+   * url (links.ts) — the same series either way (v0.7.0 audit GAP 4: a
+   * transferred favorite's manga-page download missed the favorite and
+   * opened a suffixed folder beside its `library_folder`).
+   */
+  private favoriteOfSeries(moduleId: string, mangaUrl: string): FavoriteRow | undefined {
+    const exact = this.getFavorite(downloadedChaptersKey(moduleId, mangaUrl));
+    if (exact !== undefined) {
+      return exact;
+    }
+    const relative = removeHostFromURL(mangaUrl);
+    return relative === '' || relative === mangaUrl
+      ? undefined
+      : this.getFavorite(downloadedChaptersKey(moduleId, relative));
   }
 
   /** 4. The first free name of the candidate ladder (layout.ts). */

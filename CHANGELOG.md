@@ -6,6 +6,21 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+### Fixed
+
+- **v0.7.0 audit P3s (story 63)** — A chapter in the downloaded list that
+  this server never stored a file for (FMD2 history import, a transfer, a
+  queued chapter) no longer reads as a red `missing` on the manga page: it
+  keeps the downloaded row and reads **no file recorded** (FMD2 marks it
+  downloaded from the list alone), and `GET /api/library/title-files` gives
+  it the new state `ledger_only`; `missing` now only means a stored file is
+  gone. The manga page's error state has its h1 and tab title. A download
+  started from the manga page after a site transfer goes into the series'
+  existing folder instead of a new `<title> [<site id>]` one. docs/API.md
+  now covers `lastCheckFailure`, `options[].caption`, pre-dedup facet
+  counts and foreign-host chapter links, and the webhook route says
+  proxy-failed deliveries are parked.
+
 ## [0.7.0] — 2026-12-30
 
 "Honest UI & API": the desktop, mobile/accessibility, API and operator

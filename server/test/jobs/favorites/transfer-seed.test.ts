@@ -23,6 +23,7 @@
  * 4. a transfer while the new site is unreachable still moves the row,
  *    and its first successful check seeds instead of flooding.
  */
+import { mkdirSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
@@ -336,5 +337,66 @@ describe('transfer-match (link or title identity — no title parsing)', (): voi
     ]);
     expect(matchDownloadedChapters({ links: [], titles: ['Chapter 1'] }, live)).toEqual([]);
     expect(matchDownloadedChapters({ links: [], titles: [] }, live)).toEqual([]);
+  });
+});
+
+/**
+ * v0.7.0 audit GAP 4 (story 63): after a transfer, a download started from
+ * the manga page (the ABSOLUTE manga url — POST /api/jobs canonicalises)
+ * opened `One Piece [<module>]` beside the favorite's folder, because the
+ * folder seam looked the favorite up by the absolute key only and the
+ * transferred favorite is stored host-relative. FMD2's transfer re-adds
+ * the favorite with its OWN SaveTo (frmTransferFavorites.pas:249-268), so
+ * a transferred series keeps writing into the folder it already has.
+ */
+describe('a transferred favorite keeps its library folder (audit GAP 4)', (): void => {
+  /** The lane sequence for one chapter: resolve the folder, then record the file. */
+  function download(h: ReturnType<typeof harness>, moduleId: string, mangaUrl: string, n: number): string {
+    const folder = h.store.resolveMangaFolder({ moduleId, mangaUrl, segment: 'One Piece', title: 'One Piece' });
+    const file = path.join(dir, 'library', folder, `${String(n).padStart(4, '0')} Chapter ${String(n)}.cbz`);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, Buffer.alloc(10, 1));
+    h.store.recordLibraryFile({
+      moduleId,
+      manga: folder,
+      fileName: path.basename(file),
+      path: file,
+      bytes: 10,
+      mangaUrl,
+      chapterLink: `/c${String(n)}`,
+    });
+    return folder;
+  }
+
+  it('manga-page downloads before and after the transfer land in ONE folder', async (): Promise<void> => {
+    const h = harness();
+    await h.engine.addFavorite({ moduleId: OLD_MODULE, url: OLD_URL, title: 'One Piece' });
+    expect(download(h, OLD_MODULE, OLD_ABS, 1)).toBe('One Piece');
+    expect(h.store.getFavorite(OLD_KEY)?.libraryFolder).toBe('One Piece');
+    await h.engine.transferFavorite(OLD_KEY, { moduleId: NEW_MODULE, url: NEW_URL, clearDownloadedList: false });
+    expect(h.store.getFavorite(NEW_KEY)?.url).toBe(NEW_URL);
+    // the manga page (absolute) and a favorite-made auto-download (the stored, relative url)
+    expect(download(h, NEW_MODULE, NEW_ABS, 2)).toBe('One Piece');
+    expect(download(h, NEW_MODULE, NEW_URL, 3)).toBe('One Piece');
+    expect(h.store.getFavorite(NEW_KEY)?.libraryFolder).toBe('One Piece');
+  });
+
+  it('downloaded before it was followed: the folder the old site claimed carries over', async (): Promise<void> => {
+    const h = harness();
+    expect(download(h, OLD_MODULE, OLD_ABS, 1)).toBe('One Piece');
+    // a favorite row from before the column was filled (an old data dir)
+    h.store.upsertFavorite({ mangaKey: OLD_KEY, moduleId: OLD_MODULE, url: OLD_URL, title: 'One Piece' });
+    expect(h.store.getFavorite(OLD_KEY)?.libraryFolder).toBeUndefined();
+    await h.engine.transferFavorite(OLD_KEY, { moduleId: NEW_MODULE, url: NEW_URL, clearDownloadedList: false });
+    expect(download(h, NEW_MODULE, NEW_ABS, 2)).toBe('One Piece');
+  });
+
+  it('another series with the same title on another site still gets the suffixed folder', async (): Promise<void> => {
+    const h = harness();
+    await h.engine.addFavorite({ moduleId: OLD_MODULE, url: OLD_URL, title: 'One Piece' });
+    expect(download(h, OLD_MODULE, OLD_ABS, 1)).toBe('One Piece');
+    // not a transfer: a second, unrelated follow of the same title
+    await h.engine.addFavorite({ moduleId: NEW_MODULE, url: NEW_URL, title: 'One Piece' });
+    expect(download(h, NEW_MODULE, NEW_ABS, 1)).toBe(`One Piece [${NEW_MODULE}]`);
   });
 });

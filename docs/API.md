@@ -132,7 +132,16 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/modules" \
 # category filter (jq — the site-picker facet server-side is per-catalog browse)
 curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/modules" \
   | jq '[.modules[] | select(.category=="English")] | length'
+
+# a site's own settings (Settings → Sites → Configure): one entry per option
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/modules" \
+  | jq '.modules[] | select((.options | length) > 0) | {name, options: [.options[] | {name, caption, kind, defaultValue, items}]}'
 ```
+
+`options[].caption` is the label the site module gives the option (for example
+`"Server preference:"` for MangaKatana's `svrpref`); it is `""` when the module
+gives none, so show `name` then, as FMD2 does. A combobox option (`items`)
+stores the item's index, not its text.
 
 ### Browse — latest and search (FMD2 filter panel)
 
@@ -205,6 +214,13 @@ CUR=; while :; do
 done
 ```
 
+`facets[].count` is the number of matches in that site's catalog, counted
+before duplicates are merged: a site can list the same series under several
+links (title spelled with another case or apostrophe), and the walk serves one
+row per site and title. So a site's facet count can be a little higher than
+the rows a full walk returns for it (MangaKakalot `q=the`: 10 390 vs 10 125).
+Use it to compare sites, not to count rows.
+
 **Scope** (D1 §2): `?scope=preferred` narrows to the preferred-sites
 allowlist (facets render in its canonical order); an explicit `?sites=`
 list (repeated or comma-separated params) is the tightest scope and wins
@@ -271,7 +287,10 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
 # lists ("/manga/alpha-quest/ch/1"). Links are stored host-relative like FMD2
 # does (scheme, host and port removed — http/https, www., any case or port),
 # so every form names ONE chapter (no second download); the host comes back
-# from the manga URL when it downloads.
+# from the manga URL when it downloads. That holds for ANY host: an absolute
+# chapterLink on another host (http://10.0.0.1/x) is fetched from the manga's
+# own host (/x there), never from the host you wrote (FMD2 RemoveHostFromURL;
+# until 0.6.0 such a link was refused by the outbound policy).
 # mangaTitle / chapterName are optional — omitted, they come from the site's
 # info (the series title and the chapter's name in its list).
 
@@ -391,6 +410,13 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/favorites" \
 # unseenCount   = this favorite's unseen Inbox arrivals (Seen / Caught up clear it; the UI badge)
 # newChapterCount = new chapters found by the LAST check (the next check resets it)
 
+# favorites whose last check failed — lastCheckFailure is present only then:
+# {at, cause, message}; cause is the typed cause (network | antibot | proxy | …,
+# null when unknown). The next successful check removes it; lastCheck stays the
+# last SUCCESSFUL check. GET /api/triage lists the same rows as checkFailures.
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/favorites" \
+  | jq '.favorites[] | select(.lastCheckFailure) | {title, lastCheck, lastCheckFailure}'
+
 # import (one row; loop your FMD2 export)
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"moduleId":"'$MOD'","url":"…","title":"Alpha Quest (imported)"}' \
@@ -465,6 +491,19 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/library?limit=50&cursor=$CU
 
 FID=<file id>
 curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/library/$FID/file" -o chapter.zip
+```
+
+Per title (the manga page's Files section), every chapter in the downloaded list
+has a `state`: `downloaded` (its file is at the recorded path), `missing` (this
+server recorded a file, but it is not there), or `ledger_only` (marked
+downloaded, but this server never recorded a file for it — an FMD2 history
+import, a transfer from another site, or a chapter still queued). FMD2 shows a
+`ledger_only` chapter as downloaded: it reads the downloaded list, never the disk.
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" --get "$BASE/api/library/title-files" \
+  --data-urlencode "moduleId=$MOD" --data-urlencode "url=https://example.org/manga/alpha-quest" \
+  | jq '[.files[] | {chapterLink, state, path}]'
 ```
 
 Keep following `nextCursor` until a page comes back without one; do not stop on a

@@ -601,7 +601,9 @@ const OPERATIONS: readonly RouteOperation[] = [
       'each failure also writes one structured `job_failed` log line with the same `failureCause`). chapter.new and ' +
       'job.failed are also published on /ws as `notice` frames (not toggle-gated). Delivery is ' +
       'fire-and-forget with 2 retries then drop (logged) — advisory and lossy-tolerated; the ' +
-      'inbox remains the source of truth. Persisted in app.db (app_settings `webhook.config`).',
+      'inbox remains the source of truth. The one exception: a delivery whose every attempt failed on the ' +
+      'global proxy is parked (persisted in app_settings `webhook.parked`, at most 100 events, 24 h each) and ' +
+      'redelivered at most once after the proxy answers. Persisted in app.db (app_settings `webhook.config`).',
     tags: ['settings'],
     body: WebhookSettingsUpdateRequestSchema,
     responses: {
@@ -1309,8 +1311,10 @@ const OPERATIONS: readonly RouteOperation[] = [
     summary: 'Per-title chapter file listing (Files section — metadata only)',
     description:
       '[file-state] The server-storage window for one title: every tracked chapter file keyed off the ONE ' +
-      'downloaded-chapters ledger (ledger links without rows surface as missing — e.g. an FMD2 import mapped the ' +
-      'ledger without files on this machine), each carrying its recorded path (root-relative display form; the ' +
+      'downloaded-chapters ledger, each entry `downloaded` (file at its recorded path), `missing` (fmd-web recorded ' +
+      'the file but it is not at that path) or `ledger_only` (marked downloaded with no file recorded here — an FMD2 ' +
+      "history import, a transfer carrying the old site's downloads, a chapter still queued; FMD2 shows these as " +
+      'downloaded, it never checks the disk). Tracked files carry their recorded path (root-relative display form; the ' +
       'absolute path rides alongside for copy-path), size, mtime, and the verified_at stamp. Verification is LAZY: ' +
       'entries stale >15 min are re-stat-verified on open; `?refresh=1` forces re-verification. Orphans (files under ' +
       "the title's convention directory no ledger row claims) close the listing. METADATA ONLY — no endpoint on this " +

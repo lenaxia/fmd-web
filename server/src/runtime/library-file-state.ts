@@ -8,6 +8,14 @@
  *   missing       — ledger entry, file not at the recorded path
  *                   (moved-out and deleted are deliberately
  *                   indistinguishable — until a rescan re-links);
+ *   ledger_only   — ledger entry with NO library row: fmd-web never
+ *                   recorded a file for it here (an FMD2 history
+ *                   import, a transfer carrying the old site's
+ *                   downloads). FMD2 paints such a chapter downloaded —
+ *                   GetDownloadedChaptersState reads the ledger only,
+ *                   never the disk (uDownloadsManager.pas:1747-1767) —
+ *                   so it is not reported as a lost file (title-files
+ *                   only; per-file listings are row-based);
  *   not_downloaded — no ledger entry (chapter-side derivation; the
  *                   web merges this from the live chapter list);
  *   orphan        — file under the library root with no ledger row
@@ -56,6 +64,9 @@ function encodeLibraryCursor(id: number): string {
 
 export type TrackedFileState = 'downloaded' | 'missing';
 
+/** A title-files entry: a tracked row's state, or a ledger link without a row. */
+export type TitleFileState = TrackedFileState | 'ledger_only';
+
 export interface TitleFileEntry {
   readonly id?: string;
   readonly chapterLink?: string;
@@ -64,7 +75,7 @@ export interface TitleFileEntry {
   readonly absolutePath?: string;
   readonly bytes?: number;
   readonly mtime?: string;
-  readonly state: TrackedFileState;
+  readonly state: TitleFileState;
   readonly verifiedAt?: string;
 }
 
@@ -185,7 +196,7 @@ export class SqliteLibraryFileStateService {
    * Per-title file listing (manga detail 'Files' section + library
    * drill-in): ledger rows for the title, lazy-verified (stale >
    * 15 min or `refresh` re-stats), plus the downloaded-chapter links
-   * without rows (missing — imported ledger truth) and the orphans
+   * without rows (ledger_only — imported ledger truth) and the orphans
    * under the title's convention directory (scoped walk, cheap).
    */
   public titleFiles(opts: {
@@ -216,7 +227,7 @@ export class SqliteLibraryFileStateService {
         files.push(this.toTitleEntry(matched));
         continue;
       }
-      files.push({ chapterLink: link, state: 'missing' });
+      files.push({ chapterLink: link, state: 'ledger_only' });
     }
     // Rows outside the ledger link set (legacy or ledger-cleared):
     // still tracked files — listed with their own state.

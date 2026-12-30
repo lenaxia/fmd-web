@@ -1694,7 +1694,7 @@ export const TitleFileEntrySchema = z.object({
   absolutePath: z.string().min(1).optional(),
   bytes: z.number().int().nonnegative().optional(),
   mtime: TimestampSchema.optional(),
-  state: z.enum(['downloaded', 'missing']),
+  state: z.enum(['downloaded', 'missing', 'ledger_only']),
   verifiedAt: TimestampSchema.optional(),
 });
 export type TitleFileEntryT = z.infer<typeof TitleFileEntrySchema>;
