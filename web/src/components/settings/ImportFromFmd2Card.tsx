@@ -283,9 +283,9 @@ export function ImportFromFmd2Card(): ReactElement {
                   Favorites: {String(preview.favorites.importable)} of {String(preview.favorites.total)} import
                   across {String(preview.favorites.bySite.length)} site(s)
                   {preview.downloadedLedger.rows > 0
-                    ? ` · downloaded-chapter history: ${String(preview.downloadedLedger.matched)}/${String(
-                        preview.downloadedLedger.rows,
-                      )} rows match`
+                    ? ` · downloaded-chapter history: ${String(
+                        preview.downloadedLedger.matched + (preview.downloadedLedger.otherSeries ?? 0),
+                      )}/${String(preview.downloadedLedger.rows)} rows import`
                     : ''}
                 </p>
                 <ul className="grid gap-1">

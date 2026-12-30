@@ -1972,6 +1972,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     }),
     info: infoService,
     accounts,
+    downloadLedger: libraryStore,
     jobs,
     library: libraryService,
     fileState: libraryFileState,

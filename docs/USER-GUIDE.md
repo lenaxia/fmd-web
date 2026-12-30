@@ -578,7 +578,9 @@ Settings → **Import from FMD2** reads the desktop app's own files — no
 hand-edited formats. Drop `favorites.db` and/or `downloadedchapters.db`
 and/or `settings.json` and/or `modules.json`, or a **zip of the whole FMD2
 data folder**, and the server parses them read-only into a preview: how many
-favorites per site (with your downloaded-chapter history), which settings
+favorites per site, your downloaded-chapter history (for every series on
+an installed site, followed or not — chapter lists mark them downloaded and
+nothing re-downloads), which settings
 map onto the server's, and which sites are **no longer in the catalog**
 (dead or renamed ids are listed and skipped — the rest still imports).
 
@@ -593,7 +595,9 @@ Confirm what you want:
   as *not imported* in the result.
 - **Credentials** — per-site logins and the proxy login are **off by
   default**: tick the sites you want (they decrypt with FMD2's built-in
-  key and land in Settings → Accounts).
+  key and land in Settings → Accounts). Site logins need `FMD_WEB_SECRET`
+  set on the server; without it the result lists them as skipped and the
+  rest of the import still applies.
 
 API users: the same flow is scriptable — `POST /api/import/fmd2/analyze`
 (multipart, returns the preview + a token) then `POST /api/import/fmd2/apply`

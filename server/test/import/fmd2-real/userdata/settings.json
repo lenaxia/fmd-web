@@ -1,0 +1,108 @@
+{
+  "general" : {
+    "MangaListSelect" : "77777777777777777777777777777777",
+    "LiveSearch" : true,
+    "OneInstanceOnly" : true,
+    "MinimizeOnStart" : false,
+    "MinimizeToTray" : false,
+    "DeleteCompletedTasksOnClose" : false,
+    "SortDownloadsOnNewTasks" : false,
+    "LetFMDDo" : 0,
+    "ExternalProgramPath" : "",
+    "ExternalProgramParams" : "",
+    "ChapterListHideDownloaded" : false,
+    "AddAsStopped" : false,
+    "HighlightNewManga" : true,
+    "HighlightDownloadedChapters" : true,
+    "VacuumDatabasesOnExit" : false,
+    "EnableLongNamePaths" : false
+  },
+  "darkmode" : {
+    "mode" : 0
+  },
+  "languages" : {
+    "Selected" : "en"
+  },
+  "view" : {
+    "ShowDownloadsToolbar" : true,
+    "ShowDownloadsToolbarLeft" : true,
+    "ShowFavoritesTabOnNewManga" : true,
+    "ShowDownloadsTabOnNewTasks" : true,
+    "ShowDownloadsToolbarDeleteAll" : false,
+    "LoadMangaCover" : true,
+    "ShowBalloonHint" : true
+  },
+  "connections" : {
+    "NumberOfTasks" : 3,
+    "NumberOfThreadsPerTask" : 4,
+    "Retry" : 5,
+    "NumberOfAutoRetryFailedTask" : 1,
+    "AlwaysRetruFailedChaptersOnStart" : true,
+    "MaxFavoriteThreads" : 2,
+    "MaxUpdateListThreads" : 1,
+    "MaxBackgroundLoadThreads" : 1,
+    "ConnectionTimeout" : 30,
+    "DefaultUserAgent" : "",
+    "UseProxy" : true,
+    "ProxyType" : "SOCKS5",
+    "Host" : "10.0.0.5",
+    "Port" : "1080",
+    "User" : "va6p2P2SAhZg",
+    "Pass" : "vR9zkVLIgD0YD7ct8WI="
+  },
+  "saveto" : {
+    "SaveTo" : "C:\\Users\\me\\Downloads\\manga",
+    "ChangeUnicodeCharacter" : true,
+    "ChangeUnicodeCharacterStr" : "_",
+    "GenerateMangaFolder" : true,
+    "MangaCustomRename" : "%MANGA%",
+    "Compress" : 2,
+    "PDFQuality" : 95,
+    "RemoveMangaNameFromChapter" : true,
+    "GenerateChapterFolder" : true,
+    "ChapterCustomRename" : "%CHAPTER%",
+    "ConvertDigitVolume" : true,
+    "ConvertDigitChapter" : true,
+    "DigitVolumeLength" : 2,
+    "DigitChapterLength" : 3,
+    "FilenameCustomRename" : "%FILENAME%",
+    "PNGSaveAsJPEG" : false,
+    "ConvertWebP" : 0,
+    "PNGCompressionLevel" : 1,
+    "JPEGQuality" : 80
+  },
+  "imagemagick" : {
+    "ImageMagickEnabled" : false,
+    "ImageMagickSaveAs" : "PNG",
+    "ImageMagickCompression" : "Undefined",
+    "ImageMagickQuality" : 80
+  },
+  "update" : {
+    "AutoCheckLatestVersion" : true,
+    "AutoCheckFavStartup" : false,
+    "AutoOpenFavStartup" : false,
+    "AutoCheckFavInterval" : true,
+    "AutoCheckFavIntervalMinutes" : 90,
+    "NewMangaTime" : 1,
+    "AutoCheckFavAutoDownload" : true,
+    "AutoCheckFavAutoRemoveCompletedManga" : false,
+    "UpdateListNoMangaInfo" : false,
+    "UpdateListRemoveDuplicateLocalData" : false
+  },
+  "modulesupdater" : {
+    "ShowUpdateWarning" : true,
+    "AutoRestart" : false
+  },
+  "Modules" : {
+    "Debug" : false
+  },
+  "dialogs" : {
+    "ShowQuitDialog" : true,
+    "ShowDeleteDldTaskDialog" : true,
+    "ShowDownloadMangalistDialog" : true
+  },
+  "logger" : {
+    "Enabled" : false,
+    "LogFileName" : "fmd.log"
+  }
+}

@@ -34,6 +34,7 @@ import {
 } from '../../src/api/services.js';
 import { InMemorySettingsService } from '../../src/api/services.js';
 import { InMemoryAccountService } from '../../src/accounts/account-service.js';
+import { linesToText, mergeCaseInsensitive, splitTextLines } from '../../src/jobs/library/merge.js';
 import { ApiError } from '../../src/api/errors.js';
 
 export const MODULE_A_ID = 'a'.repeat(32);
@@ -458,6 +459,8 @@ export function buildHarness(
     inbox?: import('../../src/runtime/inbox.js').InboxService;
     /** Required reverse proxy: guard override (default: the strict loopback-only guard). */
     networkGuard?: import('../../src/api/network-guard.js').NetworkGuard;
+    /** FMD2 import: the downloaded-chapters ledger write seam. */
+    downloadLedger?: import('../../src/import/fmd2/service.js').Fmd2LedgerTarget;
   } = {},
 ): Harness {
   const jobs = opts.jobs ?? new InMemoryJobService();
@@ -504,6 +507,16 @@ export function buildHarness(
       library: wiredLibrary,
       favorites,
       ...(opts.fileState !== undefined ? { fileState: opts.fileState } : {}),
+      // FMD2 import ledger writes land in the in-memory library double,
+      // so /api/info's `downloaded` reads them back.
+      downloadLedger: opts.downloadLedger ?? {
+        getDownloadedChapters: (moduleId: string, link: string): string =>
+          linesToText(library.downloadedChapters(moduleId, link)),
+        setDownloadedChapters: (moduleId: string, link: string, chapters: string): void => {
+          const merged = mergeCaseInsensitive(linesToText(library.downloadedChapters(moduleId, link)), chapters);
+          library.setDownloadedChapters(moduleId, link, splitTextLines(merged).filter((line) => line !== ''));
+        },
+      },
       ...(opts.webhookTestSend !== undefined ? { webhookTestSend: opts.webhookTestSend } : {}),
       ...(opts.inbox !== undefined ? { inbox: opts.inbox } : {}),
       ...(opts.readiness !== undefined ? { readiness: opts.readiness } : {}),

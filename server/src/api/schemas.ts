@@ -1907,7 +1907,12 @@ export const Fmd2ImportPreviewSchema = z.object({
   }),
   downloadedLedger: z.object({
     rows: z.number().int().nonnegative(),
+    /** Rows of an importable favorite in the same upload. */
     matched: z.number().int().nonnegative(),
+    /** Rows of other series on an installed site — imported as history too (FMD2's ledger is global). */
+    otherSeries: z.number().int().nonnegative(),
+    /** Rows that cannot land (unknown site, legacy key, bad link), with the reason. */
+    notImportable: z.array(Fmd2NotImportableSchema),
   }),
   settings: z.object({
     mappable: z.array(
@@ -1968,6 +1973,8 @@ export const Fmd2ImportApplyReportSchema = z.object({
     saveToPathsDropped: z.number().int().nonnegative(),
   }),
   downloadedLedgerRowsApplied: z.number().int().nonnegative(),
+  /** downloadedchapters.db rows that did not land, with the reason. */
+  downloadedLedgerSkipped: z.array(Fmd2NotImportableSchema),
   credentials: z.object({
     imported: z.array(
       z.object({ moduleId: z.string(), fields: z.array(z.string()) }),

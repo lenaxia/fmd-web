@@ -47,7 +47,23 @@ semver (0.x = pre-1.0 development line).
   cookies, which no store takes, are reported as skipped instead of
   vanishing. The `modules.json` fields no mapping uses (per-site
   user-agent, cookie string, save-to path, task limits, module options)
-  are now listed as not imported, as the guide promises.
+  are now listed as not imported, as the guide promises. The
+  downloaded-chapter history (`downloadedchapters.db`) now imports for
+  every series on an installed site, not only for the favorites in the
+  same upload. FMD2's ledger is global, and fmd-web keys it the same
+  way (`LowerCase(module + link)`). The web import and the
+  `fmd2-import fmd2-downloads` command now share one function that maps
+  each row onto fmd-web's ledger key and then writes it. That function
+  joins a host-relative manga link to the site's root URL and stores
+  chapter links host-relative (`jobs/links.ts`). Before, the command
+  wrote FMD2's host-relative keys as they were, and the app never read
+  them. The command finds the installed sites and their root URLs the
+  way the server does: it sweeps the installed lua tree (`--lua`, by
+  default the `lua/` folder next to `app.db`). Rows with an absolute
+  link import even for a site that is not installed. Host-relative rows
+  of unknown sites and legacy website-name keys are listed with a
+  reason. FMD2's ASCII-only lowercasing is kept, so non-ASCII links
+  match the app's keys.
 
 - **Mobile/API dry-run polish (story 56, `tsk-lunar-henna-orders`)** — on a
   phone the content you came for is on the first screen: with results

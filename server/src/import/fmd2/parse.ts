@@ -88,6 +88,12 @@ export interface Fmd2WebsiteSettings {
   } | null;
   /** Per-site module cookies (persistent HTTP cookies array). */
   readonly cookieCount: number;
+  /**
+   * Fields the file sets (a non-default value) that no import mapping
+   * consumes, as `Settings.HTTP.UserAgent`-style paths — the preview
+   * lists them as not imported instead of dropping them silently.
+   */
+  readonly unmappedFields: readonly string[];
 }
 
 /** The parsed whole of one upload (multipart parts or zip entries). */
@@ -279,7 +285,7 @@ function looksLikeModulesJson(parsed: unknown): parsed is { ID?: unknown; Settin
   return Array.isArray(parsed) && parsed.every((item): boolean => typeof item === 'object' && item !== null);
 }
 
-function parseModulesJson(parsed: { ID?: unknown; Settings?: unknown; Account?: unknown; Cookies?: unknown }[]): Fmd2WebsiteSettings[] {
+function parseModulesJson(parsed: { ID?: unknown; Settings?: unknown; Account?: unknown; Cookies?: unknown; Options?: unknown }[]): Fmd2WebsiteSettings[] {
   const out: Fmd2WebsiteSettings[] = [];
   for (const item of parsed) {
     const moduleId = text(item['ID']).trim();
@@ -289,8 +295,10 @@ function parseModulesJson(parsed: { ID?: unknown; Settings?: unknown; Account?: 
     const settings = item['Settings'];
     let enabled: boolean | null = null;
     let proxy: Fmd2WebsiteSettings['proxy'] = null;
+    const unmappedFields: string[] = [];
     if (typeof settings === 'object' && settings !== null) {
       const record = settings as Record<string, unknown>;
+      unmappedFields.push(...unmappedModuleSettings(record));
       const enabledRaw = record['Enabled'];
       if (typeof enabledRaw === 'boolean') {
         enabled = enabledRaw;
@@ -328,7 +336,42 @@ function parseModulesJson(parsed: { ID?: unknown; Settings?: unknown; Account?: 
       };
     }
     const cookieCount = Array.isArray(item['Cookies']) ? item['Cookies'].length : 0;
-    out.push({ moduleId, enabled, proxy, account, cookieCount });
+    const options = item['Options'];
+    if (typeof options === 'object' && options !== null && !Array.isArray(options)) {
+      for (const name of Object.keys(options)) {
+        unmappedFields.push(`Options.${name}`);
+      }
+    }
+    out.push({ moduleId, enabled, proxy, account, cookieCount, unmappedFields });
+  }
+  return out;
+}
+
+/**
+ * The TWebsiteModuleSettings fields (WebsiteModulesSettings.pas:60-88)
+ * no import mapping consumes, when they hold a non-default value.
+ * Enabled and HTTP.Proxy are mapped; everything else is listed.
+ */
+function unmappedModuleSettings(record: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const key of ['MaxTaskLimit', 'MaxThreadPerTaskLimit', 'MaxConnectionLimit', 'UpdateListNumberOfThread', 'UpdateListDirectoryPageNumber']) {
+    const value = record[key];
+    if (typeof value === 'number' && value !== 0) {
+      out.push(`Settings.${key}`);
+    }
+  }
+  const http = record['HTTP'];
+  if (typeof http === 'object' && http !== null) {
+    const httpRecord = http as Record<string, unknown>;
+    for (const key of ['UserAgent', 'Cookies']) {
+      if (text(httpRecord[key]) !== '') {
+        out.push(`Settings.HTTP.${key}`);
+      }
+    }
+  }
+  const override = record['OverrideSettings'];
+  if (typeof override === 'object' && override !== null && text((override as Record<string, unknown>)['SaveToPath']) !== '') {
+    out.push('Settings.OverrideSettings.SaveToPath');
   }
   return out;
 }

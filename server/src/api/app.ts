@@ -181,7 +181,7 @@ import type { InboxService } from '../runtime/inbox.js';
 import { TriageService } from '../runtime/triage.js';
 import type { PreferredSitesService } from '../runtime/preferred-sites.js';
 import { InMemoryAccountService, type AccountService } from '../accounts/account-service.js';
-import { Fmd2ImportService, FMD2_IMPORT_MAX_BYTES, type UploadedPart } from '../import/fmd2/service.js';
+import { Fmd2ImportService, FMD2_IMPORT_MAX_BYTES, type Fmd2LedgerTarget, type UploadedPart } from '../import/fmd2/service.js';
 import {
   InfoResponseCache,
   InMemorySettingsService,
@@ -229,6 +229,8 @@ export interface ApiServices {
    * service + the engine login driver.
    */
   readonly accounts?: AccountService;
+  /** The downloaded-chapters ledger the FMD2 import writes history into. */
+  readonly downloadLedger?: Fmd2LedgerTarget;
   /**
    * §6.8 live-scrape fallback (browse without an FMD2-DB catalog).
    * Optional: absent → catalog-only lookups (404 for catalog-less ids);
@@ -656,7 +658,13 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   // settings through the SettingsService setters, credentials through
   // the account store when one is wired (the in-memory dev default is
   // NOT handed in — an ephemeral store would report false success).
-  const fmd2Import = new Fmd2ImportService(services.modules, settings, services.favorites, services.accounts);
+  const fmd2Import = new Fmd2ImportService(
+    services.modules,
+    settings,
+    services.favorites,
+    services.accounts,
+    services.downloadLedger,
+  );
 
   app.get('/api/modules', async (): Promise<ModuleListResponseT> => {
     const modules: ModuleSummaryT[] = services.modules.list();

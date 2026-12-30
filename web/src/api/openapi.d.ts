@@ -2080,6 +2080,10 @@ export interface components {
             source: string;
             reason: string;
         };
+        ApplyFmd2Import200Response0: {
+            source: string;
+            reason: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -5618,6 +5622,8 @@ export interface operations {
                         downloadedLedger: {
                             rows: number;
                             matched: number;
+                            otherSeries: number;
+                            notImportable: components["schemas"]["AnalyzeFmd2Import200Response0"][];
                         };
                         settings: {
                             mappable: {
@@ -5701,6 +5707,7 @@ export interface operations {
                             saveToPathsDropped: number;
                         };
                         downloadedLedgerRowsApplied: number;
+                        downloadedLedgerSkipped: components["schemas"]["ApplyFmd2Import200Response0"][];
                         credentials: {
                             imported: {
                                 moduleId: string;
@@ -5716,10 +5723,7 @@ export interface operations {
                                 key: string;
                                 detail: string;
                             }[];
-                            notImportable: {
-                                source: string;
-                                reason: string;
-                            }[];
+                            notImportable: components["schemas"]["ApplyFmd2Import200Response0"][];
                         };
                     };
                 };

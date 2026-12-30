@@ -27,6 +27,12 @@ import type { AccountService } from '../../accounts/account-service.js';
 import type { ModuleService, SettingsService } from '../../api/services.js';
 import type { FavoriteService } from '../../api/services.js';
 import { downloadedChaptersKey } from '../../jobs/library/merge.js';
+import {
+  importFmd2Downloads,
+  mapFmd2LedgerRows,
+  type DownloadImportTarget,
+  type DownloadedSourceRow,
+} from '../../tools/import/fmd2-downloads.js';
 import { parseFmd2Upload, Fmd2ParseError, type Fmd2Upload, type Fmd2FavoriteRow, type Fmd2SettingItem } from './parse.js';
 import { decryptFmd2Secret } from './secrets.js';
 
@@ -105,7 +111,12 @@ export interface Fmd2ImportPreview {
   };
   readonly downloadedLedger: {
     readonly rows: number;
+    /** Rows of an importable favorite in the same upload. */
     readonly matched: number;
+    /** Rows of other series on an installed site (imported as history too). */
+    readonly otherSeries: number;
+    /** Rows that cannot land, with the reason. */
+    readonly notImportable: readonly NotImportableView[];
   };
   readonly settings: {
     readonly mappable: readonly MappableSettingView[];
@@ -138,6 +149,8 @@ export interface Fmd2ApplyReport {
     readonly saveToPathsDropped: number;
   };
   readonly downloadedLedgerRowsApplied: number;
+  /** downloadedchapters.db rows that did not land, with the reason. */
+  readonly downloadedLedgerSkipped: readonly NotImportableView[];
   readonly credentials: {
     readonly imported: readonly { readonly moduleId: string; readonly fields: readonly string[] }[];
     readonly skipped: readonly { readonly moduleId: string; readonly reason: string }[];
@@ -266,6 +279,36 @@ export function resolveFavorites(
     unmapped.push({ row, reason: 'duplicate of another entry for the same manga' });
   }
   return { resolved, unmapped };
+}
+
+/** The ledger write seam (`SqliteLibraryStore` satisfies it). */
+export type Fmd2LedgerTarget = DownloadImportTarget;
+
+/**
+ * Every downloadedchapters.db row on the fmd-web ledger key, through the
+ * ONE mapping the CLI uses too (`mapFmd2LedgerRows`, fmd2-downloads.ts).
+ * FMD2's ledger is global (`GetDownloadedChaptersState`,
+ * uDownloadsManager.pas:1747-1767), so rows of series that are not
+ * favorites import as well; a favorite's row takes the favorite's
+ * resolved module and URL.
+ */
+export function resolveLedgerRows(
+  upload: Fmd2Upload,
+  index: ModuleIndex,
+  resolved: readonly ResolvedFavorite[],
+): { readonly rows: DownloadedSourceRow[]; readonly matched: number; readonly skipped: NotImportableView[] } {
+  const bySource = new Map(resolved.map((entry): [string, ResolvedFavorite] => [entry.sourceId, entry]));
+  return mapFmd2LedgerRows(
+    upload.ledger.map((row): DownloadedSourceRow => ({ key: row.id, chapters: row.chapters })),
+    (moduleId) => {
+      const module = index.byIdLower.get(moduleId);
+      return module === undefined ? undefined : { id: module.id, rootURL: module.rootURL };
+    },
+    (key) => {
+      const favorite = bySource.get(key);
+      return favorite === undefined ? undefined : { moduleId: favorite.module.id, url: favorite.url };
+    },
+  );
 }
 
 // ── settings mapping (R5: web-native surface is the authority) ───────
@@ -597,6 +640,27 @@ function buildMappedSettings(upload: Fmd2Upload, index: ModuleIndex): {
     });
   }
 
+  // ── modules.json fields no mapping consumes (report surface) ────
+  const MODULE_FIELD_REASONS: readonly (readonly [RegExp, string])[] = [
+    [/^Settings\.OverrideSettings\.SaveToPath$/, 'desktop download path — the server manages its own library layout'],
+    [/^Settings\.HTTP\.UserAgent$/, 'per-site user-agent override is not a server setting'],
+    [/^Settings\.HTTP\.Cookies$/, 'per-site cookie string is not imported — set it in Settings → Sites'],
+    [/^Options\./, 'per-site module option is not imported — set it in Settings → Sites → Configure'],
+    [/^Settings\./, 'desktop per-site connection limit outside the server surface'],
+  ];
+  for (const site of upload.websites) {
+    const module = resolveModule(index, site.moduleId);
+    if (module === undefined) {
+      continue;
+    }
+    for (const field of site.unmappedFields) {
+      notImportable.push({
+        source: `modules.json ${module.name} ${field}`,
+        reason: MODULE_FIELD_REASONS.find(([pattern]): boolean => pattern.test(field))?.[1] ?? 'no fmd-web equivalent',
+      });
+    }
+  }
+
   // ── present-but-unmappable enumeration (report surface) ─────────
   const KNOWN = new Set([
     'connections/useproxy', 'connections/proxytype', 'connections/host', 'connections/port', 'connections/user', 'connections/pass',
@@ -750,6 +814,7 @@ export class Fmd2ImportService {
     private readonly settings: SettingsService,
     private readonly favorites: FavoriteService,
     private readonly accounts?: AccountService,
+    private readonly ledger?: Fmd2LedgerTarget,
   ) {}
 
   /** Reload the staged upload behind an analyze token (apply route). */
@@ -780,13 +845,7 @@ export class Fmd2ImportService {
         unmappedIds.set(id, (unmappedIds.get(id) ?? 0) + 1);
       }
     }
-    const ledgerById = new Map(upload.ledger.map((row): [string, string] => [row.id, row.chapters]));
-    let ledgerMatched = 0;
-    for (const entry of resolved) {
-      if (ledgerById.has(entry.sourceId)) {
-        ledgerMatched += 1;
-      }
-    }
+    const ledger = resolveLedgerRows(upload, index, resolved);
     const { mappable, notImportable } = buildMappedSettings(upload, index);
     const credentials = credentialSites(upload, index);
     const globalProxyAuth = mappable.some((setting): boolean => setting.key === 'proxy' && setting.requiresCredentials);
@@ -802,7 +861,12 @@ export class Fmd2ImportService {
           .map(([id, count]): { id: string; count: number } => ({ id, count }))
           .sort((a, b): number => b.count - a.count),
       },
-      downloadedLedger: { rows: upload.ledger.length, matched: ledgerMatched },
+      downloadedLedger: {
+        rows: upload.ledger.length,
+        matched: ledger.matched,
+        otherSeries: ledger.rows.length - ledger.matched,
+        notImportable: ledger.skipped,
+      },
       settings: {
         mappable: mappable.map(({ key, label, source, preview, requiresCredentials }): MappableSettingView => ({
           key,
@@ -825,7 +889,6 @@ export class Fmd2ImportService {
     const index = buildModuleIndex(this.modules);
     const upload = parseUploadOr400(parts);
     const { resolved, unmapped } = resolveFavorites(upload, index);
-    const ledgerById = new Map(upload.ledger.map((row): [string, string] => [row.id, row.chapters]));
     const credentialConsent = new Set(selections.credentials ?? []);
     const settingKeys = new Set(selections.settings ?? []);
     const importFavorites = selections.favorites !== false;
@@ -854,9 +917,6 @@ export class Fmd2ImportService {
             ...(entry.row.downloadedChapterList !== '' ? { downloadedChapterList: entry.row.downloadedChapterList } : {}),
             enabled: entry.row.enabled,
             ...(entry.row.dateAddedMs !== null ? { dateAdded: entry.row.dateAddedMs } : {}),
-            ...(ledgerById.has(entry.sourceId)
-              ? { ledgerChapters: ledgerById.get(entry.sourceId) ?? '' }
-              : {}),
           },
         });
         if (importOutcome === 'created') {
@@ -866,12 +926,24 @@ export class Fmd2ImportService {
         } else {
           unchanged += 1;
         }
-        if (ledgerById.has(entry.sourceId)) {
-          ledgerRowsApplied += 1;
-        }
         if (entry.row.saveTo !== '') {
           saveToPathsDropped += 1;
         }
+      }
+    }
+
+    // ── downloaded-chapters history (global, like FMD2's ledger) ─────
+    // The ONE ledger path, shared with the CLI: mapFmd2LedgerRows →
+    // importFmd2Downloads (fmd2-downloads.ts), whether or not the
+    // favorites themselves are imported.
+    const ledger = resolveLedgerRows(upload, index, resolved);
+    const ledgerSkipped: NotImportableView[] = [...ledger.skipped];
+    if (this.ledger !== undefined) {
+      const summary = importFmd2Downloads(ledger.rows, this.ledger);
+      ledgerRowsApplied = summary.imported + summary.unchanged;
+    } else {
+      for (const row of ledger.rows) {
+        ledgerSkipped.push({ source: `downloadedchapters.db ${row.key}`, reason: 'downloaded-chapters store unavailable on this server' });
       }
     }
 
@@ -888,7 +960,18 @@ export class Fmd2ImportService {
     const skippedCredentials: { moduleId: string; reason: string }[] = [];
     for (const website of upload.websites) {
       const module = resolveModule(index, website.moduleId);
-      if (module === undefined || website.account === null) {
+      if (module === undefined) {
+        continue;
+      }
+      if (website.cookieCount > 0 && credentialConsent.has(module.id)) {
+        // The preview offers them as a credential field; no store takes
+        // the desktop cookie objects, so the report says so.
+        skippedCredentials.push({
+          moduleId: module.id,
+          reason: `site cookies (${String(website.cookieCount)}) are not imported — log in again from Settings → Accounts`,
+        });
+      }
+      if (website.account === null) {
         continue;
       }
       const hasAny =
@@ -913,13 +996,22 @@ export class Fmd2ImportService {
       if (website.account.cookies !== '') {
         fields.push('cookies');
       }
-      this.accounts.upsert({
-        moduleId: module.id,
-        username: website.account.username,
-        ...(website.account.password !== '' ? { password: website.account.password } : {}),
-        ...(website.account.cookies !== '' ? { cookies: website.account.cookies } : {}),
-        enabled: website.account.enabled,
-      });
+      try {
+        this.accounts.upsert({
+          moduleId: module.id,
+          username: website.account.username,
+          ...(website.account.password !== '' ? { password: website.account.password } : {}),
+          ...(website.account.cookies !== '' ? { cookies: website.account.cookies } : {}),
+          enabled: website.account.enabled,
+        });
+      } catch (err: unknown) {
+        // A store that cannot take the account (FMD_WEB_SECRET unset —
+        // the quickstart default) skips THIS site: the favorites above
+        // are already written, so a 500 here hid them and left the
+        // selected settings unapplied.
+        skippedCredentials.push({ moduleId: module.id, reason: err instanceof Error ? err.message : String(err) });
+        continue;
+      }
       importedCredentials.push({ moduleId: module.id, fields });
     }
 
@@ -951,6 +1043,7 @@ export class Fmd2ImportService {
         saveToPathsDropped,
       },
       downloadedLedgerRowsApplied: ledgerRowsApplied,
+      downloadedLedgerSkipped: ledgerSkipped,
       credentials: { imported: importedCredentials, skipped: skippedCredentials },
       settings: { applied: appliedSettings, notImportable },
     };

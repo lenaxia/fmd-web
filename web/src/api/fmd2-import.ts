@@ -21,7 +21,13 @@ export interface Fmd2ImportPreview {
     }[];
     readonly unmappedSiteIds: readonly { readonly id: string; readonly count: number }[];
   };
-  readonly downloadedLedger: { readonly rows: number; readonly matched: number };
+  readonly downloadedLedger: {
+    readonly rows: number;
+    readonly matched: number;
+    /** Rows of series that are not favorites (imported as history too). */
+    readonly otherSeries?: number;
+    readonly notImportable?: readonly { readonly source: string; readonly reason: string }[];
+  };
   readonly settings: {
     readonly mappable: readonly {
       readonly key: string;
@@ -62,6 +68,7 @@ export interface Fmd2ImportReport {
     readonly saveToPathsDropped: number;
   };
   readonly downloadedLedgerRowsApplied: number;
+  readonly downloadedLedgerSkipped?: readonly { readonly source: string; readonly reason: string }[];
   readonly credentials: {
     readonly imported: readonly { readonly moduleId: string; readonly siteName: string; readonly fields: readonly string[] }[];
     readonly skipped: readonly { readonly moduleId: string; readonly reason: string }[];
