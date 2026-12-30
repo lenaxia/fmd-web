@@ -8,7 +8,13 @@ name: site-liveness
 # nothing gates on it yet).
 #
 # The state file is committed back to main so the counters accumulate
-# week over week.
+# week over week. A run on any other ref (a workflow_dispatch from a PR
+# branch) only uploads it as an artifact.
+#
+# Bounds (story 70, docs/runbook.md "Weekly site-liveness run"): each
+# site's directory sample runs in its own process (120 s, 1 GB heap),
+# each site gets 10 min, no site starts after 240 min, and the state is
+# checkpointed after every site.
 
 on:
   schedule:
@@ -26,7 +32,7 @@ concurrency:
 jobs:
   sitecheck:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v7
 
@@ -46,9 +52,28 @@ jobs:
       - run: npm run build
 
       - name: Run sitecheck (live)
-        run: node_modules/.bin/tsx server/tools/sitecheck/run.ts --live --budget-minutes 300
+        env:
+          # A fatal V8 error (heap OOM, abort) leaves a node report in
+          # the artifact instead of just an exit code.
+          NODE_OPTIONS: --report-on-fatalerror --report-directory=${{ runner.temp }}/node-reports
+        run: node_modules/.bin/tsx server/tools/sitecheck/run.ts --live --budget-minutes 240 --site-budget-minutes 10 --listing-timeout-ms 120000
 
+      - name: Upload liveness report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: site-liveness-${{ github.run_id }}
+          path: |
+            server/tools/sitecheck/liveness.json
+            server/tools/sitecheck/liveness.report.json
+            ${{ runner.temp }}/node-reports/
+          if-no-files-found: warn
+          retention-days: 30
+
+      # The state is checkpointed after every site, so a run that ends
+      # early still commits the sites it checked.
       - name: Commit liveness state
+        if: always() && github.ref == 'refs/heads/main'
         run: |
           git config user.name 'fmd-web-ci'
           git config user.email 'ci@fmd-web.local'
