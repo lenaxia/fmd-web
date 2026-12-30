@@ -351,6 +351,12 @@ docker compose -f docker/compose.yml up --build
 
 ## Release process
 
+Before the tag, a release-prep PR bumps the versions and runs `npm run
+changelog:assemble -- --version X.Y.Z --date YYYY-MM-DD`. This moves the
+changelog fragments in `changes/unreleased/` into the dated CHANGELOG.md
+section (`CONTRIBUTING.md`; the steps are in `docs/runbook.md`, "Release
+prep").
+
 A release is a **tag push** — pushing `v*` (e.g. `v0.6.0`) to the repo
 triggers `.github/workflows/release.yml`:
 

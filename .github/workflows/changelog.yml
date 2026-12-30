@@ -1,0 +1,59 @@
+name: changelog
+
+# Changelog fragments (story 60). Every change carries its own file in
+# changes/unreleased/ (scripts/changelog/assemble.ts has the format);
+# release prep assembles them into the dated CHANGELOG.md section. Two
+# checks, both seconds long and dependency-free (plain node, no npm ci):
+#   - every fragment is valid (all events);
+#   - on a pull request (scripts/changelog/gate.ts): product code needs a
+#     fragment unless the PR says `changelog: none` (label or a line in
+#     the description), and CHANGELOG.md changes only with the
+#     package.json version bump (release prep).
+# A separate workflow from ci.yml so a label or description edit re-runs
+# this check only, never the gate battery.
+
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+  push:
+    branches:
+      - main
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: changelog-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changelog:
+    name: changelog fragments
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The gate diffs against the merge base with main.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Fragments are valid (changelog:assemble --check)
+        run: node scripts/changelog/assemble.ts --check
+
+      - name: Fragment required / CHANGELOG.md only in release prep (pull requests)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/changelog/gate.ts --base "$BASE_SHA" --head "$HEAD_SHA"

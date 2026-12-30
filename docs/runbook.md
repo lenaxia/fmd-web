@@ -269,6 +269,37 @@ for them — the commands above are the operator procedure.)
 
 ## Release (tag push)
 
+### Release prep (one PR, before the tag)
+
+Changes arrive as fragments in `changes/unreleased/` (`CONTRIBUTING.md`),
+not as `CHANGELOG.md` edits. The release-prep PR is the only PR that may
+change `CHANGELOG.md`. The `changelog` workflow detects it by the root
+`package.json` `version` bump.
+
+1. Branch from the latest `main`.
+2. Bump the root and every workspace `package.json` `version` to
+   `X.Y.Z`, then run `npm run api:snapshot` and
+   `npm run gen:api -w @fmd/web`.
+3. Optional: write the release summary paragraph directly under
+   `## [Unreleased]` in `CHANGELOG.md`. Assembly turns it into the
+   section's preamble.
+4. Run `npm run changelog:assemble -- --version X.Y.Z --date YYYY-MM-DD`.
+   It moves every fragment into a new `## [X.Y.Z] — YYYY-MM-DD` section
+   below an empty `## [Unreleased]`. Entries are grouped as Added,
+   Changed, Fixed, Security, Known issues, and sorted by file name inside a
+   group. It then deletes the fragments. Running it again changes nothing.
+   It refuses an unknown fragment `type`, a release with no fragments and
+   no summary, and fragments left over for a version that already has a
+   section.
+5. Check the result. `npm run changelog:assemble -- --check --version
+   X.Y.Z --date YYYY-MM-DD` exits 0 only when no fragment is left and the
+   section exists. `node_modules/.bin/tsx scripts/release/notes.ts vX.Y.Z`
+   prints the Release body. `node scripts/release/version-check.ts vX.Y.Z`
+   runs the preflight.
+6. Open the PR. After it merges, tag the merge commit.
+
+### The release workflow
+
 Releases are tag pushes: pushing `v*` (e.g. `v0.6.0`) triggers
 `.github/workflows/release.yml` — a seconds-long preflight checks the
 tag against `package.json` and CHANGELOG.md
