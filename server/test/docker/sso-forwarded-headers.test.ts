@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import net from 'node:net';
@@ -284,29 +284,67 @@ async function waitListening(port: number, proc: ChildProcess, log: () => string
   throw new Error(`proxy did not listen on ${String(port)}: ${log()}`);
 }
 
-/** Runs a proxy (our own child: killed by its handle) while `body` runs. */
-async function withProxy(cmd: string, args: string[], env: NodeJS.ProcessEnv, port: number, body: () => Promise<void>): Promise<void> {
-  let log = '';
-  const proc = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
-  proc.stdout?.on('data', (c: Buffer): void => {
-    log += c.toString();
-  });
-  proc.stderr?.on('data', (c: Buffer): void => {
-    log += c.toString();
-  });
-  try {
-    await waitListening(port, proc, (): string => log);
-    await body();
-  } finally {
-    proc.kill('SIGTERM');
-    await new Promise<void>((r): void => {
-      if (proc.exitCode !== null || proc.signalCode !== null) {
-        r();
-      } else {
-        proc.once('exit', (): void => r());
-      }
+interface ProxyCommand {
+  readonly cmd: string;
+  readonly args: string[];
+  readonly env: NodeJS.ProcessEnv;
+  /** Where the proxy also logs (nginx's error_log). */
+  readonly logFile?: string;
+}
+
+/**
+ * Runs a proxy (our own child: killed by its handle) on a free port while
+ * `body` runs. freePort() releases the port before the proxy binds it, so
+ * another process can take it in between: a proxy that exits with
+ * "address already in use" is restarted on a new port.
+ */
+async function withProxy(start: (port: number) => ProxyCommand, body: (port: number) => Promise<void>): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    const port = await freePort();
+    const { cmd, args, env, logFile } = start(port);
+    let log = '';
+    const proc = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    // 'close': exited and its stdio drained, so `log` is complete.
+    const closed = new Promise<void>((r): void => void proc.once('close', (): void => r()));
+    proc.stdout?.on('data', (c: Buffer): void => {
+      log += c.toString();
     });
+    proc.stderr?.on('data', (c: Buffer): void => {
+      log += c.toString();
+    });
+    try {
+      await waitListening(port, proc, (): string => log);
+      await body(port);
+      return;
+    } catch (err) {
+      // A failed bind also explains a body failure (whatever took the port
+      // answered). A passing body cannot come from a squatter: it needs the
+      // stub to have seen the request.
+      await Promise.race([
+        closed,
+        new Promise((r): void => {
+          setTimeout(r, 2_000);
+        }),
+      ]);
+      const fileLog = logFile !== undefined && existsSync(logFile) ? readFileSync(logFile, 'utf8') : '';
+      if (attempt >= 5 || !/address already in use/i.test(log + fileLog)) {
+        throw err;
+      }
+    } finally {
+      await stop(proc);
+    }
   }
+}
+
+async function stop(proc: ChildProcess): Promise<void> {
+  proc.kill('SIGTERM');
+  await new Promise<void>((r): void => {
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      r();
+    } else {
+      proc.once('exit', (): void => r());
+    }
+  });
 }
 
 interface Reply {
@@ -428,10 +466,13 @@ describe.skipIf(caddy === undefined && nginx === undefined)('live', (): void => 
       for (const vendor of VENDORS) {
         for (const globals of ['default', 'global-trusted_proxies'] as const) {
           it(`${source} ${vendor} (${globals}): both spoofs denied; the auth server sees the real request`, async (): Promise<void> => {
-            const dir = mkdtempSync(join(work, `caddy-${source}-${vendor}-`));
-            const port = await freePort();
-            const { file, env } = config(source, vendor, globals, port, dir);
-            await withProxy(caddy ?? 'caddy', ['run', '--config', file, '--adapter', 'caddyfile'], env, port, async (): Promise<void> => {
+            const start = (port: number): ProxyCommand => {
+              const dir = mkdtempSync(join(work, `caddy-${source}-${vendor}-`));
+              const { file, env } = config(source, vendor, globals, port, dir);
+              return { cmd: caddy ?? 'caddy', args: ['run', '--config', file, '--adapter', 'caddyfile'], env };
+            };
+            await withProxy(start, async (port): Promise<void> => {
+              hits.length = 0;
               const site = `fmd.test:${String(port)}`;
               for (const spoof of spoofs(site)) {
                 seen.length = 0;
@@ -464,27 +505,31 @@ describe.skipIf(caddy === undefined && nginx === undefined)('live', (): void => 
         it(`docs ${vendor}: ${which === 0 ? 'header spoof' : 'absolute-form + Host spoof'} denied by the auth server; it sees the real host`, async (): Promise<void> => {
           const recipe = blocks[index] ?? '';
           expect(recipe).toContain(vendor === 'authelia' ? '/api/authz/auth-request' : '/outpost.goauthentik.io/auth/nginx');
-          const dir = mkdtempSync(join(work, `nginx-${vendor}-`));
-          const port = await freePort();
-          const locations = recipe
-            .replace(/http:\/\/(authelia:9091|authentik-server:9000)/g, `http://127.0.0.1:${String(portOf(stub))}`)
-            .replace(/^\s*# … the proxy_pass block from the nginx section above …$/m, `  proxy_pass http://127.0.0.1:${String(portOf(app))};\n  proxy_set_header Host $host;`);
-          const conf = [
-            `pid ${dir}/nginx.pid;`,
-            `error_log ${dir}/error.log;`,
-            'daemon off;',
-            'master_process off;',
-            'events {}',
-            'http {',
-            '  access_log off;',
-            ...['client_body', 'proxy', 'fastcgi', 'uwsgi', 'scgi'].map((t): string => `  ${t}_temp_path ${dir};`),
-            // As the docs: anything that is not the site gets no answer.
-            `  server { listen 127.0.0.1:${String(port)} default_server; return 444; }`,
-            `  server {\n    listen 127.0.0.1:${String(port)};\n    server_name fmd.test;\n${locations}\n  }`,
-            '}',
-          ].join('\n');
-          writeFileSync(join(dir, 'nginx.conf'), conf);
-          await withProxy(nginx ?? 'nginx', ['-p', dir, '-e', join(dir, 'error.log'), '-c', join(dir, 'nginx.conf')], process.env, port, async (): Promise<void> => {
+          const start = (port: number): ProxyCommand => {
+            const dir = mkdtempSync(join(work, `nginx-${vendor}-`));
+            const locations = recipe
+              .replace(/http:\/\/(authelia:9091|authentik-server:9000)/g, `http://127.0.0.1:${String(portOf(stub))}`)
+              .replace(/^\s*# … the proxy_pass block from the nginx section above …$/m, `  proxy_pass http://127.0.0.1:${String(portOf(app))};\n  proxy_set_header Host $host;`);
+            const conf = [
+              `pid ${dir}/nginx.pid;`,
+              `error_log ${dir}/error.log;`,
+              'daemon off;',
+              'master_process off;',
+              'events {}',
+              'http {',
+              '  access_log off;',
+              ...['client_body', 'proxy', 'fastcgi', 'uwsgi', 'scgi'].map((t): string => `  ${t}_temp_path ${dir};`),
+              // As the docs: anything that is not the site gets no answer.
+              `  server { listen 127.0.0.1:${String(port)} default_server; return 444; }`,
+              `  server {\n    listen 127.0.0.1:${String(port)};\n    server_name fmd.test;\n${locations}\n  }`,
+              '}',
+            ].join('\n');
+            writeFileSync(join(dir, 'nginx.conf'), conf);
+            return { cmd: nginx ?? 'nginx', args: ['-p', dir, '-e', join(dir, 'error.log'), '-c', join(dir, 'nginx.conf')], env: process.env, logFile: join(dir, 'error.log') };
+          };
+          await withProxy(start, async (port): Promise<void> => {
+            hits.length = 0;
+            seen.length = 0;
             const spoof = spoofs(`fmd.test:${String(port)}`)[which];
             const res = await get(port, spoof?.path ?? '', spoof?.headers ?? {});
             // $host has no port (the docs: 443, or $host:$server_port).
