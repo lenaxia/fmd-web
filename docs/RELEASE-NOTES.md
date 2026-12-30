@@ -1,5 +1,351 @@
 # Release notes — fmd-web
 
+## 0.7.0 — 2026-12-30
+
+**Released:** 2026-12-30 · **Tag:** `v0.7.0` (annotated, created after
+the pre-tag audit) · **Commits:** `v0.6.0..` → main `08d8106` (the v0.7
+merge train: PR #23 story 28, #28 story 46, #29 story 45, #30 story 31,
+#31 story 30, #32 story 48, #33 story 47, #34 story 49, #35 story 52,
+#36 story 50, #37 story 54, #38 story 53, #39 story 55, #40 story 56,
+#41 story 57, #42 story 59) → the release-prep commit (story 58)
+
+The "honest UI & API" release. Four dry runs (desktop, mobile and
+accessibility, API, operator) used 0.6.0 the way people do, and this
+release fixes what they found. The UI and API now say what really
+happened: a failed check, a dead proxy and a stalled download each show
+up as themselves. A search walk serves every row once and ends. The
+secrets you save in Settings are no longer plaintext in `app.db`. XPath
+compares strings like FMD2 does, so several sites list their chapters
+and pages again. The three open formal findings from 0.6.0 are fixed.
+Per-fix detail is in `CHANGELOG.md` `[0.7.0]`.
+
+### Highlights
+
+- **Secrets sealed at rest.** Proxy passwords, per-site cookie strings
+  and the webhook signing secret are sealed with AES-256-GCM under
+  `FMD_WEB_SECRET`, or under a generated `<dataDir>/secret.key`. The
+  first boot seals existing values and scrubs the plaintext from
+  `app.db` and its WAL.
+- **Truthful failures.** A favorite whose check fails says when and why
+  and offers *Retry check*; Attention lists it. A dead global proxy reads
+  "proxy unreachable" instead of marking every site down, and webhook
+  deliveries that fail on it are held in `app.db` and redelivered when it
+  answers. Error panels show the real cause, and download failures name
+  the failing step.
+- **No lost alerts.** An open `job.failed` window is stored in `app.db`,
+  so a restart or upgrade inside the 15 minutes no longer loses the
+  alert.
+- **Search that ends.** Following `nextCursor` on `GET /api/search`
+  serves every row exactly once and stops, in one relevance order over
+  the whole walk, and page 2,000 costs about what page 1 does.
+- **FMD2 parity in the engine.** XPath uses InternetTools' default
+  collation (case-insensitive, numbers compared as numbers), attribute
+  names match in any case, attributes come back in source order, and
+  `not(@x)` / `string(@x)` / `json(@x)` work. WebToons, Manga18Club,
+  MangaGo, Pururin and MangaPlusCreators list their pages or chapters
+  again. Module options show their captions, and FMD2's one-argument
+  `MangaInfoStatusIfPos` status keywords apply.
+- **Formal fixes.** A 0.4.x upgrade seed no longer hides or floods new
+  chapters (F18). A hung download is aborted by a lane watchdog
+  (JobLifecycle F6). One anti-bot solve runs per site and host across both
+  engine threads (EngineState F6).
+- **Favorites.** *Transfer site* no longer floods the inbox with the new
+  site's backlog and keeps "downloaded" marks. `unseenCount` matches the
+  badge.
+- **Mobile and accessibility.** No sideways scroll at 360 px, WCAG AA
+  contrast in both themes, one `h1` per page, a skip link, reduced
+  motion, one-tap rows, the content first on a phone, one Settings
+  section at a time.
+- **Desktop polish.** The Inbox groups arrivals by series, adult sites
+  come last everywhere, *Transfer site* has a searchable target list, and
+  every action confirms itself.
+- **Docs and CI.** Real screenshots, an env-var table checked against
+  the code, an `npm audit` gate on production dependencies, and a
+  patched HTML parser chain.
+
+### Upgrading from 0.6.0
+
+**Take a cold copy of the data dir first.** Stop 0.6.0, wait for it to
+exit, then copy the whole dir (`cp -a`, the `-wal` file included). That
+copy is your rollback: **0.6.0 cannot use a data dir that 0.7.0 has
+sealed** (see 1).
+
+**1. Settings secrets are sealed at rest (PR #34, story 49).**
+- At the first 0.7.0 boot every stored proxy password (global and per
+  site), per-site cookie string and the webhook signing secret is sealed
+  in place (`enc1.…` values in `app_settings`), and the old plaintext
+  bytes are scrubbed from `app.db` and its WAL (one extra boot step on a
+  large db). Nothing to do in the UI: the values keep working and stay
+  write-only.
+- The key: `FMD_WEB_SECRET` when it is set (it already sealed module
+  accounts). Otherwise a random key in `<dataDir>/secret.key` (mode 0600,
+  created the first time a secret is saved or sealed). **Back up
+  `secret.key` together with `app.db`** — the runbook's data-dir table
+  and live-backup loop now list it. Setting `FMD_WEB_SECRET` later
+  re-seals the `secret.key` values under it at the next boot; keep the
+  file until then.
+- A value the current key cannot open (a changed `FMD_WEB_SECRET`, a
+  restore without `secret.key`) does not stop the app: the boot logs
+  `settings_secret_unreadable`, Settings shows the secret as stored but
+  unreadable (`passState` / `secretState`: `sealed-unreadable`), saves
+  keep the sealed value, and putting the key back brings it back. A new
+  value or an explicit clear replaces it.
+- **Backups taken before the upgrade still hold the plaintext.** Delete
+  or re-encrypt them, or rotate the proxy password and webhook secret
+  (`docs/runbook.md`, "What is in the data dir").
+- **Rollback**: 0.6.0 reads the sealed `enc1.…` text as the password
+  itself, so a proxy that needs a password fails and webhook signatures
+  stop matching. Roll back with the cold copy, not the upgraded dir.
+
+**2. Favorites: `unseenCount` (PR #34, story 49).** `GET /api/favorites`
+gains `unseenCount` (the favorite's unseen Inbox arrivals, cleared by
+Seen and Caught up), and the Favorites badge counts it. `newChapterCount`
+is unchanged: the chapters the last check found. A script that showed
+`newChapterCount` as "unread" should switch to `unseenCount`. Also
+additive: `lastCheckFailure` on a favorite and `checkFailures` on
+`GET /api/triage` (PR #38, story 53).
+
+**3. Persisted alerts: `job.failed` windows and the held-webhook queue
+(PR #36, story 50; PR #38, story 53).**
+- An open `job.failed` window is stored in `app_settings`
+  (`headless.jobFailedWindows`). After a restart it is re-armed for the
+  rest of its 15 minutes, or sent at once if it closed while the app was
+  down, at most once (a crash during that send loses it, never repeats
+  it).
+- Webhook deliveries that fail **on the global proxy** are held in
+  `app_settings` (`webhook.parked`): at most 100 events, each kept 24 h,
+  redelivered at most once when the proxy answers, also after a restart.
+  A receiver that answers with an error, or is itself down, is handled
+  as before: 3 attempts, then dropped with a log line.
+- Both rows are part of `app.db`: a restored copy sends its pending
+  alerts to the webhook configured in that copy.
+
+**4. Search cursors (PR #39, story 55; PR #40, story 56).** The union
+search `GET /api/search` now hands out a short, fixed-size cursor
+(`w1.…`) for a position the server keeps for 30 minutes.
+- If that position is gone (expired, server restarted) or a site's
+  catalog was re-installed since the walk started, the next page answers
+  **`409`** with `details.reason: "restart_search"` (`details.cause`:
+  `cursor_expired` or `catalog_changed`). Run the search again from its
+  first page. Browse does this by itself.
+- **A cursor saved from 0.6.0 is a typed `400`**: start the search again.
+- Each page now resumes right after the last row served (keyset paging,
+  PR #42, story 59), so a long walk no longer slows down page by page.
+  The first search after the upgrade rebuilds the per-site search index
+  with a new index for filter-only searches, as every start does; a
+  site search cursor (`GET /api/catalog/:id/search`) issued before the
+  upgrade still resumes where it stopped.
+- The walk has one relevance order across all pages, so concatenated
+  pages may come back in a different order than 0.6.0 gave. Scripts that
+  follow `nextCursor` until it is absent keep working; the loop in
+  `docs/API.md` shows the 409 restart.
+
+**5. XPath collation and attribute order (PR #33, story 47; PR #29,
+story 45). Module results may change.** fmd-web now evaluates module
+XPath as FMD2's InternetTools does: string comparisons and `contains`,
+`starts-with`, `distinct-values`, `sort` and the like are
+case-insensitive with numbers compared as numbers (`"05" = 5` is true,
+node text is trimmed); element and attribute name tests match any case;
+`@*` and unions such as `(@data-src|@src)` return attributes in source
+order; `css("…")` matches case-insensitively. This is the FMD2 behaviour
+(the corpus gate stays at 915/915 against the FPC oracle), but a site
+can now return more chapters, pages or a different first match than on
+0.6.0, for example a different image when a page has both `data-src`
+and `src`. If a download that worked on 0.6.0 now differs, report it
+with the module name.
+
+**6. AVIF pages (PR #35, story 52).** A page whose bytes are AVIF (an
+`ftyp` box with brand `avif` or `avis`) is saved as `.avif` again, as
+0.5.x did. This is a deliberate extension beyond FMD2, which has no AVIF
+handler (`docs/COMPAT.md`); FMD2's six formats are still checked first.
+ZIP/CBZ keep the AVIF pages and EPUB lists them as `image/avif`. **PDF
+refuses them** like WebP and GIF: pick CBZ or ZIP for sites that serve
+AVIF, or re-encode. Your reader must support AVIF to show them.
+
+**7. `npm audit` gate (PR #36, story 50), for contributors and forks.**
+`scripts/ci.sh` and PR CI run `npm audit --omit=dev
+--audit-level=high`. It needs registry access, and a newly published
+high or critical advisory in a production dependency fails CI with no
+code change; fix it with an upgrade or a root `overrides` pin, as the
+HTML parser chain (`htmlparser2` 12, `domutils` 4.1.2) is pinned now.
+Dev-only advisories are out of the gate.
+
+**8. Smaller changes you may notice.**
+- A download run with no progress for 10 minutes is aborted and retried,
+  then fails as `worker_stalled` once its attempts are spent
+  (`FMD_DOWNLOAD_STALL_TIMEOUT_MS`, default 10 min). Before, it held
+  `running` and its lane slot until a restart.
+- A favorite carried over from 0.4.x whose upgrade seed is still pending
+  is merged as a set of chapters (new column `known_seed_checks`, added
+  automatically) and clears at its 0.4.x count or after three checks.
+- *Transfer site* stores the new site's current chapters as known: the
+  next check reports 0 new. "Downloaded" marks follow by chapter link or
+  title.
+- A chapter enqueued with an absolute link is stored host-relative, as
+  `/api/info` lists it, so it is the same chapter as its relative form
+  (no second download). Jobs created without `mangaTitle` /
+  `chapterName` take them from the site's info.
+- A 502 `upstream_error` carries `details.cause` and, when the site
+  answered, the real `details.httpStatus`; DNS, connect and proxy
+  failures no longer claim "HTTP 500".
+- The FMD2 import reports a ticked site login as skipped when
+  `FMD_WEB_SECRET` is unset (it failed the whole apply with a 500
+  before), reports persistent cookies as skipped, and lists the
+  `modules.json` fields it does not import.
+- A deleted or retention-pruned job's `staging/work/` dir is removed as
+  soon as no job row can resume from it, not at the next restart.
+- The OpenAPI document gains a `webhooks` section and `x-websocket` frame
+  schemas, and declares library files and covers as binary. Regenerate
+  generated clients if they choke on the new keys.
+- Inbox order: same-time arrivals are ordered by arrival, not by chapter
+  link (existing rows keep their order).
+- On a phone, Browse and Downloads fold their options behind one toggle,
+  and Settings shows one section at a time.
+
+### What changed
+
+- **Truthful failures** — check failures shown and retried, proxy
+  failures blamed on the proxy, plain error panels, the failing hop in
+  download errors (story 53); durable `job.failed` (story 50).
+- **Security** — settings secrets sealed at rest (story 49); patched
+  HTML parser chain and the `npm audit` gate (story 50); bracketed IPv6
+  hosts checked by the outbound policy (story 46).
+- **API** — terminating search walk with one order and keyset paging
+  (stories 55, 56, 59);
+  `unseenCount`, `lastCheckFailure`, `checkFailures`; host-relative
+  chapter links; OpenAPI webhooks and `/ws` schemas (stories 49, 53,
+  55).
+- **Engine parity** — XPath collation, attribute-name case and order,
+  attribute arguments, `css()` (stories 45, 47); option captions, AVIF
+  as an extension (story 52); status keywords (story 53).
+- **Formal** — F18 seed, lane watchdog (JobLifecycle F6), single-flight
+  solve (EngineState F6) (story 48); phase-2 re-verification (story 31).
+- **UI** — desktop polish and P1s (stories 53, 54), mobile and
+  accessibility (stories 28, 56).
+- **Operations and docs** — real screenshots, env table checked against
+  the code, runbook headless alerting (story 30); staging dirs bounded,
+  FMD2 import checked against a real FMD2 export (story 57); P3 sweep
+  (story 46).
+
+### Known issues
+
+Checked on main `08d8106` (a process twin built from it, a fresh data
+dir, live sites from this network, plus code reads and probes; the
+release-prep evidence lists how). Fixed since 0.6.0 and removed from
+this list: plaintext settings secrets (story 49), AVIF pages not saved
+(story 52), the first-run module validation not yielding (story 46), a
+`job.failed` window dropped at shutdown (story 50), JobLifecycle F6 and
+EngineState F6 (story 48), a deleted download's `staging/work/` dir
+kept until a restart (story 57), and "modules do not receive saved
+option values", which story 44 had already fixed in 0.6.0 (the stored
+value reaches `GetOption` through every engine service).
+
+- **Starter sites: MangaKakalot and MangaNato chapter pages are
+  challenged; MangaKatana needs Server 2 (medium).**
+  - **MangaKatana** works on Server 2, the fresh-install default: a
+    61-page chapter downloaded to a `.cbz` in the release check. Server
+    1 answers 403 to image requests. **A data dir upgraded from 0.5.x
+    keeps Server 1**: switch it under Settings → Sites → MangaKatana →
+    **Configure** → *Server preference*.
+  - **MangaKakalot** and **MangaNato**: search, catalog and chapter
+    lists work, but their chapter pages answered a Cloudflare challenge
+    from the check's network, so the downloads failed with the
+    `antibot` cause (`GetPageNumber failed: HTTP 403`, the "Anti-bot"
+    group in Attention). Their info pages come back without a title
+    (`N/A`); the manga page and a follow by URL use the catalog title
+    instead. A residential connection may not be challenged; otherwise
+    use another site.
+  - The starters are installed on a fresh data dir's first run only: an
+    upgraded data dir keeps its installed catalogs as they are.
+  - A changed module option applies to the next module request; a manga
+    page fetched in the last minute is served from the 60 s info cache
+    and does not reflect it yet.
+- **An interrupted 0.5.0 first run is adopted as bootstrapped (low,
+  0.5.x upgrades only).** A 0.5.0 data dir whose very first bootstrap
+  stopped part-way is recorded as bootstrapped by its first 0.6+ boot,
+  and the missing starter catalogs are not installed. Install them from
+  Settings → Sites (**Install catalog**).
+- **The app cannot be embedded in an iframe (by design, since 0.5.0).**
+  Every response carries `X-Frame-Options: DENY` and
+  `Content-Security-Policy: frame-ancestors 'none'`, so dashboard iframe
+  tiles (Homarr, Organizr, Heimdall, Home Assistant `panel_iframe`) show
+  a blank panel. Use a link tile.
+- **MangaPill covers do not load.** MangaPill serves covers from
+  `cdn.readdetectiveconan.com`, another domain than the module's, and
+  `/api/cover` answers `400 cover url host … is not permitted for module
+  …`. The preview and manga page show "No cover". Downloads are not
+  affected.
+- **`[::1]` with an empty allow-list (low).** Bracketed IPv6 URLs now
+  keep their brackets and reach the outbound policy (story 46). With an
+  empty `FMD_HTTP_ALLOW_HOSTS`, the `[::1]` literal is still refused
+  while `127.0.0.1` and `localhost` are allowed; list it to use it. No
+  module in the pinned FMD2 tree uses an IPv6 literal URL.
+- **No Public Suffix List.** The registrable-domain check behind
+  redirect credential scoping and the cover proxy uses the last two
+  labels, or three under a short list of multi-part suffixes (`co.uk`,
+  `com.cn`, …). Private suffixes such as `github.io` or `blogspot.com`
+  collapse to one site, so a redirect from `alice.github.io` to
+  `bob.github.io` keeps the module's cookies (`docs/COMPAT.md`).
+- **x64 V8 crash (nodejs/node#67556, open upstream, mitigated).** The
+  server runs with `--wasm-wrapper-tiering-budget=2147483647` (logged at
+  boot). If a process still dies with `Check failed:
+  jit_page.has_value()` or `Mutex corrupt`, let the container restart
+  and report it (`docs/runbook.md`).
+- **Known-broken modules: the same set as 0.1.0.** 83 of 454 modules
+  carry a known-broken flag (`madara.run_html_load` 76,
+  `webdriver.bypass` 4, `fmd.subprocess` 3), shown in-app. 5 Lua files
+  fail to register (JapScan, MangaPlus, Shakai, acqqcom, dm5); the
+  first-run log names them.
+- **XPath differences left (story 47).** `node-name()`, and `name()`
+  over JSON values, still differ from FMD2.
+- **Upgrade-seed residuals (story 48, low).** A 0.4.x favorite whose
+  series had no chapters at the upgrade keeps its seed marker until a
+  check sees a non-empty list, and that check marks those first chapters
+  as known (not announced, not auto-downloaded). If the first listing
+  after the upgrade drops an old chapter while a new one appeared, the
+  dropped chapter is reported once when it comes back. A truncated first
+  listing while chapters are being published can seed up to the
+  shortfall of those chapters within the three seed checks. Download
+  such chapters from the series page.
+- **Old backups hold plaintext secrets (story 49).** See upgrade note 1.
+  A lost `secret.key` (or a changed `FMD_WEB_SECRET`) leaves the sealed
+  settings secrets unreadable until the key is back.
+- **Webhook delivery is still lossy outside proxy outages.** Only
+  deliveries that fail on the global proxy are held (100 events, 24 h
+  each, oldest dropped first). A delivery whose receiver fails is
+  dropped after 3 attempts, and a crash during a held redelivery can
+  lose that one event. A `failure.digest` window still open at shutdown
+  is dropped without being sent (unlike `job.failed`, it is not
+  persisted). The inbox, Attention and `GET /api/jobs?state=failed`
+  stay the source of truth.
+- **A connection wait holds an engine thread.** With a low
+  `MaxConnectionLimit`, a module request waiting for a free connection
+  holds the engine thread it runs on, so other sites' info and search
+  requests can wait behind it.
+- **Anti-bot clearance is not kept across a restart** (TLA+ EngineState
+  F8). Only account login cookies are restored, so the first request to
+  a challenged site after a restart solves again.
+- **Check-missing is not single-flighted** (TLA+ FavoritesPipe F14,
+  benign): a manual missing-chapter check can fetch alongside a scheduled
+  check of the same favorite.
+- The SSO snippets in `docker/caddy-auth/` are untested against a live
+  identity provider.
+- The release workflow does not run the compose stack itself: the
+  `docker` job (image build and compose e2e through Caddy) runs on every
+  PR and main push in `ci.yml`, and the release `image` job builds the
+  tagged image.
+
+### Version string
+
+`package.json` (root and the four workspaces), `/healthz`, the boot log
+and the OpenAPI `info.version` read **0.7.0**. The image's
+`org.opencontainers.image.version` label comes from the tag
+(`FMD_WEB_VERSION`); a release candidate `v0.7.0-rcN` is labelled
+`0.7.0-rcN` while `/healthz` reads `0.7.0`. The README and compose image
+pins move to `v0.7.0` after the tag is published.
+
+---
+
 ## 0.6.0 — 2026-12-29
 
 **Released:** 2026-12-29 · **Tag:** `v0.6.0` (annotated, created after
