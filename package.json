@@ -24,7 +24,9 @@
     "contract:check": "npm run contract:check -w @fmd/contract",
     "corpus": "tsx corpus/scripts/generate-compat.ts --gate",
     "api:snapshot": "API_OPENAPI_SNAPSHOT=write vitest run server/test/api/openapi.test.ts",
-    "ci": "bash scripts/ci.sh"
+    "ci": "bash scripts/ci.sh",
+    "changelog:assemble": "node scripts/changelog/assemble.ts",
+    "changelog:gate": "node scripts/changelog/gate.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.2",
