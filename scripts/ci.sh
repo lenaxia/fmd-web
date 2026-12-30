@@ -81,6 +81,13 @@ gate "contract:check (Pascal extractors vs contract.json vs generated bindings)"
 
 gate "lint" npm run lint
 
+# Operator dry run P2-2: no high/critical advisory in the PRODUCTION
+# dependency tree (every site page goes through linkedom → htmlparser2;
+# package.json `overrides` pin the patched chain). Dev-only advisories
+# do not ship in the image and are out of this gate.
+gate "npm audit (production deps, --audit-level=high)" \
+  npm audit --omit=dev --audit-level=high
+
 gate "typecheck" npm run typecheck
 
 gate "engine boundary gate (facade-only door; no Lua outside engine; engine-inward deps; domain-shaped facade)" \

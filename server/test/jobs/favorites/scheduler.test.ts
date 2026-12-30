@@ -362,6 +362,31 @@ describe('FavoriteScheduler.setDefaultIntervalMs — runtime interval (Settings 
     scheduler.stop();
   });
 
+  it('an UNCHANGED interval (a settings re-save) re-arms nothing — no check runs (operator dry run P3-9)', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const checks = new GatedChecks();
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => favorites('a'),
+      check: (favorite): Promise<void> => checks.run(favorite),
+      clock,
+      maxConcurrent: 1,
+      intervalMs: 3_600_000,
+      jitterMs: 0,
+    });
+    scheduler.start();
+    await settle();
+    checks.release('a');
+    await settle();
+    await clock.advance(60_000);
+    const wake = scheduler.stats().nextWakeAt;
+
+    scheduler.setDefaultIntervalMs(3_600_000);
+    await settle();
+    expect(checks.started).toEqual(['a']);
+    expect(scheduler.stats().nextWakeAt).toBe(wake);
+    scheduler.stop();
+  });
+
   it('interval 0 (scheduled checks off) clears every pending wake — no future check fires', async (): Promise<void> => {
     const clock = new FakeClock();
     const checks = new GatedChecks();

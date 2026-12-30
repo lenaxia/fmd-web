@@ -29,16 +29,19 @@ interface SweepTally {
 export class SweepAccumulator {
   private tally: SweepTally | undefined;
 
+  /**
+   * A check is starting (called before the wrapped scheduler check). The
+   * first one opens the sweep, so `startedAt` is when the sweep's first
+   * check BEGAN — not when it finished (operator dry run P3-8: a
+   * one-favorite sweep reported startedAt == endedAt).
+   */
+  public begin(at: number = Date.now()): void {
+    this.open(at);
+  }
+
   /** Record one completed check (called from the wrapped scheduler check). */
   public recordCheck(result: FavoriteCheckResult, at: number = Date.now()): void {
-    const tally = (this.tally ??= {
-      startedAt: at,
-      endedAt: at,
-      favoritesChecked: 0,
-      newChaptersFound: 0,
-      downloadsQueued: 0,
-      checkFailures: 0,
-    });
+    const tally = this.open(at);
     tally.endedAt = at;
     // 'skipped' outcomes (link-less favorites) are not checks.
     if (result.outcome === 'checked') {
@@ -50,14 +53,7 @@ export class SweepAccumulator {
 
   /** Record one failed check (count only — detail rides failure.digest). */
   public recordFailure(at: number = Date.now()): void {
-    const tally = (this.tally ??= {
-      startedAt: at,
-      endedAt: at,
-      favoritesChecked: 0,
-      newChaptersFound: 0,
-      downloadsQueued: 0,
-      checkFailures: 0,
-    });
+    const tally = this.open(at);
     tally.endedAt = at;
     tally.checkFailures += 1;
   }
@@ -67,6 +63,17 @@ export class SweepAccumulator {
    * or attempted anything, else null (a no-op wake emits nothing).
    * Resets the accumulator — the next due favorite opens a fresh sweep.
    */
+  private open(at: number): SweepTally {
+    return (this.tally ??= {
+      startedAt: at,
+      endedAt: at,
+      favoritesChecked: 0,
+      newChaptersFound: 0,
+      downloadsQueued: 0,
+      checkFailures: 0,
+    });
+  }
+
   public take(): FavoritesDigestData | null {
     const tally = this.tally;
     this.tally = undefined;

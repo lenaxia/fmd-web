@@ -497,7 +497,9 @@ Per row:
   working) and **Check favorites at startup**: on, the first scheduled
   check runs as soon as the server has started; off, it runs one
   interval later. It never turns the schedule off — only an interval of
-  0 does.
+  0 does. Saving a **new** interval re-checks your favorites right away
+  under the new cadence; saving with the interval unchanged (for example
+  only toggling the startup check) does not start a check.
 
 ### The new-chapters sheet
 

@@ -278,7 +278,7 @@ export interface paths {
         get?: never;
         /**
          * Replace diagnostics settings (log enable + level, additive)
-         * @description [parity-sweep] M13: structured-log enable + minimum level, applied live to the running logger. The live log VIEWER is v0.4; /metrics + the runbook are linked from the Diagnostics section. Persisted in app.db (app_settings).
+         * @description [parity-sweep] M13: structured-log enable + minimum level, applied live to the running logger. The live log VIEWER is v0.4; /api/metrics + the runbook are linked from the Diagnostics section. Persisted in app.db (app_settings).
          */
         put: operations["updateDiagnosticsSettings"];
         post?: never;
@@ -298,7 +298,7 @@ export interface paths {
         get?: never;
         /**
          * Replace the favorites scheduler settings (interval + startup check)
-         * @description FMD2 Options → Updates parity (additive): `intervalMinutes` is the OptionAutoCheckFavIntervalMinutes analog — 0 disables scheduled checks, other values apply LIVE to the running scheduler (idle favorites re-arm under the new cadence). `checkAtStartup` is OptionCheckFavoritesAtStart — it gates the next boot's initial sweep. Persisted in app.db (app_settings) so it survives restarts.
+         * @description FMD2 Options → Updates parity (additive): `intervalMinutes` is the OptionAutoCheckFavIntervalMinutes analog — 0 disables scheduled checks, other values apply LIVE to the running scheduler (a CHANGED interval re-arms idle favorites due now, so a sweep starts right away under the new cadence; an unchanged interval re-arms nothing). `checkAtStartup` is OptionCheckFavoritesAtStart — it gates the next boot's initial sweep. Persisted in app.db (app_settings) so it survives restarts.
          */
         put: operations["updateFavoritesSettings"];
         post?: never;

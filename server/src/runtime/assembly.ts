@@ -102,7 +102,7 @@ import type {
 import { WebhookNotifier, proxiedWebhookPost } from '../webhook/delivery.js';
 import { SiteFailureCoalescer } from '../webhook/digest.js';
 import { SweepAccumulator } from '../webhook/sweep.js';
-import { HeadlessNotices } from '../webhook/headless.js';
+import { HeadlessNotices, settingsWindowStore } from '../webhook/headless.js';
 import { openQueueDb, ensureJobSchema } from '../jobs/queue/connection.js';
 import { SqliteJobQueue } from '../jobs/queue/queue.js';
 import { EngineJarLedger, EngineThread, offloadEngineSubstrate, probeOnEngineThread } from '../engine/facade.js';
@@ -1445,6 +1445,9 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       logger.forModule(moduleId).warn(message, fields);
     },
     siteName: (moduleId): string | undefined => moduleService.siteName(moduleId),
+    // Open windows survive a restart (operator dry run P2-1): restored
+    // and re-armed for their remaining time here, at construction.
+    persist: settingsWindowStore(libraryStore),
   });
   lateJobFailed.sink = (job): void => {
     headlessNotices.jobFailed(job);
@@ -1641,6 +1644,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     list: (): readonly { mangaKey: string }[] =>
       favoritesEngine.listFavorites().filter((row): boolean => row.enabled !== false),
     check: async (favorite): Promise<void> => {
+      sweepTally.begin();
       const result = await favoritesEngine.checkFavorite(favorite.mangaKey);
       // favorites.digest tally (webhook story): per-check outcomes
       // accumulate; onSweepIdle hands back the ONE sweep summary.
@@ -1973,8 +1977,10 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     auth: authService,    dispose: async (): Promise<void> => {
       favoritesScheduler.stop();
       await favoritesScheduler.drain();
-      // Webhook story: pending digest windows drop WITHOUT emitting —
-      // lossy-tolerated by contract (the inbox stays the truth).
+      // Webhook story: pending windows stop WITHOUT emitting. The
+      // failure.digest ones are lossy by contract (the inbox stays the
+      // truth); open job.failed windows stay persisted and the next
+      // boot delivers them (operator dry run P2-1).
       failureCoalescer.dispose();
       headlessNotices.dispose();
       // SIGTERM drain (operator F6): stop claiming, then interrupt every
