@@ -35,8 +35,12 @@
  *   the same key.
  * - Per-site windows: each lane reads the fixed POSITION window
  *   [scanStart, scanStart + K) of its store stream (K = 2 × limit),
- *   through the store's PUBLIC page semantics (`page` + `limit`) — no
- *   dependence on the store's private cursor encoding. Catalogs are
+ *   through the store's PUBLIC cursor semantics (`nextCursor` +
+ *   `limit`, never its private encoding): reads start at the lane's
+ *   ANCHOR, a stream position less than a window behind scanStart plus
+ *   the store cursor that resumes there (story 59 — the store's cursor
+ *   is a keyset seek, so a page costs the same at any depth; `page: n`
+ *   was an OFFSET read that got slower with every page). Catalogs are
  *   read-only after install (§6.4 invariant), so per-site orderings are
  *   stable and windowed reads never shift under a cursor.
  * - EXACT walk accounting (A-P1-1): every row is identified by its
@@ -67,7 +71,7 @@
  *   naming walk state kept server-side ({@link UnionWalkStore}, 30 min
  *   TTL, bounded) — `{ k, s }` where `k` binds the FULL issued filter
  *   state and `s` is the per-lane state `[siteId, dbSha, scanStart,
- *   [offset, …], [titleDigest, …]]` (sorted by siteId — the id is a
+ *   [offset, …], [titleDigest, …], anchor]` (sorted by siteId — the id is a
  *   digest of it, so bytes are canonical under permutation). The state
  *   grows with the number of catalogs; inline (v3) it reached HTTP 431
  *   at 4 catalogs × limit=100. `dbSha` binds each lane to the catalog
@@ -148,14 +152,23 @@ export interface RankedSearchEntry extends CatalogEntry {
 
 /**
  * One lane of the walk state: [siteId, catalog dbSha, scanStart,
- * consumed offsets, digests]. The offsets (ascending, relative to
- * scanStart, each < the window width) are the positions already emitted
- * or consumed ahead of the scan start; the digest ledger is the FIFO of
- * EMITTED families (most recent last), capped at the window width per
- * lane (sibling suppression only — never the duplicate guard). The
- * dbSha is the catalog the positions index into.
+ * consumed offsets, digests, anchor]. The offsets (ascending, relative
+ * to scanStart, each < the window width) are the positions already
+ * emitted or consumed ahead of the scan start; the digest ledger is the
+ * FIFO of EMITTED families (most recent last), capped at the window
+ * width per lane (sibling suppression only — never the duplicate
+ * guard). The dbSha is the catalog the positions index into. The anchor
+ * `[position, store cursor]` (null = position 0) is where the lane's
+ * next read starts — at or before scanStart, see {@link LaneAnchor}.
  */
-type WalkLane = readonly [string, string, number, readonly number[], readonly string[]];
+type WalkLane = readonly [
+  string,
+  string,
+  number,
+  readonly number[],
+  readonly string[],
+  readonly [number, string] | null,
+];
 
 /** The walk state a cursor names (kept server-side, see UnionWalkStore). */
 interface WalkState {
@@ -302,11 +315,28 @@ function restartSearch(cause: 'cursor_expired' | 'catalog_changed', siteId?: str
   );
 }
 
+/**
+ * A resumable read position on a lane's store stream (story 59): the
+ * store's own `nextCursor` resumes exactly at `pos` (no cursor = the
+ * stream's start). The store's cursor is a keyset seek, so reading from
+ * an anchor costs the same at position 0 and at position 100,000 —
+ * where `page: n` made the store sort and skip n × K rows (OFFSET) and
+ * the walk got slower with every page. Whatever order the store streams
+ * in, its cursor is the seek key for that order: the walk depends only
+ * on the public `nextCursor` contract.
+ */
+interface LaneAnchor {
+  readonly pos: number;
+  readonly cursor?: string;
+}
+
 interface LaneScanState {
   /** The catalog (dbSha) the positions index into. */
   readonly dbSha: string;
   /** Monotone scan start: the first position not emitted-or-consumed. */
   readonly scanStart: number;
+  /** Where the next read starts (at or before scanStart). */
+  readonly anchor: LaneAnchor;
   /** Absolute positions ahead of scanStart already emitted or consumed. */
   readonly consumed: readonly number[];
   /**
@@ -349,10 +379,11 @@ function decodeUnionCursor(
     throw new ApiError(400, 'bad_request', 'cursor does not match the issued query');
   }
   const lanes = new Map<string, LaneScanState>();
-  for (const [siteId, dbSha, scanStart, offsets, ledger] of state.s) {
+  for (const [siteId, dbSha, scanStart, offsets, ledger, anchor] of state.s) {
     lanes.set(siteId, {
       dbSha,
       scanStart,
+      anchor: anchor === null ? { pos: 0 } : { pos: anchor[0], cursor: anchor[1] },
       consumed: offsets.map((offset): number => scanStart + offset),
       ledger,
     });
@@ -375,6 +406,12 @@ interface SiteLane {
   readonly siteName: string;
   /** Monotone scan start — every row before it is emitted-or-consumed. */
   scanStart: number;
+  /**
+   * Read positions this lane can resume from (the arriving anchor plus
+   * every store page end read this request), ascending. A window read
+   * starts at the last one ≤ scanStart; the next cursor keeps that one.
+   */
+  anchors: LaneAnchor[];
   /**
    * Positions ≥ scanStart already emitted or consumed (the exact
    * duplicate guard). Always inside [scanStart, scanStart + K): the
@@ -542,6 +579,7 @@ export class UnionSearchService {
         siteId: m.id,
         siteName: m.name,
         scanStart: state?.scanStart ?? 0,
+        anchors: [state?.anchor ?? { pos: 0 }],
         consumed: new Set(state?.consumed ?? []),
         ledger: [...(state?.ledger ?? [])],
         window: [],
@@ -576,15 +614,28 @@ export class UnionSearchService {
     // ── window fetch ────────────────────────────────────────────────
     //
     // Reads the POSITION window [scanStart, scanStart + K) of the
-    // lane's stream through the store's PUBLIC page semantics (store
-    // pages are [n·K, (n+1)·K), so a window spans at most two pages).
-    // Read-only catalogs (§6.4) keep the stream stable across pages.
+    // lane's stream through the store's PUBLIC cursor semantics: from
+    // the lane's anchor (the last known read position ≤ scanStart, less
+    // than a window behind it), K rows per store call, following each
+    // page's `nextCursor` (story 59: a keyset seek, so a read costs the
+    // same at any depth). Read-only catalogs (§6.4) keep the stream
+    // stable across pages; a re-installed catalog is the 409 above.
     //
     // Positions already emitted or consumed are skipped; a row whose
     // family digest is in the ledger is a sibling of an emitted family
     // and is consumed SILENTLY here. A window that yields nothing
     // usable advances the scan start past it and reads the next one,
     // so a lane only reports an empty window when its stream ended.
+    const anchorFor = (lane: SiteLane): LaneAnchor => {
+      let best: LaneAnchor = lane.anchors[0] as LaneAnchor;
+      for (const anchor of lane.anchors) {
+        if (anchor.pos <= lane.scanStart && anchor.pos >= best.pos) {
+          best = anchor;
+        }
+      }
+      return best;
+    };
+
     const advanceScanStart = (lane: SiteLane): void => {
       lane.scanStart =
         lane.window.length > 0
@@ -607,46 +658,48 @@ export class UnionSearchService {
           const start: number = lane.scanStart;
           const end: number = start + windowK;
           const rows: WindowRow[] = [];
-          let pos: number = start;
+          const anchor: LaneAnchor = anchorFor(lane);
+          let pos: number = anchor.pos;
+          let cursor: string | undefined = anchor.cursor;
           let ended = false;
           while (pos < end) {
-            const page: number = 1 + Math.floor(pos / windowK);
-            const pageStart: number = (page - 1) * windowK;
             const result = await this.catalogs.search(lane.siteId, {
               ...filters,
               // Story 56: each site streams in the union's own ladder
               // order, so the merge below is exact across pages.
               order: 'relevance',
               limit: windowK,
-              page,
+              ...(cursor !== undefined ? { cursor } : {}),
             });
             if (lane.total === undefined && result.total !== undefined) {
               lane.total = result.total;
             }
-            const slice: readonly CatalogEntry[] = result.entries.slice(pos - pageStart, end - pageStart);
-            slice.forEach((entry, i): void => {
-              rows.push({ pos: pos + i, entry: toRanked(entry, lane) });
+            const callStart: number = pos;
+            result.entries.forEach((entry, i): void => {
+              const at: number = callStart + i;
+              if (at >= start && at < end) {
+                rows.push({ pos: at, entry: toRanked(entry, lane) });
+              }
             });
             const tail: WindowRow | undefined = rows[rows.length - 1];
             if (tail !== undefined) {
               lane.lastFetched = tail.entry;
             }
-            pos += slice.length;
-            const pageEnd: number = pageStart + result.entries.length;
-            // Hard termination: an empty slice, or reading to the end of
-            // a short page / of the store's total, ends the stream (the
-            // walk must never spin). A window that stops mid-page has
-            // not reached the end, whatever the page says.
-            if (
-              slice.length === 0 ||
-              (pos >= pageEnd &&
-                (result.entries.length < windowK ||
-                  (result.total !== undefined && pageEnd >= result.total)))
-            ) {
-              ended = true;
+            pos = callStart + result.entries.length;
+            // Hard termination: an empty page or a page without a next
+            // cursor ends the stream (the walk must never spin) — unless
+            // the window stops before that page's end, which then has
+            // not been reached.
+            if (result.entries.length === 0 || result.nextCursor === undefined) {
+              ended = pos <= end;
               break;
             }
+            cursor = result.nextCursor;
+            if (!lane.anchors.some((a): boolean => a.pos === pos)) {
+              lane.anchors.push({ pos, cursor });
+            }
           }
+          pos = Math.min(pos, end);
           lane.fetchedEnd = pos;
           lane.streamEnded = ended;
           const window: WindowRow[] = [];
@@ -783,6 +836,8 @@ export class UnionSearchService {
     // A lane that failed THIS request keeps the scan state it arrived
     // with — dropping it would restart that site at position 0 on the
     // next page and re-serve everything it already emitted.
+    const wireAnchor = (anchor: LaneAnchor): readonly [number, string] | null =>
+      anchor.cursor === undefined ? null : [anchor.pos, anchor.cursor];
     const laneState = (lane: SiteLane): WalkLane | undefined => {
       if (lane.failure !== undefined) {
         const prior: LaneScanState | undefined = scanState.get(lane.siteId);
@@ -794,6 +849,7 @@ export class UnionSearchService {
               prior.scanStart,
               prior.consumed.map((pos): number => pos - prior.scanStart),
               [...prior.ledger],
+              wireAnchor(prior.anchor),
             ];
       }
       if (lane.scanStart === 0 && lane.consumed.size === 0 && lane.ledger.length === 0) {
@@ -805,6 +861,7 @@ export class UnionSearchService {
         lane.scanStart,
         [...lane.consumed].sort((a, b): number => a - b).map((pos): number => pos - lane.scanStart),
         [...lane.ledger],
+        wireAnchor(anchorFor(lane)),
       ];
     };
     const nextCursor: string | undefined =
