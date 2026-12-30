@@ -22,7 +22,7 @@ import {
   WsPublishingSyncService,
 } from '../api/services.js';
 import { ApiError, isAlreadyDownloaded } from '../api/errors.js';
-import { CoverProxyService } from '../api/cover-proxy.js';
+import { CoverProxyService, CoverVouchers } from '../api/cover-proxy.js';
 import { withCatalogTitleFallback } from '../api/info-title.js';
 import { AuthService, resolveApiTokenBootstrap } from '../api/auth.js';
 import { WsHub } from '../api/ws/hub.js';
@@ -861,6 +861,9 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
   // P2-2: a placeholder 'N/A' title falls back to the installed
   // catalog's row for the link (FMD2 seeds the title from the list row,
   // uGetMangaInfosThread.pas:71-77) — /api/info, Follow and job titles.
+  // Story 61: every GetInfo cover url is admitted by the cover proxy
+  // even off the module's RootURL domain (MangaPill's image CDN).
+  const coverVouchers = new CoverVouchers();
   const infoService: InfoService = withCatalogTitleFallback({
     getInfo: async (moduleId: string, url: string): Promise<NormalizedInfo> => {
       if (!booted) {
@@ -872,7 +875,9 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
             : `${bootstrapWaitText} (registry not ready)`,
         );
       }
-      return info.getInfo(moduleId, url);
+      const result = await info.getInfo(moduleId, url);
+      coverVouchers.vouch(moduleId, result.coverLink);
+      return result;
     },
   }, catalogSync.store);
 
@@ -1997,6 +2002,12 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       cacheDir: join(config.dataDir, 'covers'),
       allowedHosts: config.httpAllowedHosts,
       outbound: (moduleId) => outboundPolicies.forModule(moduleId),
+      vouchers: coverVouchers,
+      storedCovers: (moduleId): string[] =>
+        libraryStore
+          .listFavorites()
+          .filter((f): boolean => f.moduleId.toLowerCase() === moduleId.toLowerCase())
+          .flatMap((f): string[] => (f.coverLink !== undefined && f.coverLink !== '' ? [f.coverLink] : [])),
     }),
     info: infoService,
     accounts,

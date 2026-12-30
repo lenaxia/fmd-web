@@ -146,6 +146,56 @@ export function coverMaxAgeSeconds(url: string, nowMs: number): number {
   );
 }
 
+/**
+ * Cover urls a module itself returned (story 61, the MangaPill covers
+ * P3): FMD2 fetches whatever MANGAINFO.CoverLink GetInfo produced, with
+ * no host binding (uGetMangaInfosThread.pas:143-147). MangaPill's covers
+ * live on cdn.readdetectiveconan.com, outside its RootURL domain, so the
+ * host rule alone refused them. A url the addressed module returned is
+ * admitted by exact (token-free) url, never by host, so the proxy still
+ * cannot be pointed at an arbitrary image. Bounded: the oldest entries
+ * go first; a dropped one comes back with the next GetInfo.
+ */
+export class CoverVouchers {
+  private readonly entries = new Map<string, true>();
+
+  constructor(private readonly capacity = 10_000) {}
+
+  private static key(moduleId: string, url: string): string | undefined {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return undefined;
+      }
+      return `${moduleId.toLowerCase()}\n${coverCacheKey(url)}`;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Record a cover url the module returned ('' and non-urls are ignored). */
+  vouch(moduleId: string, url: string): void {
+    const key = CoverVouchers.key(moduleId, url.trim());
+    if (key === undefined) {
+      return;
+    }
+    this.entries.delete(key);
+    this.entries.set(key, true);
+    while (this.entries.size > this.capacity) {
+      const oldest = this.entries.keys().next();
+      if (oldest.done === true) {
+        break;
+      }
+      this.entries.delete(oldest.value);
+    }
+  }
+
+  has(moduleId: string, url: string): boolean {
+    const key = CoverVouchers.key(moduleId, url);
+    return key !== undefined && this.entries.has(key);
+  }
+}
+
 export interface CoverProxyOptions {
   /** On-disk cache root (FMD_WEB_DATA_DIR/covers); created lazily. */
   readonly cacheDir: string;
@@ -171,6 +221,17 @@ export interface CoverProxyOptions {
    * above, direct.
    */
   readonly outbound?: (moduleId: string) => OutboundPolicy;
+  /**
+   * Cover urls the modules returned from GetInfo (CoverVouchers): one
+   * of these is admitted off the RootURL domain. Default: none.
+   */
+  readonly vouchers?: CoverVouchers;
+  /**
+   * Persisted cover urls a module returned earlier (the favorites'
+   * stored covers), for urls the in-memory vouchers have not seen since
+   * boot. A match is remembered in `vouchers`.
+   */
+  readonly storedCovers?: (moduleId: string) => readonly string[];
 }
 
 export interface CoverProxyResult {
@@ -214,6 +275,8 @@ export class CoverProxyService {
   private readonly now: () => number;
   private readonly fetchImpl: typeof undiciFetch | undefined;
   private readonly outbound: (moduleId: string) => OutboundPolicy;
+  private readonly vouchers: CoverVouchers;
+  private readonly storedCovers: ((moduleId: string) => readonly string[]) | undefined;
   /** In-flight dedup so a grid of rows for one cover fetches once. */
   private readonly inFlight = new Map<string, Promise<{ bytes: Uint8Array; contentType: string }>>();
 
@@ -229,6 +292,30 @@ export class CoverProxyService {
     this.fetchImpl = options.fetchImpl;
     const allowedHosts = [...this.allowedHosts];
     this.outbound = options.outbound ?? ((): OutboundPolicy => new OutboundPolicy({ allowedHosts }));
+    this.vouchers = options.vouchers ?? new CoverVouchers();
+    this.storedCovers = options.storedCovers;
+  }
+
+  /** Did the module itself return this cover url (GetInfo, or a stored favorite cover)? */
+  private returnedByModule(moduleId: string, rawUrl: string): boolean {
+    if (this.vouchers.has(moduleId, rawUrl)) {
+      return true;
+    }
+    if (this.storedCovers === undefined) {
+      return false;
+    }
+    const wanted = coverCacheKey(rawUrl);
+    const stored = this.storedCovers(moduleId).some((link): boolean => {
+      try {
+        return coverCacheKey(link) === wanted;
+      } catch {
+        return false;
+      }
+    });
+    if (stored) {
+      this.vouchers.vouch(moduleId, rawUrl);
+    }
+    return stored;
   }
 
   /** Validate + resolve a module cover url (foreign/malformed → typed
@@ -252,11 +339,14 @@ export class CoverProxyService {
     }
     const host = url.hostname.toLowerCase();
     const permitted = permittedCoverHostSuffixes(module.rootURL);
-    if (!permitted.some((suffix): boolean => hostMatchesSuffix(host, suffix))) {
+    if (
+      !permitted.some((suffix): boolean => hostMatchesSuffix(host, suffix)) &&
+      !this.returnedByModule(module.id, url.toString())
+    ) {
       throw new ApiError(
         400,
         'bad_request',
-        `cover url host ${host} is not permitted for module ${module.id}`,
+        `cover url host ${host} is not permitted for module ${module.id} (not on its site, and not a cover it returned)`,
       );
     }
     if (!isLoopbackHost(host) && !this.allowAnyHost && !this.allowedHosts.has(host)) {
