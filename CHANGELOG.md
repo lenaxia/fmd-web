@@ -6,354 +6,26 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
-- **Search walks no longer slow down page by page (story 59,
-  `tsk-lofty-glacier-covers`)** — following `nextCursor` through a long
-  search (`GET /api/search`, and a site's own `GET /api/catalog/:id/search`)
-  costs about the same on page 2,000 as on page 1. Each catalog now resumes
-  right after the last row it served instead of counting past every earlier
-  row, which made each page slower than the one before (104 ms → 258 ms
-  over 900 pages in the PR #39 review; a 3,400-page walk took more than an
-  hour). Searches without a text query (filters only) seek on a new index;
-  the per-site search index is rebuilt with it on the first search after
-  the upgrade, as it is after every start. The all-sites relevance order
-  (story 56) resumes from the last row's ranking key, so a walk continues
-  at the same row even after the server re-sorted a site's results. Row
-  order, the fixed-size cursor and the `409 restart_search` answer are
-  unchanged, and a site search cursor issued before the upgrade still
-  resumes where it stopped.
+## [0.7.0] — 2026-12-30
 
-- **Fixed: staging work dirs no longer outlive their job; the FMD2 import
-  verified against a real FMD2 export (story 57,
-  `tsk-misty-coach-rambles`)** — a failed, retrying or cancelled chapter
-  keeps its `<data>/staging/work/<key>` dir so that a retry or resume can
-  continue from it. Until now, once its job row was deleted or pruned by
-  retention, only the next restart removed the dir. A long-running server
-  therefore kept every deleted chapter's images, and a row pruned at boot
-  kept its dir until the restart after that. The server now removes such
-  a dir as soon as no job row can resume from it: after a delete (also of
-  a running job, once its handler lets go) and after a retention prune.
-  A dir that another row of the same chapter still needs stays. The
-  validated "follow re-downloads already-downloaded chapters" P1 is
-  re-verified as fixed on the e2e fixture site, with nothing fetched
-  again. The FMD2 import is now checked against a real `userdata` folder
-  written by FMD2's own data-writer units, compiled with FPC from the
-  pinned source (`server/test/import/fmd2-real/`). Its CRLF chapter
-  lists, `ptHTTP` enum names and DCPcrypt-sealed logins import as the
-  desktop app wrote them. That check found three bugs, now fixed. Ticking
-  a site login on a server without `FMD_WEB_SECRET` (the quickstart
-  default) failed the apply with a 500 after the favorites had been
-  written, so the selected settings were never applied; the login is now
-  reported as skipped and the rest applies. Ticked persistent site
-  cookies, which no store takes, are reported as skipped instead of
-  vanishing. The `modules.json` fields no mapping uses (per-site
-  user-agent, cookie string, save-to path, task limits, module options)
-  are now listed as not imported, as the guide promises. The
-  downloaded-chapter history (`downloadedchapters.db`) now imports for
-  every series on an installed site, not only for the favorites in the
-  same upload. FMD2's ledger is global, and fmd-web keys it the same
-  way (`LowerCase(module + link)`). The web import and the
-  `fmd2-import fmd2-downloads` command now share one function that maps
-  each row onto fmd-web's ledger key and then writes it. That function
-  joins a host-relative manga link to the site's root URL and stores
-  chapter links host-relative (`jobs/links.ts`). Before, the command
-  wrote FMD2's host-relative keys as they were, and the app never read
-  them. The command finds the installed sites and their root URLs the
-  way the server does: it sweeps the installed lua tree (`--lua`, by
-  default the `lua/` folder next to `app.db`). Rows with an absolute
-  link import even for a site that is not installed. Host-relative rows
-  of unknown sites and legacy website-name keys are listed with a
-  reason. FMD2's ASCII-only lowercasing is kept, so non-ASCII links
-  match the app's keys.
+"Honest UI & API": the desktop, mobile/accessibility, API and operator
+dry-run fixes, secrets sealed at rest, XPath parity with FMD2 and the
+phase-2 formal fixes on top of 0.6.0 (`v0.6.0..` → main `08d8106`, PRs
+#23 and #28–#42). Upgrade steps and the full known issues list are in
+`docs/RELEASE-NOTES.md` (0.7.0). The entries below are grouped by kind.
+An entry that covered several kinds is split along its own sentences,
+and every part keeps its story reference: story 46 (P3 sweep: logged
+review/audit follow-ups), story 49 (Settings secrets sealed at rest +
+favorites `unseenCount`) and story 50 (Operator dry-run fixes: durable
+`job.failed`, patched HTML parser, doc drift).
 
-- **Mobile/API dry-run polish (story 56, `tsk-lunar-henna-orders`)** — on a
-  phone the content you came for is on the first screen: with results
-  showing, Browse drops its helper line and folds the scope controls and
-  per-site chips behind one **Search options** toggle (the Add-by-URL box
-  moves below the results), and Downloads folds its search, bulk actions
-  and filters behind one **Search and filters** toggle. Settings on a phone
-  shows one section at a time (the section chips switch it; Sites is the
-  default), a site with no stored account is one line until you tap **Add
-  account**, and every Settings control is a 44 px target (the touch audit
-  now checks every section whole, not just the top of the page). Plain
-  words replace developer jargon: **Live updates** instead of "event
-  stream", one **not working** badge instead of `known broken:
-  madara.…` (the flags are in its tooltip), and a vocabulary gate keeps
-  them out. The onboarding's inline links are underlined (they measured
-  1.11:1 against the text around them; the token-contrast test now checks
-  every accent link). The bottom nav shows "Downloads" whole, and a
-  landscape phone gets every top tab and no `Ctrl K` hint. The all-sites
-  search keeps one relevance order across pages (docs/API.md "Order"):
-  each site's catalog streams in the ranking order and the union merges
-  them, so an exact-title match is no longer several pages in. The
-  first-run starters show whether each site actually answered (checked
-  once on that step) instead of "ready" for all three.
+### Added
 
-- **Mobile/API dry-run P1s: search pagination, duplicate downloads via an
-  absolute link, the install-catalog hand-off, plus key P2s (story 55,
-  `tsk-fragrant-steeple-shines`)** — following `nextCursor` on
-  `GET /api/search` now serves every matching row exactly once and ends:
-  the server keeps the exact rows each site has served behind a short,
-  fixed-size cursor, where the old cursor forgot rows behind a low-ranked
-  first result and served them again (a script looped forever; Browse's
-  "Show more" reached "Showing 260 of 159"), and grew with the number of
-  catalogs until requests failed. A position that expired (30 minutes, a
-  restart) or whose site catalog was re-installed answers `409`
-  `restart_search` instead of a wrong page, and Browse starts over by
-  itself. Search cursors issued before this release are a typed 400; start
-  the search again. A chapter enqueued with an absolute link is stored
-  host-relative, as `/api/info` lists it (FMD2 RemoveHostFromURL: scheme,
-  host and port removed, so `http://`, `www.`, upper-case and `:443`
-  variants are the same chapter), so the API.md single-chapter example no
-  longer downloads a finished chapter a second time into `c1.cbz`. On a phone, "Install site catalogs" from a
-  search now opens Settings with its explanation banner on screen and
-  focused, not scrolled off the top. Jobs created without `mangaTitle` /
-  `chapterName` take them from the site's info, and a Downloads row with
-  no names shows its chapter link. Following a pasted URL on a site whose
-  page gave no title ("N/A") saves the installed catalog's title for the
-  series instead. The OpenAPI document declares the library-file and
-  cover downloads as `application/octet-stream` / `image/*`, and adds a
-  `webhooks` section (every delivery body) and the `/ws` frame schemas
-  (`x-websocket`). The command palette's `aria-activedescendant` names the
-  selected option (axe critical), and closing the palette or a dialog
-  opened from a row menu returns focus to what opened it.
-
-- **Desktop dry-run fixes: transfer without a backlog flood, visible
-  check failures, the proxy blamed for its own failures (story 53,
-  `tsk-vibrant-echo-restricts`)** — *Transfer site* no longer turns the
-  new site's whole backlog into "new": the transfer fetches the new
-  site's chapter list and stores it as already known, so the next check
-  reports 0 new and queues nothing, and only chapters the site adds later
-  are announced (once). Chapters already downloaded from the old site
-  stay marked downloaded on the new one when it lists the same chapter
-  link (a mirror) or the same chapter title, also after several
-  transfers in a row; no chapter number is ever read from a title. The "Clear downloaded chapter list" box still defaults to off;
-  the dialog now says what the move does. If the new site cannot be
-  reached, the favorite still moves and its first good check seeds the
-  list instead. A favorite whose check fails now says so: the row shows
-  when it failed, why in plain words, and a *Retry check* button;
-  Attention lists the failing favorites (and counts them in its badge);
-  the manual checks toast the failure and its cause, and a check with
-  nothing new says "no new chapters". The API adds `lastCheckFailure` to
-  a favorite and `checkFailures` to `GET /api/triage` (both additive). A
-  dead global proxy is no longer blamed on the sites: its failures read
-  "proxy unreachable", the sites are not marked down, Attention groups
-  them under a new *Proxy unreachable* cause, and webhook deliveries that
-  fail on the proxy are held in `app.db` (so they survive a restart) and
-  redelivered at most once when it answers (up to 100 events, 24 hours
-  each), not dropped. Error panels speak plainly:
-  no raw `upstream_error` code, no invented "HTTP 500" for DNS, connect or
-  proxy failures (a 502 `upstream_error` now carries `details.cause` and
-  the real `details.httpStatus` when the site answered), and the manga
-  page and paste-URL errors have a *Retry* button. Download failures name
-  the failing hop ("GetPageNumber failed: getaddrinfo EAI_AGAIN …").
-  Manga status no longer reads "Unknown" for the many site modules that
-  call `MangaInfoStatusIfPos` with one argument: the FMD2 default keywords
-  (`ongoing`, `complete`, `hiatus`, `cancel`) apply. Downloads lists one
-  row per chapter: after Pause → Resume or Retry, the old stopped or
-  failed row no longer stays beside the new one.
-
-- **Desktop dry-run polish (story 54, `tsk-crystal-tram-pearls`)** — the
-  proxy form keeps the saved proxy right after **Save proxy** (it showed
-  `none` until a reload, and a second Save would have wiped it). The Inbox
-  groups arrivals **by series** (one header with **Download all** and
-  **Seen all**; a long series shows its newest five and **Show all**),
-  **Seen all** works on a series of any size (the acknowledgement goes
-  in requests of at most 500, the API limit), orders a big check newest-first by the site's chapter order instead of
-  as text (`GET /api/inbox` breaks same-time ties by an arrival sequence,
-  not the chapter link; existing rows keep their order), and scrolls a
-  1,000-row series in a window. Adult sites come **last** in Browse →
-  sites, the category chips, Settings → Sites (including the H status
-  filter: Standard first) and the account forms, the Browse home's
-  "Start from a category" chips no longer suggest Adult, and
-  **Transfer site** picks its target from a searchable list (sites with an
-  installed catalog first, Adult last) instead of a 454-option select.
-  Actions confirm themselves: **Retry all** in Attention always confirms (its toast was lost
-  when the retried group left the page first), **Follow** confirms and
-  offers **Follow + auto-download** on the manga page, **Unfollow** asks
-  first and confirms, and a queued download links to Downloads. Carried-over
-  desktop findings: a site with no published list stops offering Install
-  catalog and says to open titles by URL; FMD2 status codes read as words
-  (`Ongoing`, not `1`) and the Browse status filter sends FMD2's code, so
-  it matches the catalog again; the manga page shows the summary once, has
-  one arrow on its back link and folds the request preview into a
-  developer section; Shift-click selects a chapter range and the sort order
-  is remembered; Library → Orphans no longer also says "No chapters
-  downloaded yet" and a missing file points to the manga page instead of a
-  dead download link; Settings says why **Send test** is disabled, the
-  sidecar "off" pill is no longer red, and Diagnostics no longer promises a
-  v0.4 log viewer; the command palette finds followed series, offers
-  **Search all sites for "…"** and **Pause/Resume all downloads**; the
-  onboarding Files step names the real folder and check cadence.
-
-- **Module options show their captions; AVIF pages save again (story 52,
-  `tsk-marshy-railroad-restricts`)** — Settings → Sites → Configure
-  labels each option with the module's own caption, as FMD2 does
-  ("Server preference:" for MangaKatana, not the raw key `svrpref`);
-  the key shows only when a module gives no caption. `GET /api/modules`
-  carries it as `options[].caption`. Checked over the whole FMD2 tree:
-  all 93 options of the 60 option-declaring modules that register have
-  a caption. AVIF pages (detected by their `ftyp` box, brand `avif` or
-  `avis`) are saved as `.avif` again, as 0.5.x did — a deliberate
-  extension beyond FMD2, which has no AVIF handler although sites in its
-  tree serve AVIF (docs/COMPAT.md). FMD2's six formats are checked first,
-  unchanged. ZIP/CBZ store AVIF pages, EPUB lists them as `image/avif`,
-  and PDF refuses them like WebP/GIF (re-encode hint). Retires the 0.6.0
-  known issue "AVIF pages are not saved".
-
-- **Formal phase-2 fixes: upgrade seed that never hides new chapters,
-  download lane watchdog, one anti-bot solve per site and host (story 48,
-  `tsk-meek-flatboat-verifies`)** — a favorite carried over from 0.4.x
-  no longer loses its stored chapter count during the upgrade seed (TLA+
-  FavoritesPipe F18). Before, two short listings in a row, or a
-  missing-chapter check in between, lowered the count, and a short page
-  could still send part of the backlog to the Home inbox and the download
-  queue. Now every listing is merged as known while the seed is pending,
-  compared as a set of chapters like FMD2 does (list order never
-  matters). The seed ends as soon as it holds the 0.4.x count, normally
-  on the first check after the upgrade. From then on every new chapter
-  reaches the inbox and the auto-download exactly once, on oldest-first
-  and newest-first sites alike, however many appear per check. A seed
-  that stays short (a site that keeps truncating, or a series that
-  really lost chapters) ends after three checks. One case stays: if the
-  first listing drops an old chapter while a new one appeared, the
-  dropped chapter is reported once when it comes back. New column
-  `known_seed_checks` (added automatically). The
-  download lane has a watchdog (TLA+ JobLifecycle F6): a chapter run
-  with no progress for 10 minutes (`FMD_DOWNLOAD_STALL_TIMEOUT_MS`) is
-  aborted and retried, or fails as `worker_stalled` ("no progress for
-  600 s (lane watchdog)") once its attempts are spent. Before, a single
-  hung wait held the job `running` and the lane slot until a restart. A
-  stalled run that wakes later is fenced off and writes nothing.
-  Anti-bot solves are single-flight per site across both engine threads
-  (TLA+ EngineState F6). When both threads hit the same challenge, one
-  sidecar solve runs and the other thread reuses its cookies and user
-  agent, but only for the same host: another host of the same module
-  waits its turn and solves for itself, so one host's clearance is never
-  sent to another. Models: `FixSeedSet` (with the new `NoLateAbsorb`
-  check on a site that keeps publishing), `FixLaneDeadline` and
-  `FixSolveLease` pass in bounded re-runs; the faithful configs still
-  fail.
-- **Settings secrets sealed at rest + favorites `unseenCount` (story 49,
-  `tsk-fallow-titanium-rushes`)** — the proxy passwords (global and per
-  site), the per-site cookie strings and the webhook signing secret are no
-  longer plaintext in `app.db`: they are sealed with AES-256-GCM (the
-  accounts secret-box, with its own key purpose, bound to the field) under
-  `FMD_WEB_SECRET` when it is set, else under a random key in
-  `<dataDir>/secret.key` (0600, created the first time a secret is saved).
-  Existing plaintext values are sealed in place at the first boot, and the
-  old plaintext bytes are scrubbed from `app.db` and its WAL (backups made
-  before the upgrade still hold them — the runbook says what to do). A key
-  that no longer opens a value (a changed `FMD_WEB_SECRET`, a restore
-  without `secret.key`) is logged as `settings_secret_unreadable`; the app
-  boots without it, Settings shows it as stored but unreadable
-  (`passState` / `secretState`: `sealed-unreadable`), saves keep the
-  sealed value, and restoring the key brings it back. Back up
-  `secret.key` with `app.db` (the runbook's data-dir table and live-backup
-  loop list it). The secrets stay write-only. Favorites gain an additive `unseenCount`
-  (the favorite's unseen Inbox arrivals, cleared by Seen / Caught up) next
-  to `newChapterCount` (new in the last check), and the Favorites badge
-  uses it, so after Caught up the API and the badge agree.
-
-- **Operator dry-run fixes: durable `job.failed`, patched HTML parser,
-  doc drift (story 50, `tsk-marshy-chalk-indicates`)** — an open
-  `job.failed` window is now stored in `app.db` (app_settings
-  `headless.jobFailedWindows`): a restart, upgrade or crash inside the
-  15-minute window no longer loses the alert. The next boot re-arms it
-  for its remaining time (or sends it right away if it closed while the
-  app was down), at most once. The untrusted-HTML parser chain is lifted
-  to `htmlparser2` 12 / `domutils` 4.1.2 (root `overrides`), clearing the
-  high-severity deep-nesting DoS advisories; the corpus stays 915/915
-  byte-identical, and the text-node merge after parsing is iterative, so
-  a page nested 20 000 deep no longer overflows the stack. CI gains an
-  `npm audit --omit=dev --audit-level=high` gate. `favorites.digest`
-  `startedAt` is when the sweep's first check began (a one-favorite
-  sweep reported `startedAt == endedAt`). Re-saving the favorites
-  settings with an unchanged interval no longer starts a sweep. The boot
-  line for an upgraded data dir's missing starter catalogs says it is
-  not an error. Docs: the README compose sets `stop_grace_period: 30s`
-  and gains a loopback-only Caddy recipe for the process twin; the API
-  docs show site-relative chapter links and say how to resolve them,
-  and explain why a job's `failureCause` and its triage group can
-  differ; the OpenAPI Diagnostics text names `/api/metrics`.
-
-- **P3 sweep: logged review/audit follow-ups (story 46,
-  `tsk-azure-rudder-generates`)** — the bootstrap banner no longer doubles
-  its label on a failure or cancel (`Startup failed: …`, not `Starting up:
-  startup failed: …`); the API docs and OpenAPI say `POST
-  /api/sync/catalog/all` re-syncs the installed catalogs only; the runbook
-  lists the `startup:` readiness reasons; the webhook docs say payloads may
-  gain fields. First-run module validation yields to the event loop per
-  file, so `/healthz` no longer stalls for seconds on a first boot. A
-  bracketed IPv6 host (`http://[::1]/`) keeps its brackets, so the
-  outbound policy checks it instead of a mangled URL. A title you just
-  followed by URL reads "Followed.", not "Already following.". Inbox
-  Download says "already downloaded" only for that 409 reason, and says a
-  replayed held job is paused. Old `?cats=H-Sites` picker links select
-  Adult. CI: the image-run step no longer syncs live GitHub
-  (`FMD_BOOTSTRAP_DISABLE=1`), the e2e drain is timed on a monotonic
-  clock, and an http-drain test waits on an event instead of a fixed
-  sleep.
-
-- **Docs tell the truth: README, runbook, user guide, API, real
-  screenshots (story 30, `tsk-valiant-porcupine-speeds`)** — the README
-  shows real screenshots (Inbox, Browse, Manga, Downloads, Settings →
-  Sites) taken from the e2e fixture app on amd64 CI by the new
-  `screenshots` workflow (no live-site content), instead of `_pending_`
-  placeholders. Its env-var table now lists every variable the server
-  reads (`FMD_WEB_API_TOKEN`, `FMD_WEB_SECRET`, `FMD_CATALOG_7ZZ`,
-  `FMD2_TARBALL_API_BASE`, `FMD_SYNC_AUTO_BUMP` were missing), and a test
-  (`server/test/docs/readme-env-table.test.ts`) fails when the table and
-  the code disagree in either direction. Settings → Diagnostics links
-  Prometheus metrics to `/api/metrics` (it pointed at `/metrics`, which
-  shows the app), and the About, runbook and user-guide links point at
-  `github.com/lenaxia/fmd-web` (they pointed at another repository, or at
-  a relative `docs/…` path the server does not serve). The runbook gains a
-  headless-alerting section (webhook, inbox, triage), and corrects
-  retention (a Settings control, not a code edit), the mixed log format
-  and the restart behavior of running downloads; API.md says digests come
-  from scheduled sweeps only; the user guide lists Settings in its real
-  order with the Webhook section, and explains that "Check favorites at
-  startup" never turns the schedule off. The README layout, web/README,
-  UX-WORKFLOWS (`#/settings?section=import`) and UX-PARITY (marked as a
-  v0.3 historical record) are brought up to date.
-
-- **Mobile + accessibility: no sideways scroll, readable contrast, one
-  h1 per page, skip link, reduced motion, one-tap rows (story 28,
-  `tsk-upland-pamphlet-restricts`)** — long titles and unbroken file
-  names no longer widen the page on phones: search and site rows, Library
-  rows, Attention errors and the Settings header actions wrap or truncate
-  within 390 and 360 px (search rows were 130 px too wide). Dark-mode
-  accent buttons and links pass WCAG AA: the dark accent is a lighter
-  violet with dark text on buttons (was white on violet, 4.22:1), and the
-  dark red is lighter for the same reason (red text was 4.09:1). Each page
-  title is the page's one `<h1>` (the header brand is no longer a heading,
-  and on phones there was none), the browser tab names the page ("Settings
-  · FMD Web", the manga title, "MangaPark · Browse"), and a **Skip to
-  content** link is the first Tab stop. With the OS "reduce motion" setting
-  on, overlays and scrolls no longer animate. On touch screens one tap on
-  a search or site result opens the manga (the metadata preview moved to
-  the row menu's **Details**), the cover and title of a favorite open its
-  manga page, row menus stay above the bottom nav, the chapter list's
-  **Download** bar stays pinned under the header, whole chapter rows are
-  44 px tap targets, the **Add by URL** field spans the screen (was 95 px)
-  and its preview offers **Open manga page** before following. Accessible
-  names now include the visible label (bottom-nav badges, site rows,
-  catalog-state chips, the palette button, the Favorites menu's checks,
-  the Inbox **Seen** button). Dimmed rows (known-broken or unreachable
-  sites, de-prioritized results, dead-site Attention rows, excluded
-  filter chips) are dimmed with the muted text color and a dashed
-  outline instead of opacity, which had pushed their text and the
-  "known broken" badge as low as 2.21:1. In the light theme, muted text,
-  the accent and the red are a step darker so every token pair reaches
-  4.5:1 (the "from catalog" badge was 4.39:1). Row menus no longer hide
-  the rest of the page from screen readers while open, and the command
-  palette's group dividers are no longer invalid list children. A new
-  Playwright gate (`web/e2e/mobile-a11y.spec.ts`, axe-core) checks every
-  page in both themes at 390, 360 and 1280 px, plus every menu, dialog,
-  sheet and popover while it is open, on realistic data (known-broken and
-  unreachable sites, every job state, long titles). A unit gate
-  (`web/test/token-contrast.test.ts`) computes every text/background
-  token pair in both themes, including opacity-dimmed containers.
+- **Favorites `unseenCount` (story 49)** — Favorites gain an additive
+  `unseenCount` (the favorite's unseen Inbox arrivals, cleared by Seen /
+  Caught up) next to `newChapterCount` (new in the last check), and the
+  Favorites badge uses it, so after Caught up the API and the badge
+  agree.
 
 - **Formal re-verification, phase 2: story 39's favorites fixes hold
   (story 31, `tsk-secluded-orange-pearls`)** — the TLA+ FavoritesPipe
@@ -363,58 +35,465 @@ semver (0.x = pre-1.0 development line).
   no longer downloads the chapter again. The favorites digest is still
   sent when a sweep outlasts the interval. A single truncated listing at
   the first check after a 0.4.x upgrade no longer floods the backlog.
-  Each fix switched back off in the model brings its violation back. New,
-  not fixed here (F18, low): the upgrade seed's bar is a chapter count,
-  so two truncated listings in a row, or one that drops an old chapter
-  while a new one appeared, can still flood part of the backlog. A
-  check-missing during the seed also lowers the bar. Still open after a
-  code re-check: JobLifecycle F6 (the lane has no bound of its own on a
-  hung download handler, although every await in it now has a deadline)
-  and EngineState F6 (up to two concurrent anti-bot solves per site, one
-  per engine thread). No product code changed. The run scripts no longer
-  kill TLC by parent PID.
+  Each fix switched back off in the model brings its violation back.
+  New, not fixed here (F18, low): the upgrade seed's bar is a chapter
+  count, so two truncated listings in a row, or one that drops an old
+  chapter while a new one appeared, can still flood part of the backlog.
+  A check-missing during the seed also lowers the bar. Still open after
+  a code re-check: JobLifecycle F6 (the lane has no bound of its own on
+  a hung download handler, although every await in it now has a
+  deadline) and EngineState F6 (up to two concurrent anti-bot solves per
+  site, one per engine thread). No product code changed. The run scripts
+  no longer kill TLC by parent PID. (Story 48, under Fixed, then fixed
+  F18, JobLifecycle F6 and EngineState F6.)
 
-- **WebToons episodes list their pages; a challenged GetInfo title no
-  longer shows as `N/A` (story 45, `tsk-pitchy-poncho-mines`)** — XPath
-  attribute name tests now match ASCII-case-insensitively, as in FMD2's
-  InternetTools (`xquery.pas:9475` `striEqual`); `name()` still reports
-  the source spelling. WebToons asks for `@data-URL` on a viewer page that
-  writes `data-url`, so every episode listed 0 pages; a recorded viewer
-  page now yields its 8 pages, matching the FPC oracle. Oracle batch
-  `corpus/fixtures/capture/attr-case-0032`; the corpus gate is 915/915 and
-  no other module's result changed. When GetInfo returns its empty-title
-  placeholder `N/A` (for example a MangaBox site whose info page is a
-  Cloudflare challenge while its chapters come from an API), the manga
-  page heading and cover now show the catalog title the page was opened
-  with. Modules are unchanged.
+### Changed
+
+- **Mobile/API dry-run polish (story 56, `tsk-lunar-henna-orders`)** —
+  on a phone the content you came for is on the first screen: with
+  results showing, Browse drops its helper line and folds the scope
+  controls and per-site chips behind one **Search options** toggle (the
+  Add-by-URL box moves below the results), and Downloads folds its
+  search, bulk actions and filters behind one **Search and filters**
+  toggle. Settings on a phone shows one section at a time (the section
+  chips switch it; Sites is the default), a site with no stored account
+  is one line until you tap **Add account**, and every Settings control
+  is a 44 px target (the touch audit now checks every section whole, not
+  just the top of the page). Plain words replace developer jargon:
+  **Live updates** instead of "event stream", one **not working** badge
+  instead of `known broken: madara.…` (the flags are in its tooltip),
+  and a vocabulary gate keeps them out. The onboarding's inline links
+  are underlined (they measured 1.11:1 against the text around them; the
+  token-contrast test now checks every accent link). The bottom nav
+  shows "Downloads" whole, and a landscape phone gets every top tab and
+  no `Ctrl K` hint. The all-sites search keeps one relevance order
+  across pages (docs/API.md "Order"): each site's catalog streams in the
+  ranking order and the union merges them, so an exact-title match is no
+  longer several pages in. The first-run starters show whether each site
+  actually answered (checked once on that step) instead of "ready" for
+  all three.
+
+- **Desktop dry-run polish (story 54, `tsk-crystal-tram-pearls`)** — the
+  proxy form keeps the saved proxy right after **Save proxy** (it showed
+  `none` until a reload, and a second Save would have wiped it). The
+  Inbox groups arrivals **by series** (one header with **Download all**
+  and **Seen all**; a long series shows its newest five and **Show
+  all**), **Seen all** works on a series of any size (the
+  acknowledgement goes in requests of at most 500, the API limit),
+  orders a big check newest-first by the site's chapter order instead of
+  as text (`GET /api/inbox` breaks same-time ties by an arrival
+  sequence, not the chapter link; existing rows keep their order), and
+  scrolls a 1,000-row series in a window. Adult sites come **last** in
+  Browse → sites, the category chips, Settings → Sites (including the H
+  status filter: Standard first) and the account forms, the Browse
+  home's "Start from a category" chips no longer suggest Adult, and
+  **Transfer site** picks its target from a searchable list (sites with
+  an installed catalog first, Adult last) instead of a 454-option
+  select. Actions confirm themselves: **Retry all** in Attention always
+  confirms (its toast was lost when the retried group left the page
+  first), **Follow** confirms and offers **Follow + auto-download** on
+  the manga page, **Unfollow** asks first and confirms, and a queued
+  download links to Downloads. Carried-over desktop findings: a site
+  with no published list stops offering Install catalog and says to open
+  titles by URL; FMD2 status codes read as words (`Ongoing`, not `1`)
+  and the Browse status filter sends FMD2's code, so it matches the
+  catalog again; the manga page shows the summary once, has one arrow on
+  its back link and folds the request preview into a developer section;
+  Shift-click selects a chapter range and the sort order is remembered;
+  Library → Orphans no longer also says "No chapters downloaded yet" and
+  a missing file points to the manga page instead of a dead download
+  link; Settings says why **Send test** is disabled, the sidecar "off"
+  pill is no longer red, and Diagnostics no longer promises a v0.4 log
+  viewer; the command palette finds followed series, offers **Search all
+  sites for "…"** and **Pause/Resume all downloads**; the onboarding
+  Files step names the real folder and check cadence.
+
+- **Doc drift (story 50)** — Docs: the README compose sets
+  `stop_grace_period: 30s` and gains a loopback-only Caddy recipe for
+  the process twin; the API docs show site-relative chapter links and
+  say how to resolve them, and explain why a job's `failureCause` and
+  its triage group can differ; the OpenAPI Diagnostics text names
+  `/api/metrics`.
+
+- **Release-gate flakes removed (story 46)** — CI: the image-run step no
+  longer syncs live GitHub (`FMD_BOOTSTRAP_DISABLE=1`), the e2e drain is
+  timed on a monotonic clock, and an http-drain test waits on an event
+  instead of a fixed sleep.
+
+- **Docs tell the truth: README, runbook, user guide, API, real
+  screenshots (story 30, `tsk-valiant-porcupine-speeds`)** — the README
+  shows real screenshots (Inbox, Browse, Manga, Downloads, Settings →
+  Sites) taken from the e2e fixture app on amd64 CI by the new
+  `screenshots` workflow (no live-site content), instead of `_pending_`
+  placeholders. Its env-var table now lists every variable the server
+  reads (`FMD_WEB_API_TOKEN`, `FMD_WEB_SECRET`, `FMD_CATALOG_7ZZ`,
+  `FMD2_TARBALL_API_BASE`, `FMD_SYNC_AUTO_BUMP` were missing), and a
+  test (`server/test/docs/readme-env-table.test.ts`) fails when the
+  table and the code disagree in either direction. Settings →
+  Diagnostics links Prometheus metrics to `/api/metrics` (it pointed at
+  `/metrics`, which shows the app), and the About, runbook and
+  user-guide links point at `github.com/lenaxia/fmd-web` (they pointed
+  at another repository, or at a relative `docs/…` path the server does
+  not serve). The runbook gains a headless-alerting section (webhook,
+  inbox, triage), and corrects retention (a Settings control, not a code
+  edit), the mixed log format and the restart behavior of running
+  downloads; API.md says digests come from scheduled sweeps only; the
+  user guide lists Settings in its real order with the Webhook section,
+  and explains that "Check favorites at startup" never turns the
+  schedule off. The README layout, web/README, UX-WORKFLOWS
+  (`#/settings?section=import`) and UX-PARITY (marked as a v0.3
+  historical record) are brought up to date.
+
 - **XPath compares strings like FMD2: case-insensitively, by the
-  InternetTools default collation (story 47, `tsk-golden-octave-hauls`)** —
-  FMD2 never changes InternetTools' default collation,
-  `case-insensitive-clever` (`xquery.pas:10507`): ASCII-only case folding,
-  with digit runs compared as numbers. fmd-web now applies it, like FMD2,
-  to `=`, `!=`, `<`, `<=`, `>`, `>=` and `eq` … `ge`, to `contains`,
-  `starts-with`, `ends-with`, `substring-before`/`-after`, `compare`,
-  `contains-token`, `index-of`, `distinct-values`, `deep-equal`, `min`,
-  `max` and `sort`. It also applies InternetTools' comparison typing: `"05"
-  = 5` is true, and node text is trimmed. Element name tests now match any
-  case (`//IMG`), and `name()`/`local-name()` report the source spelling.
-  `not(@x)`, `string(@x)` and `json(@data-x)` no longer fail: fontoxpath
-  refuses attribute nodes as custom-function arguments, so those
-  expressions used to return nothing. That cost Manga18Club and MangaGo
-  every chapter, and Pururin and MangaPlusCreators every page. Other
-  modules with such expressions: ManhwaTo, MangaTown, Wnacg, MangaDenizi,
+  InternetTools default collation (story 47,
+  `tsk-golden-octave-hauls`)** — FMD2 never changes InternetTools'
+  default collation, `case-insensitive-clever` (`xquery.pas:10507`):
+  ASCII-only case folding, with digit runs compared as numbers. fmd-web
+  now applies it, like FMD2, to `=`, `!=`, `<`, `<=`, `>`, `>=` and `eq`
+  … `ge`, to `contains`, `starts-with`, `ends-with`,
+  `substring-before`/`-after`, `compare`, `contains-token`, `index-of`,
+  `distinct-values`, `deep-equal`, `min`, `max` and `sort`. It also
+  applies InternetTools' comparison typing: `"05" = 5` is true, and node
+  text is trimmed. Element name tests now match any case (`//IMG`), and
+  `name()`/`local-name()` report the source spelling. `not(@x)`,
+  `string(@x)` and `json(@data-x)` no longer fail: fontoxpath refuses
+  attribute nodes as custom-function arguments, so those expressions
+  used to return nothing. That cost Manga18Club and MangaGo every
+  chapter, and Pururin and MangaPlusCreators every page. Other modules
+  with such expressions: ManhwaTo, MangaTown, Wnacg, MangaDenizi,
   TheBlank, and the GroupLe, WPComics and SPA templates. Oracle batches
   `corpus/fixtures/capture/collation-0033` (182 cases) and
   `module-sample-0034` (17 real module expressions). `css("…")` now
   compiles like InternetTools' CSS parser (`xquery.pas:8749`), so class,
   id, attribute and element matches are case-insensitive too. The
   selectors of EHentai (page count), JapScan (chapters) and 9hentai
-  (title) go through it (oracle batch `css-0035`). `@*` and attribute unions such as
-  `img/(@data-src|@src)` (MHScans, SubManhwa, NewToki) now return
-  attributes in source order, as FMD2 does, instead of sorted by name
-  (oracle batch `attr-order-0036`). The corpus gate stays at 915/915.
-  Still different from FMD2: `node-name()`, and `name()` over JSON
-  values.
+  (title) go through it (oracle batch `css-0035`). `@*` and attribute
+  unions such as `img/(@data-src|@src)` (MHScans, SubManhwa, NewToki)
+  now return attributes in source order, as FMD2 does, instead of sorted
+  by name (oracle batch `attr-order-0036`). The corpus gate stays at
+  915/915. Still different from FMD2: `node-name()`, and `name()` over
+  JSON values.
+
+- **Release prep 0.7.0 (story 58, `tsk-open-oxbow-masks`)** — version
+  0.7.0 in every `package.json`, `package-lock.json` and the OpenAPI
+  `info.version`; this section; `docs/RELEASE-NOTES.md` 0.7.0 with the
+  upgrade notes from 0.6.0 and the known issues re-checked on the
+  release candidate.
+
+### Fixed
+
+- **Search walks no longer slow down page by page (story 59,
+  `tsk-lofty-glacier-covers`)** — following `nextCursor` through a long
+  search (`GET /api/search`, and a site's own `GET
+  /api/catalog/:id/search`) costs about the same on page 2,000 as on
+  page 1. Each catalog now resumes right after the last row it served
+  instead of counting past every earlier row, which made each page
+  slower than the one before (104 ms → 258 ms over 900 pages in the PR
+  #39 review; a 3,400-page walk took more than an hour). Searches
+  without a text query (filters only) seek on a new index; the per-site
+  search index is rebuilt with it on the first search after the upgrade,
+  as it is after every start. The all-sites relevance order (story 56)
+  resumes from the last row's ranking key, so a walk continues at the
+  same row even after the server re-sorted a site's results. Row order,
+  the fixed-size cursor and the `409 restart_search` answer are
+  unchanged, and a site search cursor issued before the upgrade still
+  resumes where it stopped.
+
+- **Fixed: staging work dirs no longer outlive their job; the FMD2
+  import verified against a real FMD2 export (story 57,
+  `tsk-misty-coach-rambles`)** — a failed, retrying or cancelled chapter
+  keeps its `<data>/staging/work/<key>` dir so that a retry or resume
+  can continue from it. Until now, once its job row was deleted or
+  pruned by retention, only the next restart removed the dir. A
+  long-running server therefore kept every deleted chapter's images, and
+  a row pruned at boot kept its dir until the restart after that. The
+  server now removes such a dir as soon as no job row can resume from
+  it: after a delete (also of a running job, once its handler lets go)
+  and after a retention prune. A dir that another row of the same
+  chapter still needs stays. The validated "follow re-downloads
+  already-downloaded chapters" P1 is re-verified as fixed on the e2e
+  fixture site, with nothing fetched again. The FMD2 import is now
+  checked against a real `userdata` folder written by FMD2's own
+  data-writer units, compiled with FPC from the pinned source
+  (`server/test/import/fmd2-real/`). Its CRLF chapter lists, `ptHTTP`
+  enum names and DCPcrypt-sealed logins import as the desktop app wrote
+  them. That check found three bugs, now fixed. Ticking a site login on
+  a server without `FMD_WEB_SECRET` (the quickstart default) failed the
+  apply with a 500 after the favorites had been written, so the selected
+  settings were never applied; the login is now reported as skipped and
+  the rest applies. Ticked persistent site cookies, which no store
+  takes, are reported as skipped instead of vanishing. The
+  `modules.json` fields no mapping uses (per-site user-agent, cookie
+  string, save-to path, task limits, module options) are now listed as
+  not imported, as the guide promises. The downloaded-chapter history
+  (`downloadedchapters.db`) now imports for every series on an installed
+  site, not only for the favorites in the same upload. FMD2's ledger is
+  global, and fmd-web keys it the same way (`LowerCase(module + link)`).
+  The web import and the `fmd2-import fmd2-downloads` command now share
+  one function that maps each row onto fmd-web's ledger key and then
+  writes it. That function joins a host-relative manga link to the
+  site's root URL and stores chapter links host-relative
+  (`jobs/links.ts`). Before, the command wrote FMD2's host-relative keys
+  as they were, and the app never read them. The command finds the
+  installed sites and their root URLs the way the server does: it sweeps
+  the installed lua tree (`--lua`, by default the `lua/` folder next to
+  `app.db`). Rows with an absolute link import even for a site that is
+  not installed. Host-relative rows of unknown sites and legacy
+  website-name keys are listed with a reason. FMD2's ASCII-only
+  lowercasing is kept, so non-ASCII links match the app's keys.
+
+- **Mobile/API dry-run P1s: search pagination, duplicate downloads via
+  an absolute link, the install-catalog hand-off, plus key P2s (story
+  55, `tsk-fragrant-steeple-shines`)** — following `nextCursor` on `GET
+  /api/search` now serves every matching row exactly once and ends: the
+  server keeps the exact rows each site has served behind a short,
+  fixed-size cursor, where the old cursor forgot rows behind a
+  low-ranked first result and served them again (a script looped
+  forever; Browse's "Show more" reached "Showing 260 of 159"), and grew
+  with the number of catalogs until requests failed. A position that
+  expired (30 minutes, a restart) or whose site catalog was re-installed
+  answers `409` `restart_search` instead of a wrong page, and Browse
+  starts over by itself. Search cursors issued before this release are a
+  typed 400; start the search again. A chapter enqueued with an absolute
+  link is stored host-relative, as `/api/info` lists it (FMD2
+  RemoveHostFromURL: scheme, host and port removed, so `http://`,
+  `www.`, upper-case and `:443` variants are the same chapter), so the
+  API.md single-chapter example no longer downloads a finished chapter a
+  second time into `c1.cbz`. On a phone, "Install site catalogs" from a
+  search now opens Settings with its explanation banner on screen and
+  focused, not scrolled off the top. Jobs created without `mangaTitle` /
+  `chapterName` take them from the site's info, and a Downloads row with
+  no names shows its chapter link. Following a pasted URL on a site
+  whose page gave no title ("N/A") saves the installed catalog's title
+  for the series instead. The OpenAPI document declares the library-file
+  and cover downloads as `application/octet-stream` / `image/*`, and
+  adds a `webhooks` section (every delivery body) and the `/ws` frame
+  schemas (`x-websocket`). The command palette's `aria-activedescendant`
+  names the selected option (axe critical), and closing the palette or a
+  dialog opened from a row menu returns focus to what opened it.
+
+- **Desktop dry-run fixes: transfer without a backlog flood, visible
+  check failures, the proxy blamed for its own failures (story 53,
+  `tsk-vibrant-echo-restricts`)** — *Transfer site* no longer turns the
+  new site's whole backlog into "new": the transfer fetches the new
+  site's chapter list and stores it as already known, so the next check
+  reports 0 new and queues nothing, and only chapters the site adds
+  later are announced (once). Chapters already downloaded from the old
+  site stay marked downloaded on the new one when it lists the same
+  chapter link (a mirror) or the same chapter title, also after several
+  transfers in a row; no chapter number is ever read from a title. The
+  "Clear downloaded chapter list" box still defaults to off; the dialog
+  now says what the move does. If the new site cannot be reached, the
+  favorite still moves and its first good check seeds the list instead.
+  A favorite whose check fails now says so: the row shows when it
+  failed, why in plain words, and a *Retry check* button; Attention
+  lists the failing favorites (and counts them in its badge); the manual
+  checks toast the failure and its cause, and a check with nothing new
+  says "no new chapters". The API adds `lastCheckFailure` to a favorite
+  and `checkFailures` to `GET /api/triage` (both additive). A dead
+  global proxy is no longer blamed on the sites: its failures read
+  "proxy unreachable", the sites are not marked down, Attention groups
+  them under a new *Proxy unreachable* cause, and webhook deliveries
+  that fail on the proxy are held in `app.db` (so they survive a
+  restart) and redelivered at most once when it answers (up to 100
+  events, 24 hours each), not dropped. Error panels speak plainly: no
+  raw `upstream_error` code, no invented "HTTP 500" for DNS, connect or
+  proxy failures (a 502 `upstream_error` now carries `details.cause` and
+  the real `details.httpStatus` when the site answered), and the manga
+  page and paste-URL errors have a *Retry* button. Download failures
+  name the failing hop ("GetPageNumber failed: getaddrinfo EAI_AGAIN
+  …"). Manga status no longer reads "Unknown" for the many site modules
+  that call `MangaInfoStatusIfPos` with one argument: the FMD2 default
+  keywords (`ongoing`, `complete`, `hiatus`, `cancel`) apply. Downloads
+  lists one row per chapter: after Pause → Resume or Retry, the old
+  stopped or failed row no longer stays beside the new one.
+
+- **Module options show their captions; AVIF pages save again (story 52,
+  `tsk-marshy-railroad-restricts`)** — Settings → Sites → Configure
+  labels each option with the module's own caption, as FMD2 does
+  ("Server preference:" for MangaKatana, not the raw key `svrpref`); the
+  key shows only when a module gives no caption. `GET /api/modules`
+  carries it as `options[].caption`. Checked over the whole FMD2 tree:
+  all 93 options of the 60 option-declaring modules that register have a
+  caption. AVIF pages (detected by their `ftyp` box, brand `avif` or
+  `avis`) are saved as `.avif` again, as 0.5.x did — a deliberate
+  extension beyond FMD2, which has no AVIF handler although sites in its
+  tree serve AVIF (docs/COMPAT.md). FMD2's six formats are checked
+  first, unchanged. ZIP/CBZ store AVIF pages, EPUB lists them as
+  `image/avif`, and PDF refuses them like WebP/GIF (re-encode hint).
+  Retires the 0.6.0 known issue "AVIF pages are not saved".
+
+- **Formal phase-2 fixes: upgrade seed that never hides new chapters,
+  download lane watchdog, one anti-bot solve per site and host (story
+  48, `tsk-meek-flatboat-verifies`)** — a favorite carried over from
+  0.4.x no longer loses its stored chapter count during the upgrade seed
+  (TLA+ FavoritesPipe F18). Before, two short listings in a row, or a
+  missing-chapter check in between, lowered the count, and a short page
+  could still send part of the backlog to the Home inbox and the
+  download queue. Now every listing is merged as known while the seed is
+  pending, compared as a set of chapters like FMD2 does (list order
+  never matters). The seed ends as soon as it holds the 0.4.x count,
+  normally on the first check after the upgrade. From then on every new
+  chapter reaches the inbox and the auto-download exactly once, on
+  oldest-first and newest-first sites alike, however many appear per
+  check. A seed that stays short (a site that keeps truncating, or a
+  series that really lost chapters) ends after three checks. One case
+  stays: if the first listing drops an old chapter while a new one
+  appeared, the dropped chapter is reported once when it comes back. New
+  column `known_seed_checks` (added automatically). The download lane
+  has a watchdog (TLA+ JobLifecycle F6): a chapter run with no progress
+  for 10 minutes (`FMD_DOWNLOAD_STALL_TIMEOUT_MS`) is aborted and
+  retried, or fails as `worker_stalled` ("no progress for 600 s (lane
+  watchdog)") once its attempts are spent. Before, a single hung wait
+  held the job `running` and the lane slot until a restart. A stalled
+  run that wakes later is fenced off and writes nothing. Anti-bot solves
+  are single-flight per site across both engine threads (TLA+
+  EngineState F6). When both threads hit the same challenge, one sidecar
+  solve runs and the other thread reuses its cookies and user agent, but
+  only for the same host: another host of the same module waits its turn
+  and solves for itself, so one host's clearance is never sent to
+  another. Models: `FixSeedSet` (with the new `NoLateAbsorb` check on a
+  site that keeps publishing), `FixLaneDeadline` and `FixSolveLease`
+  pass in bounded re-runs; the faithful configs still fail.
+
+- **Operator dry-run fixes: durable `job.failed` (story 50,
+  `tsk-marshy-chalk-indicates`)** — an open `job.failed` window is now
+  stored in `app.db` (app_settings `headless.jobFailedWindows`): a
+  restart, upgrade or crash inside the 15-minute window no longer loses
+  the alert. The next boot re-arms it for its remaining time (or sends
+  it right away if it closed while the app was down), at most once.
+  `favorites.digest` `startedAt` is when the sweep's first check began
+  (a one-favorite sweep reported `startedAt == endedAt`). Re-saving the
+  favorites settings with an unchanged interval no longer starts a
+  sweep. The boot line for an upgraded data dir's missing starter
+  catalogs says it is not an error.
+
+- **P3 sweep: logged review/audit follow-ups (story 46,
+  `tsk-azure-rudder-generates`)** — the bootstrap banner no longer
+  doubles its label on a failure or cancel (`Startup failed: …`, not
+  `Starting up: startup failed: …`); the API docs and OpenAPI say `POST
+  /api/sync/catalog/all` re-syncs the installed catalogs only; the
+  runbook lists the `startup:` readiness reasons; the webhook docs say
+  payloads may gain fields. First-run module validation yields to the
+  event loop per file, so `/healthz` no longer stalls for seconds on a
+  first boot. A title you just followed by URL reads "Followed.", not
+  "Already following.". Inbox Download says "already downloaded" only
+  for that 409 reason, and says a replayed held job is paused. Old
+  `?cats=H-Sites` picker links select Adult.
+
+- **Mobile + accessibility: no sideways scroll, readable contrast, one
+  h1 per page, skip link, reduced motion, one-tap rows (story 28,
+  `tsk-upland-pamphlet-restricts`)** — long titles and unbroken file
+  names no longer widen the page on phones: search and site rows,
+  Library rows, Attention errors and the Settings header actions wrap or
+  truncate within 390 and 360 px (search rows were 130 px too wide).
+  Dark-mode accent buttons and links pass WCAG AA: the dark accent is a
+  lighter violet with dark text on buttons (was white on violet,
+  4.22:1), and the dark red is lighter for the same reason (red text was
+  4.09:1). Each page title is the page's one `<h1>` (the header brand is
+  no longer a heading, and on phones there was none), the browser tab
+  names the page ("Settings · FMD Web", the manga title, "MangaPark ·
+  Browse"), and a **Skip to content** link is the first Tab stop. With
+  the OS "reduce motion" setting on, overlays and scrolls no longer
+  animate. On touch screens one tap on a search or site result opens the
+  manga (the metadata preview moved to the row menu's **Details**), the
+  cover and title of a favorite open its manga page, row menus stay
+  above the bottom nav, the chapter list's **Download** bar stays pinned
+  under the header, whole chapter rows are 44 px tap targets, the **Add
+  by URL** field spans the screen (was 95 px) and its preview offers
+  **Open manga page** before following. Accessible names now include the
+  visible label (bottom-nav badges, site rows, catalog-state chips, the
+  palette button, the Favorites menu's checks, the Inbox **Seen**
+  button). Dimmed rows (known-broken or unreachable sites,
+  de-prioritized results, dead-site Attention rows, excluded filter
+  chips) are dimmed with the muted text color and a dashed outline
+  instead of opacity, which had pushed their text and the "known broken"
+  badge as low as 2.21:1. In the light theme, muted text, the accent and
+  the red are a step darker so every token pair reaches 4.5:1 (the "from
+  catalog" badge was 4.39:1). Row menus no longer hide the rest of the
+  page from screen readers while open, and the command palette's group
+  dividers are no longer invalid list children. A new Playwright gate
+  (`web/e2e/mobile-a11y.spec.ts`, axe-core) checks every page in both
+  themes at 390, 360 and 1280 px, plus every menu, dialog, sheet and
+  popover while it is open, on realistic data (known-broken and
+  unreachable sites, every job state, long titles). A unit gate
+  (`web/test/token-contrast.test.ts`) computes every text/background
+  token pair in both themes, including opacity-dimmed containers.
+
+- **WebToons episodes list their pages; a challenged GetInfo title no
+  longer shows as `N/A` (story 45, `tsk-pitchy-poncho-mines`)** — XPath
+  attribute name tests now match ASCII-case-insensitively, as in FMD2's
+  InternetTools (`xquery.pas:9475` `striEqual`); `name()` still reports
+  the source spelling. WebToons asks for `@data-URL` on a viewer page
+  that writes `data-url`, so every episode listed 0 pages; a recorded
+  viewer page now yields its 8 pages, matching the FPC oracle. Oracle
+  batch `corpus/fixtures/capture/attr-case-0032`; the corpus gate is
+  915/915 and no other module's result changed. When GetInfo returns its
+  empty-title placeholder `N/A` (for example a MangaBox site whose info
+  page is a Cloudflare challenge while its chapters come from an API),
+  the manga page heading and cover now show the catalog title the page
+  was opened with. Modules are unchanged.
+
+### Security
+
+- **Settings secrets sealed at rest (story 49,
+  `tsk-fallow-titanium-rushes`)** — the proxy passwords (global and per
+  site), the per-site cookie strings and the webhook signing secret are
+  no longer plaintext in `app.db`: they are sealed with AES-256-GCM (the
+  accounts secret-box, with its own key purpose, bound to the field)
+  under `FMD_WEB_SECRET` when it is set, else under a random key in
+  `<dataDir>/secret.key` (0600, created the first time a secret is
+  saved). Existing plaintext values are sealed in place at the first
+  boot, and the old plaintext bytes are scrubbed from `app.db` and its
+  WAL (backups made before the upgrade still hold them — the runbook
+  says what to do). A key that no longer opens a value (a changed
+  `FMD_WEB_SECRET`, a restore without `secret.key`) is logged as
+  `settings_secret_unreadable`; the app boots without it, Settings shows
+  it as stored but unreadable (`passState` / `secretState`:
+  `sealed-unreadable`), saves keep the sealed value, and restoring the
+  key brings it back. Back up `secret.key` with `app.db` (the runbook's
+  data-dir table and live-backup loop list it). The secrets stay
+  write-only.
+
+- **Patched HTML parser, `npm audit` CI gate (story 50)** — The
+  untrusted-HTML parser chain is lifted to `htmlparser2` 12 / `domutils`
+  4.1.2 (root `overrides`), clearing the high-severity deep-nesting DoS
+  advisories; the corpus stays 915/915 byte-identical, and the text-node
+  merge after parsing is iterative, so a page nested 20 000 deep no
+  longer overflows the stack. CI gains an `npm audit --omit=dev
+  --audit-level=high` gate.
+
+- **Bracketed IPv6 hosts are policy-checked (story 46)** — A bracketed
+  IPv6 host (`http://[::1]/`) keeps its brackets, so the outbound policy
+  checks it instead of a mangled URL.
+
+### Known issues
+
+The full list, each item re-checked on the release candidate, is in
+`docs/RELEASE-NOTES.md` (0.7.0, Known issues). These are the ones this
+release's own entries introduced:
+
+- **XPath differences left (story 47).** `node-name()`, and `name()`
+  over JSON values, still differ from FMD2.
+
+- **Upgrade-seed residuals (story 48, TLA+ FavoritesPipe F18b).** If the
+  first listing after a 0.4.x upgrade drops an old chapter while a new
+  one appeared, the dropped chapter is reported once when it comes back.
+  A truncated first listing while chapters are being published can seed
+  up to the shortfall of those chapters within the three seed checks.
+
+- **Old backups still hold plaintext secrets (story 49).** Sealing
+  scrubs `app.db` and its WAL, but a backup taken before the upgrade
+  keeps the plaintext proxy passwords, cookie strings and webhook
+  secret. Losing `secret.key` (or changing `FMD_WEB_SECRET`) makes the
+  sealed values unreadable (`settings_secret_unreadable`) until the key
+  is back.
+
+- **Held webhook deliveries are bounded (story 53).** Only deliveries
+  that fail on a dead proxy are held, at most 100 events and 24 hours
+  each (oldest dropped first); a delivery whose receiver itself fails is
+  still dropped after its 3 attempts, and a crash during a redelivery
+  attempt can lose that one event (never send it twice).
 
 ## [0.6.0] — 2026-12-29
 
