@@ -6,6 +6,7 @@ import { ApiClientProvider } from './api/context';
 import { createAppQueryClient } from './api/query-client';
 import { ThemeProvider } from './state/theme';
 import { applyPreviewManifestToken } from './state/preview-manifest';
+import { installGlobalShortcuts } from './state/global-shortcuts';
 import { APP_MOUNT_ID } from './index';
 import './styles/tokens.css';
 
@@ -20,6 +21,10 @@ import './styles/tokens.css';
 // link must ride it too or its fetch 401s through the tunnel. No `t`
 // param (every production deployment) — a pure no-op.
 applyPreviewManifestToken(document, window.location.search);
+// The '/' and Cmd/Ctrl+K layer listens from module init — before the
+// first React commit — so a key pressed as soon as the page is
+// interactive is never dropped (tsk-mild-rift-hauls).
+installGlobalShortcuts(window);
 const queryClient = createAppQueryClient();
 
 const mount = document.getElementById(APP_MOUNT_ID);

@@ -114,6 +114,17 @@ function seedRecents(page: Page): void {
   });
 }
 
+/**
+ * The shell's deterministic "interactive" signal (tsk-mild-rift-hauls):
+ * `data-app-ready` lands on <html> once AppShell has committed and the
+ * global shortcut layer is bound. Waiting on it — never on a timeout —
+ * keeps keyboard steps from racing React's first commit.
+ */
+async function gotoReady(page: Page, url: string): Promise<void> {
+  await page.goto(url);
+  await expect(page.locator('html[data-app-ready="true"]')).toBeAttached();
+}
+
 test.beforeEach(async ({ page }: { page: Page }): Promise<void> => {
   await installMockApi(page);
   await page.route(/^https?:\/\/[^/]+\/api\/readyz$/, (route): Promise<void> => {
@@ -215,7 +226,7 @@ test("'/' focuses the search home from anywhere; Esc blurs (desktop affordance)"
   test.skip(isMobile === true, 'desktop-only affordance — mobile reaches search via the visible input (R3)');
 
   // From ANOTHER page: '/' navigates to the search home AND focuses.
-  await page.goto('/#/downloads');
+  await gotoReady(page, '/#/downloads');
   await page.keyboard.press('/');
   await expect(page).toHaveURL(/#\/browse$/);
   await expect(page.locator('#home-search')).toBeFocused();
@@ -226,7 +237,7 @@ test("'/' focuses the search home from anywhere; Esc blurs (desktop affordance)"
 
   // From a ?site= deep link: '/' leaves the site context (back
   // restores it) and lands focused on the home input.
-  await page.goto(`/#/browse?site=${CATALOG_ID}`);
+  await gotoReady(page, `/#/browse?site=${CATALOG_ID}`);
   await page.keyboard.press('/');
   await expect(page.locator('#home-search')).toBeFocused();
   await page.goBack();
@@ -234,12 +245,42 @@ test("'/' focuses the search home from anywhere; Esc blurs (desktop affordance)"
 
   // Typing guard: '/' inside another input is a literal character (the
   // picker's own search box is a stable, always-enabled target).
-  await page.goto('/#/browse?sites=1');
+  await gotoReady(page, '/#/browse?sites=1');
   const pickerSearch = page.getByLabel('Search sites');
   await pickerSearch.click();
   await page.keyboard.press('/');
   await expect(page).toHaveURL(/#\/browse\?sites=1$/);
   await expect(pickerSearch).toHaveValue('/');
+});
+
+// Stress variant (tsk-mild-rift-hauls): a FRESH document load each
+// round, '/' pressed the moment the document is interactive
+// (DOMContentLoaded — every module script, main.tsx included, has run;
+// React's first commit is still only scheduled). The old shell attached
+// its keydown listener in a post-commit useEffect, so these presses were
+// dropped and the page stayed on #/downloads; the listener now lives
+// from module init and the focus request waits for the home to mount.
+const STRESS_ROUNDS = 15;
+
+test("'/' pressed as soon as the document is interactive is never lost (stress)", async ({
+  page,
+  isMobile,
+}: {
+  page: Page;
+  isMobile: boolean;
+}): Promise<void> => {
+  test.skip(isMobile === true, 'desktop-only affordance — mobile reaches search via the visible input (R3)');
+  test.setTimeout(STRESS_ROUNDS * 4_000 + 20_000);
+
+  for (let round = 0; round < STRESS_ROUNDS; round += 1) {
+    // about:blank first: a hash-only goto would be a same-document
+    // navigation and never re-run the startup path under test.
+    await page.goto('about:blank');
+    await page.goto('/#/downloads', { waitUntil: 'domcontentloaded' });
+    await page.keyboard.press('/');
+    await expect(page, `round ${round}`).toHaveURL(/#\/browse$/);
+    await expect(page.locator('#home-search'), `round ${round}`).toBeFocused();
+  }
 });
 
 test('Cmd/Ctrl+K opens the palette; a navigate item routes (query resets on reopen)', async ({
