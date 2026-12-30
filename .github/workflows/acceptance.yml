@@ -1,0 +1,477 @@
+name: acceptance
+
+# The 1.0 acceptance battery's docker legs (evidence: the story 32 dry run,
+# acceptance-battery-dryrun.md). Manual only. Run it against a published
+# image before a release is accepted:
+#
+#   gh workflow run acceptance.yml --ref <tag-or-branch> -f tag=v0.7.0
+#
+# The workflow, scripts and compose files come from the DISPATCHED ref; the
+# image under test is ghcr.io/lenaxia/fmd-web:<tag> (amd64), or `tag=build`
+# builds docker/Dockerfile from that ref (an rc candidate before its tag).
+#
+#   quickstart      the README install: published image + docker/compose.yml
+#                   (real D20 bootstrap from GitHub: modules + catalogs, no
+#                   manga site), /healthz version, exposure checks, restart
+#   sso             docker/compose.public.yml + every FMD_AUTH value against a
+#                   local stub auth server (.github/acceptance/sso-stub.mjs)
+#   upgrade         seeded state on each published release in upgrade_from,
+#                   then the image under test on the same volume
+#   backup-restore  the data volume tarred, the original destroyed, restored
+#                   into a new project — identical API state, no refetch
+#   soak            soak_minutes hands-off on the offline mock site:
+#                   scheduled checks, new chapters, two restarts, signed webhooks
+#
+# Every leg but `quickstart` is offline: the e2e mock upstream
+# (e2e/prep.mjs + e2e/mock-upstream.mjs) stands in for GitHub and the site.
+# Read-only: nothing is published.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "image tag under test: ghcr.io/lenaxia/fmd-web:<tag> (e.g. v0.7.0), or `build` to build this ref"
+        required: true
+      upgrade_from:
+        description: "published tags to upgrade from (comma-separated); missing images and newer versions are skipped"
+        default: "v0.6.0,v0.7.0"
+      soak_minutes:
+        description: "soak length (minutes)"
+        default: "45"
+      soak_interval_minutes:
+        description: "favorites check interval during the soak (minutes)"
+        default: "3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-${{ github.ref }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY_IMAGE: ghcr.io/lenaxia/fmd-web
+  TAG: ${{ inputs.tag }}
+  HOOK_SECRET: acceptance-s3cret
+  # compose files (paths from the checkout root): the e2e overlay (offline
+  # mock upstream) + the webhook receiver for upgrade, backup-restore and
+  # soak; quickstart and sso set their own.
+  COMPOSE_FILE: docker/compose.yml:docker/compose.e2e.yml:.github/acceptance/compose.acceptance.yml
+  COMPOSE_PROFILES: test
+  MOCK_BASE: http://e2e-mock.test:8081
+  HOOK_URL: http://hook:8099/hook
+  BASE: http://localhost:3000
+
+jobs:
+  plan:
+    name: "image under test + upgrade sources"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      image: ${{ steps.plan.outputs.image }}
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      from: ${{ steps.plan.outputs.from }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image from this ref (tag=build)
+        if: inputs.tag == 'build'
+        run: |
+          docker build -f docker/Dockerfile \
+            --build-arg FMD_WEB_VERSION="$(node -p "require('./package.json').version")" \
+            --build-arg FMD_WEB_REVISION="$GITHUB_SHA" \
+            -t fmd-web-acceptance:build .
+          docker save fmd-web-acceptance:build | gzip -1 > image.tgz
+      - if: inputs.tag == 'build'
+        uses: actions/upload-artifact@v7
+        with:
+          name: image-under-test
+          path: image.tgz
+          retention-days: 3
+      - name: Resolve the image, its version and the upgrade sources
+        id: plan
+        env:
+          UPGRADE_FROM: ${{ inputs.upgrade_from }}
+        run: |
+          if [ "$TAG" = build ]; then repo=fmd-web-acceptance; else repo=$REGISTRY_IMAGE; docker pull "$repo:$TAG"; fi
+          ref="$repo:$TAG"
+          read -r arch version revision < <(docker image inspect "$ref" --format '{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.version"}} {{index .Config.Labels "org.opencontainers.image.revision"}}')
+          echo "image $ref: arch=$arch version=$version revision=$revision"
+          [ "$arch" = amd64 ] || { echo "::error::image arch $arch != amd64"; exit 1; }
+          if [[ $TAG == v* ]]; then
+            core=${TAG#v}; core=${core%%-*}
+            [ "$version" = "${TAG#v}" ] || [ "$version" = "$core" ] || { echo "::error::image version label $version != $TAG"; exit 1; }
+          fi
+          from=()
+          IFS=',' read -ra want <<< "$UPGRADE_FROM"
+          for f in "${want[@]}"; do
+            f=$(echo "$f" | xargs); [ -n "$f" ] || continue
+            if ! docker manifest inspect "$REGISTRY_IMAGE:$f" >/dev/null 2>&1; then
+              echo "::notice::upgrade source $f skipped: $REGISTRY_IMAGE:$f is not published (yet)"; continue
+            fi
+            if [ "${f#v}" = "$version" ]; then
+              echo "::notice::upgrade source $f skipped: same version as the image under test"; continue
+            fi
+            if [ "$(printf '%s\n%s\n' "${f#v}" "$version" | sort -V | tail -1)" != "$version" ]; then
+              echo "::notice::upgrade source $f skipped: newer than the image under test ($version)"; continue
+            fi
+            from+=("$f")
+          done
+          # an acceptance run must cross at least one version boundary
+          [ "${#from[@]}" -gt 0 ] || { echo "::error::no published upgrade source older than $version in '$UPGRADE_FROM'"; exit 1; }
+          {
+            echo "image=$repo"
+            echo "tag=$TAG"
+            echo "version=$version"
+            echo "from=$(printf '%s\n' "${from[@]}" | jq -R . | jq -sc 'map(select(. != ""))')"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  quickstart:
+    name: "quickstart: published image + docker/compose.yml"
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      FMD_WEB_IMAGE: ${{ needs.plan.outputs.image }}
+      FMD_WEB_IMAGE_TAG: ${{ needs.plan.outputs.tag }}
+      WANT_VERSION: ${{ needs.plan.outputs.version }}
+      BASE: http://localhost:8080
+      COMPOSE_FILE: docker/compose.yml
+    steps:
+      - uses: actions/checkout@v7
+      - if: inputs.tag == 'build'
+        uses: actions/download-artifact@v8
+        with: { name: image-under-test }
+      - name: Image
+        run: if [ -f image.tgz ]; then gunzip -c image.tgz | docker load; else docker compose pull app proxy; fi
+      - name: docker compose up -d --no-build (README install form)
+        run: |
+          docker compose up -d --no-build
+          . .github/acceptance/lib.sh
+          # the real first-run bootstrap (modules + catalogs from GitHub)
+          wait_ready 600
+          v=$(curl -fsS "$BASE/healthz" | jq -r .version)
+          echo "/healthz version $v"
+          [ "$v" = "$WANT_VERSION" ] || { echo "::error::/healthz version $v != image label $WANT_VERSION"; exit 1; }
+      - name: Exposure (loopback bind, app port unpublished, foreign Host, cross-site POST, no secrets)
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          grep -qx '127.0.0.1:8080' <<<"$(docker compose port proxy 80)" || fail "proxy not bound to 127.0.0.1:8080 only"
+          echo "PASS proxy published on 127.0.0.1:8080 only"
+          published=$(docker port "$(docker compose ps -q app)")
+          [ -z "$published" ] || fail "the app container publishes ports: $published"
+          echo "PASS app port unpublished"
+          LAN=$(hostname -I | awk '{print $1}')
+          if curl -s -m 5 -o /dev/null "http://$LAN:8080/healthz"; then fail "the proxy answers on the LAN address $LAN"; fi
+          echo "PASS refused on the LAN address $LAN"
+          if grep -q '"favorites"' <<<"$(curl -s -m 5 -H 'Host: evil.example' http://127.0.0.1:8080/api/settings)"; then fail "a foreign Host reached the app"; fi
+          echo "PASS foreign Host gets no app answer"
+          c=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' -H 'content-type: application/json' -d '{}' "$BASE/api/settings/api-token/regenerate")
+          [ "$c" = 403 ] || fail "cross-site POST got $c (want 403)"
+          echo "PASS cross-site POST 403"
+          curl -fsS "$BASE/api/settings" | tee settings.json | jq -e '.favorites' >/dev/null
+          if grep -Eq '"(pass|secret)":"[^"]' settings.json; then fail "a secret value in /api/settings"; fi
+          echo "PASS no secret value in /api/settings"
+      - name: Settings persist across a restart (SIGTERM drain)
+        run: |
+          . .github/acceptance/lib.sh
+          TOKEN=$(api_token); export TOKEN
+          api -X PUT "$BASE/api/settings/favorites" -d '{"intervalMinutes":37,"checkAtStartup":false}' >/dev/null
+          docker compose restart -t 30 app
+          wait_ready 300
+          api "$BASE/api/settings" | jq -e '.favorites.intervalMinutes == 37 and .favorites.checkAtStartup == false'
+          grep -E 'drain: complete .* exiting 0' <<<"$(docker compose logs --no-color --no-log-prefix app)"
+      - name: Logs
+        if: always()
+        run: |
+          docker compose logs --no-color > quickstart.log 2>&1 || true
+          docker compose down -v || true
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: quickstart
+          path: |
+            quickstart.log
+            settings.json
+          if-no-files-found: ignore
+
+  sso:
+    name: "sso: public overlay, FMD_AUTH=${{ matrix.auth }}"
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        auth: [none, authelia, authentik, oauth2-proxy]
+    env:
+      FMD_WEB_IMAGE: ${{ needs.plan.outputs.image }}
+      FMD_WEB_IMAGE_TAG: ${{ needs.plan.outputs.tag }}
+      COMPOSE_FILE: docker/compose.yml:docker/compose.public.yml:.github/acceptance/compose.sso.yml
+      COMPOSE_PROJECT_NAME: sso
+      # plain-HTTP site address (no ACME); Caddy matches the host without the port
+      FMD_SITE_ADDRESS: http://fmd.test
+      FMD_PUBLIC_ORIGIN: http://fmd.test:18080
+      FMD_AUTH: ${{ matrix.auth }}
+      FMD_HTTP_PORT: "18080"
+      FMD_HTTPS_PORT: "18443"
+      FMD_BIND_ADDRESS: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v7
+      - if: inputs.tag == 'build'
+        uses: actions/download-artifact@v8
+        with: { name: image-under-test }
+      - name: Image
+        run: if [ -f image.tgz ]; then gunzip -c image.tgz | docker load; else docker pull "$FMD_WEB_IMAGE:$FMD_WEB_IMAGE_TAG"; fi
+      - name: The overlay refuses to render without each required setting
+        run: |
+          for v in FMD_SITE_ADDRESS FMD_PUBLIC_ORIGIN FMD_AUTH; do
+            if env -u "$v" docker compose config > /dev/null 2> err.txt; then
+              echo "::error::compose.public.yml rendered without $v"; exit 1
+            fi
+            grep -q "set $v" err.txt || { echo "::error::compose refused without $v, but not with its message: $(cat err.txt)"; exit 1; }
+            echo "PASS refused without $v: $(head -c 160 err.txt)"
+          done
+      - name: Up
+        run: docker compose up -d --no-build --wait --wait-timeout 180
+      - name: Probe (deny without a session, allow with one)
+        run: bash .github/acceptance/probe-sso.sh "$FMD_AUTH" http://127.0.0.1:18080 fmd.test:18080 | tee probe-${{ matrix.auth }}.txt
+      - name: Logs
+        if: always()
+        run: |
+          docker compose logs --no-color > sso-${{ matrix.auth }}.log 2>&1 || true
+          docker compose exec -T sso cat /tmp/sso-stub.log > sso-stub-${{ matrix.auth }}.jsonl 2>/dev/null || true
+          docker compose down -v || true
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sso-${{ matrix.auth }}
+          path: |
+            probe-${{ matrix.auth }}.txt
+            sso-${{ matrix.auth }}.log
+            sso-stub-${{ matrix.auth }}.jsonl
+          if-no-files-found: ignore
+
+  upgrade:
+    name: "upgrade: ${{ matrix.from }} → ${{ inputs.tag }}"
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        from: ${{ fromJSON(needs.plan.outputs.from) }}
+    env:
+      UT_IMAGE: ${{ needs.plan.outputs.image }}
+      UT_TAG: ${{ needs.plan.outputs.tag }}
+      WANT_VERSION: ${{ needs.plan.outputs.version }}
+      FROM: ${{ matrix.from }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - if: inputs.tag == 'build'
+        uses: actions/download-artifact@v8
+        with: { name: image-under-test }
+      - name: Images + offline fixtures
+        run: |
+          if [ -f image.tgz ]; then gunzip -c image.tgz | docker load; else docker pull "$UT_IMAGE:$UT_TAG"; fi
+          docker pull "$REGISTRY_IMAGE:$FROM"
+          npm ci --no-audit --no-fund
+          node e2e/prep.mjs --out e2e/.tmp/fixtures/upstream --mock-base "$MOCK_BASE"
+          echo "ACCEPTANCE_OUT=$RUNNER_TEMP/out" >> "$GITHUB_ENV"; mkdir -p "$RUNNER_TEMP/out"
+      - name: "Old release: boot, seed state, stop (SIGTERM)"
+        run: |
+          . .github/acceptance/lib.sh
+          export FMD_WEB_IMAGE=$REGISTRY_IMAGE FMD_WEB_IMAGE_TAG=$FROM
+          docker compose -p upg up -d --no-build --wait
+          SEED_PROXY=1 bash .github/acceptance/seed-state.sh
+          TOKEN=$(api_token); export TOKEN
+          snapshot before
+          curl -fsS http://127.0.0.1:8091/_stats > before-mock.json
+          docker compose -p upg stop -t 30 app
+          docker compose -p upg logs --no-color --no-log-prefix app > old.log
+          grep -E 'drain: complete .* exiting 0' old.log
+      - name: "Image under test on the same volume"
+        run: |
+          . .github/acceptance/lib.sh
+          export FMD_WEB_IMAGE=$UT_IMAGE FMD_WEB_IMAGE_TAG=$UT_TAG
+          docker compose -p upg up -d --no-build --wait app
+          wait_ready 180
+          v=$(curl -fsS "$BASE/healthz" | jq -r .version)
+          [ "$v" = "$WANT_VERSION" ] || { echo "::error::/healthz $v != $WANT_VERSION"; exit 1; }
+          TOKEN=$(api_token); export TOKEN
+          snapshot after
+          sleep 30
+          curl -fsS http://127.0.0.1:8091/_stats > after-mock.json
+          node .github/acceptance/compare-state.mjs before after before-mock.json after-mock.json
+          api "$BASE/api/settings" | jq -e '.proxy.passSet == true and .webhook.secretSet == true' >/dev/null \
+            || { echo "::error::a stored secret did not survive the upgrade"; exit 1; }
+          echo "PASS proxy password + webhook secret still set"
+          if [ "$(printf '%s\n%s\n' 0.7.0 "$WANT_VERSION" | sort -V | head -1)" = 0.7.0 ]; then
+            # 0.7.0+ seals settings secrets at rest and scrubs the plaintext (story 49)
+            docker compose -p upg stop -t 30 app
+            hits=$(docker run --rm -v upg_app-data:/d:ro alpine sh -c 'test -s /d/app.db || { echo "no-db"; exit 0; }; cat /d/app.db /d/app.db-wal 2>/dev/null | grep -c -a -e proxy-pass -e "$0"' "$HOOK_SECRET" || true)
+            [ "$hits" != no-db ] || { echo "::error::app.db missing or empty in the upgraded volume"; exit 1; }
+            [ "$hits" = 0 ] || { echo "::error::plaintext secret still in app.db/-wal ($hits)"; exit 1; }
+            echo "PASS no plaintext secret in app.db / app.db-wal"
+            docker compose -p upg up -d --no-build --wait app
+            wait_ready 180
+          fi
+          # the old secret still signs: clear the dead proxy, then a test delivery
+          api -X PUT "$BASE/api/settings/proxy" -d '{"type":"","host":"","port":"","user":"","pass":""}' >/dev/null
+          api -X POST "$BASE/api/settings/webhook/test" -d '{}' | jq -e '.delivered == true'
+          tail -n 1 "$ACCEPTANCE_OUT/hook.log" | jq -e '.event == "webhook.test" and .sigOk == true' >/dev/null \
+            || { echo "::error::test delivery not signed with the pre-upgrade secret"; exit 1; }
+          echo "PASS webhook test signed with the pre-upgrade secret"
+          docker compose -p upg logs --no-color --no-log-prefix app > new.log
+          if grep -nE '"level":"(error|fatal)"|^fmd: (error|fatal)|FATAL' new.log; then echo "::error::error lines after the upgrade"; exit 1; fi
+      - name: Logs
+        if: always()
+        run: |
+          docker compose -p upg logs --no-color > upgrade.log 2>&1 || true
+          cp "$ACCEPTANCE_OUT/hook.log" . 2>/dev/null || true
+          docker compose -p upg down -v || true
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: upgrade-${{ matrix.from }}
+          path: |
+            *.json
+            *.log
+          if-no-files-found: ignore
+
+  backup-restore:
+    name: "backup-restore: volume copied to a new project"
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      WANT_VERSION: ${{ needs.plan.outputs.version }}
+      FMD_WEB_IMAGE: ${{ needs.plan.outputs.image }}
+      FMD_WEB_IMAGE_TAG: ${{ needs.plan.outputs.tag }}
+      # digest-pinned like e2e-mock (docker/compose.e2e.yml); ships GNU tar
+      TAR_IMAGE: node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - if: inputs.tag == 'build'
+        uses: actions/download-artifact@v8
+        with: { name: image-under-test }
+      - name: Image + offline fixtures
+        run: |
+          if [ -f image.tgz ]; then gunzip -c image.tgz | docker load; else docker pull "$FMD_WEB_IMAGE:$FMD_WEB_IMAGE_TAG"; fi
+          npm ci --no-audit --no-fund
+          node e2e/prep.mjs --out e2e/.tmp/fixtures/upstream --mock-base "$MOCK_BASE"
+          echo "ACCEPTANCE_OUT=$RUNNER_TEMP/out" >> "$GITHUB_ENV"; mkdir -p "$RUNNER_TEMP/out"
+      - name: "Original: seed, stop cleanly, tar the volume, destroy it"
+        run: |
+          . .github/acceptance/lib.sh
+          docker compose -p orig up -d --no-build --wait
+          bash .github/acceptance/seed-state.sh
+          TOKEN=$(api_token); export TOKEN
+          snapshot orig
+          docker compose -p orig stop -t 30 app
+          # GNU tar, pax format: ownership and sub-second mtimes survive (the library reports file mtimes)
+          docker run --rm -v orig_app-data:/from:ro -v "$PWD":/out "$TAR_IMAGE" tar --format=posix -C /from -czpf /out/backup.tgz .
+          tar -tzf backup.tgz | sort > backup-contents.txt
+          # 0.7.0+ seals settings secrets with data/secret.key (story 49): it must travel with the volume
+          if [ "$(printf '%s\n%s\n' 0.7.0 "$WANT_VERSION" | sort -V | head -1)" = 0.7.0 ]; then
+            grep -qx './secret.key' backup-contents.txt || { echo "::error::secret.key not in the volume backup"; exit 1; }
+            echo "PASS secret.key in the backup"
+          fi
+          docker compose -p orig logs --no-color > orig.log 2>&1
+          docker compose -p orig down -v
+          if docker volume inspect orig_app-data >/dev/null 2>&1; then echo "::error::original volume still exists"; exit 1; fi
+      - name: "Restore into a new project and volume"
+        run: |
+          . .github/acceptance/lib.sh
+          docker compose -p restored create
+          docker run --rm -v restored_app-data:/to -v "$PWD":/in:ro "$TAR_IMAGE" tar -C /to -xzpf /in/backup.tgz
+          docker compose -p restored up -d --no-build --wait
+          wait_ready 180
+          TOKEN=$(api_token); export TOKEN
+          snapshot restored
+          for p in settings favorites library inbox jobs; do
+            diff <(jq -S . "orig-$p.json") <(jq -S . "restored-$p.json") || { echo "::error::$p differs after the restore"; exit 1; }
+            echo "PASS $p identical"
+          done
+          sleep 20
+          curl -fsS http://127.0.0.1:8091/_stats > restored-mock.json
+          n=$(jq '[.paths | to_entries[] | select(.key | test("/manga/alpha-quest/ch/[0-9]+/(page|image)/"))] | length' restored-mock.json)
+          z=$(jq '[.paths | to_entries[] | select(.key | test("^/codeload/"))] | length' restored-mock.json)
+          [ "$n" = 0 ] && [ "$z" = 0 ] || { echo "::error::the restored instance refetched (chapter paths: $n, module zipball: $z)"; exit 1; }
+          echo "PASS no chapter refetched, no module re-sync"
+          # the sealed webhook secret travelled with secret.key
+          api -X POST "$BASE/api/settings/webhook/test" -d '{}' | jq -e '.delivered == true'
+          tail -n 1 "$ACCEPTANCE_OUT/hook.log" | jq -e '.event == "webhook.test" and .sigOk == true' >/dev/null \
+            || { echo "::error::the restored instance does not sign with the original secret"; exit 1; }
+          echo "PASS webhook still signed with the original secret"
+      - name: Logs
+        if: always()
+        run: |
+          docker compose -p restored logs --no-color > restored.log 2>&1 || true
+          cp "$ACCEPTANCE_OUT/hook.log" . 2>/dev/null || true
+          docker compose -p restored down -v || true
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backup-restore
+          path: |
+            *.json
+            *.log
+            backup-contents.txt
+          if-no-files-found: ignore
+
+  soak:
+    name: "soak: ${{ inputs.soak_minutes }} min hands-off"
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      FMD_WEB_IMAGE: ${{ needs.plan.outputs.image }}
+      FMD_WEB_IMAGE_TAG: ${{ needs.plan.outputs.tag }}
+      MINUTES: ${{ inputs.soak_minutes }}
+      INTERVAL: ${{ inputs.soak_interval_minutes }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - if: inputs.tag == 'build'
+        uses: actions/download-artifact@v8
+        with: { name: image-under-test }
+      - name: Image + offline fixtures
+        run: |
+          if [ -f image.tgz ]; then gunzip -c image.tgz | docker load; else docker pull "$FMD_WEB_IMAGE:$FMD_WEB_IMAGE_TAG"; fi
+          npm ci --no-audit --no-fund
+          node e2e/prep.mjs --out e2e/.tmp/fixtures/upstream --mock-base "$MOCK_BASE"
+          echo "ACCEPTANCE_OUT=$RUNNER_TEMP/out" >> "$GITHUB_ENV"; mkdir -p "$RUNNER_TEMP/out"
+      - name: Soak
+        run: |
+          docker compose -p soak up -d --no-build --wait
+          C="docker compose -p soak"
+          MOCK=http://127.0.0.1:8091 UPSTREAM=e2e/.tmp/fixtures/upstream \
+          HOOK_LOG="$ACCEPTANCE_OUT/hook.log" OUT=soak \
+          RESTART_CMD="$C restart -t 30 app" \
+          MEM_CMD="docker stats --no-stream --format '{{.MemUsage}}' \$($C ps -q app)" \
+          LOGS_CMD="$C logs --no-color --no-log-prefix app" \
+            bash .github/acceptance/soak.sh
+          cat soak/summary.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$MINUTES" -lt 45 ]; then
+            echo "::warning::soak ran $MINUTES min — shorter than the 45-min acceptance soak; this run does not accept a release"
+            echo "**WARNING: $MINUTES-min soak — not the 45-min acceptance soak.**" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Logs
+        if: always()
+        run: |
+          docker compose -p soak logs --no-color > soak-compose.log 2>&1 || true
+          docker compose -p soak down -v || true
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: soak
+          path: |
+            soak
+            soak-compose.log
+          if-no-files-found: ignore

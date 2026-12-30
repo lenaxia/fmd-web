@@ -96,6 +96,9 @@ describe('docker/compose.yml — the bundled reverse proxy', (): void => {
       '\troute {',
       '\t\t@fmd_auth_unsupported not expression `{env.FMD_AUTH} in ["", "none", "authelia", "authentik", "oauth2-proxy"]`',
       '\t\trespond @fmd_auth_unsupported "fmd-web: unsupported FMD_AUTH value — use none, authelia, authentik or oauth2-proxy (docs/REVERSE-PROXY.md)" 403',
+      '\t\trequest_header -Remote-*',
+      '\t\trequest_header -X-Authentik-*',
+      '\t\trequest_header -X-Auth-Request-*',
       '\t\timport /etc/caddy/auth/{$FMD_AUTH:none}.caddy',
       '\t\treverse_proxy app:3000',
       '\t}',
@@ -123,10 +126,38 @@ describe('docker/compose.yml — the bundled reverse proxy', (): void => {
     const routeStart = lines.indexOf('route {');
     expect(lines[routeStart + 1]).toBe(guard);
     expect(lines[routeStart + 2]).toMatch(/^respond @fmd_auth_unsupported ".*" 403$/);
-    expect(lines[routeStart + 3]).toBe('import /etc/caddy/auth/{$FMD_AUTH:none}.caddy');
+    // Between the guard and the import only client-header deletions (GAP-4).
+    const importAt = lines.indexOf('import /etc/caddy/auth/{$FMD_AUTH:none}.caddy');
+    expect(importAt).toBeGreaterThan(routeStart + 2);
+    expect(lines.slice(routeStart + 3, importAt).every((line): boolean => line.startsWith('request_header -'))).toBe(true);
     // Every value the docs and compose name is on the list.
     for (const value of ['none', 'authelia', 'authentik', 'oauth2-proxy']) {
       expect(allowed).toContain(value);
+    }
+  });
+
+  it('acceptance dry run GAP-4: every vendor identity header a snippet copies is stripped from the CLIENT request before any snippet runs', (): void => {
+    const lines = readFileSync(root('docker/Caddyfile'), 'utf8')
+      .split('\n')
+      .map((line): string => line.trim())
+      .filter((line): boolean => !line.startsWith('#') && line !== '');
+    const importAt = lines.indexOf('import /etc/caddy/auth/{$FMD_AUTH:none}.caddy');
+    const stripped = lines
+      .slice(0, importAt)
+      .filter((line): boolean => line.startsWith('request_header -'))
+      .map((line): string => line.slice('request_header -'.length).toLowerCase());
+    const strips = (header: string): boolean =>
+      stripped.some((field): boolean => (field.endsWith('*') ? header.startsWith(field.slice(0, -1)) : header === field));
+    for (const name of ['authelia', 'authentik', 'oauth2-proxy']) {
+      const copied = readFileSync(root(`docker/caddy-auth/${name}.caddy`), 'utf8')
+        .split('\n')
+        .map((line): string => line.trim())
+        .filter((line): boolean => line.startsWith('copy_headers '))
+        .flatMap((line): string[] => line.slice('copy_headers '.length).split(/\s+/));
+      expect(copied.length).toBeGreaterThan(0);
+      for (const header of copied) {
+        expect({ snippet: name, header, stripped: strips(header.toLowerCase()) }).toEqual({ snippet: name, header, stripped: true });
+      }
     }
   });
 
