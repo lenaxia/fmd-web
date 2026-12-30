@@ -547,10 +547,10 @@ and only chapters the new site adds later are new. Chapters you already
 downloaded from the old site stay marked as downloaded on the new site
 when it lists the same chapter link (a mirror) or exactly the same
 chapter title (this holds across several transfers in a row) —
-fmd-web never reads chapter numbers out of titles. If
-the new site cannot be
-reached at that moment, the favorite still moves (unless the box is
-ticked) and its first successful check stores the list the same way.
+fmd-web never reads chapter numbers out of titles. If the new site
+cannot be reached at that moment, the favorite still moves (unless the
+box is ticked) and its first successful check stores the list the same
+way.
 
 ### Importing a list
 
