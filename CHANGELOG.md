@@ -434,6 +434,29 @@ favorites `unseenCount`) and story 50 (Operator dry-run fixes: durable
   the manga page heading and cover now show the catalog title the page
   was opened with. Modules are unchanged.
 
+- **The file-state badges are readable in the light theme (story 62,
+  `tsk-rugged-marigold-slogs`)** — on the manga page the red "missing"
+  chapter badge's tint sat on the downloaded row's own tint and measured
+  4.27:1 in the light theme (4.30:1 on a hovered row), below the 4.5:1
+  AA floor. Every chapter brought over by the FMD2 history import shows
+  it. The orange "orphan" badge (Files section and Library → Orphans; a
+  file in the library folder that no download recorded, common when the
+  library points at an existing FMD2 folder) measured 2.75:1. The
+  "missing" tint is now lighter (`bg-destructive/10`, chapter rows and
+  the Files / Library badge alike): 4.69:1 or more in the light theme
+  and 5.01:1 or more in the dark theme, on plain, downloaded and hovered
+  rows. The orphan text is a darker amber in the light theme (5.67:1 or
+  more; the dark theme is unchanged). The token-contrast test now sweeps
+  every translucent fill in `web/src` (`bg-X/NN`, vendored components
+  included) with the text it carries, in both themes, on the page, card,
+  popover and hover backdrops, and tint on tint inside the tinted list
+  rows (downloaded chapters, new / completed search results). The
+  mobile/a11y axe fixtures now show every badge state (chapter rows:
+  none, downloaded, missing; Files section and Library: downloaded,
+  missing, orphan) in both themes at 390, 360 and 1280 px, and so do
+  the manga page's visual fixtures. Found by the v0.7.0 pre-tag audit
+  (GAP 1) and the PR #46 review.
+
 ### Security
 
 - **Settings secrets sealed at rest (story 49,

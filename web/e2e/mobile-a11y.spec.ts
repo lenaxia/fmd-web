@@ -194,7 +194,26 @@ async function installRealisticApi(page: Page): Promise<void> {
         chapterNames: [`Chapter 1: ${LONG_TOKEN}`, 'Chapter 2: The Middle', 'Chapter 3'],
         chapterLinks: ['/manga/alpha/ch-1', '/manga/alpha/ch-2', '/manga/alpha/ch-3'],
         numChapter: 3,
-        downloaded: ['/manga/alpha/ch-2'],
+        // Every badge state the manga page renders (v0.7.0 audit GAP 1,
+        // PR #46 review): chapter rows ch-1 none, ch-2 downloaded, ch-3
+        // missing (the FMD2-history-import case: ledger says downloaded,
+        // no file) — both badges on the downloaded row's own tint — and,
+        // in the Files section below, downloaded / missing / orphan.
+        downloaded: ['/manga/alpha/ch-2', '/manga/alpha/ch-3'],
+      }),
+    );
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/library\/title-files/, (route: Route): void => {
+    void route.fulfill(
+      json({
+        moduleId: SITE_ID,
+        url: 'https://fixtures.example/manga/alpha',
+        verifiedAt: NOW,
+        files: [
+          { id: '9', chapterLink: '/manga/alpha/ch-2', fileName: 'Chapter 2.cbz', path: `library/${LONG_TOKEN}/0002.cbz`, bytes: 2048, state: 'downloaded', verifiedAt: NOW },
+          { id: '10', chapterLink: '/manga/alpha/ch-3', fileName: 'Chapter 3.cbz', path: `library/${LONG_TOKEN}/0003.cbz`, state: 'missing', verifiedAt: NOW },
+        ],
+        orphans: [{ path: `library/${LONG_TOKEN}/untracked-legacy.cbz`, absolutePath: `/srv/fmd/library/${LONG_TOKEN}/untracked-legacy.cbz`, bytes: 512, mtime: NOW }],
       }),
     );
   });
@@ -219,6 +238,8 @@ async function installRealisticApi(page: Page): Promise<void> {
           { id: '7', moduleId: MODULE_ID, manga: LONG_TITLE, fileName: `${LONG_TOKEN} Chapter 1 The Beginning.zip`, bytes: 1258291, createdAt: NOW, state: 'downloaded', verifiedAt: NOW, path: `library/${LONG_TOKEN}/0001.zip` },
           { id: '8', moduleId: SITE_ID, manga: 'Missing File Series', fileName: 'Chapter 2.cbz', bytes: 1024, createdAt: NOW, state: 'missing', verifiedAt: NOW, path: 'library/Missing/0002.cbz' },
         ],
+        // served under ?filter=orphans (the orphan badge, PR #46 review)
+        orphans: [{ path: 'library/Legacy/untracked-legacy.cbz', absolutePath: '/srv/fmd/library/Legacy/untracked-legacy.cbz', bytes: 512, mtime: NOW }],
       }),
     );
   });
@@ -310,6 +331,11 @@ const PAGES: readonly PageCase[] = [
     h1: LONG_TITLE,
     ready: async (page): Promise<void> => {
       await expect(page.getByText(/Chapters \(3\)/)).toBeVisible();
+      await expect(page.locator('.chapter-list [data-state="downloaded"]')).toBeVisible();
+      await expect(page.locator('.chapter-list [data-state="missing"]')).toBeVisible();
+      for (const state of ['downloaded', 'missing', 'orphan']) {
+        await expect(page.locator(`.files-row .file-state-badge[data-state="${state}"]`)).toBeVisible();
+      }
     },
   },
   {
@@ -334,6 +360,15 @@ const PAGES: readonly PageCase[] = [
     h1: 'Library',
     ready: async (page): Promise<void> => {
       await expect(page.getByText(LONG_TITLE).first()).toBeVisible();
+      await expect(page.locator('.library-row .file-state-badge[data-state="missing"]')).toBeVisible();
+    },
+  },
+  {
+    name: 'library orphans',
+    route: '/#/library?filter=orphans',
+    h1: 'Library',
+    ready: async (page): Promise<void> => {
+      await expect(page.locator('.library-row .file-state-badge[data-state="orphan"]')).toBeVisible();
     },
   },
   {
