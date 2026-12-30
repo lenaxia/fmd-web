@@ -22,6 +22,33 @@ semver (0.x = pre-1.0 development line).
   unchanged, and a site search cursor issued before the upgrade still
   resumes where it stopped.
 
+- **Fixed: staging work dirs no longer outlive their job; the FMD2 import
+  verified against a real FMD2 export (story 57,
+  `tsk-misty-coach-rambles`)** — a failed, retrying or cancelled chapter
+  keeps its `<data>/staging/work/<key>` dir so that a retry or resume can
+  continue from it. Until now, once its job row was deleted or pruned by
+  retention, only the next restart removed the dir. A long-running server
+  therefore kept every deleted chapter's images, and a row pruned at boot
+  kept its dir until the restart after that. The server now removes such
+  a dir as soon as no job row can resume from it: after a delete (also of
+  a running job, once its handler lets go) and after a retention prune.
+  A dir that another row of the same chapter still needs stays. The
+  validated "follow re-downloads already-downloaded chapters" P1 is
+  re-verified as fixed on the e2e fixture site, with nothing fetched
+  again. The FMD2 import is now checked against a real `userdata` folder
+  written by FMD2's own data-writer units, compiled with FPC from the
+  pinned source (`server/test/import/fmd2-real/`). Its CRLF chapter
+  lists, `ptHTTP` enum names and DCPcrypt-sealed logins import as the
+  desktop app wrote them. That check found three bugs, now fixed. Ticking
+  a site login on a server without `FMD_WEB_SECRET` (the quickstart
+  default) failed the apply with a 500 after the favorites had been
+  written, so the selected settings were never applied; the login is now
+  reported as skipped and the rest applies. Ticked persistent site
+  cookies, which no store takes, are reported as skipped instead of
+  vanishing. The `modules.json` fields no mapping uses (per-site
+  user-agent, cookie string, save-to path, task limits, module options)
+  are now listed as not imported, as the guide promises.
+
 - **Mobile/API dry-run polish (story 56, `tsk-lunar-henna-orders`)** — on a
   phone the content you came for is on the first screen: with results
   showing, Browse drops its helper line and folds the scope controls and

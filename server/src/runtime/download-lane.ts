@@ -864,6 +864,12 @@ export interface DownloadLaneDeps {
   ) => Promise<ModuleDownloadHooks>;
   readonly active: ActiveDownloadRegistry;
   readonly log: (message: string) => void;
+  /**
+   * Told when a handler lets go of the work dir of a row that was
+   * deleted meanwhile: nothing resumes from it, so the assembly's
+   * work-dir sweep can remove it (validated NEW-3 re-check, story 57).
+   */
+  readonly onRowGone?: () => void;
   /** Per-image retry budget (default 2 — FMD2 RetryCount analog). */
   readonly imageRetryBudget?: number;
   /**
@@ -1509,6 +1515,9 @@ export function downloadLane(deps: DownloadLaneDeps): LaneRunnerLaneOptions {
       const workDirLeft = workLease.release();
       if (workDirLeft !== undefined) {
         deps.log(`job ${job.id}: work dir ${workDir} not removed (${workDirLeft}) — the boot sweep retries`);
+      }
+      if (deps.onRowGone !== undefined && deps.queue.get(job.id) === undefined) {
+        deps.onRowGone();
       }
       if (hooks !== undefined) {
         await hooks.dispose();
