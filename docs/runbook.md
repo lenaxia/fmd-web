@@ -51,9 +51,17 @@ surface first, then the procedures.
   `fmd_engine_pool_rss_bytes` + `fmd_gc_pause_{count,seconds}_total{kind}`,
   `fmd_sync_operations_total{kind,outcome}` / `fmd_sync_in_progress{kind}` /
   `fmd_sync_progress_ratio{kind}` / `fmd_sync_last_success_timestamp_seconds{kind}`,
-  `fmd_log_expression_{warns,suppressed}_total`.
-  Scrape with any Prometheus; alert on queue-depth-per-lane growth and
-  `fmd_job_failures_total{kind="worker_stalled"}` deltas.
+  `fmd_log_expression_{warns,suppressed}_total`,
+  `fmd_favorites_scheduler_stalled` (1 = favorites exist and no scheduled
+  check has started for 3 × the interval + jitter; the log carries one
+  `favorites: warning: … looks stalled` line per stall),
+  `fmd_favorites_scheduler_last_check_timestamp_seconds` and
+  `fmd_favorites_scheduler_list_failures` (consecutive passes that could
+  not read the favorites from app.db; one `favorites: scheduler could not
+  list the favorites` line per streak, retried every 60 s).
+  Scrape with any Prometheus; alert on queue-depth-per-lane growth,
+  `fmd_job_failures_total{kind="worker_stalled"}` deltas and
+  `fmd_favorites_scheduler_stalled == 1`.
 
 ## Logs (§4, structured JSON + plain lines)
 

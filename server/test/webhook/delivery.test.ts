@@ -235,3 +235,58 @@ describe('WebhookNotifier delivery contract', (): void => {
     expect(drops[0]!.error).toContain('not http(s)');
   });
 });
+
+/**
+ * Story 68 audit (the "an exception skips re-arming" class): the parked
+ * redelivery sweep re-arms in its `finally`, but a settings read that
+ * threw mid-round had already taken the head event out of the durable
+ * queue — the event was lost silently and the rejection went unhandled.
+ */
+describe('WebhookNotifier parked redelivery — a throwing settings read (story 68)', (): void => {
+  it('keeps the event parked for the next round instead of losing it', async (): Promise<void> => {
+    let proxyUp = false;
+    let settingsDown = false;
+    const delivered: string[] = [];
+    const post: WebhookPostFn = async (_url, body): Promise<{ status: number }> => {
+      if (!proxyUp) {
+        throw new Error('proxy request failed via HTTP proxy 127.0.0.1:3522: connect ECONNREFUSED 127.0.0.1:3522');
+      }
+      delivered.push((JSON.parse(body) as { event: string }).event);
+      return { status: 204 };
+    };
+    const drops: string[] = [];
+    const notifier = new WebhookNotifier({
+      settings: (): WebhookSettingsT => {
+        if (settingsDown) {
+          throw new Error('SQLITE_BUSY: database is locked');
+        }
+        return settings();
+      },
+      post,
+      backoffMs: (): number => 0,
+      parkedRetryMs: (): number => 60_000,
+      onDrop: (line): void => {
+        drops.push(line.event);
+      },
+    });
+    try {
+      notifier.emit('failure.digest', { failures: 1 });
+      await settle();
+      expect(notifier.parkedCount()).toBe(1);
+
+      settingsDown = true;
+      // on 528c1fd: rejects with SQLITE_BUSY and parkedCount() is 0 — the event is gone
+      await expect(notifier.flushParked()).resolves.toBeUndefined();
+      expect(notifier.parkedCount()).toBe(1);
+
+      settingsDown = false;
+      proxyUp = true;
+      await notifier.flushParked();
+      expect(delivered).toEqual(['failure.digest']);
+      expect(notifier.parkedCount()).toBe(0);
+      expect(drops).toEqual([]);
+    } finally {
+      notifier.dispose();
+    }
+  });
+});

@@ -355,7 +355,10 @@ export class WebhookNotifier {
     }
     const timer = setTimeout((): void => {
       this.parkedTimer = undefined;
-      void this.flushParked();
+      void this.flushParked().catch((): void => {
+        // flushParked re-arms in its finally; a stray rejection (a
+        // throwing onDrop seam) must not surface as unhandled
+      });
     }, this.parkedRetryMs(this.parkedRound));
     timer.unref?.();
     this.parkedTimer = timer;
@@ -380,7 +383,18 @@ export class WebhookNotifier {
         }
         // at most once: the event leaves the durable queue BEFORE the attempt
         this.persistParked();
-        const settings = this.deps.settings();
+        let settings: WebhookSettingsT;
+        try {
+          settings = this.deps.settings();
+        } catch {
+          // Story 68: the settings read failed (SQLite) — the event goes
+          // back at the head and waits for the next round; it used to be
+          // lost silently, with the rejection unhandled.
+          this.parked.unshift(head);
+          this.persistParked();
+          this.parkedRound += 1;
+          break;
+        }
         if (settings.url === '' || !eventEnabled(settings, head.event)) {
           continue;
         }

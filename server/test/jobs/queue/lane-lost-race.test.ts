@@ -179,6 +179,48 @@ describe('LaneRunner: a row deleted mid-flight is a lost race, not a crash', ():
     await expect(runner.stop()).resolves.toBeUndefined();
     expect(logs.some((line) => line.includes('claim failed — job queue is closed'))).toBe(true);
   });
+
+  it('story 68: a log sink that throws on the claim-failed path does not kill the slot loop', async (): Promise<void> => {
+    let claims = 0;
+    const flaky = new Proxy(queue, {
+      get(target, prop, receiver): unknown {
+        if (prop === 'claim') {
+          return (...args: Parameters<SqliteJobQueue['claim']>): ReturnType<SqliteJobQueue['claim']> => {
+            claims += 1;
+            if (claims <= 2) {
+              throw new Error('SQLITE_BUSY: database is locked');
+            }
+            return target.claim(...args);
+          };
+        }
+        const value: unknown = Reflect.get(target, prop, receiver);
+        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const handled: string[] = [];
+    const runner = new LaneRunner(flaky, {
+      log: (): void => {
+        throw new Error('log sink EPIPE');
+      },
+      lanes: {
+        download: {
+          concurrency: 1,
+          pollIntervalMs: 1,
+          handler: async (job): Promise<LaneHandlerOutcome> => {
+            handled.push(job.id);
+            return { type: 'done' };
+          },
+        },
+      },
+    });
+    const service = new RuntimeJobService(queue, (): boolean => false);
+    const { job } = service.createDownload({ moduleId: MODULE, mangaUrl: MANGA_URL, chapterLink: '/c/log' });
+    runner.start();
+    // on 528c1fd: the first claim failure's log call rejects the slot loop — nothing is ever handled
+    await until(() => handled.length === 1);
+    expect(handled).toEqual([job.id]);
+    await expect(runner.stop()).resolves.toBeUndefined();
+  });
 });
 
 describe('process safety net (runtime-entry)', (): void => {

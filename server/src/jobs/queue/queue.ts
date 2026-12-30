@@ -1007,7 +1007,20 @@ export class LaneRunner {
     this.maxAttempts = opts.maxAttempts ?? 3;
     this.retryBackoff = resolveRetryBackoffPolicy(opts.retryBackoff);
     this.workerIdPrefix = opts.workerIdPrefix ?? 'lane';
-    this.log = opts.log ?? ((): void => undefined);
+    // Story 68: the log sink is called from the slot loop's error paths
+    // (claim failed, outcome not applied, stall abort) — a sink that
+    // throws there would reject the loop and the slot would never claim
+    // again, so it is made total here.
+    const sink = opts.log;
+    this.log = sink === undefined
+      ? (): void => undefined
+      : (message: string): void => {
+        try {
+          sink(message);
+        } catch {
+          // a log sink never stops a lane
+        }
+      };
     for (const [lane, laneOpts] of Object.entries(this.lanes) as Array<[LaneId, LaneRunnerLaneOptions]>) {
       if (!Number.isInteger(laneOpts.concurrency) || laneOpts.concurrency < 1) {
         throw new Error(`lane ${lane}: concurrency must be an integer ≥ 1`);

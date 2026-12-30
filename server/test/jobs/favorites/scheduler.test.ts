@@ -25,7 +25,9 @@ import {
   DEFAULT_JITTER_MS,
   DEFAULT_MAX_CONCURRENT,
   BACKSTOP_RECHECK_MS,
+  LIST_RETRY_MS,
   type FavoriteClock,
+  type SchedulerHealth,
   type SchedulerFavorite,
 } from '../../../src/jobs/favorites/scheduler.js';
 
@@ -894,6 +896,396 @@ describe('FavoriteScheduler — a timer that fires 1 ms early never stalls the l
     checks.release('a');
     await settle();
     expect(checks.started).toEqual(['a', 'b']);
+    scheduler.stop();
+  });
+});
+
+/**
+ * Story 68 (PR #50 review follow-up 1): a database error while the
+ * scheduler lists the favorites. On 528c1fd `list()` threw out of
+ * `dispatch()` before `arm()` — a timer-fired pass rejected unhandled
+ * and nothing was ever armed again (the loop stopped for good); a
+ * throwing `onError` sink skipped the completion, so the slot stayed
+ * `running` forever.
+ */
+describe('FavoriteScheduler — a DB error while listing favorites never stops the loop (story 68)', (): void => {
+  /** list() over a switchable "database": `down` = every read throws. */
+  function flakyDb(...keys: string[]): { down: boolean; list: () => SchedulerFavorite[] } {
+    const db = {
+      down: false,
+      list: (): SchedulerFavorite[] => {
+        if (db.down) {
+          throw new Error('SQLITE_BUSY: database is locked');
+        }
+        return favorites(...keys);
+      },
+    };
+    return db;
+  }
+
+  it('the checks resume after a DB outage that began on a timer-fired pass (no new seams used)', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const db = flakyDb('k');
+    const checkedAt: number[] = [];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => db.list(),
+      check: (): Promise<void> => {
+        checkedAt.push(clock.now());
+        return Promise.resolve();
+      },
+      clock,
+      intervalMs: 60_000,
+      jitterMs: 0,
+    });
+    scheduler.start();
+    await settle();
+    db.down = true;
+    await clock.advance(90_000);
+    db.down = false;
+    await clock.advance(10 * 60_000);
+    // on 528c1fd: [0] — the t = 60 s pass threw before arm(); nothing was armed again
+    expect(checkedAt.length).toBeGreaterThanOrEqual(5);
+    expect(scheduler.stats().nextWakeAt).toBeGreaterThan(clock.now());
+    scheduler.stop();
+  });
+
+  it('a list() error on a timer-fired pass is retried, logged once per streak, and the checks resume', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const db = flakyDb('k');
+    const checkedAt: number[] = [];
+    const listErrors: unknown[] = [];
+    const recovered: number[] = [];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => db.list(),
+      check: (): Promise<void> => {
+        checkedAt.push(clock.now());
+        return Promise.resolve();
+      },
+      onListError: (error): void => {
+        listErrors.push(error);
+      },
+      onListRecovered: ({ failedPasses }): void => {
+        recovered.push(failedPasses);
+      },
+      clock,
+      intervalMs: 60_000,
+      jitterMs: 0,
+    });
+    scheduler.start();
+    await settle();
+    expect(checkedAt).toEqual([0]);
+    // the database goes away before the next wake (t = 60 s) and stays
+    // away for ten minutes: ~10 failing passes, ONE log line
+    db.down = true;
+    await clock.advance(10 * 60_000 + 30_000);
+    expect(checkedAt).toEqual([0]);
+    expect(listErrors).toHaveLength(1);
+    expect(String(listErrors[0])).toContain('SQLITE_BUSY');
+    expect(scheduler.health().listFailures).toBeGreaterThanOrEqual(10);
+    db.down = false;
+    // the next retry tick reads the favorites again; the cadence resumes
+    await clock.advance(5 * 60_000);
+    // on 528c1fd: checkedAt stays [0] — the loop died on the first error
+    expect(checkedAt.length).toBeGreaterThanOrEqual(5);
+    expect(listErrors).toHaveLength(1);
+    expect(recovered).toHaveLength(1);
+    expect(recovered[0]).toBeGreaterThanOrEqual(10);
+    expect(scheduler.health().listFailures).toBe(0);
+    // a second outage is a new streak: logged again, once
+    db.down = true;
+    await clock.advance(3 * 60_000);
+    expect(listErrors).toHaveLength(2);
+    scheduler.stop();
+  });
+
+  it('a failing pass arms ONE retry timer (no delay(0) hot loop into the same error)', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const db = flakyDb('a', 'b');
+    const delays: number[] = [];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => db.list(),
+      check: (): Promise<void> => Promise.resolve(),
+      clock: {
+        now: (): number => clock.now(),
+        delay: (ms: number): Promise<void> => {
+          delays.push(ms);
+          return clock.delay(ms);
+        },
+      },
+      intervalMs: 60_000,
+      jitterMs: 0,
+    });
+    scheduler.start({ immediate: false });
+    await settle();
+    db.down = true;
+    delays.length = 0;
+    await clock.advance(60_000);
+    scheduler.poke();
+    scheduler.poke();
+    await settle();
+    // the stale stamps are due, a slot is free — yet only the retry is pending
+    expect(delays).toEqual([LIST_RETRY_MS]);
+    await clock.advance(3 * LIST_RETRY_MS);
+    expect(delays).toEqual(Array.from({ length: 4 }, () => LIST_RETRY_MS));
+    scheduler.stop();
+  });
+
+  it('a list() error at start() neither throws nor loses the startup check', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const db = flakyDb('a');
+    db.down = true;
+    const started: number[] = [];
+    const errors: unknown[] = [];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => db.list(),
+      check: (): Promise<void> => {
+        started.push(clock.now());
+        return Promise.resolve();
+      },
+      onListError: (error): void => {
+        errors.push(error);
+      },
+      clock,
+      intervalMs: 3_600_000,
+      jitterMs: 0,
+    });
+    expect(() => {
+      scheduler.start({ immediate: true });
+    }).not.toThrow();
+    await settle();
+    expect(started).toEqual([]);
+    expect(errors).toHaveLength(1);
+    db.down = false;
+    await clock.advance(LIST_RETRY_MS);
+    // the startup check runs on the first pass that can list
+    expect(started).toEqual([LIST_RETRY_MS]);
+    scheduler.stop();
+  });
+
+  it('a list() error during a live interval change neither throws into the PUT nor loses the new cadence', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const db = flakyDb('a');
+    const started: number[] = [];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => db.list(),
+      check: (): Promise<void> => {
+        started.push(clock.now());
+        return Promise.resolve();
+      },
+      clock,
+      intervalMs: 3_600_000,
+      jitterMs: 0,
+    });
+    scheduler.start({ immediate: false });
+    await settle();
+    db.down = true;
+    expect(() => {
+      scheduler.setDefaultIntervalMs(120_000);
+    }).not.toThrow();
+    db.down = false;
+    await clock.advance(LIST_RETRY_MS);
+    // the owed re-stamp ran on the retry pass: due now, checked now
+    expect(started).toEqual([LIST_RETRY_MS]);
+    await clock.advance(120_000);
+    expect(started).toEqual([LIST_RETRY_MS, LIST_RETRY_MS + 120_000]);
+    scheduler.stop();
+  });
+
+  it('a throwing onError sink (its own DB read) does not leave the slot running', async (): Promise<void> => {
+    const clock = new FakeClock();
+    let calls = 0;
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => favorites('a'),
+      check: (): Promise<void> => {
+        calls += 1;
+        return Promise.reject(new Error('HTTP 500'));
+      },
+      onError: (): void => {
+        throw new Error('SQLITE_CORRUPT: database disk image is malformed');
+      },
+      clock,
+      intervalMs: 60_000,
+      jitterMs: 0,
+    });
+    scheduler.start();
+    await settle();
+    // on 528c1fd: stats().running stays ['a'] and no check runs again
+    expect(scheduler.stats().running).toEqual([]);
+    await clock.advance(3 * 60_000);
+    expect(calls).toBe(4);
+    scheduler.stop();
+  });
+
+  it('a check() that throws synchronously is a failed check, not a leaked slot', async (): Promise<void> => {
+    const clock = new FakeClock();
+    let calls = 0;
+    const errors: unknown[] = [];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => favorites('a'),
+      check: (): Promise<void> => {
+        calls += 1;
+        throw new Error('sync throw');
+      },
+      onError: (_favorite, error): void => {
+        errors.push(error);
+      },
+      clock,
+      intervalMs: 60_000,
+      jitterMs: 0,
+    });
+    scheduler.start();
+    await settle();
+    expect(scheduler.stats().running).toEqual([]);
+    await clock.advance(60_000);
+    expect(calls).toBe(2);
+    expect(errors).toHaveLength(2);
+    scheduler.stop();
+  });
+});
+
+/**
+ * Story 68 (PR #50 review follow-up 4): a stalled scheduler is visible.
+ * Scheduled favorites exist and no scheduled check has started for
+ * STALL_INTERVALS × the interval (+ jitter) → ONE onStall, ONE
+ * onStallCleared once checks run again; never on a healthy cadence.
+ */
+describe('FavoriteScheduler — stall watchdog (story 68)', (): void => {
+  const MIN = 60_000;
+
+  it('a hung check: one warning after 3 × the interval, not one per tick; cleared when checks run again', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const checks = new GatedChecks();
+    const stalls: SchedulerHealth[] = [];
+    const cleared: SchedulerHealth[] = [];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => favorites('a'),
+      check: (favorite): Promise<void> => checks.run(favorite),
+      clock,
+      intervalMs: 10 * MIN,
+      jitterMs: 0,
+      watchdogMs: MIN,
+      onStall: (health): void => {
+        stalls.push(health);
+      },
+      onStallCleared: (health): void => {
+        cleared.push(health);
+      },
+    });
+    scheduler.start();
+    await settle();
+    expect(checks.started).toEqual(['a']);
+    await clock.advance(29 * MIN);
+    expect(stalls).toEqual([]);
+    expect(scheduler.health().stalled).toBe(false);
+    await clock.advance(MIN);
+    expect(stalls).toHaveLength(1);
+    expect(stalls[0]).toMatchObject({ stalled: true, lastCheckAt: 0, thresholdMs: 30 * MIN });
+    expect(scheduler.health().stalled).toBe(true);
+    await clock.advance(120 * MIN);
+    expect(stalls).toHaveLength(1);
+    checks.release('a');
+    await clock.advance(10 * MIN + MIN);
+    expect(checks.started).toEqual(['a', 'a']);
+    expect(cleared).toHaveLength(1);
+    expect(scheduler.health().stalled).toBe(false);
+    scheduler.stop();
+  });
+
+  it('a DB outage longer than 3 × the interval is reported as a stall (and the list error once)', async (): Promise<void> => {
+    const clock = new FakeClock();
+    let down = false;
+    const stalls: SchedulerHealth[] = [];
+    const listErrors: unknown[] = [];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => {
+        if (down) {
+          throw new Error('SQLITE_IOERR');
+        }
+        return favorites('a');
+      },
+      check: (): Promise<void> => Promise.resolve(),
+      clock,
+      intervalMs: 5 * MIN,
+      jitterMs: 0,
+      watchdogMs: MIN,
+      onStall: (health): void => {
+        stalls.push(health);
+      },
+      onListError: (error): void => {
+        listErrors.push(error);
+      },
+    });
+    scheduler.start();
+    await settle();
+    down = true;
+    await clock.advance(60 * MIN);
+    expect(listErrors).toHaveLength(1);
+    expect(stalls).toHaveLength(1);
+    expect(stalls[0]?.listFailures).toBeGreaterThan(0);
+    scheduler.stop();
+  });
+
+  it('no false alarm: a healthy 24 h cadence with jitter, a deferred first sweep, a late first favorite, a paused interval', async (): Promise<void> => {
+    const clock = new FakeClock();
+    let keys: string[] = [];
+    const stalls: SchedulerHealth[] = [];
+    let jitterSeq = 0;
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => favorites(...keys),
+      check: async (): Promise<void> => {
+        await clock.delay(5_000);
+      },
+      clock,
+      intervalMs: MIN,
+      jitterMs: 30_000,
+      jitter: (): number => {
+        jitterSeq = (jitterSeq + 0.37) % 1;
+        return jitterSeq;
+      },
+      watchdogMs: 10_000,
+      onStall: (health): void => {
+        stalls.push(health);
+      },
+    });
+    // an empty scheduler for a day: nothing scheduled, nothing stalled
+    scheduler.start({ immediate: false });
+    await clock.advance(24 * 60 * MIN);
+    expect(scheduler.health()).toMatchObject({ stalled: false, thresholdMs: undefined });
+    // the first favorite arrives a day later: a fresh window, not a day-old gap
+    keys = ['a', 'b', 'c'];
+    scheduler.poke();
+    await clock.advance(24 * 60 * MIN);
+    expect(stalls).toEqual([]);
+    expect(scheduler.health().lastCheckAt).toBeGreaterThan(47 * 60 * MIN);
+    // paused (interval 0): nothing scheduled, so a long silence is not a stall
+    scheduler.setDefaultIntervalMs(0);
+    await clock.advance(24 * 60 * MIN);
+    expect(stalls).toEqual([]);
+    // resumed with a longer interval: a fresh window under the new cadence
+    scheduler.setDefaultIntervalMs(60 * MIN);
+    await clock.advance(24 * 60 * MIN);
+    expect(stalls).toEqual([]);
+    scheduler.stop();
+  });
+
+  it('without watchdogMs there is no watchdog timer; health() still answers', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const delays: number[] = [];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => [],
+      check: (): Promise<void> => Promise.resolve(),
+      clock: {
+        now: (): number => clock.now(),
+        delay: (ms: number): Promise<void> => {
+          delays.push(ms);
+          return clock.delay(ms);
+        },
+      },
+    });
+    scheduler.start();
+    await settle();
+    expect(delays).toEqual([]);
+    expect(scheduler.health()).toEqual({ stalled: false, lastCheckAt: undefined, thresholdMs: undefined, listFailures: 0 });
     scheduler.stop();
   });
 });

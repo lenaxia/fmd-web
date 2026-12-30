@@ -146,7 +146,10 @@ import {
   DEFAULT_INTERVAL_MS,
   DEFAULT_JITTER_MS,
   DEFAULT_MAX_CONCURRENT,
+  DEFAULT_WATCHDOG_MS,
   FavoriteScheduler,
+  LIST_RETRY_MS,
+  STALL_INTERVALS,
   type FavoriteClock,
 } from '../jobs/favorites/scheduler.js';
 
@@ -1721,11 +1724,36 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
         webhookNotifier.emit('favorites.digest', digest);
       }
     },
+    // Story 68: a favorites read that throws (SQLite busy/corrupt) is
+    // retried every LIST_RETRY_MS; ONE line per failure streak, not per
+    // retry tick, and one when the reads work again.
+    onListError: (error): void => {
+      log(
+        `favorites: scheduler could not list the favorites: ${error instanceof Error ? error.message : String(error)} — retrying every ${String(LIST_RETRY_MS / 1000)} s (further failures in this streak are not logged)`,
+      );
+    },
+    onListRecovered: ({ failedPasses }): void => {
+      log(`favorites: scheduler lists the favorites again after ${String(failedPasses)} failed pass(es)`);
+    },
+    // Story 68: a stalled scheduler is never silent — one warning when
+    // no scheduled check has started for 3 × the interval (+ jitter),
+    // and the same state on GET /api/metrics (fmd_favorites_scheduler_*).
+    watchdogMs: DEFAULT_WATCHDOG_MS,
+    onStall: (health): void => {
+      log(
+        `favorites: warning: no scheduled check has run for ${String(Math.round((health.thresholdMs ?? 0) / 60_000))} min (${String(STALL_INTERVALS)} × the interval + jitter) — the favorites scheduler looks stalled` +
+          (health.listFailures > 0 ? `; the last ${String(health.listFailures)} pass(es) could not list the favorites` : ''),
+      );
+    },
+    onStallCleared: (): void => {
+      log('favorites: scheduled checks are running again');
+    },
     maxConcurrent: config.favoriteMaxConcurrent,
     intervalMs: favoritesSettingsSeed.intervalMinutes * 60_000,
     jitterMs: config.favoriteJitterMs,
     ...(options.favoritesClock !== undefined ? { clock: options.favoritesClock } : {}),
   });
+  metrics.bindFavoritesScheduler(() => favoritesScheduler.health());
   const favoritesService = new SqliteFavoritesService(
     favoritesEngine,
     {
