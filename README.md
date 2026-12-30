@@ -40,7 +40,7 @@ commit, and lands on `ghcr.io/lenaxia/fmd-web` (public — no login
 needed to pull). Run it:
 
 ```sh
-docker pull ghcr.io/lenaxia/fmd-web:latest   # or pin an exact release: v0.6.0
+docker pull ghcr.io/lenaxia/fmd-web:latest   # or pin an exact release: v0.7.0
 docker network create fmd-web
 # the app: NO published port — only the proxy container may reach it.
 # --stop-timeout 30: the SIGTERM drain is bounded at 25 s; docker's
@@ -100,7 +100,7 @@ services:
       - caddy-data:/data
     restart: unless-stopped
   app:
-    image: ghcr.io/lenaxia/fmd-web:latest   # pin releases: v0.6.0
+    image: ghcr.io/lenaxia/fmd-web:latest   # pin releases: v0.7.0
     init: true
     stop_grace_period: 30s   # the SIGTERM drain is bounded at 25 s (compose's default is 10 s)
     # no `ports:` — reachable only through `proxy`
@@ -125,7 +125,7 @@ volumes:
 overrides — no file edits):
 
 ```sh
-export FMD_WEB_IMAGE=ghcr.io/lenaxia/fmd-web FMD_WEB_IMAGE_TAG=v0.6.0
+export FMD_WEB_IMAGE=ghcr.io/lenaxia/fmd-web FMD_WEB_IMAGE_TAG=v0.7.0
 docker compose -f docker/compose.yml pull app proxy
 docker compose -f docker/compose.yml up -d --no-build          # http://localhost:8080
 # LAN/internet: DNS name + public origin + SSO are all required (Compose ≥ 2.24.4)
@@ -147,7 +147,7 @@ docker compose -f docker/compose.yml up --build
 xdg-open http://localhost:8080     # Browse → search → manga → download
 
 # 3. tag a locally built image
-FMD_WEB_IMAGE_TAG=v0.6.0 docker compose -f docker/compose.yml build app
+FMD_WEB_IMAGE_TAG=v0.7.0 docker compose -f docker/compose.yml build app
 ```
 
 No Docker? The process twin is the same app without the container:

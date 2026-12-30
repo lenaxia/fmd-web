@@ -234,7 +234,7 @@ export function SiteRow(props: {
           className={cn(
             'flex w-11 shrink-0 items-center justify-center rounded-md',
             'transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-            props.isPreferred === true ? 'text-amber-500' : 'text-muted-foreground',
+            props.isPreferred === true ? 'text-preferred' : 'text-muted-foreground',
           )}
         >
           <Star
