@@ -243,7 +243,7 @@ describe('L-05: a dead proxy is the proxy\'s, not the sites\'', (): void => {
     return {
       url: 'http://receiver.example/hook',
       secret: '',
-      events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true },
+      events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true, health: true },
     };
   }
 

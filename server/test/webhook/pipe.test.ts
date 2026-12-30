@@ -213,7 +213,7 @@ function openPipe(webhook: WebhookSettingsT, favorites: { dead: number; live: nu
 describe('pipe webhook wiring (scheduler → digests → notifier)', (): void => {
   it('dead site with 12 favorites: ONE failure.digest per window + ONE favorites.digest per sweep', async (): Promise<void> => {
     const pipe = openPipe(
-      { url: 'http://receiver.example/hook', secret: 's3cret', events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true } },
+      { url: 'http://receiver.example/hook', secret: 's3cret', events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true, health: true } },
       { dead: 12, live: 2 },
     );
     pipe.scheduler.start();
@@ -246,7 +246,7 @@ describe('pipe webhook wiring (scheduler → digests → notifier)', (): void =>
 
   it('muted digest classes deliver nothing; unmuted ones still do', async (): Promise<void> => {
     const pipe = openPipe(
-      { url: 'http://receiver.example/hook', secret: '', events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: false, chapterNew: false, jobFailed: false } },
+      { url: 'http://receiver.example/hook', secret: '', events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: false, chapterNew: false, jobFailed: false, health: false } },
       { dead: 3, live: 1 },
     );
     pipe.scheduler.start();
@@ -260,7 +260,7 @@ describe('pipe webhook wiring (scheduler → digests → notifier)', (): void =>
 
   it('webhook off (url "") — the whole pipe is silent', async (): Promise<void> => {
     const pipe = openPipe(
-      { url: '', secret: '', events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true } },
+      { url: '', secret: '', events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true, health: true } },
       { dead: 2, live: 1 },
     );
     pipe.scheduler.start();

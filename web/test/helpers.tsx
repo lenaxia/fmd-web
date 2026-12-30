@@ -200,7 +200,7 @@ export const FULL_SETTINGS = {
   retention: { days: 30 },
   filenamePolicy: { normalizePaths: false },
   diagnostics: { logEnabled: true, logLevel: 'info' },
-  webhook: { url: '', secretSet: false, secretState: 'unset', events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true } },
+  webhook: { url: '', secretSet: false, secretState: 'unset', events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true, health: true } },
   onboarding: { completed: true },
   browser: { enabled: false, url: '' },
 } as const;

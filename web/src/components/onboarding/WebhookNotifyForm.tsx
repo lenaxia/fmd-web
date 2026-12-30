@@ -30,6 +30,7 @@ const DEFAULT_EVENTS: WebhookEventsT = {
   failureDigest: true,
   chapterNew: true,
   jobFailed: true,
+  health: true,
 };
 
 /** The per-event switches (Settings mount), in delivery-pipe order. */
@@ -39,6 +40,7 @@ const EVENT_SWITCHES: ReadonlyArray<{ readonly key: WebhookEventKey; readonly ev
   { key: 'favoritesDigest', event: 'favorites.digest', label: 'Summary after each check sweep' },
   { key: 'failureDigest', event: 'failure.digest', label: 'Check failures, grouped per site' },
   { key: 'jobFailed', event: 'job.failed', label: 'Download failures, grouped per site' },
+  { key: 'health', event: 'health.*', label: 'Scheduled checks stopped or recovered' },
 ];
 
 function sameEvents(a: WebhookEventsT, b: WebhookEventsT): boolean {

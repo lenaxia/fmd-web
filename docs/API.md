@@ -554,7 +554,7 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" "$BASE/api/settings/webhook" \
   -H 'content-type: application/json' \
   -d '{"url":"https://receiver.example/hook","secret":"signing-secret",
        "events":{"chapterDownloaded":true,"chapterNew":true,"favoritesDigest":true,
-                 "failureDigest":true,"jobFailed":true}}' \
+                 "failureDigest":true,"jobFailed":true,"health":true}}' \
   | jq .webhook   # (the response is the settings snapshot: {"url":…,"secretSet":true,"events":{…}})
 
 # Test-send (one awaited delivery, honest report back)
@@ -577,7 +577,11 @@ Event classes (the `event` field every envelope carries):
   (manual checks report theirs in the response): a dead site
   with 50 favorites produces ONE entry per 15-minute window (with
   `failureCount`, affected-favorite count + sample, first/last error),
-  never 50 notifications.
+  never 50 notifications. Toggle: `failureDigest`. An open window is
+  persisted (app_settings `webhook.failureDigestWindows`) and survives a
+  restart, upgrade or crash exactly like `job.failed`'s: re-armed for its
+  remaining time, or delivered right after boot if it closed while the
+  app was down — at most once.
 - `chapter.new` — ONE per favorites check that found new chapters
   (scheduler sweep, check-now or batch check), listing them. Fired when
   the chapters enter the inbox, so each chapter is announced once. It is
@@ -594,8 +598,31 @@ Event classes (the `event` field every envelope carries):
   the next boot re-arms it for its remaining time, or delivers it right
   away if it closed while the app was down — at most once (the stored
   window is cleared before the send).
-  (`failure.digest` windows are still dropped at shutdown; the next
-  scheduled sweep re-detects a dead site.)
+- `health.degraded` / `health.recovered` — scheduled favorites checks
+  stopped, and started again. ONE `health.degraded` when an episode
+  opens and ONE `health.recovered` when it closes, nothing in between
+  however long it lasts. `data.cause` is:
+  - `db_unavailable` — 3 scheduler passes in a row (≈ 2 min; the
+    scheduler retries every 60 s) could not read the favorites from
+    `app.db`, including a database that fails from boot. Recovered on
+    the first pass that reads them again.
+  - `scheduler_stalled` — favorites are scheduled but no scheduled check
+    has started for 3 × the shortest interval + the jitter (the same
+    condition as `fmd_favorites_scheduler_stalled` and the `… looks
+    stalled` log line). Recovered when the next scheduled check starts.
+    A stall whose passes are failing to read the favorites is reported
+    as the `db_unavailable` episode, not as a second one.
+
+  `health.degraded` carries `since` (when the condition began),
+  `detectedAt`, `message`, `failedPasses` and, for a stall, `lastCheckAt`
+  and `thresholdMs`; `health.recovered` carries the same `since`,
+  `recoveredAt` and `durationMs`. An open episode is persisted (app_settings
+  `webhook.healthEpisodes`): a restart inside it sends no second
+  `health.degraded`, and the recovery after the restart sends the one
+  `health.recovered`. If the database is the cause, that write can fail
+  too; the episode then lives in memory only and a restart may repeat
+  its `health.degraded`. Not published on `/ws`. Toggle: `health`
+  (Settings → Webhook "Scheduled checks stopped or recovered").
 
 `chapter.new` example:
 
@@ -630,6 +657,22 @@ site module returned — FMD2 modules usually return them
 a clickable URL, resolve the link against `mangaUrl`
 (`new URL(link, mangaUrl).href`). Never rebuild `chapterKey` from a
 resolved URL: it is the moduleId and the link as given, both lowercased.
+
+`health.degraded` example:
+
+```json
+{
+  "event": "health.degraded",
+  "sentAt": "2026-12-30T10:02:00.004Z",
+  "data": {
+    "cause": "db_unavailable",
+    "since": "2026-12-30T10:00:00.000Z",
+    "detectedAt": "2026-12-30T10:02:00.000Z",
+    "message": "the favorites scheduler could not read the favorites from the database for 3 passes in a row: SQLITE_BUSY: database is locked",
+    "failedPasses": 3
+  }
+}
+```
 
 `job.failed` example:
 

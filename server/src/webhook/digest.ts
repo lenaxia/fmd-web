@@ -12,9 +12,20 @@
  * Deterministic by construction: the window timer is an injected
  * scheduling seam (tests drive it manually; production uses unref'd
  * setTimeout — a pending digest never holds the process open).
+ *
+ * Durable like `job.failed` (story 50): with a `persist` port bound (the
+ * assembly binds app_settings `webhook.failureDigestWindows`) every
+ * change rewrites the snapshot of the open windows, and a restart
+ * re-arms each one for its remaining time (an expired one is delivered
+ * on the next tick). The snapshot is rewritten BEFORE the entry is
+ * emitted, so a restored window is delivered at most once (story 72).
  */
 
+import { z } from 'zod';
 import type { FailureDigestData } from '@fmd/contract';
+
+/** app_settings key of the durable open failure.digest windows. */
+export const FAILURE_DIGEST_WINDOWS_SETTING = 'webhook.failureDigestWindows';
 
 /** The digest window length (ms) — 15 minutes per site, charter-frozen. */
 export const FAILURE_DIGEST_WINDOW_MS = 15 * 60 * 1000;
@@ -40,6 +51,47 @@ export const setTimeoutFlush: ScheduleFlush = (fire, ms): FailureWindowTimer => 
   };
 };
 
+/** One open failure.digest window as persisted across restarts. */
+export const PersistedFailureWindowSchema = z.object({
+  moduleId: z.string().min(1),
+  startedAt: z.number().int().nonnegative(),
+  favorites: z.array(z.string()).min(1),
+  failureCount: z.number().int().positive(),
+  firstError: z.string(),
+  lastError: z.string(),
+});
+export type PersistedFailureWindowT = z.infer<typeof PersistedFailureWindowSchema>;
+
+/** Durable store for the open windows (absent = in-memory only). */
+export interface FailureWindowStore {
+  /** The last saved snapshot (undefined / unparseable = none). */
+  load(): unknown;
+  save(windows: readonly PersistedFailureWindowT[]): void;
+}
+
+/** The app_settings binding the assembly uses (one JSON row). */
+export function settingsFailureWindowStore(store: {
+  getSetting(key: string): string | undefined;
+  setSetting(key: string, value: string): void;
+}): FailureWindowStore {
+  return {
+    load: (): unknown => {
+      const raw = store.getSetting(FAILURE_DIGEST_WINDOWS_SETTING);
+      if (raw === undefined) {
+        return undefined;
+      }
+      try {
+        return JSON.parse(raw) as unknown;
+      } catch {
+        return undefined;
+      }
+    },
+    save: (windows): void => {
+      store.setSetting(FAILURE_DIGEST_WINDOWS_SETTING, JSON.stringify(windows));
+    },
+  };
+}
+
 export interface SiteFailureCoalescerDeps {
   /** Digest-window length override (tests shrink it; default 15 min). */
   readonly windowMs?: number;
@@ -49,6 +101,8 @@ export interface SiteFailureCoalescerDeps {
   readonly schedule?: ScheduleFlush;
   /** The ONE emission sink — the notifier's fire-and-forget emit. */
   readonly onDigest: (entry: FailureDigestData) => void;
+  /** Durable open windows (restored + re-armed at construction). */
+  readonly persist?: FailureWindowStore;
 }
 
 interface OpenWindow {
@@ -70,6 +124,7 @@ export class SiteFailureCoalescer {
     this.windowMs = deps.windowMs ?? FAILURE_DIGEST_WINDOW_MS;
     this.now = deps.now ?? ((): number => Date.now());
     this.schedule = deps.schedule ?? setTimeoutFlush;
+    this.restore();
   }
 
   /**
@@ -88,6 +143,7 @@ export class SiteFailureCoalescer {
       open.failureCount += 1;
       open.favorites.add(mangaKey);
       open.lastError = messageTruncated;
+      this.save();
       return;
     }
     const moduleIdSafe = moduleId;
@@ -101,6 +157,7 @@ export class SiteFailureCoalescer {
       lastError: messageTruncated,
       timer,
     });
+    this.save();
   }
 
   /**
@@ -115,6 +172,7 @@ export class SiteFailureCoalescer {
     }
     open.timer.cancel();
     this.windows.delete(moduleId);
+    this.save();
     const endedAt = at ?? this.now();
     this.deps.onDigest({
       moduleId: open.moduleId,
@@ -133,12 +191,72 @@ export class SiteFailureCoalescer {
     return [...this.windows.keys()].sort();
   }
 
-  /** Drop every open window WITHOUT emitting (shutdown path). */
+  /**
+   * Shutdown path: cancel every timer WITHOUT emitting. The persisted
+   * snapshot is left in place, so the next boot re-arms (and delivers)
+   * every window that was still open.
+   */
   public dispose(): void {
     for (const open of this.windows.values()) {
       open.timer.cancel();
     }
     this.windows.clear();
+  }
+
+  private restore(): void {
+    if (this.deps.persist === undefined) {
+      return;
+    }
+    let raw: unknown;
+    try {
+      raw = this.deps.persist.load();
+    } catch {
+      return;
+    }
+    const parsed = z.array(PersistedFailureWindowSchema).safeParse(raw);
+    if (!parsed.success) {
+      return;
+    }
+    const now = this.now();
+    for (const row of parsed.data) {
+      if (this.windows.has(row.moduleId)) {
+        continue;
+      }
+      const remaining = Math.max(0, row.startedAt + this.windowMs - now);
+      const moduleId = row.moduleId;
+      const timer = this.schedule((): void => this.flush(moduleId), remaining);
+      this.windows.set(moduleId, {
+        moduleId,
+        startedAt: row.startedAt,
+        favorites: new Set(row.favorites),
+        failureCount: row.failureCount,
+        firstError: row.firstError,
+        lastError: row.lastError,
+        timer,
+      });
+    }
+  }
+
+  private save(): void {
+    if (this.deps.persist === undefined) {
+      return;
+    }
+    try {
+      this.deps.persist.save(
+        [...this.windows.values()].map(
+          (open): PersistedFailureWindowT => ({
+            moduleId: open.moduleId,
+            startedAt: open.startedAt,
+            favorites: [...open.favorites],
+            failureCount: open.failureCount,
+            firstError: open.firstError,
+            lastError: open.lastError,
+          }),
+        ),
+      );
+    } catch {
+      // a store error never reaches the check; the window stays in memory
+    }
   }
 
   private readonly windows = new Map<string, OpenWindow>();

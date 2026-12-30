@@ -570,6 +570,8 @@ export const WebhookEventClassSchema = z.enum([
   'favorites.digest',
   'failure.digest',
   'job.failed',
+  'health.degraded',
+  'health.recovered',
   'webhook.test',
 ]);
 export type WebhookEventClassT = z.infer<typeof WebhookEventClassSchema>;
@@ -651,6 +653,53 @@ export const FailureDigestDataSchema = z.object({
 });
 export type FailureDigestDataT = z.infer<typeof FailureDigestDataSchema>;
 
+/**
+ * What a `health.degraded` / `health.recovered` episode is about:
+ * - `scheduler_stalled` — favorites are scheduled but no scheduled check
+ *   has started for 3 × the shortest interval (+ jitter): the story-68
+ *   stall watchdog;
+ * - `db_unavailable` — the favorites scheduler could not read the
+ *   favorites from the database for several passes in a row (it retries
+ *   every 60 s), including a database that fails from boot.
+ */
+export const HealthCauseSchema = z.enum(['scheduler_stalled', 'db_unavailable']);
+export type HealthCauseT = z.infer<typeof HealthCauseSchema>;
+
+/**
+ * `health.degraded` payload — ONE per episode: sent when the condition
+ * is first detected, never again while it lasts (also not after a
+ * restart inside the episode). Its `health.recovered` follows once.
+ */
+export const HealthDegradedDataSchema = z.object({
+  cause: HealthCauseSchema,
+  /** RFC 3339 stamp of when the condition began (the first failed pass; the last check start for a stall). */
+  since: TimestampSchema,
+  /** RFC 3339 stamp of when the condition was detected (this event). */
+  detectedAt: TimestampSchema,
+  /** Human-readable summary (the matching log line). */
+  message: z.string(),
+  /** Consecutive scheduler passes that could not list the favorites. */
+  failedPasses: z.number().int().nonnegative(),
+  /** RFC 3339 stamp of the last scheduled check start (absent = none in this process). */
+  lastCheckAt: TimestampSchema.optional(),
+  /** The stall threshold (ms) the watchdog applied (stall episodes only). */
+  thresholdMs: z.number().int().positive().optional(),
+});
+export type HealthDegradedDataT = z.infer<typeof HealthDegradedDataSchema>;
+
+/** `health.recovered` payload — ONE per episode, after its `health.degraded`. */
+export const HealthRecoveredDataSchema = z.object({
+  cause: HealthCauseSchema,
+  /** The episode's `since` (same value as its `health.degraded`). */
+  since: TimestampSchema,
+  /** RFC 3339 stamp of the recovery (the first good pass / scheduled check start). */
+  recoveredAt: TimestampSchema,
+  /** recoveredAt − since, in ms. */
+  durationMs: z.number().int().nonnegative(),
+  message: z.string(),
+});
+export type HealthRecoveredDataT = z.infer<typeof HealthRecoveredDataSchema>;
+
 /** `webhook.test` payload — the sample event the test-send action ships. */
 export const WebhookTestDataSchema = z.object({ note: z.string() });
 export type WebhookTestDataT = z.infer<typeof WebhookTestDataSchema>;
@@ -673,5 +722,7 @@ export const WEBHOOK_ENVELOPE_SCHEMAS = {
   'favorites.digest': webhookEnvelopeSchema('favorites.digest', FavoritesDigestDataSchema),
   'failure.digest': webhookEnvelopeSchema('failure.digest', FailureDigestDataSchema),
   'job.failed': webhookEnvelopeSchema('job.failed', JobFailedDataSchema),
+  'health.degraded': webhookEnvelopeSchema('health.degraded', HealthDegradedDataSchema),
+  'health.recovered': webhookEnvelopeSchema('health.recovered', HealthRecoveredDataSchema),
   'webhook.test': webhookEnvelopeSchema('webhook.test', WebhookTestDataSchema),
 } as const satisfies Record<WebhookEventClassT, z.ZodType>;

@@ -16,7 +16,7 @@ import { moduleFixture } from './fixtures';
 
 autoCleanup();
 
-type Events = { chapterDownloaded: boolean; favoritesDigest: boolean; failureDigest: boolean; chapterNew: boolean; jobFailed: boolean };
+type Events = { chapterDownloaded: boolean; favoritesDigest: boolean; failureDigest: boolean; chapterNew: boolean; jobFailed: boolean; health: boolean };
 
 const STORED_EVENTS: Events = {
   chapterDownloaded: true,
@@ -24,6 +24,7 @@ const STORED_EVENTS: Events = {
   failureDigest: true,
   chapterNew: true,
   jobFailed: false,
+  health: false,
 };
 
 function routes(puts: { path: string; body: unknown }[]): MockRoute[] {
@@ -56,6 +57,7 @@ const SWITCHES: ReadonlyArray<{ key: keyof Events; name: RegExp }> = [
   { key: 'favoritesDigest', name: /Summary after each check sweep/ },
   { key: 'failureDigest', name: /Check failures, grouped per site/ },
   { key: 'jobFailed', name: /Download failures, grouped per site/ },
+  { key: 'health', name: /Scheduled checks stopped or recovered/ },
 ];
 
 describe('Settings → Webhook event switches', (): void => {

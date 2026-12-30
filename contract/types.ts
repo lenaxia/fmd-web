@@ -22,6 +22,8 @@ import type {
   FavoritesDigestDataT,
   JobFailedDataT,
   WebhookEventClassT,
+  HealthDegradedDataT,
+  HealthRecoveredDataT,
   WebhookTestDataT,
 } from './schemas.js';
 
@@ -418,6 +420,12 @@ export type ChapterNewData = ChapterNewDataT;
  * the WS `notice` frame carries the same payload).
  */
 export type JobFailedData = JobFailedDataT;
+
+/** `health.degraded` payload — one per scheduler-stall / database episode. */
+export type HealthDegradedData = HealthDegradedDataT;
+
+/** `health.recovered` payload — the episode's one closing event. */
+export type HealthRecoveredData = HealthRecoveredDataT;
 
 /** `webhook.test` payload — the sample event the test-send action ships. */
 export type WebhookTestData = WebhookTestDataT;

@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { JOB_FAILED_WINDOWS_SETTING } from '../../src/webhook/headless.js';
 import { WEBHOOK_PARKED_SETTING } from '../../src/webhook/delivery.js';
+import { FAILURE_DIGEST_WINDOWS_SETTING } from '../../src/webhook/digest.js';
+import { HEALTH_EPISODES_SETTING } from '../../src/webhook/health.js';
 
 const repoRoot: string = fileURLToPath(new URL('../../../', import.meta.url));
 const runbook: string = readFileSync(join(repoRoot, 'docs', 'runbook.md'), 'utf8');
@@ -28,6 +30,9 @@ describe('runbook § What is in the data dir', () => {
     expect(row).toContain(`\`${JOB_FAILED_WINDOWS_SETTING}\``);
     // [proxy-blame] the webhook deliveries held for a dead proxy, too
     expect(row).toContain(`\`${WEBHOOK_PARKED_SETTING}\``);
+    // story 72: the failure.digest windows and the open health episodes
+    expect(row).toContain(`\`${FAILURE_DIGEST_WINDOWS_SETTING}\``);
+    expect(row).toContain(`\`${HEALTH_EPISODES_SETTING}\``);
     expect(row).toContain('job.failed');
     expect(row).toMatch(/re-arms/);
     // The code clears the stored window before it emits: at most once, never "exactly once".
