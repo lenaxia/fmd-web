@@ -260,7 +260,15 @@ interface PageCase {
   /** The tab title's page part ("<page> · FMD Web"); defaults to `h1`. */
   readonly tab?: string;
   readonly ready: (page: Page) => Promise<void>;
+  /**
+   * Non-text state indicators on the page (WCAG 1.4.11, 3:1), which axe
+   * does not measure: each is checked at rest and hovered.
+   */
+  readonly nonText?: readonly { readonly name: string; readonly selector: string }[];
 }
+
+/** The site picker's pressed "preferred" toggle (the fixture prefers SITE_ID and DeadSite). */
+const PREFERRED_STAR = `[data-testid="prefer-toggle-${SITE_ID}"][aria-pressed="true"]`;
 
 const PAGES: readonly PageCase[] = [
   {
@@ -301,7 +309,10 @@ const PAGES: readonly PageCase[] = [
     h1: 'Browse sites',
     ready: async (page): Promise<void> => {
       await expect(page.getByText('FixtureSite').first()).toBeVisible();
+      await expect(page.locator(PREFERRED_STAR).first()).toBeVisible();
     },
+    // v0.7.0 audit GAP 11: the pressed star measured 2.05:1 in light.
+    nonText: [{ name: 'pressed "preferred site" star', selector: PREFERRED_STAR }],
   },
   {
     name: 'site entries',
@@ -452,6 +463,46 @@ async function overflowReport(page: Page, viewportWidth: number): Promise<{ scro
   }, viewportWidth);
 }
 
+/**
+ * Contrast of an element's `color` against what is painted behind it:
+ * every ancestor's background composited bottom-up onto white (the
+ * canvas does the color-space conversion and alpha blending, so oklch
+ * tokens and `/NN` tints resolve exactly as the browser paints them).
+ */
+async function nonTextContrast(page: Page, selector: string): Promise<number> {
+  return await page.locator(selector).first().evaluate((el: Element): number => {
+    const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    if (ctx === null) {
+      throw new Error('no 2d canvas');
+    }
+    const paint = (colors: readonly string[]): [number, number, number] => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, 1, 1);
+      for (const c of colors) {
+        ctx.fillStyle = c;
+        ctx.fillRect(0, 0, 1, 1);
+      }
+      const d = ctx.getImageData(0, 0, 1, 1).data;
+      return [d[0] ?? 0, d[1] ?? 0, d[2] ?? 0];
+    };
+    const layers: string[] = [];
+    for (let node: Element | null = el; node !== null; node = node.parentElement) {
+      layers.unshift(window.getComputedStyle(node).backgroundColor);
+    }
+    const lum = (rgb: readonly number[]): number => {
+      const [r = 0, g = 0, b = 0] = rgb.map((v): number => {
+        const s = v / 255;
+        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const bg = lum(paint(layers));
+    const fg = lum(paint([...layers, window.getComputedStyle(el).color]));
+    return (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05);
+  });
+}
+
 /** Every page fact is reported, not just the first one that fails. */
 const check = expect.configure({ soft: true, timeout: 3_000 });
 
@@ -491,6 +542,14 @@ for (const theme of ['dark', 'light'] as const) {
 
           const blocking = await axeBlocking(page);
           check(blocking, `${at}: axe serious/critical violations`).toEqual([]);
+
+          for (const indicator of pageCase.nonText ?? []) {
+            check(await nonTextContrast(page, indicator.selector), `${at}: ${indicator.name} (WCAG 1.4.11)`).toBeGreaterThanOrEqual(3);
+            await page.locator(indicator.selector).first().hover();
+            await page.waitForTimeout(200);
+            check(await nonTextContrast(page, indicator.selector), `${at}: ${indicator.name}, hovered (WCAG 1.4.11)`).toBeGreaterThanOrEqual(3);
+            await page.mouse.move(0, 0);
+          }
 
           // Skip link: the FIRST tab stop, visible when focused, and it
           // moves focus into <main> without touching the hash route.

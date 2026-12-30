@@ -342,7 +342,10 @@ these headers **from the real request** and never passes a client's:
   (`GET http://fmd.example.com/… HTTP/1.1`) nginx picks the server block
   by the request-line host, while `$http_host` is the client's raw
   `Host` header, which can name another application. `$host` has no
-  port: on a non-default port use `$host:$server_port`.
+  port: use `$host:$server_port` only when nginx itself listens on the
+  public non-default port. Behind a TLS edge on another port, use plain
+  `$host` (or `$host:<the edge's port>`): `$server_port` is nginx's own
+  listen port, not the one the browser sees.
 
 **A proxy or CDN in front of this one** (it terminates TLS and forwards
 to Caddy): keep the `X-Forwarded-Host` line, and trust only that edge's

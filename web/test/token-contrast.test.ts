@@ -394,6 +394,45 @@ describe('token contrast (WCAG AA 4.5:1) — every text/background pair, both th
   });
 });
 
+/**
+ * Non-text state indicators (WCAG 1.4.11, 3:1; v0.7.0 audit GAP 11): an
+ * icon whose COLOR shows a state must reach 3:1 on every surface it sits
+ * on, hover fill included, in both themes. axe does not measure icons, so
+ * this gate reads the class straight from the source. The case: the site
+ * picker's pressed "preferred" star, `text-amber-500`, 2.05:1 on the light
+ * canvas. Its color must be a token, so both themes are pinned here.
+ */
+const NON_TEXT = 3;
+
+const STATE_ICONS: readonly { readonly name: string; readonly file: string; readonly className: RegExp }[] = [
+  { name: 'pressed "preferred site" star', file: 'components/SiteRow.tsx', className: /isPreferred === true \? 'text-([a-z]+(?:-[a-z0-9]+)*)'/ },
+];
+
+describe('non-text state indicators (WCAG 1.4.11 3:1) — both themes', (): void => {
+  for (const icon of STATE_ICONS) {
+    const source = readFileSync(join(webRoot, 'src', icon.file), 'utf8');
+    const color = icon.className.exec(source)?.[1] ?? '';
+
+    it(`${icon.name}: its color is a theme token, read from ${icon.file}`, (): void => {
+      expect(color, `${icon.file}: no class matched ${String(icon.className)}`).not.toBe('');
+      expect(THEMES.dark.has(color) && THEMES.light.has(color), `text-${color} is not a token in both themes`).toBe(true);
+    });
+
+    for (const theme of ['dark', 'light'] as const) {
+      it(`${theme}: ${icon.name} reaches 3:1 on every surface`, (): void => {
+        const failing = SURFACES.map((bg): string => `text-${color} on ${bg} = ${measure(theme, { fg: color, bg }).toFixed(2)}`).filter(
+          (line): boolean => Number(line.split(' = ')[1]) < NON_TEXT,
+        );
+        expect(failing).toEqual([]);
+      });
+    }
+  }
+
+  it('the measurement reproduces the review: light amber-500 on the canvas = 2.05:1', (): void => {
+    expect(measure('light', { fg: 'amber-500', bg: 'background' })).toBeCloseTo(2.05, 2);
+  });
+});
+
 /** opacity-NN utilities on text-bearing elements in web/src (vendored ui/ excluded). */
 function opacityDims(): { file: string; line: number; alpha: number }[] {
   const srcRoot = join(webRoot, 'src');

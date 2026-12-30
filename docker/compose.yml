@@ -57,14 +57,14 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    # Release tagging: FMD_WEB_IMAGE_TAG=v0.6.0 docker compose build app
+    # Release tagging: FMD_WEB_IMAGE_TAG=v0.7.0 docker compose build app
     # names the release image; default stays `local` (e2e asserts it).
     # The version LABEL comes from the FMD_WEB_VERSION build arg
     # (docker/Dockerfile; the release workflow passes it, verified
     # against the root package.json version).
     # Published-image installs override the name too — see the README
     # install section: FMD_WEB_IMAGE=ghcr.io/lenaxia/fmd-web
-    # FMD_WEB_IMAGE_TAG=v0.6.0 docker compose -f docker/compose.yml pull app
+    # FMD_WEB_IMAGE_TAG=v0.7.0 docker compose -f docker/compose.yml pull app
     # (then `up -d --no-build`).
     image: ${FMD_WEB_IMAGE:-fmd-web}:${FMD_WEB_IMAGE_TAG:-local}
     init: true

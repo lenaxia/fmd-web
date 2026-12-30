@@ -156,6 +156,21 @@ describe('static: no SSO recipe forwards client-set X-Forwarded-* to the auth se
       }
     }
   });
+
+  // PR #48 review (optional): the check above reads only the locations that
+  // proxy_pass to the auth server. A sign-in redirect (`rd=$scheme://$http_host…`
+  // in a named location) or the app location sits outside them, so scan
+  // every SSO nginx block whole.
+  it('no docs SSO nginx block uses $http_host anywhere (sign-in redirects and app locations included)', (): void => {
+    const blocks = docBlocks('nginx');
+    expect(blocks.some((b): boolean => b.includes('@goauthentik_proxy_signin'))).toBe(true);
+    for (const b of blocks) {
+      const hits = b
+        .split('\n')
+        .filter((l): boolean => !l.trim().startsWith('#') && l.includes('$http_host'));
+      expect(hits).toEqual([]);
+    }
+  });
 });
 
 // ── live legs ───────────────────────────────────────────────────────────
