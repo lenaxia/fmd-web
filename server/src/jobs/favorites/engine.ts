@@ -36,13 +36,13 @@ import {
   splitTextLines,
 } from '../library/merge.js';
 import type { FavoritePriorSite, FavoriteRow, LibraryStore } from '../library/store.js';
-
-/** [transfer-seed] How many earlier sites a favorite remembers. */
-const MAX_PRIOR_SITES = 20;
 import type { HostPacerPort } from '../host-pacing.js';
 import { doCheck } from './do-check.js';
 import { missingChapters, newChapters } from './diff.js';
 import { matchDownloadedChapters, titleOfLibraryFileName } from './transfer-match.js';
+
+/** [transfer-seed] How many earlier sites a favorite remembers. */
+const MAX_PRIOR_SITES = 20;
 
 /**
  * [check-failure] The cause of a failed favorites check: the

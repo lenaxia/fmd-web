@@ -89,6 +89,20 @@ describe('getImageStreamExt (ImgInfos.pas GetImageStreamExt)', () => {
     expect(getImageStreamExt(bytes([0xff, 0xd8, 0, 0], 'ftypavif'))).toBe('jpg');
   });
 
+  it('reads the brands of an ftyp box with size 0 (to end of stream) or 1 (64-bit largesize) (story 61)', () => {
+    // size 0: the compatible brands run to the end of the stream
+    expect(getImageStreamExt(bytes([0, 0, 0, 0], 'ftypmif1', [0, 0, 0, 0], 'mif1avif'))).toBe('avif');
+    // size 1: largesize (here 32) sits at 8..15, the major brand at 16
+    const large = (major: string, compat: string): Uint8Array =>
+      bytes([0, 0, 0, 1], 'ftyp', [0, 0, 0, 0, 0, 0, 0, 0x20], major, [0, 0, 0, 0], compat);
+    expect(getImageStreamExt(large('avif', 'mif1miaf'))).toBe('avif');
+    expect(getImageStreamExt(large('mif1', 'miafavis'))).toBe('avif');
+    expect(getImageStreamExt(large('heic', 'mif1heic'))).toBe('');
+    // a brand past a largesize box end is not read
+    const short = bytes([0, 0, 0, 1], 'ftyp', [0, 0, 0, 0, 0, 0, 0, 0x18], 'mif1', [0, 0, 0, 0], 'avif');
+    expect(getImageStreamExt(short)).toBe('');
+  });
+
   it('first match wins in registration order', () => {
     // 'BM' after a JPEG SOI is still a JPEG (jpg is checked first)
     expect(getImageStreamExt(bytes([0xff, 0xd8], 'BM'))).toBe('jpg');

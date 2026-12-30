@@ -78,7 +78,8 @@ built after 0.4.4 and `docker/compose.yml` default it to `*` (any
 public host; private/link-local targets stay refused — IP literals and
 hostnames that resolve to them, also for URLs handed to the FlareSolverr
 sidecar — covers stay
-bound to their module's domain); older tags need the `-e` above. Narrow
+bound to their module: its domain, or a cover url the module itself
+returned); older tags need the `-e` above. Narrow
 it to a csv of site hosts (`-e FMD_HTTP_ALLOW_HOSTS=mangapill.com,…`)
 to pin egress — a site's off-domain image CDN then needs its own entry.
 

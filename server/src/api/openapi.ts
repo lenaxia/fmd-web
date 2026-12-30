@@ -904,7 +904,10 @@ const OPERATIONS: readonly RouteOperation[] = [
       'Streams one cover image for the ADDRESSED module: the url a module GetInfo returned ' +
       '(e.g. `http://fmcdn.mfcdn.net/store/manga/…/cover.jpg?token=…&ttl=…`) is validated against ' +
       "that module's permitted hosts (RootURL host + its registrable domain + a curated known " +
-      'image-CDN allowance — foreign or malformed urls are 400, this is never an open proxy), then ' +
+      'image-CDN allowance), or must be a cover url that module itself returned (from a GetInfo ' +
+      'since boot, or stored on a favorite; matched by exact token-free url, never by host — ' +
+      'MangaPill covers live on another domain). Foreign or malformed urls are 400; this is never ' +
+      'an open proxy. The url is then ' +
       'fetched with the module HTTP posture (engine User-Agent, AcceptImage, Referer = module ' +
       'RootURL for hotlink-checked CDNs; http:// urls try https first with a deliberate http ' +
       'fallback for https-less origins) and the upstream image/* bytes are served with the upstream ' +

@@ -350,7 +350,10 @@ Frames: `{type:"event", id, job, epoch, replay?}` job snapshots,
 `{type:"notice", id, notice:{event, data}, epoch, replay?}` operator notices
 (`chapter.new` / `job.failed` — the webhook payloads, see Webhook below),
 `{type:"gap", fromId, toId}` after a slow-consumer drop, `{type:"resync"}` when
-your cursor cannot be reconstructed — refetch state over REST. **Reconnect/
+your cursor cannot be reconstructed — refetch state over REST. Frames are
+additive like the webhook payloads: a later version may add fields to any
+frame or job snapshot, and new frame `type`s, so ignore what you do not know.
+**Reconnect/
 backfill**: on reconnect send
 `{"type":"hello","lastEventId":"<last seen id>","epoch":"<that frame's epoch>"}`
 — the hub replays EXACTLY the missing tail (bounded ring: 1000 events / 15 min

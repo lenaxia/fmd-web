@@ -31,6 +31,7 @@ import { buildApp } from '../../src/api/app.js';
 import { createDefaultServices, type ApiServices } from '../../src/main.js';
 import {
   CoverProxyService,
+  CoverVouchers,
   coverCacheKey,
   coverMaxAgeSeconds,
   permittedCoverHostSuffixes,
@@ -495,5 +496,49 @@ describe('cover proxy unit seams', (): void => {
     const permitted = permittedCoverHostSuffixes('https://fanfox.net');
     expect(permitted).toContain('mfcdn.net');
     expect(permitted).toContain('fanfox.net');
+  });
+
+  it('CoverVouchers binds a url to its module, ignores tokens, and drops the oldest past its bound (story 61)', (): void => {
+    const vouchers = new CoverVouchers(2);
+    const cover = 'https://cdn.readdetectiveconan.com/file/mangapill/i/2.webp?h=0197';
+    vouchers.vouch(MODULE_ID, cover);
+    vouchers.vouch(MODULE_ID, '');
+    vouchers.vouch(MODULE_ID, 'javascript:alert(1)');
+    expect(vouchers.has(MODULE_ID, cover)).toBe(true);
+    expect(vouchers.has(MODULE_ID.toUpperCase(), cover)).toBe(true);
+    expect(vouchers.has('b'.repeat(32), cover)).toBe(false);
+    expect(vouchers.has(MODULE_ID, 'https://cdn.readdetectiveconan.com/file/mangapill/i/3.webp?h=0197')).toBe(false);
+    const tokened = 'https://cdn.example/c.jpg?token=a&ttl=1';
+    vouchers.vouch(MODULE_ID, tokened);
+    expect(vouchers.has(MODULE_ID, 'https://cdn.example/c.jpg?token=b&ttl=2')).toBe(true);
+    vouchers.vouch(MODULE_ID, 'https://cdn.example/third.jpg');
+    expect(vouchers.has(MODULE_ID, cover)).toBe(false);
+    expect(vouchers.has(MODULE_ID, tokened)).toBe(true);
+  });
+
+  it('a MangaPill-shaped off-domain cover is fetched once the module returned it, with Referer = RootURL (story 61)', async (): Promise<void> => {
+    const modules = new InMemoryModuleService([makeRegistration({ id: MODULE_ID, rootURL: 'https://mangapill.com' })]);
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fmd-cover-vouch-'));
+    tmpDirs.push(cacheDir);
+    const seen: { url: string; referer: string | undefined }[] = [];
+    const vouchers = new CoverVouchers();
+    const covers = new CoverProxyService(modules, {
+      cacheDir,
+      allowedHosts: ['*'],
+      vouchers,
+      fetchImpl: (async (input: string, init?: { headers?: Record<string, string> }) => {
+        seen.push({ url: String(input), referer: init?.headers?.['Referer'] });
+        return new Response(PNG_BYTES, { status: 200, headers: { 'content-type': 'image/webp' } });
+      }) as unknown as NonNullable<ConstructorParameters<typeof CoverProxyService>[1]['fetchImpl']>,
+    });
+    const cover = 'https://cdn.readdetectiveconan.com/file/mangapill/i/2.webp?h=0197';
+    await expect(covers.get(MODULE_ID, cover)).rejects.toMatchObject({ status: 400 });
+    expect(seen).toEqual([]);
+    vouchers.vouch(MODULE_ID, cover);
+    const served = await covers.get(MODULE_ID, cover);
+    expect(served.contentType).toBe('image/webp');
+    // The CDN 403s without the site Referer (checked live, 2026-12-30).
+    expect(seen).toEqual([{ url: cover, referer: 'https://mangapill.com' }]);
+    await expect(covers.get(MODULE_ID, 'https://evil.example/x.png')).rejects.toMatchObject({ status: 400 });
   });
 });

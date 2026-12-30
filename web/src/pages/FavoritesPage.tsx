@@ -13,7 +13,7 @@
  * Design-system retrofit: PageHeader + ListPanel + EntryRow rows with
  * token-styled controls; testids, aria-labels and texts stable.
  */
-import { useMemo, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, CircleAlert, MoreVertical, RefreshCw, RotateCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -212,6 +212,20 @@ function FavoriteListRow(props: {
   const { favorite, website } = props;
   const update = useUpdateFavorite();
   const [renameDraft, setRenameDraft] = useState(favorite.title ?? favorite.url);
+  // Leaving the inline rename unmounts the field (and Save / Cancel) and
+  // mounts the actions trigger back: focus that fell to <body> returns to
+  // that trigger (WCAG 2.4.3; story 61, PR #40 review).
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const wasRenaming = useRef(props.renaming);
+  useEffect((): void => {
+    if (wasRenaming.current && !props.renaming) {
+      const active = document.activeElement;
+      if (active === null || active === document.body) {
+        actionsRef.current?.querySelector('button')?.focus();
+      }
+    }
+    wasRenaming.current = props.renaming;
+  }, [props.renaming]);
 
   const label = favorite.title ?? favorite.url;
   const pending = props.pending || update.isPending;
@@ -319,7 +333,7 @@ function FavoriteListRow(props: {
   // auto-download, download all new, rename, transfer, save-to,
   // enable/disable, view info, delete) lives behind the single kebab.
   const actionsCell = props.renaming ? null : (
-    <div className="favorite-actions flex shrink-0 items-center justify-end md:justify-self-end">
+    <div ref={actionsRef} className="favorite-actions flex shrink-0 items-center justify-end md:justify-self-end">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button

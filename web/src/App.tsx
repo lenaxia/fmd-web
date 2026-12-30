@@ -125,7 +125,8 @@ function Nav(props: { current: RouteName }): ReactElement {
               {tab.name === 'attention' && attentionCount > 0 ? (
                 <span
                   data-testid="nav-attention-badge"
-                  aria-label={`${badgeLabel(attentionCount)} failed downloads need attention`}
+                  // Failed downloads AND failing favorite checks (story 61).
+                  aria-label={`${badgeLabel(attentionCount)} need attention`}
                   className="inline-flex min-w-5 items-center justify-center rounded-full bg-destructive px-1.5 py-0.5 text-[11px] leading-none font-semibold text-destructive-foreground"
                 >
                   {badgeLabel(attentionCount)}

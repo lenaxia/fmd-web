@@ -53,13 +53,13 @@ function inboxEntry(n: number): Record<string, unknown> {
 const json = (body: unknown, status = 200): { status: number; body: unknown } => ({ status, body });
 
 describe('Attention badge (D-07: the badge-driven hop exists)', (): void => {
-  function shellRoutes(failedTotal: number): MockRoute[] {
+  function shellRoutes(failedTotal: number, checkFailures: readonly object[] = []): MockRoute[] {
     return [
       { method: 'GET', match: (url): boolean => url.pathname === '/readyz', respond: () => json({ ready: true }) },
       {
         method: 'GET',
         match: (url): boolean => url.pathname === '/api/triage',
-        respond: () => json({ groups: [], failedTotal, generatedAt: NOW }),
+        respond: () => json({ groups: [], failedTotal, checkFailures, generatedAt: NOW }),
       },
     ];
   }
@@ -69,12 +69,30 @@ describe('Attention badge (D-07: the badge-driven hop exists)', (): void => {
     renderWithProviders(<App />, { fetch, hash: '#/inbox' });
     const badge = await screen.findByTestId('nav-attention-badge');
     expect(badge).toHaveTextContent('6');
-    expect(badge).toHaveAttribute('aria-label', '6 failed downloads need attention');
+    expect(badge).toHaveAttribute('aria-label', '6 need attention');
     expect(screen.getByTestId('bottom-nav-attention-badge')).toHaveTextContent('6');
     // Label-in-name (WCAG 2.5.3): the count is hidden text after the
     // visible label, so the name still starts with "Attention".
     expect(screen.getByTestId('bottom-nav-attention')).toHaveAccessibleName('Attention (6 need attention)');
     expect(screen.getByTestId('bottom-nav-attention')).not.toHaveAttribute('aria-label');
+  });
+
+  it('a failing favorite check counts without being called a failed download (story 61, PR #38 review)', async (): Promise<void> => {
+    const checkFailure = {
+      favoriteId: FAV.id,
+      title: 'One Piece',
+      moduleId: SITE,
+      siteName: 'MangaKakalot',
+      failedAt: NOW,
+      cause: 'proxy',
+      error: 'proxy request failed',
+      lastCheck: NOW,
+    };
+    const { fetch } = mockFetch(shellRoutes(0, [checkFailure]));
+    renderWithProviders(<App />, { fetch, hash: '#/inbox' });
+    const badge = await screen.findByTestId('nav-attention-badge');
+    expect(badge).toHaveTextContent('1');
+    expect(badge).toHaveAttribute('aria-label', '1 need attention');
   });
 
   it('no failures → no badge', async (): Promise<void> => {

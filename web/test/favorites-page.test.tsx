@@ -409,6 +409,49 @@ describe('FavoritesPage row menu (pmFavorites parity)', (): void => {
     expect(put).toBeDefined();
   });
 
+  it('leaving the inline rename (Esc, Cancel or Save) puts focus back on the row\'s actions button (story 61)', async (): Promise<void> => {
+    const state = favoritesState([favoriteFixture()]);
+    const { fetch } = mockFetch([
+      listRoute(state),
+      {
+        method: 'PUT',
+        match: (url): boolean => url.pathname === `/api/favorites/${ENC_ID}`,
+        respond: (_url, body): { body: object } => {
+          const patch = body as { title?: string };
+          state.state = [favoriteFixture({ title: patch.title ?? 'Fixture Favorite' })];
+          return { body: { favorite: state.state[0] } };
+        },
+      },
+    ]);
+    renderWithProviders(<FavoritesPage />, { fetch });
+
+    await openRowMenu();
+    await userEvent.click(screen.getByTestId(`favorite-menu-rename-${FAV_ID}`));
+    await waitFor((): void => {
+      expect(screen.getByTestId(`favorite-rename-input-${FAV_ID}`)).toHaveFocus();
+    });
+    await userEvent.keyboard('{Escape}');
+    await waitFor((): void => {
+      expect(screen.getByTestId(`favorite-menu-${FAV_ID}`)).toHaveFocus();
+    });
+
+    await openRowMenu();
+    await userEvent.click(screen.getByTestId(`favorite-menu-rename-${FAV_ID}`));
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor((): void => {
+      expect(screen.getByTestId(`favorite-menu-${FAV_ID}`)).toHaveFocus();
+    });
+
+    await openRowMenu();
+    await userEvent.click(screen.getByTestId(`favorite-menu-rename-${FAV_ID}`));
+    const input = screen.getByTestId(`favorite-rename-input-${FAV_ID}`);
+    await userEvent.clear(input);
+    await userEvent.type(input, 'Renamed{Enter}');
+    await waitFor((): void => {
+      expect(screen.getByTestId(`favorite-menu-${FAV_ID}`)).toHaveFocus();
+    });
+  });
+
   it('Change save-to opens the dialog and PUTs the directory', async (): Promise<void> => {
     const state = favoritesState([favoriteFixture()]);
     const { fetch, requests } = mockFetch([
