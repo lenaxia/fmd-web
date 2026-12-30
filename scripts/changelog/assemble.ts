@@ -17,13 +17,23 @@
  *     section's preamble, above the groups.
  *     Idempotent: once [X.Y.Z] exists and no fragment is left, a re-run
  *     changes nothing and exits 0. Fragments left while [X.Y.Z] already
- *     exists is an error (a released section is never appended to).
+ *     exists is an error (use --into for a release candidate's section).
+ *   npm run changelog:assemble -- --into X.Y.Z [--date YYYY-MM-DD]
+ *     Release-candidate fixes: after vX.Y.Z-rcN is tagged, the fixes that
+ *     land before the next rc / the final tag carry fragments as usual;
+ *     this appends them to the EXISTING dated [X.Y.Z] section, each at
+ *     the end of its type's group (a missing group is created in the
+ *     fixed order), and deletes them. --date re-dates the header.
+ *     Idempotent: no fragment left = no change, exit 0. The changelog
+ *     gate accepts this only while an rc tag of X.Y.Z exists and vX.Y.Z
+ *     does not.
  *   npm run changelog:assemble -- --check
  *     CI: every file under changes/unreleased/ must be a valid fragment.
  *     Writes nothing.
  *   npm run changelog:assemble -- --check --version X.Y.Z --date YYYY-MM-DD
  *     Release preflight: also exit 1 unless CHANGELOG.md is already
  *     assembled for X.Y.Z (no fragment left, the section exists).
+ *     `--check --into X.Y.Z` is the same check for the rc flow.
  *
  * Fragment format (front matter, then the entry text):
  *
@@ -41,7 +51,7 @@
  * GitHub Release body, so the release lane is unchanged.
  */
 
-import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -145,6 +155,10 @@ export function readFragments(dir: string): Fragment[] {
   const errors: string[] = [];
   const fragments: Fragment[] = [];
   for (const name of names.filter((n) => !NON_FRAGMENT_FILES.has(n)).sort(compareNames)) {
+    if (statSync(join(dir, name)).isDirectory()) {
+      errors.push(`${FRAGMENT_DIR}/${name}: a directory — fragments are files directly in ${FRAGMENT_DIR}/`);
+      continue;
+    }
     try {
       fragments.push(parseFragment(name, readFileSync(join(dir, name), 'utf8')));
     } catch (err) {
@@ -241,7 +255,7 @@ export function assemble(input: AssembleInput): AssembleResult {
       };
     }
     throw new FragmentError(
-      `CHANGELOG.md already has a [${version}] section but ${fragments.length} fragment(s) are left in ${FRAGMENT_DIR}/ — a released section is never appended to; use the next version`,
+      `CHANGELOG.md already has a [${version}] section but ${fragments.length} fragment(s) are left in ${FRAGMENT_DIR}/ — use --into ${version} to append to a release candidate's section, or the next version`,
     );
   }
   const unreleased = lines.findIndex((line) => /^## \[Unreleased\]\s*$/.test(line));
@@ -277,12 +291,129 @@ export function assemble(input: AssembleInput): AssembleResult {
   };
 }
 
+export interface AssembleIntoInput {
+  readonly changelog: string;
+  readonly fragments: readonly Fragment[];
+  readonly version: string;
+  /** Re-date the section header (omit = keep its date). */
+  readonly date?: string;
+}
+
+/** Line range [start, end) of the `## [version]` section, or undefined. */
+export function sectionRange(
+  lines: readonly string[],
+  version: string,
+): { readonly start: number; readonly end: number } | undefined {
+  const sectionRe = new RegExp(`^## \\[${escapeRegExp(version)}\\]`);
+  const start = lines.findIndex((line) => sectionRe.test(line));
+  if (start === -1) {
+    return undefined;
+  }
+  const next = lines.findIndex((line, i) => i > start && /^## /.test(line));
+  return { start, end: next === -1 ? lines.length : next };
+}
+
+/** `## [X.Y.Z] — YYYY-MM-DD` → the date (undefined when not in that form). */
+export function sectionDate(header: string): string | undefined {
+  return /^## \[[^\]]+\] — (\d{4}-\d{2}-\d{2})\s*$/.exec(header)?.[1];
+}
+
+/**
+ * The part of a section body above its first type group (`### Added`, …):
+ * the release summary that assembly carries over from [Unreleased].
+ */
+export function sectionPreamble(section: string): string {
+  const headings = new Set(Object.values(TYPE_HEADINGS).map((h) => `### ${h}`));
+  const lines = section.replace(/\r\n/g, '\n').split('\n').slice(1);
+  const first = lines.findIndex((line) => headings.has(line.trimEnd()));
+  return (first === -1 ? lines : lines.slice(0, first)).join('\n').replace(/^\s+|\s+$/g, '');
+}
+
+/**
+ * Release-candidate flow: append fragments to the EXISTING [version]
+ * section, each at the end of its type's group; a missing group is
+ * inserted before the first later group in the fixed order (else at the
+ * end of the section). Everything outside the section is untouched.
+ */
+export function assembleInto(input: AssembleIntoInput): AssembleResult {
+  const { version, date, fragments } = input;
+  if (!VERSION_RE.test(version)) {
+    throw new FragmentError(`--into must be X.Y.Z[-pre] without a 'v', got: ${version}`);
+  }
+  if (date !== undefined && !isValidDate(date)) {
+    throw new FragmentError(`--date must be a real YYYY-MM-DD date, got: ${date}`);
+  }
+  const lines = input.changelog.replace(/\r\n/g, '\n').split('\n');
+  const range = sectionRange(lines, version);
+  if (range === undefined) {
+    throw new FragmentError(
+      `CHANGELOG.md has no [${version}] section to append to — release prep creates it with --version ${version} --date YYYY-MM-DD`,
+    );
+  }
+  if (fragments.length === 0) {
+    return {
+      kind: 'unchanged',
+      reason: `no fragment left in ${FRAGMENT_DIR}/: [${version}] is up to date`,
+    };
+  }
+  const header =
+    date === undefined ? (lines[range.start] as string) : `## [${version}] — ${date}`;
+  const body = lines.slice(range.start + 1, range.end);
+  // Split the body into a preamble and `### ` blocks (heading + content).
+  const preamble: string[] = [];
+  const blocks: { heading: string; content: string[] }[] = [];
+  for (const line of body) {
+    if (/^### /.test(line)) {
+      blocks.push({ heading: line.trimEnd(), content: [] });
+    } else if (blocks.length === 0) {
+      preamble.push(line);
+    } else {
+      (blocks[blocks.length - 1] as { content: string[] }).content.push(line);
+    }
+  }
+  const trim = (part: readonly string[]): string => part.join('\n').replace(/^\s+|\s+$/g, '');
+  const order = (heading: string): number =>
+    FRAGMENT_TYPES.findIndex((t) => `### ${TYPE_HEADINGS[t]}` === heading);
+  for (const type of FRAGMENT_TYPES) {
+    const entries = fragments
+      .filter((f) => f.type === type)
+      .sort((a, b) => compareNames(a.name, b.name))
+      .map((f) => renderEntry(f.text));
+    if (entries.length === 0) {
+      continue;
+    }
+    const heading = `### ${TYPE_HEADINGS[type]}`;
+    const block = blocks.find((b) => b.heading === heading);
+    if (block !== undefined) {
+      block.content = [trim(block.content), ...entries].filter((p) => p !== '').join('\n\n').split('\n');
+      continue;
+    }
+    const rank = order(heading);
+    const at = blocks.findIndex((b) => order(b.heading) > rank);
+    const fresh = { heading, content: entries.join('\n\n').split('\n') };
+    blocks.splice(at === -1 ? blocks.length : at, 0, fresh);
+  }
+  const parts = [trim(preamble), ...blocks.map((b) => [b.heading, trim(b.content)].filter((p) => p !== '').join('\n\n'))];
+  const section = [header, ...parts.filter((p) => p !== '')].join('\n\n');
+  const tail = lines.slice(range.end).join('\n');
+  const changelog = [
+    ...lines.slice(0, range.start),
+    section,
+    ...(tail === '' ? [] : ['', tail]),
+  ].join('\n');
+  return {
+    kind: 'assembled',
+    changelog: changelog.endsWith('\n') ? changelog : `${changelog}\n`,
+    section,
+  };
+}
+
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 function usage(message: string): never {
   console.error(`changelog:assemble: ${message}`);
   console.error(
-    'usage: changelog:assemble [--check] [--version X.Y.Z --date YYYY-MM-DD] [--root <dir>]',
+    'usage: changelog:assemble [--check] [--version X.Y.Z --date YYYY-MM-DD | --into X.Y.Z [--date YYYY-MM-DD]] [--root <dir>]',
   );
   process.exit(2);
 }
@@ -291,6 +422,7 @@ function main(): void {
   const args = process.argv.slice(2);
   let check = false;
   let version: string | undefined;
+  let into: string | undefined;
   let date: string | undefined;
   let root = REPO_ROOT;
   for (let i = 0; i < args.length; i++) {
@@ -298,8 +430,12 @@ function main(): void {
     const value = args[i + 1];
     if (arg === '--check') {
       check = true;
-    } else if ((arg === '--version' || arg === '--date' || arg === '--root') && value !== undefined) {
+    } else if (
+      (arg === '--version' || arg === '--into' || arg === '--date' || arg === '--root') &&
+      value !== undefined
+    ) {
       if (arg === '--version') version = value;
+      else if (arg === '--into') into = value;
       else if (arg === '--date') date = value;
       else root = value;
       i += 1;
@@ -307,33 +443,45 @@ function main(): void {
       usage(`unknown or incomplete argument: ${arg}`);
     }
   }
-  if ((version === undefined) !== (date === undefined)) {
-    usage('--version and --date go together');
+  if (version !== undefined && into !== undefined) {
+    usage('--version and --into are exclusive');
   }
-  if (!check && version === undefined) {
-    usage('--version and --date are required (or --check)');
+  if (version !== undefined && date === undefined) {
+    usage('--version needs --date');
+  }
+  if (version === undefined && into === undefined && date !== undefined) {
+    usage('--date needs --version or --into');
+  }
+  if (!check && version === undefined && into === undefined) {
+    usage('--version X.Y.Z --date YYYY-MM-DD or --into X.Y.Z is required (or --check)');
   }
   const fragmentDir = join(root, FRAGMENT_DIR);
   const changelogPath = join(root, 'CHANGELOG.md');
   try {
     const fragments = readFragments(fragmentDir);
-    if (version === undefined || date === undefined) {
+    const changelog = readFileSync(changelogPath, 'utf8');
+    let result: AssembleResult;
+    let target: string;
+    let rerun: string;
+    if (version !== undefined && date !== undefined) {
+      result = assemble({ changelog, fragments, version, date });
+      target = version;
+      rerun = `--version ${version} --date ${date}`;
+    } else if (into !== undefined) {
+      result = assembleInto({ changelog, fragments, version: into, ...(date === undefined ? {} : { date }) });
+      target = into;
+      rerun = `--into ${into}`;
+    } else {
       console.log(`changelog:assemble: ${fragments.length} valid fragment(s) in ${FRAGMENT_DIR}/`);
       return;
     }
-    const result = assemble({
-      changelog: readFileSync(changelogPath, 'utf8'),
-      fragments,
-      version,
-      date,
-    });
     if (result.kind === 'unchanged') {
       console.log(`changelog:assemble: ${result.reason}`);
       return;
     }
     if (check) {
       console.error(
-        `changelog:assemble: CHANGELOG.md is not assembled for ${version}: ${fragments.length} fragment(s) left — run npm run changelog:assemble -- --version ${version} --date ${date}`,
+        `changelog:assemble: CHANGELOG.md is not assembled for ${target}: ${fragments.length} fragment(s) left — run npm run changelog:assemble -- ${rerun}`,
       );
       process.exit(1);
     }
@@ -342,7 +490,7 @@ function main(): void {
       rmSync(join(fragmentDir, fragment.name));
     }
     console.log(
-      `changelog:assemble: [${version}] — ${date}: ${fragments.length} fragment(s) moved into CHANGELOG.md and deleted`,
+      `changelog:assemble: [${target}]: ${fragments.length} fragment(s) moved into CHANGELOG.md and deleted`,
     );
   } catch (err) {
     if (err instanceof FragmentError) {

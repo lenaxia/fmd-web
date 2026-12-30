@@ -38,9 +38,15 @@ The `changelog` workflow (`.github/workflows/changelog.yml`,
   `web/index.html`, `web/vite.config.ts`, `contract/` (not its tests),
   `corpus/harvester`, `corpus/runner`, `docker/`, and any
   `package.json` or `package-lock.json`.
-- Only a release-prep PR may change `CHANGELOG.md`. A release-prep PR
-  is one that changes the root `package.json` `version`. The
-  `changelog: none` opt-out does not lift this rule.
+- `CHANGELOG.md` and the root `package.json` `version` change only in
+  two kinds of PR: release prep (`changelog:assemble --version`) and,
+  while a release candidate is out, rc assembly
+  (`changelog:assemble --into`). The gate re-runs the assembler and
+  requires an exact match. The `changelog: none` opt-out lifts neither
+  rule.
+- `main` is not branch-protected. The orchestrator merges only green PRs
+  (`docs/runbook.md`, "Merge gate").
 
-Only release prep turns fragments into a `CHANGELOG.md` section (see
-`docs/runbook.md`, "Release (tag push)").
+Only release prep and rc assembly turn fragments into `CHANGELOG.md`
+text. The steps are in `docs/runbook.md` ("Release prep", "Release
+candidates").

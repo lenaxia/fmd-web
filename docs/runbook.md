@@ -272,31 +272,75 @@ for them — the commands above are the operator procedure.)
 ### Release prep (one PR, before the tag)
 
 Changes arrive as fragments in `changes/unreleased/` (`CONTRIBUTING.md`),
-not as `CHANGELOG.md` edits. The release-prep PR is the only PR that may
-change `CHANGELOG.md`. The `changelog` workflow detects it by the root
-`package.json` `version` bump.
+not as `CHANGELOG.md` edits. Only two kinds of PR may change
+`CHANGELOG.md`: release prep and release-candidate assembly (next
+subsection). The `changelog` workflow (`scripts/changelog/gate.ts`)
+checks each one by re-running the assembler on the PR's merge base. The
+result must match the PR's `CHANGELOG.md` byte for byte.
 
 1. Branch from the latest `main`.
 2. Bump the root and every workspace `package.json` `version` to
    `X.Y.Z`, then run `npm run api:snapshot` and
-   `npm run gen:api -w @fmd/web`.
+   `npm run gen:api -w @fmd/web`. `X.Y.Z` must be the next patch, minor
+   or major after the newest stable tag, and must not be tagged yet.
 3. Optional: write the release summary paragraph directly under
    `## [Unreleased]` in `CHANGELOG.md`. Assembly turns it into the
-   section's preamble.
+   section's preamble. This is the only free text the gate accepts.
 4. Run `npm run changelog:assemble -- --version X.Y.Z --date YYYY-MM-DD`.
-   It moves every fragment into a new `## [X.Y.Z] — YYYY-MM-DD` section
-   below an empty `## [Unreleased]`. Entries are grouped as Added,
-   Changed, Fixed, Security, Known issues, and sorted by file name inside a
-   group. It then deletes the fragments. Running it again changes nothing.
-   It refuses an unknown fragment `type`, a release with no fragments and
-   no summary, and fragments left over for a version that already has a
-   section.
-5. Check the result. `npm run changelog:assemble -- --check --version
-   X.Y.Z --date YYYY-MM-DD` exits 0 only when no fragment is left and the
-   section exists. `node_modules/.bin/tsx scripts/release/notes.ts vX.Y.Z`
-   prints the Release body. `node scripts/release/version-check.ts vX.Y.Z`
-   runs the preflight.
-6. Open the PR. After it merges, tag the merge commit.
+   - It moves every fragment into a new `## [X.Y.Z] — YYYY-MM-DD` section
+     below an empty `## [Unreleased]`.
+   - Entries are grouped as Added, Changed, Fixed, Security, Known issues,
+     and sorted by file name inside a group.
+   - It deletes the fragments. Running it again changes nothing.
+   - It refuses an unknown fragment `type`, a release with no fragments
+     and no summary, and fragments left over for a version that already
+     has a section.
+5. Check the result.
+   - `npm run changelog:assemble -- --check --version X.Y.Z --date
+     YYYY-MM-DD` exits 0 only when no fragment is left and the section
+     exists.
+   - `node_modules/.bin/tsx scripts/release/notes.ts vX.Y.Z` prints the
+     Release body.
+   - `node scripts/release/version-check.ts vX.Y.Z` runs the preflight.
+6. Open the PR. Besides `CHANGELOG.md` and the deleted fragments, it may
+   change only product files from step 2 (the `package.json` files,
+   `package-lock.json`, `server/src/api/openapi.snapshot.json`,
+   `web/src/api/openapi.d.ts`) and any docs (`docs/RELEASE-NOTES.md`).
+   A code fix goes in its own PR with a fragment. If `main` gains a
+   fragment before this PR merges, rebase and run step 4 again; the gate
+   names the missing fragment. After the PR merges, tag the merge commit.
+
+A version change that fails any of these checks fails the gate. So does
+an accidental bump, or a bump that also hand-edits `CHANGELOG.md`.
+
+### Release candidates (fixes after `vX.Y.Z-rcN`)
+
+An rc tag shares `package.json` `X.Y.Z` with the final release
+(`scripts/release/version-check.ts`), so a fix after rc1 involves no
+version bump.
+
+1. Fix PRs add fragments as usual.
+2. Before the next rc tag or the final tag, one PR runs
+   `npm run changelog:assemble -- --into X.Y.Z`. Add `--date YYYY-MM-DD`
+   to re-date the header.
+   - Each fragment is added at the end of its type's group in the existing
+     dated `[X.Y.Z]` section. A missing group is created in the fixed
+     order.
+   - The fragments are deleted. Running it again changes nothing.
+3. The gate accepts this PR only under all of these conditions:
+   - an rc tag `vX.Y.Z-…` exists and `vX.Y.Z` does not;
+   - every fragment is consumed;
+   - `CHANGELOG.md` is exactly the `--into` result.
+4. Check the PR with `npm run changelog:assemble -- --check --into X.Y.Z`.
+
+### Merge gate: the orchestrator enforces CI
+
+`main` has no branch protection; that is a repository setting, outside
+this repository's code. A red `changelog fragments` check, or any red
+CI check, therefore does not block GitHub's merge button. The
+orchestrator's merge gate is what enforces CI. It merges a PR only when
+every check on its final head is green, including `changelog`, `gates`
+and `docker`.
 
 ### The release workflow
 
