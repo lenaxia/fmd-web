@@ -40,7 +40,7 @@ afterEach((): void => {
   dir = '';
 });
 
-/** GetInfo that can be parked: `park()` makes the next call wait for `release()`. */
+/** GetInfo that can be parked: `park()` makes the next call (only) wait for `release()`. */
 class ParkableInfo {
   public chapterLinks: string[] = ['https://site.example/ch/1', 'https://site.example/ch/2'];
   public parked = 0;
@@ -60,9 +60,13 @@ class ParkableInfo {
 
   async getInfo(_moduleId: string, url: string): Promise<NormalizedInfo> {
     const links = [...this.chapterLinks];
-    if (this.gate !== undefined) {
+    const gate = this.gate;
+    if (gate !== undefined) {
+      // single-shot: a later call (the transfer's own live fetch, since
+      // the transfer seeds the target list) runs straight through
+      this.gate = undefined;
       this.parked += 1;
-      await this.gate;
+      await gate;
     }
     return {
       title: 'One',

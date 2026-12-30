@@ -21,7 +21,7 @@ import type { ModuleSharedState } from '../state/module-state.js';
 import { antiBotCauseOf, blockedOutcome, classifyHttpOutcome, type AvailabilitySink } from './availability.js';
 import type { ChapterModuleHooks, TaskWriter } from './download-ports.js';
 import type { HttpAbortHandle } from '../contract.js';
-import { CausedError, causeOfLastHop, withFailureCause, type JobFailureCause } from './failure-cause.js';
+import { CausedError, causeOfLastHop, detailOfLastHop, withFailureCause, type JobFailureCause } from './failure-cause.js';
 import { isWalkCancelled } from './walk-cancel.js';
 
 /**
@@ -281,6 +281,11 @@ export class EngineDownloadHooks implements ModuleDownloadHooks {
   }
   lastFailureCause(): JobFailureCause | undefined {
     return this.lastCause;
+  }
+  lastFailureDetail(): string | undefined {
+    return this.lastCause === undefined || this.lastCause === 'module_error'
+      ? undefined
+      : detailOfLastHop(this.lastHttpHandle()?.pipeline);
   }
 
   /**

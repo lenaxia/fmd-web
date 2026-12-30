@@ -179,6 +179,7 @@ import type { SqliteLibraryFileStateService } from '../runtime/library-file-stat
 import type { SiteAvailabilityService } from '../runtime/site-availability.js';
 import type { InboxService } from '../runtime/inbox.js';
 import { TriageService } from '../runtime/triage.js';
+import { absoluteMangaUrl } from '../jobs/links.js';
 import type { PreferredSitesService } from '../runtime/preferred-sites.js';
 import { InMemoryAccountService, type AccountService } from '../accounts/account-service.js';
 import { Fmd2ImportService, FMD2_IMPORT_MAX_BYTES, type UploadedPart } from '../import/fmd2/service.js';
@@ -1269,18 +1270,10 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
     // parity) — join against the addressed module's RootURL before any
     // downstream use (FMD2 MaybeFillHost parity). One canonical absolute
     // URL flows to the cache key, the downloaded ledger, and the engine.
-    let url: string = body.url;
-    if (!/^https?:\/\//i.test(url)) {
-      const module = services.modules.list().find((m): boolean => m.id === moduleId);
-      const root: string | undefined = module?.rootURL;
-      if (root !== undefined && root !== '') {
-        try {
-          url = new URL(url, root).toString();
-        } catch {
-          // malformed join — let the engine surface the typed failure
-        }
-      }
-    }
+    const url: string = absoluteMangaUrl(
+      services.modules.list().find((m): boolean => m.id === moduleId)?.rootURL,
+      body.url,
+    );
     const key = infoCache.key(moduleId, url);
     // The downloaded set is computed at RESPONSE time (never cached with
     // the info snapshot) so a just-finished download flips the set on
@@ -1342,20 +1335,8 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   // download settle cascade keys `downloaded_chapters` by job.mangaUrl —
   // joining host-relative links against the module RootURL here keeps
   // the ledger key identical to the /api/info lookup key.
-  const canonicalMangaUrl = (moduleId: string, url: string): string => {
-    if (/^https?:\/\//i.test(url)) {
-      return url;
-    }
-    const root = services.modules.list().find((m): boolean => m.id === moduleId)?.rootURL;
-    if (root !== undefined && root !== '') {
-      try {
-        return new URL(url, root).toString();
-      } catch {
-        // malformed join — enqueue verbatim; the engine surfaces it
-      }
-    }
-    return url;
-  };
+  const canonicalMangaUrl = (moduleId: string, url: string): string =>
+    absoluteMangaUrl(services.modules.list().find((m): boolean => m.id === moduleId)?.rootURL, url);
 
   // ── D1 §7 `<numbering>` source ───────────────────────────────────
   // The chapter's 1-based ordinal position in the site's chapter list,
@@ -1666,6 +1647,8 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
     // a failed row whose create carried no title is named by the series it belongs to
     mangaTitle: (moduleId: string, mangaUrl: string): string | undefined =>
       services.favorites.get(downloadedChaptersKey(moduleId, mangaUrl))?.title ?? undefined,
+    // [check-failure] (lens L-02) favorites whose last check failed
+    favorites: (): readonly FavoriteT[] => services.favorites.list(),
   });
   app.get('/api/triage', async (): Promise<TriageSnapshotResponseT> =>
     TriageSnapshotResponseSchema.parse(triage.snapshot()),

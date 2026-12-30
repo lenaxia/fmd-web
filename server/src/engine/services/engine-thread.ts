@@ -127,6 +127,8 @@ interface ThreadResponse {
   readonly probe?: { readonly resultCode: number; readonly resultString: string; readonly antiBot?: string };
   /** chapter.call: the typed cause behind the call (download-ports.ts). */
   readonly failureCause?: JobFailureCause;
+  /** chapter.call: the last-hop failure in words (download-ports.ts). */
+  readonly failureDetail?: string;
   /** ping: chapter sessions alive on the worker (diagnostics/tests). */
   readonly sessions?: number;
 }
@@ -204,7 +206,7 @@ function resolveWorkerModuleUrl(): string {
  * in-process services raised (`ApiError` envelope preserved). */
 function rehydrateError(error: SerializedError): Error {
   const rehydrated = error.api !== undefined
-    ? new ApiError(error.api.status, error.api.code as ApiError['code'], error.api.message)
+    ? new ApiError(error.api.status, error.api.code as ApiError['code'], error.api.message, error.api.details)
     : error.catalogFallback !== undefined
       ? new CatalogFallbackError(error.catalogFallback.kind, error.message)
       : new Error(error.message);
@@ -664,6 +666,7 @@ function applyWriter(task: TaskWriter, snapshot: TaskSnapshot | undefined): void
 class OffloadedDownloadHooks implements ModuleDownloadHooks {
   private sessionId: string | undefined;
   private lastCause: JobFailureCause | undefined;
+  private lastDetail: string | undefined;
   private cancelledWhy: string | undefined;
 
   public constructor(
@@ -717,6 +720,10 @@ class OffloadedDownloadHooks implements ModuleDownloadHooks {
 
   public lastFailureCause(): JobFailureCause | undefined {
     return this.lastCause;
+  }
+
+  public lastFailureDetail(): string | undefined {
+    return this.lastDetail;
   }
 
   public async taskStart(task: TaskWriter): Promise<boolean> {
@@ -773,6 +780,7 @@ class OffloadedDownloadHooks implements ModuleDownloadHooks {
       throw new CausedError(`${method} not run: chapter ${this.cancelledWhy}`, 'engine');
     }
     this.lastCause = undefined;
+    this.lastDetail = undefined;
     const response = await this.thread.call(
       'chapter.call',
       {
@@ -790,6 +798,7 @@ class OffloadedDownloadHooks implements ModuleDownloadHooks {
       },
     );
     this.lastCause = response.failureCause;
+    this.lastDetail = response.failureDetail;
     if (task !== undefined) {
       applyWriter(task, response.task);
     }

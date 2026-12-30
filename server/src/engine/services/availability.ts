@@ -24,7 +24,10 @@
  *   verdict: the origin is alive but possibly blocking; the record is
  *   left untouched;
  * - ResultCode 0 / unreadable (no HTTP use, abort, egress-policy
- *   deny — OUR policy, never site health) → NO verdict.
+ *   deny — OUR policy, never site health) → NO verdict;
+ * - a failure on the leg to the operator's proxy (the transport's
+ *   `proxy unreachable` text) → NO verdict: a dead proxy is not a dead
+ *   site (lens L-05).
  *
  * The transport-refusal prefixes below mirror the wire-level logging
  * filter in http-transport.ts: those synthetic 500s are platform
@@ -54,6 +57,10 @@ const TRANSPORT_POLICY_PREFIXES: readonly string[] = [
   'response exceeds the loopback result buffer',
   // our own cancellation (a queued hop of a cancelled chapter, F10)
   'Terminated',
+  // [proxy-blame] (lens L-05) the operator's proxy failed — nothing
+  // reached the site, so it says nothing about the site's health
+  // (PROXY_FAILURE_PREFIX, http-transport.ts proxyFailure)
+  PROXY_FAILURE_PREFIX,
 ];
 
 const REASON_MAX_CHARS = 160;
@@ -174,7 +181,7 @@ export function serializeOutcome(
 
 // ── manual Check probe (Settings registry row) ───────────────────────
 
-import { ApiError } from '@fmd/contract';
+import { ApiError, PROXY_FAILURE_PREFIX } from '@fmd/contract';
 import { checkAntiBot } from '../state/antibot.js';
 import { CookieJar, CookieStore } from '../shims/http-cookies.js';
 import { HttpPipeline } from '../shims/http-pipeline.js';

@@ -264,11 +264,13 @@ describe('F10 repair: rows an earlier version burned pre-boot are re-enqueued on
     await bootstrap;
     await waitFor(() => jobsOf(rt).some((job) => job.state === 'done'));
     const jobs = jobsOf(rt);
-    const byId = new Map(jobs.map((job) => [job.id, job]));
     // originals keep their verdicts; ONE fresh row for the burned chapter
-    expect(byId.get(burned)?.state).toBe('failed');
-    expect(byId.get(realFailure)?.state).toBe('failed');
-    expect(byId.get(removedModule)?.state).toBe('failed');
+    // (the listing shows one row per chapter — [one-row], lens L-03 — so
+    // the superseded burned original is read by id)
+    expect(rt.services.jobs.get(burned)?.state).toBe('failed');
+    expect(jobs.some((job) => job.id === burned)).toBe(false);
+    expect(rt.services.jobs.get(realFailure)?.state).toBe('failed');
+    expect(rt.services.jobs.get(removedModule)?.state).toBe('failed');
     const fresh = jobs.filter((job) => ![burned, realFailure, removedModule].includes(job.id));
     expect(fresh).toHaveLength(1);
     expect(fresh[0]?.state).toBe('done');
@@ -285,7 +287,9 @@ describe('F10 repair: rows an earlier version burned pre-boot are re-enqueued on
     stub2.release();
     await bootstrap2;
     await sleep(600);
-    expect(jobsOf(rt2)).toHaveLength(5);
+    // 5 rows; the burned original is superseded by its fresh attempt (listed: 4)
+    expect(jobsOf(rt2)).toHaveLength(4);
+    expect(rt2.services.jobs.get(burned)?.state).toBe('failed');
     expect(jobsOf(rt2).find((job) => job.id === lateBurn)?.state).toBe('failed');
   });
 });

@@ -4,6 +4,22 @@ import { EgressPolicy } from '../../../src/engine/shims/http-egress.js';
 import { DeadlineAbortHandle, createDeadlineCells } from '../../../src/engine/lua/abort.js';
 import { makeHttpShim } from '../../../src/engine/shims/http-shim.js';
 import { LoopbackHttpTransport } from '../../../src/engine/shims/http-transport.js';
+import { createServer } from 'node:net';
+import { PROXY_FAILURE_PREFIX, isProxyFailureText } from '@fmd/contract';
+import { classifyHttpOutcome } from '../../../src/engine/services/availability.js';
+import { causeOfLastHop } from '../../../src/engine/services/failure-cause.js';
+
+/** A loopback port nothing listens on (bound, then released). */
+async function closedPort(): Promise<number> {
+  return new Promise((resolve) => {
+    const server = createServer();
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
 
 /**
  * §5.4 SetProxy END-TO-END routing (DESIGN §5.4, httpsendthread.pas:
@@ -480,6 +496,38 @@ describe('SetProxy end-to-end routing through local mock proxies', () => {
     expect(get(`${h.origin}/blocked`)).toBe(false);
     const r = await h.records();
     expect(r.origin.filter((x) => x.path === '/blocked')).toHaveLength(0);
+  });
+
+  // [proxy-blame] lens L-05: a dead proxy is the proxy's failure — the
+  // text says so (PROXY_FAILURE_PREFIX), and the availability classifier
+  // returns no verdict, so the SITE is never marked down for it.
+  for (const type of ['HTTP', 'SOCKS5', 'SOCKS4'] as const) {
+    it(`a dead ${type} proxy (closed port): 'proxy unreachable …', no site verdict`, async () => {
+      const h = harness ?? (harness = await startHarness());
+      const dead = await closedPort();
+      const shim = makeShim();
+      transports.push(shim.transport);
+      const setProxy = shim.handle.spec.get('SetProxy') as (...a: unknown[]) => void;
+      setProxy(type, '127.0.0.1', String(dead), '', '');
+      const get = shim.handle.spec.get('GET') as (u: unknown) => boolean;
+      expect(get(`${h.origin}/dead-proxy`)).toBe(false);
+      const text = shim.handle.pipeline.resultString;
+      expect(text).toMatch(new RegExp(`^${PROXY_FAILURE_PREFIX} \\(${type} 127\\.0\\.0\\.1:${String(dead)}\\): .*ECONNREFUSED`));
+      expect(shim.handle.pipeline.lastResponse).toBeUndefined();
+      expect(classifyHttpOutcome(shim.handle.lastResultCode(), text)).toBeUndefined();
+      expect(causeOfLastHop(shim.handle.pipeline)).toBe('network');
+    });
+  }
+
+  it('wrong SOCKS5 credentials are the proxy\'s failure too', async () => {
+    const h = harness ?? (harness = await startHarness());
+    const shim = makeShim();
+    transports.push(shim.transport);
+    const setProxy = shim.handle.spec.get('SetProxy') as (...a: unknown[]) => void;
+    setProxy('SOCKS5', '127.0.0.1', String(h.socks5AuthPort), 'alice', 'wrong');
+    const get = shim.handle.spec.get('GET') as (u: unknown) => boolean;
+    expect(get(`${h.origin}/denied-2`)).toBe(false);
+    expect(isProxyFailureText(shim.handle.pipeline.resultString)).toBe(true);
   });
 
   it('a stalling HTTP proxy trips the request timeout (Timeout property)', async () => {

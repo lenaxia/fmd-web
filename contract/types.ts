@@ -57,6 +57,47 @@ export type JobFailureKind = 'worker_stalled' | 'engine_oom' | 'net' | 'pack';
  */
 export type JobFailureCause = 'module_error' | 'network' | 'antibot' | 'engine' | 'storage' | 'policy';
 
+/**
+ * [plain-errors] (lens L-05/L-08) Why a SITE request failed, as the API
+ * reports it on a 502 `upstream_error` (`details.cause`) and as a
+ * favorite's failed check stores it: the {@link JobFailureCause}
+ * vocabulary plus `proxy` — the operator's global proxy failed
+ * (unreachable, refused, timed out, demanded auth), so nothing reached
+ * the site and the site is not to blame; the remedy is Settings → Proxy.
+ * (Job rows keep the six-value column; a proxied download failure is
+ * told apart by {@link PROXY_FAILURE_PREFIX} on its error text.)
+ */
+export type ErrorCause = JobFailureCause | 'proxy';
+
+/**
+ * The prefix every proxy-leg transport failure carries in its error
+ * text ("proxy unreachable (HTTP 127.0.0.1:3522): connect ECONNREFUSED…")
+ * — the seam the availability classifier, triage and the webhook queue
+ * read to keep a dead proxy from being filed against the sites.
+ */
+export const PROXY_FAILURE_PREFIX = 'proxy unreachable';
+
+/**
+ * Whether an error text names a failed proxy hop: the engine transport's
+ * {@link PROXY_FAILURE_PREFIX}, or the platform fetch's
+ * `proxy request failed via …` (images, covers, catalogs, webhooks).
+ */
+export function isProxyFailureText(text: string | null | undefined): boolean {
+  return typeof text === 'string' && (text.includes(PROXY_FAILURE_PREFIX) || text.includes('proxy request failed via'));
+}
+
+/**
+ * [plain-errors] The structured `details` of a 502 `upstream_error`
+ * raised by a site request (GetInfo and friends): the cause in the
+ * vocabulary above and the REAL HTTP status the site answered with —
+ * absent when no HTTP exchange happened (DNS, connect, TLS, proxy,
+ * policy), so a client never shows an invented "HTTP 500".
+ */
+export interface UpstreamErrorDetails {
+  readonly cause: ErrorCause;
+  readonly httpStatus?: number;
+}
+
 /** FMD2 net-status constants bound for code-returning events (§5.2). */
 export type NetStatusCode = 0 | 1 | 2;
 

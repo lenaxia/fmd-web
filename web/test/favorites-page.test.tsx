@@ -529,6 +529,8 @@ describe('FavoritesPage row menu (pmFavorites parity)', (): void => {
     const dialog = await screen.findByTestId('transfer-dialog');
     await userEvent.click(within(dialog).getByRole('option', { name: 'BetaSite' }));
     expect(await within(dialog).findByTestId('transfer-preview-valid')).toBeInTheDocument();
+    // [transfer-seed] lens L-01: the dialog says the move announces nothing
+    expect(within(dialog).getByTestId('transfer-seed-note')).toHaveTextContent(/counts as already\s+known/);
     await userEvent.click(within(dialog).getByTestId('transfer-apply'));
 
     await waitFor((): void => {

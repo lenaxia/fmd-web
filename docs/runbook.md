@@ -97,7 +97,7 @@ rehearsed path: `server/test/runtime/portable-data-dir.test.ts`).
 
 | Path | What | Lose it and… |
 |---|---|---|
-| `app.db` (+ `-wal`/`-shm` while running) | job queue, library ledger, downloaded-chapters ledger, favorites, inbox, module accounts (sealed), every setting saved from the UI (API token, proxy, webhook, module settings, retention, output defaults), and the pending `job.failed` webhook alerts (app_settings `headless.jobFailedWindows`: each site's still-open 15-minute failure window). A restored or restarted copy re-arms each pending alert for the rest of its window, or sends it at once if the window already closed — at most once: the stored window is cleared before the send, so a crash during delivery loses that alert rather than repeating it (to the webhook configured in that copy). The proxy passwords (global and per site), the per-site cookie strings and the webhook signing secret are sealed (AES-256-GCM `enc1.` values) with `FMD_WEB_SECRET`, or with `secret.key` when it is unset | everything above is gone — this is the file that matters |
+| `app.db` (+ `-wal`/`-shm` while running) | job queue, library ledger, downloaded-chapters ledger, favorites, inbox, module accounts (sealed), every setting saved from the UI (API token, proxy, webhook, module settings, retention, output defaults), and the pending `job.failed` webhook alerts (app_settings `headless.jobFailedWindows`: each site's still-open 15-minute failure window). A restored or restarted copy re-arms each pending alert for the rest of its window, or sends it at once if the window already closed — at most once: the stored window is cleared before the send, so a crash during delivery loses that alert rather than repeating it (to the webhook configured in that copy); and the webhook deliveries held while the proxy is down (app_settings `webhook.parked`: at most 100 events, each kept 24 h, redelivered at most once after a restart — same rule: an event leaves the row before its attempt). The proxy passwords (global and per site), the per-site cookie strings and the webhook signing secret are sealed (AES-256-GCM `enc1.` values) with `FMD_WEB_SECRET`, or with `secret.key` when it is unset | everything above is gone — this is the file that matters |
 | `secret.key` (0600) | only when `FMD_WEB_SECRET` is unset: the random key that seals the settings secrets above. Created the first time a secret is saved (or a pre-0.7 plaintext one is sealed at boot) | the sealed settings secrets are unreadable: the boot logs `settings_secret_unreadable` per row, the app runs without them (`passState` / `secretState` = `sealed-unreadable`, Settings says so). Saves that keep the stored secret keep the sealed value, so putting the key back brings them back; a new value or an explicit clear replaces it. Back it up WITH `app.db`. It protects a leaked `app.db` alone, not a leaked data dir — set `FMD_WEB_SECRET` to keep the key out of the data dir |
 | `library/` | the packed chapters (what Komga/Kavita scan) | the files themselves |
 | `lua/` + `sync-state.json` | the synced module tree and the pin it came from | the next boot re-syncs modules (network only); without `sync-state.json` it re-syncs even if `lua/` is there |
@@ -828,7 +828,15 @@ inbox and triage routes).
   Delivery is at-least-once with 2 retries, then dropped (logged). An
   open `job.failed` window survives a restart (it is stored in app.db
   and delivered after boot); an open `failure.digest` window is dropped
-  at shutdown. With a secret every attempt
+  at shutdown. A delivery whose every
+  attempt failed on the global proxy is NOT dropped: it is held
+  (`webhook_parked` log line) in app.db (`webhook.parked`, survives a
+  restart) and redelivered on a backoff (30 s doubling to 15 min) once
+  the proxy answers, with its original `sentAt`. Held deliveries are
+  bounded — at most 100 (the oldest is dropped, logged) and 24 h each
+  (then dropped, logged) — and redelivered AT MOST ONCE: an event leaves
+  the store before its attempt, so a crash mid-attempt can lose that
+  one, never send it twice. With a secret every attempt
   carries `X-FMD-Signature: sha256=<hex>`. Deliveries ride the global
   proxy. The inbox and triage below stay the source of truth.
 - **Inbox**: `GET /api/inbox` (`newCount`, unacknowledged chapters

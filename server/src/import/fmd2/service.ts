@@ -17,6 +17,7 @@
  * files, or a zip of the FMD2 data dir); `apply` accepts the same
  * upload or a server-held analyze token (staged bytes, TTL-bounded).
  */
+import { absoluteMangaUrl } from '../../jobs/links.js';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -214,17 +215,9 @@ export function resolveModule(index: ModuleIndex, ref: string): ModuleIndexEntry
  * chapters ledger and /api/info use.
  */
 export function canonicalizeMangaUrl(rootURL: string, link: string): string | null {
-  if (/^https?:\/\//i.test(link)) {
-    return link;
-  }
-  if (rootURL === '') {
-    return null;
-  }
-  try {
-    return new URL(link, rootURL).toString();
-  } catch {
-    return null;
-  }
+  // the ONE RootURL join (jobs/links.ts); null when it gives no absolute url
+  const joined = absoluteMangaUrl(rootURL, link);
+  return /^https?:\/\//iu.test(joined) ? joined : null;
 }
 
 interface ResolvedFavorite {

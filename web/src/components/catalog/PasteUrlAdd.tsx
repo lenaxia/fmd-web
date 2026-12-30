@@ -26,6 +26,7 @@ import {
 import { navigate, navigateToManga } from '../../router';
 import { CoverImage } from '@/components/manga/CoverImage';
 import { WebsiteBadge } from '@/components/catalog/WebsiteBadge';
+import { ErrorBanner } from '@/components/patterns/ErrorBanner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -36,6 +37,10 @@ import { mangaStatusLabel } from '../../state/manga-status';
 interface ResolveError {
   readonly code: string;
   readonly message: string;
+  /** [plain-errors] the API error itself (plain-words banner + Retry). */
+  readonly api?: ApiError;
+  /** [plain-errors] the URL whose resolve failed (Retry re-runs it). */
+  readonly retryUrl?: string;
 }
 
 export function PasteUrlAdd(): ReactElement {
@@ -81,7 +86,7 @@ export function PasteUrlAdd(): ReactElement {
     } catch (err: unknown) {
       setPreview(undefined);
       if (err instanceof ApiError) {
-        setError({ code: err.code, message: err.message });
+        setError({ code: err.code, message: err.message, api: err, retryUrl: target });
       } else if (err instanceof Error) {
         setError({ code: 'internal_error', message: err.message });
       } else {
@@ -222,7 +227,19 @@ export function PasteUrlAdd(): ReactElement {
         </Button>
       </form>
 
-      {error !== undefined ? (
+      {error !== undefined && error.api !== undefined && error.code !== 'no_site_match' && error.code !== 'ambiguous_site' ? (
+        // [plain-errors] (lens L-08) the real cause in plain words, the
+        // real status if any, and a Retry
+        <div className="mt-3" data-testid="paste-url-error" data-error-code={error.code}>
+          <ErrorBanner
+            error={error.api}
+            retrying={resolving}
+            {...(error.retryUrl !== undefined
+              ? { onRetry: (): void => { void resolve(error.retryUrl ?? ''); } }
+              : {})}
+          />
+        </div>
+      ) : error !== undefined ? (
         <div
           role="alert"
           className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm"

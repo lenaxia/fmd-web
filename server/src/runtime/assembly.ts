@@ -99,7 +99,7 @@ import type {
   RetentionSettingsT,
   WebhookSettingsT,
 } from '../api/schemas.js';
-import { WebhookNotifier, proxiedWebhookPost } from '../webhook/delivery.js';
+import { WebhookNotifier, proxiedWebhookPost, settingsParkedStore } from '../webhook/delivery.js';
 import { SiteFailureCoalescer } from '../webhook/digest.js';
 import { SweepAccumulator } from '../webhook/sweep.js';
 import { HeadlessNotices, settingsWindowStore } from '../webhook/headless.js';
@@ -134,6 +134,7 @@ import { runRootUrlProbe, type AvailabilitySink } from '../engine/facade.js';
 import { SqliteFavoritesService } from './favorites-service.js';
 import { SqliteInboxService } from './inbox.js';
 import { FavoritesEngine } from '../jobs/favorites/engine.js';
+import { transferSeedPorts } from './transfer-seed-ports.js';
 import {
   DEFAULT_INTERVAL_MS,
   DEFAULT_JITTER_MS,
@@ -1411,6 +1412,18 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
         { event: 'webhook_drop', webhookEvent: line.event, attempts: line.attempts },
       );
     },
+    // [proxy-blame] the parked queue survives a restart: app_settings
+    // `webhook.parked` (whole queue, ≤ PARKED_MAX events, ≤ 24 h each),
+    // redelivered at most once (delivery.ts).
+    parkedStore: settingsParkedStore(libraryStore),
+    // [proxy-blame] (lens L-05) a delivery that failed on the proxy waits
+    // for it instead of being dropped.
+    onPark: (line): void => {
+      logger.warn(
+        `webhook: ${line.event} held until the proxy answers (${String(line.parked)} waiting): ${line.error}`,
+        { event: 'webhook_parked', webhookEvent: line.event, parked: line.parked },
+      );
+    },
   });
   // ── first-run onboarding flag ([salted-pintail-shines]) ───────────
   // app_settings `onboarding.completed` (a JSON boolean) seeds the
@@ -1592,8 +1605,20 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     onKnownSeed: (favorite, chapters, pending): void => {
       log(
         pending === undefined
-          ? `favorites: known-chapter seed for ${favorite.mangaKey} (favorite from before 0.5.0): ${String(chapters)} chapter(s) marked known, none reported as new`
-          : `favorites: known-chapter seed for ${favorite.mangaKey} (favorite from before 0.5.0): ${String(chapters)} chapter(s) marked known (${String(pending.known)} seeded of the ${String(pending.bar)} stored${pending.agrees ? '' : ', the listing added chapters'}) — the next check seeds again`,
+          ? `favorites: known-chapter seed for ${favorite.mangaKey} (favorite from before 0.5.0, or transferred while its new site was unreachable): ${String(chapters)} chapter(s) marked known, none reported as new`
+          : `favorites: known-chapter seed for ${favorite.mangaKey} (favorite from before 0.5.0, or transferred while its new site was unreachable): ${String(chapters)} chapter(s) marked known (${String(pending.known)} seeded of the ${String(pending.bar)} stored${pending.agrees ? '' : ', the listing added chapters'}) — the next check seeds again`,
+      );
+    },
+    // [transfer-seed] the /api/info RootURL join (one canonical absolute
+    // url for the ledger) and the series' library files (provenance link
+    // + file name) — a transfer carries "downloaded" by link or title.
+    ...transferSeedPorts(
+      libraryStore,
+      (moduleId): string | undefined => moduleRows.find((module): boolean => module.id === moduleId)?.rootURL,
+    ),
+    onTransferSeed: (favorite, known, downloaded): void => {
+      log(
+        `favorites: transfer to ${favorite.mangaKey}: ${String(known)} chapter(s) on the new site marked known (none reported as new), ${String(downloaded)} matched to chapters already downloaded`,
       );
     },
     // [pipe-health] every live favorites fetch (scheduler sweep, manual
@@ -1983,6 +2008,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
       // boot delivers them (operator dry run P2-1).
       failureCoalescer.dispose();
       headlessNotices.dispose();
+      webhookNotifier.dispose();
       // SIGTERM drain (operator F6): stop claiming, then interrupt every
       // in-flight download IN THE SAME TICK (no claim can slip between)
       // — each requeues its row resumable (running → retry, attempt

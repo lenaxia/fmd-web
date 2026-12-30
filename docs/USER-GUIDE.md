@@ -98,7 +98,7 @@ installed catalog opens instantly afterwards.
 - The **Downloads tab carries a live badge** with the running+queued count,
   and a dot when something finished while you were elsewhere; visiting the
   page clears the dot. The **Attention tab carries a badge** with the number
-  of failed downloads it lists. If you leave and come back an hour later, the Browse
+  of failed downloads and failing favorite checks it lists. If you leave and come back an hour later, the Browse
   home shows a dismissible **"While you were away"** card summarizing
   finished chapters and favorites news since your last visit.
 - You can install the app as a **PWA**: Settings → About shows an
@@ -494,6 +494,17 @@ Per row:
   (disabled favorites are skipped by the scheduler; manual checks still
   work), **Unfollow**.
 
+### When a check fails
+
+If a favorite's last check failed, its row says so: when, why in plain
+words (for example "The proxy is not answering" or "The site could not be
+reached") and the server's own message, with a **Retry check** button.
+The favorite is also listed in **Attention** under *Favorite checks
+failing*, and a manual check shows the failure in its notice. The next
+successful check clears it. A dead global proxy is reported as the
+proxy's problem: the sites are not marked down, and webhook notices wait
+for the proxy instead of being lost.
+
 ### Scheduled checks
 
 - Toolbar **Check for new chapters** opens the scope menu: **All
@@ -528,7 +539,18 @@ new chapters (`<title> <site> has N new chapters`):
 valid/invalid **preview** (the mapping is checked before anything moves —
 failures say why: no catalog installed, title not found, or the target link
 would not resolve), optionally tick **clear the downloaded-chapter list**
-(so the new site's chapters re-ingest as undownloaded), then apply.
+(it drops the old site's chapter links), then apply.
+
+Either way, every chapter the new site lists at that moment counts as
+already known: the move adds nothing to the Inbox and downloads nothing,
+and only chapters the new site adds later are new. Chapters you already
+downloaded from the old site stay marked as downloaded on the new site
+when it lists the same chapter link (a mirror) or exactly the same
+chapter title (this holds across several transfers in a row) —
+fmd-web never reads chapter numbers out of titles. If the new site
+cannot be reached at that moment, the favorite still moves (unless the
+box is ticked) and its first successful check stores the list the same
+way.
 
 ### Importing a list
 

@@ -31,7 +31,9 @@ function job(id: string, overrides: Partial<JobT> = {}): JobT {
       moduleId: MODULE_ID,
       mangaUrl: 'https://fixtures.example/manga/alpha',
       mangaTitle: 'Alpha Quest',
-      chapterLink: 'https://fixtures.example/manga/alpha/ch-1',
+      // one chapter per seeded row (the server keeps one live job per
+      // chapter, and the list shows one row per chapter — [one-row])
+      chapterLink: `https://fixtures.example/manga/alpha/ch-${id}`,
       chapterName: 'Chapter 1: The Beginning',
     },
     state: 'queued',
@@ -207,6 +209,9 @@ test('pause/resume round-trip: running → stopped → fresh queued row', async 
   // queued row appears (mock id: 100 + prior row count = 101).
   await page.locator('[data-job-id="1"] >> button[aria-label^="Resume job"]').click();
   await expect(page.locator('[data-job-id="101"] .badge')).toHaveAttribute('data-status', 'waiting');
+  // [one-row] lens L-03: the stopped original is gone — no ghost row
+  // with a live Resume beside its resumed copy
+  await expect(page.locator('[data-job-id="1"]')).toHaveCount(0);
   expect(state.actions).toContainEqual({ id: '1', type: 'pause' });
   expect(state.actions).toContainEqual({ id: '1', type: 'resume' });
 });

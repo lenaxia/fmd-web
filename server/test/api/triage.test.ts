@@ -103,10 +103,10 @@ async function snapshot(app: ReturnType<typeof buildApp>): Promise<TriageWire> {
 }
 
 describe('GET /api/triage — the attention snapshot', (): void => {
-  it('healthy state: all six groups present with count 0 + failedTotal 0', async (): Promise<void> => {
+  it('healthy state: all seven groups present with count 0 + failedTotal 0', async (): Promise<void> => {
     const app = appWith(new InMemoryJobService(), new FakeAvailability());
     const snap = await snapshot(app);
-    expect(snap.groups.map((group): string => group.cause)).toEqual(['site_dead', 'antibot', 'throttled', 'module_broken', 'engine_fault', 'other']);
+    expect(snap.groups.map((group): string => group.cause)).toEqual(['proxy', 'site_dead', 'antibot', 'throttled', 'module_broken', 'engine_fault', 'other']);
     expect(snap.groups.every((group): boolean => group.count === 0 && group.sites.length === 0)).toBe(true);
     expect(snap.failedTotal).toBe(0);
   });

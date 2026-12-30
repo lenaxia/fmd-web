@@ -128,6 +128,16 @@ export function toJobWire(job: QueueJob): JobT {
   };
 }
 
+/** [one-row] A download row's chapter identity (module + chapter link). */
+function chapterOf(job: QueueJob): string | undefined {
+  const payload = job.payload as Record<string, unknown>;
+  const module = payload['moduleId'];
+  const link = payload['chapterLink'];
+  return typeof module === 'string' && typeof link === 'string' && link !== ''
+    ? `${module}\u0000${link.toLowerCase()}`
+    : undefined;
+}
+
 function toJobRecord(job: QueueJob): JobRecord {
   const wire = toJobWire(job);
   return {
@@ -514,8 +524,10 @@ export class RuntimeJobService implements JobService {
     // R5 arrival: last-transition (updatedAt ms) floor — with
     // state=done the "finished since" set for the away summary.
     const sinceMs = opts.since !== undefined ? Date.parse(opts.since) : undefined;
+    const superseded = this.supersededAttempts();
     const all = this.queue
       .list({ ...(opts.state !== undefined ? { state: opts.state } : {}), lane: 'download' })
+      .filter((job): boolean => !superseded.has(job.id))
       .filter((job): boolean => boundary === undefined || compareJobDisplayKeys(jobDisplayKey(job), boundary) > 0)
       .filter((job): boolean => opts.states === undefined || opts.states.includes(job.state))
       .filter((job): boolean => {
@@ -547,6 +559,35 @@ export class RuntimeJobService implements JobService {
       };
     }
     return { jobs: page.map((job): JobRecord => toJobRecord(this.withLiveProgress(job))) };
+  }
+
+  /**
+   * [one-row] (lens L-03) Terminal rows a LATER attempt of the same
+   * chapter replaced: Pause → Resume and Retry re-enqueue a fresh chained
+   * job (`<key>#<n>`), and the old stopped/failed row stayed listed with
+   * a live Resume/Retry button beside its successor — every cycle added
+   * a row. FMD2 keeps one task per chapter; so does the list: per
+   * chapter (module + chapter link) only the newest attempt shows. The
+   * rows stay in the table (history, triage, retention) — only the
+   * listing hides them. GET /api/jobs/:id still answers for them.
+   */
+  private supersededAttempts(): ReadonlySet<string> {
+    const newest = new Map<string, number>();
+    const rows = this.queue.list({ lane: 'download', limit: 1_000_000 });
+    for (const job of rows) {
+      const chapter = chapterOf(job);
+      if (chapter !== undefined) {
+        newest.set(chapter, Math.max(newest.get(chapter) ?? Number.NEGATIVE_INFINITY, Number(job.id)));
+      }
+    }
+    const out = new Set<string>();
+    for (const job of rows) {
+      const chapter = chapterOf(job);
+      if (chapter !== undefined && isTerminalJobState(job.state) && (newest.get(chapter) ?? 0) > Number(job.id)) {
+        out.add(job.id);
+      }
+    }
+    return out;
   }
 
   cancel(id: string): JobRecord {

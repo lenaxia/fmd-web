@@ -128,7 +128,13 @@ function collectingSink(into: SerializedAvailabilityOutcome[]): AvailabilitySink
 
 /** Serialized error envelope ({@link rehydrateError} main side). */
 export interface SerializedError {
-  readonly api?: { readonly status: number; readonly code: string; readonly message: string };
+  readonly api?: {
+    readonly status: number;
+    readonly code: string;
+    readonly message: string;
+    /** [plain-errors] the envelope `details` (plain JSON — structured-clone safe). */
+    readonly details?: unknown;
+  };
   /** A typed §6.8 walk failure (the live-scrape store maps the kind). */
   readonly catalogFallback?: { readonly kind: CatalogFallbackErrorKind };
   readonly message: string;
@@ -182,6 +188,8 @@ interface WorkerResponse {
   readonly probe?: { readonly resultCode: number; readonly resultString: string; readonly antiBot?: string };
   /** chapter.call: the typed cause of a `false` result (set at the source). */
   readonly failureCause?: JobFailureCause;
+  /** chapter.call: the last-hop failure in words (set at the source). */
+  readonly failureDetail?: string;
   /** ping: chapter sessions alive on this worker (diagnostics/tests). */
   readonly sessions?: number;
 }
@@ -200,7 +208,12 @@ export function serializeError(cause: unknown): SerializedError {
   const typed = failureCause !== undefined ? { failureCause } : {};
   if (cause instanceof ApiError) {
     return {
-      api: { status: cause.status, code: cause.code, message: cause.message },
+      api: {
+        status: cause.status,
+        code: cause.code,
+        message: cause.message,
+        ...(cause.details !== undefined ? { details: JSON.parse(JSON.stringify(cause.details)) as unknown } : {}),
+      },
       message: cause.message,
       ...typed,
     };
@@ -489,9 +502,11 @@ async function callChapterSession(
     };
   }
   const failureCause = session.hooks.lastFailureCause?.();
+  const failureDetail = session.hooks.lastFailureDetail?.();
   return {
     value,
     ...(failureCause !== undefined ? { failureCause } : {}),
+    ...(failureDetail !== undefined ? { failureDetail } : {}),
     task: snapshotOf(writer),
     jarDelta: session.jar.takeDelta(),
     records: [...session.records.splice(0, session.records.length)],

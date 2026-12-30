@@ -44,6 +44,10 @@ export type JobFailureKindT = z.infer<typeof JobFailureKindSchema>;
 export const JobFailureCauseSchema = z.enum(['module_error', 'network', 'antibot', 'engine', 'storage', 'policy']);
 export type JobFailureCauseT = z.infer<typeof JobFailureCauseSchema>;
 
+/** [plain-errors] `ErrorCause` (types.ts): the job vocabulary plus `proxy`. */
+export const ErrorCauseSchema = z.enum(['module_error', 'network', 'antibot', 'engine', 'storage', 'policy', 'proxy']);
+export type ErrorCauseT = z.infer<typeof ErrorCauseSchema>;
+
 /** The §9 `job` row projection shared by REST `/api/jobs*` and every WS event frame. */
 export const JobSchema = z.object({
   id: z.string(),

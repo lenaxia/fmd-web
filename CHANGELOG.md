@@ -6,6 +6,41 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+- **Desktop dry-run fixes: transfer without a backlog flood, visible
+  check failures, the proxy blamed for its own failures (story 53,
+  `tsk-vibrant-echo-restricts`)** — *Transfer site* no longer turns the
+  new site's whole backlog into "new": the transfer fetches the new
+  site's chapter list and stores it as already known, so the next check
+  reports 0 new and queues nothing, and only chapters the site adds later
+  are announced (once). Chapters already downloaded from the old site
+  stay marked downloaded on the new one when it lists the same chapter
+  link (a mirror) or the same chapter title, also after several
+  transfers in a row; no chapter number is ever read from a title. The "Clear downloaded chapter list" box still defaults to off;
+  the dialog now says what the move does. If the new site cannot be
+  reached, the favorite still moves and its first good check seeds the
+  list instead. A favorite whose check fails now says so: the row shows
+  when it failed, why in plain words, and a *Retry check* button;
+  Attention lists the failing favorites (and counts them in its badge);
+  the manual checks toast the failure and its cause, and a check with
+  nothing new says "no new chapters". The API adds `lastCheckFailure` to
+  a favorite and `checkFailures` to `GET /api/triage` (both additive). A
+  dead global proxy is no longer blamed on the sites: its failures read
+  "proxy unreachable", the sites are not marked down, Attention groups
+  them under a new *Proxy unreachable* cause, and webhook deliveries that
+  fail on the proxy are held in `app.db` (so they survive a restart) and
+  redelivered at most once when it answers (up to 100 events, 24 hours
+  each), not dropped. Error panels speak plainly:
+  no raw `upstream_error` code, no invented "HTTP 500" for DNS, connect or
+  proxy failures (a 502 `upstream_error` now carries `details.cause` and
+  the real `details.httpStatus` when the site answered), and the manga
+  page and paste-URL errors have a *Retry* button. Download failures name
+  the failing hop ("GetPageNumber failed: getaddrinfo EAI_AGAIN …").
+  Manga status no longer reads "Unknown" for the many site modules that
+  call `MangaInfoStatusIfPos` with one argument: the FMD2 default keywords
+  (`ongoing`, `complete`, `hiatus`, `cancel`) apply. Downloads lists one
+  row per chapter: after Pause → Resume or Retry, the old stopped or
+  failed row no longer stays beside the new one.
+
 - **Desktop dry-run polish (story 54, `tsk-crystal-tram-pearls`)** — the
   proxy form keeps the saved proxy right after **Save proxy** (it showed
   `none` until a reload, and a second Save would have wiped it). The Inbox

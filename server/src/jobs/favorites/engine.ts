@@ -26,6 +26,8 @@
 
 import type { InfoService, JobCreateInput, NormalizedInfo } from '../../api/services.js';
 import { ApiError } from '../../api/errors.js';
+import { ErrorCauseSchema, type ErrorCause } from '@fmd/contract';
+import { failureCauseOf } from '../../engine/facade.js';
 import {
   asciiLowerCase,
   downloadedChaptersKey,
@@ -33,10 +35,33 @@ import {
   mergeCaseInsensitive,
   splitTextLines,
 } from '../library/merge.js';
-import type { FavoriteRow, LibraryStore } from '../library/store.js';
+import type { FavoritePriorSite, FavoriteRow, LibraryStore } from '../library/store.js';
+
+/** [transfer-seed] How many earlier sites a favorite remembers. */
+const MAX_PRIOR_SITES = 20;
 import type { HostPacerPort } from '../host-pacing.js';
 import { doCheck } from './do-check.js';
 import { missingChapters, newChapters } from './diff.js';
+import { matchDownloadedChapters, titleOfLibraryFileName } from './transfer-match.js';
+
+/**
+ * [check-failure] The cause of a failed favorites check: the
+ * `upstream_error` details the info path set (`cause`, incl. `proxy`),
+ * else the typed failure cause an engine error carries.
+ */
+export function checkFailureCauseOf(error: unknown): ErrorCause | undefined {
+  if (error instanceof ApiError) {
+    const parsed = ErrorCauseSchema.safeParse(
+      typeof error.details === 'object' && error.details !== null
+        ? (error.details as { readonly cause?: unknown }).cause
+        : undefined,
+    );
+    if (parsed.success) {
+      return parsed.data;
+    }
+  }
+  return failureCauseOf(error);
+}
 
 /**
  * [upgrade-seed] F18: the most seed checks (non-empty listings) a pending
@@ -118,6 +143,25 @@ export interface FavoritesEngineDeps {
    * added nothing to the seed.
    */
   readonly onKnownSeed?: (favorite: FavoriteRow, chapters: number, pending?: KnownSeedPending) => void;
+  /**
+   * [transfer-seed] The canonical ABSOLUTE manga url of `url` on
+   * `moduleId` — the RootURL join POST /api/info applies (FMD2
+   * MaybeFillHost; favorites made from a catalog row store the §5.8
+   * host-relative link, while the downloaded ledger and the library
+   * provenance are keyed by the absolute one). Absent = identity.
+   */
+  readonly canonicalUrl?: (moduleId: string, url: string) => string;
+  /**
+   * [transfer-seed] The library files recorded for a series (absolute
+   * url): their provenance chapter link and file name — the transfer
+   * carries "downloaded" across by link or title (transfer-match.ts).
+   * Absent = only the downloaded ledger is read (hermetic tests).
+   */
+  readonly libraryChapters?: (
+    moduleId: string,
+    url: string,
+  ) => ReadonlyArray<{ readonly chapterLink: string | null; readonly fileName: string }>;
+  readonly onTransferSeed?: (favorite: FavoriteRow, known: number, downloaded: number) => void;
   /** Wall/fake clock (epoch ms). */
   readonly now?: () => number;
 }
@@ -195,7 +239,17 @@ export class FavoritesEngine {
     if (this.deps.pacer !== undefined) {
       await this.deps.pacer.acquire(snapshot.moduleId);
     }
-    const live = await this.deps.info.getInfo(snapshot.moduleId, snapshot.url);
+    let live: Awaited<ReturnType<InfoService['getInfo']>>;
+    try {
+      live = await this.deps.info.getInfo(snapshot.moduleId, snapshot.url);
+    } catch (error: unknown) {
+      // [check-failure] (lens L-02) a failed check is recorded on the row
+      // (when, why, the text) before it propagates — the scheduler only
+      // logged it and the manual check's 502 vanished, so a series whose
+      // checks failed forever looked healthy.
+      this.recordCheckFailure(mangaKey, error);
+      throw error;
+    }
     // [check-races] FixFreshRow: everything after the awaits works off
     // the row as it is NOW. A favorite deleted (or transferred away)
     // mid-check stays gone; a mid-check edit (disable, auto-download
@@ -214,6 +268,9 @@ export class FavoritesEngine {
     // A truncated first listing keeps the marker for a few checks
     // (story 48, TLA+ FavoritesPipe F17/F18), see seedPending().
     if (favorite.knownSeedPending === true) {
+      if (favorite.checkFailure !== undefined) {
+        this.deps.store.recordFavoriteCheck(mangaKey, { checkFailure: null });
+      }
       const row = this.seedPending(mangaKey, favorite, live);
       return { favorite: row, outcome: 'checked', newChapters: [], queuedDownloads: 0, transferIngest: false };
     }
@@ -244,6 +301,7 @@ export class FavoritesEngine {
       newChapterCount: outcome.newChapterPositions.length,
       ...(outcome.transferIngest ? { downloadedChapterList: outcome.downloadedChapterList } : {}),
       ...(live.coverLink !== '' ? { coverLink: live.coverLink } : {}),
+      ...(favorite.checkFailure !== undefined ? { checkFailure: null } : {}),
     });
     const updated = this.deps.store.getFavorite(mangaKey) ?? favorite;
 
@@ -376,6 +434,28 @@ export class FavoritesEngine {
     const row = this.deps.store.getFavorite(mangaKey) ?? favorite;
     this.deps.onKnownSeed?.(row, added, complete ? undefined : { bar, known: seeded, agrees: added === 0 });
     return row;
+  }
+
+  /**
+   * [check-failure] Store why this favorite's check failed: the typed
+   * cause the info path attached (`details.cause` of an upstream_error,
+   * else the error's failure cause) and the error text, capped. A row
+   * deleted meanwhile is left deleted (UPDATE only).
+   */
+  private recordCheckFailure(mangaKey: string, error: unknown): void {
+    const message = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim();
+    const cause = checkFailureCauseOf(error);
+    try {
+      this.deps.store.recordFavoriteCheck(mangaKey, {
+        checkFailure: {
+          at: this.now(),
+          message: message.length > 300 ? `${message.slice(0, 299)}…` : message,
+          ...(cause !== undefined ? { cause } : {}),
+        },
+      });
+    } catch {
+      // bookkeeping only — the check's own error is what propagates
+    }
   }
 
   /**
@@ -548,12 +628,31 @@ export class FavoritesEngine {
   /**
    * Website transfer (frmTransferFavorites.btOKClick parity, ADAPT to
    * one favorite at a time): the row remaps onto the target module+link
-   * under a NEW mangaKey — title/status/currentChapter/saveTo carry
-   * over, the downloaded list carries over unless the caller asked for
-   * the clear-and-reload (then the stored list resets and the tag-100
-   * transfer branch re-ingests the LIVE chapter list from the target
-   * site). The old row is deleted (its downloaded_chapters ledger row
-   * is NOT touched, same as a plain delete).
+   * under a NEW mangaKey — title/status/saveTo/auto-download carry over.
+   * The old row is deleted (its downloaded_chapters ledger row is NOT
+   * touched, same as a plain delete).
+   *
+   * [transfer-seed] (lens L-01) The target site's CURRENT chapter list
+   * is seeded as known, whatever the checkbox says — the add-path rule
+   * (uFavoritesManager.pas:1213-1232) applied to the moved favorite.
+   * FMD2 carries the old site's links over verbatim
+   * (frmTransferFavorites.pas:241-244); the target site's links never
+   * match them, so its first check reported the whole backlog as new
+   * (999 inbox rows, and ~1000 downloads with auto-download on). Here:
+   * - the live target list is fetched first (paced) and merged into the
+   *   known list (unchecked box: on top of the carried-over list;
+   *   checked "clear and reload": it replaces it — FMD2's tag-100
+   *   re-ingest, :237-240/:282-285/:356-361);
+   * - the chapters already downloaded from the old site are matched to
+   *   the target's links by host-less link or exact (folded) title —
+   *   never a number read out of a title (D1 §5/§7, transfer-match.ts) —
+   *   and written to the target's downloaded ledger under its canonical
+   *   absolute url, so they still read as downloaded;
+   * - if the target is unreachable (or lists nothing), the unchecked
+   *   transfer still moves the row, marked for the upgrade-seed path:
+   *   its first successful check seeds the list instead of diffing it.
+   *   The checked transfer keeps failing closed (the old row stays).
+   * Only chapters the target site adds after the transfer are new.
    */
   public async transferFavorite(
     id: string,
@@ -563,35 +662,21 @@ export class FavoritesEngine {
     if (favorite === undefined) {
       throw new ApiError(404, 'not_found', `unknown favorite: ${id}`);
     }
-    const seed: FavoriteRow = {
-      ...favorite,
-      mangaKey: downloadedChaptersKey(target.moduleId, target.url),
-      moduleId: target.moduleId,
-      url: target.url,
-      newChapterCount: 0,
-    };
-    if (!target.clearDownloadedList) {
-      // frmTransferFavorites.pas:241-244 — the old downloaded list
-      // carries over verbatim (`dc := DownloadedChapterList`).
-      this.deps.store.deleteFavorite(id);
-      this.deps.store.upsertFavorite(seed);
-      if (favorite.knownSeedPending === true) {
-        // [upgrade-seed] the carried-over list is still the unseeded
-        // pre-0.5 one — the marker moves with it to the new key.
-        this.deps.store.recordFavoriteCheck(seed.mangaKey, { knownSeedPending: true });
-      }
-      return seed;
-    }
-    // Clear-and-reload (frmTransferFavorites.pas:237-240 `dc := ''`,
-    // then `Tag := 100` :282-285): the next DoCheck stores the LIVE
-    // target-site chapter list as the downloaded list (:356-361). Run
-    // that check now and BEFORE touching any row — a failed fetch
-    // leaves the old favorite in place instead of an emptied target
-    // row whose first check would flood the whole backlog as new.
+    const targetKey = downloadedChaptersKey(target.moduleId, target.url);
     if (this.deps.pacer !== undefined) {
       await this.deps.pacer.acquire(target.moduleId);
     }
-    const live = await this.deps.info.getInfo(target.moduleId, target.url);
+    let live: Awaited<ReturnType<InfoService['getInfo']>> | undefined;
+    try {
+      live = await this.deps.info.getInfo(target.moduleId, target.url);
+    } catch (error: unknown) {
+      // Clear-and-reload has nothing to reload from: fail closed, the
+      // old favorite stays where it is.
+      if (target.clearDownloadedList) {
+        throw error;
+      }
+      live = undefined;
+    }
     // FixFreshRow (as in checkFavorite): the row is re-read after the
     // await. A favorite deleted or transferred away meanwhile stays
     // gone; a mid-transfer edit (rename, save-to, disable, auto-download)
@@ -600,21 +685,103 @@ export class FavoritesEngine {
     if (fresh === undefined) {
       throw new ApiError(404, 'not_found', `favorite ${id} was removed during the transfer`);
     }
-    const outcome = doCheck({ ...seed, transferIngest: true }, live, this.now());
-    const reloaded: FavoriteRow = {
+    const base: FavoriteRow = {
       ...fresh,
-      mangaKey: seed.mangaKey,
+      mangaKey: targetKey,
       moduleId: target.moduleId,
       url: target.url,
       newChapterCount: 0,
-      currentChapter: outcome.currentChapter,
-      status: outcome.status,
-      lastCheck: outcome.lastCheck,
-      downloadedChapterList: outcome.downloadedChapterList,
+    };
+    if (live === undefined || live.chapterLinks.length === 0) {
+      if (target.clearDownloadedList) {
+        throw new ApiError(502, 'upstream_error', `the target site listed no chapters for ${target.url}`);
+      }
+      // Unreachable or empty target: move now, seed on the first
+      // successful check. The old site's chapter count says nothing
+      // about the new site's list, so it does not set the F17 bar.
+      const { currentChapter: _oldCount, ...pending } = base;
+      this.deps.store.deleteFavorite(id);
+      this.deps.store.upsertFavorite(pending);
+      this.deps.store.recordFavoriteCheck(targetKey, { knownSeedPending: true });
+      this.recordPriorSites(targetKey, fresh, this.deps.canonicalUrl ?? ((_m: string, url: string): string => url));
+      return this.deps.store.getFavorite(targetKey) ?? pending;
+    }
+    const liveList = linesToText([...live.chapterLinks]);
+    const reloaded: FavoriteRow = {
+      ...base,
+      currentChapter: live.chapterLinks.length,
+      status: live.status,
+      lastCheck: this.now(),
+      downloadedChapterList: target.clearDownloadedList
+        ? liveList
+        : mergeCaseInsensitive(fresh.downloadedChapterList ?? '', liveList),
+      ...(live.coverLink !== '' ? { coverLink: live.coverLink } : {}),
     };
     this.deps.store.deleteFavorite(id);
     this.deps.store.upsertFavorite(reloaded);
-    return reloaded;
+    // Both sides on the canonical absolute url (what /api/info reads the
+    // ledger by), whatever form the favorite and the target were stored in.
+    const canonical = this.deps.canonicalUrl ?? ((_moduleId: string, url: string): string => url);
+    const targetUrl = canonical(target.moduleId, target.url);
+    // Every site this series lived on (the one it leaves now, then the
+    // ones earlier transfers left): A → B → C still finds the files
+    // downloaded on A. Each is read under its canonical absolute url and
+    // the form the favorite stored (favorite-made auto-downloads key the
+    // ledger by the stored url).
+    const sources = this.transferSources(fresh, canonical);
+    const files = sources.flatMap((site) => this.deps.libraryChapters?.(site.moduleId, site.url) ?? []);
+    const matched = matchDownloadedChapters(
+      {
+        links: [
+          ...sources.flatMap((site) => splitTextLines(this.deps.store.getDownloadedChapters(site.moduleId, site.url))),
+          ...files.flatMap((file) => (file.chapterLink !== null ? [file.chapterLink] : [])),
+        ],
+        titles: files.map((file) => titleOfLibraryFileName(file.fileName)),
+      },
+      live,
+    );
+    if (matched.length > 0) {
+      this.deps.store.setDownloadedChapters(target.moduleId, targetUrl, linesToText(matched));
+    }
+    this.recordPriorSites(targetKey, fresh, canonical);
+    this.deps.onTransferSeed?.(reloaded, live.chapterLinks.length, matched.length);
+    return this.deps.store.getFavorite(targetKey) ?? reloaded;
+  }
+
+  /** [transfer-seed] The sites to read downloads from: the one left now first. */
+  private transferSources(
+    fresh: FavoriteRow,
+    canonical: (moduleId: string, url: string) => string,
+  ): FavoritePriorSite[] {
+    const seen = new Set<string>();
+    const out: FavoritePriorSite[] = [];
+    const add = (moduleId: string, url: string): void => {
+      const key = `${moduleId}\u0000${url}`;
+      if (url !== '' && !seen.has(key)) {
+        seen.add(key);
+        out.push({ moduleId, url });
+      }
+    };
+    add(fresh.moduleId, canonical(fresh.moduleId, fresh.url));
+    add(fresh.moduleId, fresh.url);
+    for (const site of fresh.priorSites ?? []) {
+      add(site.moduleId, site.url);
+    }
+    return out;
+  }
+
+  /** [transfer-seed] The moved row remembers where it came from (capped). */
+  private recordPriorSites(
+    targetKey: string,
+    fresh: FavoriteRow,
+    canonical: (moduleId: string, url: string) => string,
+  ): void {
+    const left = { moduleId: fresh.moduleId, url: canonical(fresh.moduleId, fresh.url) };
+    const prior = [left, ...(fresh.priorSites ?? [])].filter(
+      (site, index, all): boolean =>
+        all.findIndex((other) => other.moduleId === site.moduleId && other.url === site.url) === index,
+    );
+    this.deps.store.recordFavoriteCheck(targetKey, { priorSites: prior.slice(0, MAX_PRIOR_SITES) });
   }
 
   /**

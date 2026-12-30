@@ -89,7 +89,8 @@ export const BOTTOM_NAV_DESTINATIONS: readonly BottomTabDestination[] = NAV_TABS
  */
 function useAttentionCount(): number {
   const triage = useTriage();
-  return triage.data?.failedTotal ?? 0;
+  // [check-failure] (lens L-02) failing favorite checks need you too
+  return (triage.data?.failedTotal ?? 0) + (triage.data?.checkFailures?.length ?? 0);
 }
 
 function Nav(props: { current: RouteName }): ReactElement {

@@ -182,10 +182,15 @@ export class DownloadChapterRunner {
   /** A false hook's error text: a `policy` refusal says so, rather than
    * leaving the reason in the server log only (v0.6.0 audit P3). */
   private hookFalseError(base: string): string {
-    return this.hookFalseCause() === 'policy'
-      ? `${base}: a request was refused by this server's outbound policy ` +
-          '(FMD_HTTP_ALLOW_HOSTS / private-address guard / proxy) — the server log names the host'
-      : base;
+    if (this.hookFalseCause() === 'policy') {
+      return `${base}: a request was refused by this server's outbound policy ` +
+        '(FMD_HTTP_ALLOW_HOSTS / private-address guard / proxy) — the server log names the host';
+    }
+    // [plain-errors] the last hop's own words (DNS / connect / proxy text,
+    // or the real error status) — "GetPageNumber failed" alone left the
+    // reason in the availability record only (lens L-08).
+    const detail = this.deps.module.lastFailureDetail?.();
+    return detail === undefined || detail === '' ? base : `${base}: ${detail}`;
   }
 
   async run(): Promise<DownloadChapterResult> {

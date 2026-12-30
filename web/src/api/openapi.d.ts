@@ -543,7 +543,7 @@ export interface paths {
         put?: never;
         /**
          * Normalized live manga info + the downloaded-chapter set (§5.8, cached)
-         * @description Runs the module GetInfo event and applies the §5.8 post-processing pipeline (last-occurrence-wins dedup); responses are cached per (moduleId, url) for the configured TTL. `downloaded` (MangaPage parity — FMD2 downloaded-chapters tint/hide) carries the chapter LINKS already recorded in the `downloaded_chapters` ledger for this manga: it is computed at response time — never cached with the info snapshot — so a just-finished download flips the set on the next call, cache hit or not. [parity-sweep] M14 (FMD2 edURL parity): `moduleId` is OPTIONAL — a url-only body resolves the module by RootURL host match (registry lookup). Unknown host → 400 `no_site_match` ("no site matches this URL"); multiple sites on one host → 400 `ambiguous_site` naming the candidates. The response embeds the serving `moduleId` so the client can navigate to the manga page.
+         * @description Runs the module GetInfo event and applies the §5.8 post-processing pipeline (last-occurrence-wins dedup); responses are cached per (moduleId, url) for the configured TTL. `downloaded` (MangaPage parity — FMD2 downloaded-chapters tint/hide) carries the chapter LINKS already recorded in the `downloaded_chapters` ledger for this manga: it is computed at response time — never cached with the info snapshot — so a just-finished download flips the set on the next call, cache hit or not. [parity-sweep] M14 (FMD2 edURL parity): `moduleId` is OPTIONAL — a url-only body resolves the module by RootURL host match (registry lookup). Unknown host → 400 `no_site_match` ("no site matches this URL"); multiple sites on one host → 400 `ambiguous_site` naming the candidates. The response embeds the serving `moduleId` so the client can navigate to the manga page. [plain-errors] A failed GetInfo is a 502 `upstream_error` whose `details` are `{cause, httpStatus?}`: `cause` is why the site request failed (network | proxy | antibot | policy | module_error | engine | storage; `proxy` = the operator's global proxy failed, the site was not reached and is not marked down), `httpStatus` the REAL status the site answered with — absent when no HTTP exchange happened (DNS, connect, TLS, proxy, policy); the message never names a synthetic HTTP 500.
          */
         post: operations["liveInfo"];
         delete?: never;
@@ -745,7 +745,7 @@ export interface paths {
         };
         /**
          * The attention snapshot: failed downloads grouped by cause (D1 §2 TRIAGE)
-         * @description [triage] The one attention surface's data — a READ-SIDE aggregation over state that already exists (no new state machine): the §7.1 `failed` job rows, their typed failure kinds, their typed `failureCause` (module_error | network | antibot | engine | storage | policy, set at the source — when present it decides the family: module_error → `module_broken`, antibot → `antibot`, engine/storage/policy (fmd-web's own outbound allow-list or proxy refused the request — a configuration fix) → `engine_fault`, network → split below by the availability record and the HTTP status vocabulary; rows recorded before the cause existed are classified by their error text as described here), joined with the [site-availability] record. Groups (fixed order, all six ALWAYS present so the shape is stable): `site_dead` — the module's availability record says unreachable for an origin-trouble reason (transport-class failures and 5xx answers, written by the ONE shared classifier, so this group is exactly "the pipe already observed origin trouble"; rows dim and cross-link to the registry availability column but NEVER gate their own retry — hints dim and explain, an explicit user action wins); `antibot` — the failure cause is antibot, or the module's availability record says `blocked` (an anti-bot page — 403/429/503 + text/html + cloudflare/ddos-guard — answered the site's traffic; such a site is blocked, not dead), or anti-bot / bypass-unavailable vocabulary in the failure text (any other HTTP 4xx writes no availability verdict); `throttled` — HTTP 429 vocabulary; `module_broken` — the site module itself failed (Lua runtime error, missing handler, a page list parsed as empty — NORTHSTAR TRIAGE "module breakage"); `engine_fault` — fmd-web's own side (typed pack / engine_oom / worker_stalled kinds, engine-thread or disk-write faults); `other` — everything else (unclassified net failures). Typed engine kinds, local-disk faults and modules that cannot load or bind are classified BEFORE the availability join, so they never read as `site_dead`; a Lua runtime error or an empty page list on a site recorded unreachable stays `site_dead` (a dead site's empty body causes those). Clients must tolerate cause values they do not know. Every row's site carries the registry display name (`siteName`, null only when the module is no longer installed). Failed rows superseded by a LIVE retry-chain successor (`<key>#<n>`) drop out — they are back in the pipe, not awaiting attention. `failedTotal: 0` is the healthy state the UI celebrates.
+         * @description [triage] The one attention surface's data — a READ-SIDE aggregation over state that already exists (no new state machine): the §7.1 `failed` job rows, their typed failure kinds, their typed `failureCause` (module_error | network | antibot | engine | storage | policy, set at the source — when present it decides the family: module_error → `module_broken`, antibot → `antibot`, engine/storage/policy (fmd-web's own outbound allow-list or proxy refused the request — a configuration fix) → `engine_fault`, network → split below by the availability record and the HTTP status vocabulary; rows recorded before the cause existed are classified by their error text as described here), joined with the [site-availability] record. Groups (fixed order, all seven ALWAYS present so the shape is stable): `proxy` — [proxy-blame] the failure text names the operator's global proxy (`proxy unreachable …` / `proxy request failed via …`): nothing reached the site, the fix is Settings → Proxy, and the site is never filed as dead; `site_dead` — the module's availability record says unreachable for an origin-trouble reason (transport-class failures and 5xx answers, written by the ONE shared classifier, so this group is exactly "the pipe already observed origin trouble"; rows dim and cross-link to the registry availability column but NEVER gate their own retry — hints dim and explain, an explicit user action wins); `antibot` — the failure cause is antibot, or the module's availability record says `blocked` (an anti-bot page — 403/429/503 + text/html + cloudflare/ddos-guard — answered the site's traffic; such a site is blocked, not dead), or anti-bot / bypass-unavailable vocabulary in the failure text (any other HTTP 4xx writes no availability verdict); `throttled` — HTTP 429 vocabulary; `module_broken` — the site module itself failed (Lua runtime error, missing handler, a page list parsed as empty — NORTHSTAR TRIAGE "module breakage"); `engine_fault` — fmd-web's own side (typed pack / engine_oom / worker_stalled kinds, engine-thread or disk-write faults); `other` — everything else (unclassified net failures). Typed engine kinds, local-disk faults and modules that cannot load or bind are classified BEFORE the availability join, so they never read as `site_dead`; a Lua runtime error or an empty page list on a site recorded unreachable stays `site_dead` (a dead site's empty body causes those). Clients must tolerate cause values they do not know. Every row's site carries the registry display name (`siteName`, null only when the module is no longer installed). Failed rows superseded by a LIVE retry-chain successor (`<key>#<n>`) drop out — they are back in the pipe, not awaiting attention. `failedTotal: 0` is the healthy state the UI celebrates. [check-failure] `checkFailures` (additive) lists the favorites whose LAST check failed (newest first: favorite id, title, site, when, typed cause incl. `proxy`, the error text, the last successful check) — they are not jobs and do not count in `failedTotal`; the retry is POST /api/favorites/{id}/check.
          */
         get: operations["getTriageSnapshot"];
         put?: never;
@@ -1123,7 +1123,7 @@ export interface paths {
         put?: never;
         /**
          * Apply the website transfer
-         * @description Remaps the favorite onto the target module+link under a new id (title/status/currentChapter/saveTo carry over); the old row is deleted (its downloaded_chapters ledger row is NOT touched). `clearDownloadedList: true` runs the tag-100 reload — the stored list resets and the live target-site chapter list is re-ingested as downloaded. A mapping is validated first (transfer/preview semantics); invalid targets are a 409.
+         * @description Remaps the favorite onto the target module+link under a new id (title/saveTo/auto-download carry over); the old row is deleted (its downloaded_chapters ledger row is NOT touched). [transfer-seed] The target site's live chapter list is fetched and seeded as KNOWN either way, so the next check reports 0 new and queues nothing; only chapters the target adds later are new. Chapters already downloaded from the old site are matched onto the target's list by host-less chapter link or exact (folded) title — never a number read from a title — and recorded under the target's canonical absolute url as downloaded. `clearDownloadedList: true` (the tag-100 reload) replaces the stored list with the target's list instead of merging, and fails (502, old favorite kept) when the target cannot be fetched; without it an unreachable target still moves the favorite, and its first successful check seeds the list instead of diffing it. A mapping is validated first (transfer/preview semantics); invalid targets are a 409.
          */
         post: operations["transferFavorite"];
         delete?: never;
@@ -1377,7 +1377,7 @@ export interface components {
         };
         TriageGroup: {
             /** @enum {string} */
-            cause: "site_dead" | "antibot" | "throttled" | "module_broken" | "engine_fault" | "other";
+            cause: "proxy" | "site_dead" | "antibot" | "throttled" | "module_broken" | "engine_fault" | "other";
             count: number;
             sites: components["schemas"]["TriageSite"][];
         };
@@ -1509,6 +1509,11 @@ export interface components {
             dateAdded: components["schemas"]["Timestamp"] | null;
             coverLink: string | null;
             newsSince?: boolean;
+            lastCheckFailure?: {
+                at: components["schemas"]["Timestamp"];
+                cause: ("module_error" | "network" | "antibot" | "engine" | "storage" | "policy" | "proxy") | null;
+                message: string;
+            };
         };
         AccountView: {
             moduleId: string;
@@ -4014,6 +4019,16 @@ export interface operations {
                     "application/json": {
                         groups: components["schemas"]["TriageGroup"][];
                         failedTotal: number;
+                        checkFailures?: {
+                            favoriteId: string;
+                            title: string | null;
+                            moduleId: string;
+                            siteName: string | null;
+                            failedAt: components["schemas"]["Timestamp"];
+                            cause: ("module_error" | "network" | "antibot" | "engine" | "storage" | "policy" | "proxy") | null;
+                            error: string;
+                            lastCheck: components["schemas"]["Timestamp"] | null;
+                        }[];
                         generatedAt: components["schemas"]["Timestamp"];
                     };
                 };
@@ -4040,7 +4055,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    cause: "site_dead" | "antibot" | "throttled" | "module_broken" | "engine_fault" | "other";
+                    cause: "proxy" | "site_dead" | "antibot" | "throttled" | "module_broken" | "engine_fault" | "other";
                 };
             };
         };
@@ -4053,7 +4068,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        cause: "site_dead" | "antibot" | "throttled" | "module_broken" | "engine_fault" | "other";
+                        cause: "proxy" | "site_dead" | "antibot" | "throttled" | "module_broken" | "engine_fault" | "other";
                         affected: number;
                         jobs: components["schemas"]["Job"][];
                     };
