@@ -561,7 +561,8 @@ export async function sweepSites(
   return { entries, reportSites, tried, skipped, notRun, ok, warned, failed, blocked };
 }
 
-function reportOf(now: string, seed: number, swept: SweepResult): SitecheckReport {
+/** The report written beside liveness.json — per checkpoint and at the end. */
+export function reportOf(now: string, seed: number, swept: SweepResult): SitecheckReport {
   const { reportSites, ok, warned, failed, blocked, skipped, notRun, tried } = swept;
   return { ranAt: now, seed, tried, skipped, notRun, ok, warned, failed, blocked, sites: reportSites };
 }
