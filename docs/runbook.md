@@ -971,6 +971,33 @@ inbox and triage routes).
 | Catalog sync `failed` with `invalid-catalog: <reason>` | The downloaded catalog failed the pre-install probe (zero-byte, not SQLite, `quick_check` failure, no `masterlist` table) | Nothing was replaced: the previous catalog (if any) keeps serving. The batch keeps the old ETag, so the next sync retries the upstream file; persistent failures = a broken FMD2-DB upload upstream |
 | Queue depth grows, nothing claims | Lane stopped / worker drain stuck | `GET /api/jobs?state=queued` for the lane; restart is safe: a SIGTERM drain hands in-flight downloads back to the queue (`retry`, never `failed`), and after a SIGKILL/crash the orphaned `running` rows re-enter as `retry` at boot — progress (resume markers) preserved either way |
 
+### Library: a series split into two folders
+
+In 0.7.0 and earlier, a download started from the manga page after
+**Favorites → Transfer site** could open a second folder,
+`<title> [<site id>]`, next to the series' folder (`<title>`). Favorite-made
+auto-downloads kept going to the original folder. From story 63 on, both
+kinds of download go to the folder the favorite already uses. fmd-web never
+moves, merges or deletes files on its own, so a series that was already split
+keeps both folders until you merge them:
+
+1. Look up the two folders: Library → filter by the title, or the manga
+   page's Files section (each row shows its path).
+2. With the server running or stopped, move the chapter files from
+   `library/<title> [<site id>]/` into `library/<title>/`. If two files have
+   the same name, keep one of them.
+3. Library → **Rescan** (or `POST /api/library/rescan`). Each moved file is
+   re-linked to its new path (an exact file name in another directory) and
+   shows as `downloaded`. A name that now exists in both folders is listed as
+   a missing + orphan pair instead; delete the copy you do not want, then
+   rescan again.
+4. Remove the empty `<title> [<site id>]` folder.
+
+The old folder name stays recorded for the new site's absolute URL, and the
+favorite's folder takes priority over it. If you later unfollow the series
+and download from its manga page, that download goes to the recorded
+`<title> [<site id>]` folder again.
+
 ### Phase-3 e2e gate (`scripts/e2e.sh --phase3`) — failure artifacts
 
 The download-engine gate runs after the Phase-2 scenario in the same

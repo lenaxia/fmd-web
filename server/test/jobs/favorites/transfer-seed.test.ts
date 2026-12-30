@@ -23,7 +23,7 @@
  * 4. a transfer while the new site is unreachable still moves the row,
  *    and its first successful check seeds instead of flooding.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
@@ -389,6 +389,34 @@ describe('a transferred favorite keeps its library folder (audit GAP 4)', (): vo
     expect(h.store.getFavorite(OLD_KEY)?.libraryFolder).toBeUndefined();
     await h.engine.transferFavorite(OLD_KEY, { moduleId: NEW_MODULE, url: NEW_URL, clearDownloadedList: false });
     expect(download(h, NEW_MODULE, NEW_ABS, 2)).toBe('One Piece');
+  });
+
+  it('a series v0.7.0 ALREADY split keeps its original folder; the duplicate is left alone, not adopted', async (): Promise<void> => {
+    const h = harness();
+    await h.engine.addFavorite({ moduleId: OLD_MODULE, url: OLD_URL, title: 'One Piece' });
+    // a favorite-made auto-download (the stored, relative url) fills the column
+    expect(download(h, OLD_MODULE, OLD_URL, 1)).toBe('One Piece');
+    await h.engine.transferFavorite(OLD_KEY, { moduleId: NEW_MODULE, url: NEW_URL, clearDownloadedList: false });
+    // what v0.7.0 left behind: a manga-page download that missed the
+    // favorite claimed (and filled) the suffixed folder under the absolute key
+    const split = `One Piece [${NEW_MODULE}]`;
+    const raw = new Database(path.join(dir, 'app.db'));
+    raw
+      .prepare('INSERT INTO library_series_folder (series_key, module_id, manga_url, folder, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(downloadedChaptersKey(NEW_MODULE, NEW_ABS), NEW_MODULE, NEW_ABS, split, Date.now());
+    raw.close();
+    const splitFile = path.join(dir, 'library', split, '0002 Chapter 2.cbz');
+    mkdirSync(path.dirname(splitFile), { recursive: true });
+    writeFileSync(splitFile, Buffer.alloc(10, 1));
+
+    // the next manga-page download and the next auto-download both keep the original folder …
+    expect(download(h, NEW_MODULE, NEW_ABS, 3)).toBe('One Piece');
+    expect(download(h, NEW_MODULE, NEW_URL, 4)).toBe('One Piece');
+    // … the favorite is not re-pointed at the duplicate …
+    expect(h.store.getFavorite(NEW_KEY)?.libraryFolder).toBe('One Piece');
+    // … and nothing about the duplicate is touched (no move, no delete, its claim stays)
+    expect(h.store.getSeriesFolder(NEW_MODULE, NEW_ABS)).toBe(split);
+    expect(existsSync(splitFile)).toBe(true);
   });
 
   it('another series with the same title on another site still gets the suffixed folder', async (): Promise<void> => {

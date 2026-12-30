@@ -4,7 +4,8 @@
  * at its recorded path), not_downloaded (no ledger entry — chapter
  * side), orphan (file under the root no ledger row claims),
  * ledger_only (in the downloaded list, but no file recorded here — an
- * FMD2 history import, a transfer, a queued chapter; FMD2 paints these
+ * FMD2 history import, a transfer, a new chapter a favorites check
+ * found, a queued chapter; FMD2 paints these
  * downloaded from the ledger alone, so they are never a red 'missing').
  *
  * R3 note: the verification age rides a Tooltip on the badge AND the
@@ -34,7 +35,7 @@ const STATE_LABELS: Record<FileState, string> = {
 
 /** The ledger_only hover text (the chapter list and the Files section share it). */
 export const LEDGER_ONLY_HINT =
-  'Marked downloaded (an FMD2 history import, a transfer from another site, or a queued download), but no file for it is recorded on this server';
+  'Marked downloaded (an FMD2 history import, a transfer from another site, a new chapter a favorites check found, or a queued download), but no file for it is recorded on this server';
 
 export function FileStateBadge(props: { state: FileState; className?: string }): ReactElement {
   return (

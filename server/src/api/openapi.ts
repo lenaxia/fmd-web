@@ -1313,7 +1313,8 @@ const OPERATIONS: readonly RouteOperation[] = [
       '[file-state] The server-storage window for one title: every tracked chapter file keyed off the ONE ' +
       'downloaded-chapters ledger, each entry `downloaded` (file at its recorded path), `missing` (fmd-web recorded ' +
       'the file but it is not at that path) or `ledger_only` (marked downloaded with no file recorded here — an FMD2 ' +
-      "history import, a transfer carrying the old site's downloads, a chapter still queued; FMD2 shows these as " +
+      "history import, a transfer carrying the old site's downloads, a new chapter a favorites check found, a " +
+      'chapter still queued; FMD2 shows these as ' +
       'downloaded, it never checks the disk). Tracked files carry their recorded path (root-relative display form; the ' +
       'absolute path rides alongside for copy-path), size, mtime, and the verified_at stamp. Verification is LAZY: ' +
       'entries stale >15 min are re-stat-verified on open; `?refresh=1` forces re-verification. Orphans (files under ' +

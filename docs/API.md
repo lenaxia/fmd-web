@@ -290,7 +290,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
 # from the manga URL when it downloads. That holds for ANY host: an absolute
 # chapterLink on another host (http://10.0.0.1/x) is fetched from the manga's
 # own host (/x there), never from the host you wrote (FMD2 RemoveHostFromURL;
-# until 0.6.0 such a link was refused by the outbound policy).
+# in 0.6.0 and earlier the outbound policy refused such a link).
 # mangaTitle / chapterName are optional — omitted, they come from the site's
 # info (the series title and the chapter's name in its list).
 
@@ -497,7 +497,8 @@ Per title (the manga page's Files section), every chapter in the downloaded list
 has a `state`: `downloaded` (its file is at the recorded path), `missing` (this
 server recorded a file, but it is not there), or `ledger_only` (marked
 downloaded, but this server never recorded a file for it — an FMD2 history
-import, a transfer from another site, or a chapter still queued). FMD2 shows a
+import, a transfer from another site, a new chapter a favorites check found
+(it enters the list when it is found, as in FMD2), or a chapter still queued). FMD2 shows a
 `ledger_only` chapter as downloaded: it reads the downloaded list, never the disk.
 
 ```bash

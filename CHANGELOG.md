@@ -16,7 +16,10 @@ semver (0.x = pre-1.0 development line).
   it the new state `ledger_only`; `missing` now only means a stored file is
   gone. The manga page's error state has its h1 and tab title. A download
   started from the manga page after a site transfer goes into the series'
-  existing folder instead of a new `<title> [<site id>]` one. docs/API.md
+  existing folder instead of a new `<title> [<site id>]` one. A series that
+  0.7.0 already split keeps both folders, and new downloads go to the
+  original folder; no file is moved. The runbook (§ "Library: a series split
+  into two folders") shows how to merge them by hand. docs/API.md
   now covers `lastCheckFailure`, `options[].caption`, pre-dedup facet
   counts and foreign-host chapter links, and the webhook route says
   proxy-failed deliveries are parked.
