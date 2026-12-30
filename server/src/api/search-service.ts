@@ -52,12 +52,11 @@
  *   `limit` new rows (so the cursor strictly advances and the walk
  *   terminates after at most ⌈rows / limit⌉ + 1 pages), and every
  *   matching row surfaces exactly once (siblings excepted).
- * - Cross-page GLOBAL order is a documented best-effort property of a
- *   windowed union (each site serves rows in its OWN store order —
- *   FTS rank / jdn — which cannot be assumed to agree with the
- *   ladder; FMD2's own all-sites list is site-APPENDED, i.e. even
- *   less ordered). Each page is ladder-ordered, and the whole stream
- *   is a deterministic function of the per-site scan state.
+ * - Order: each page is ladder-ordered and the whole stream is a
+ *   deterministic function of the per-site scan state. The cursor's
+ *   contract is exactly-once + termination; it makes no claim about how
+ *   rows order ACROSS pages (each site serves rows in its own store
+ *   order — FTS rank / jdn), which the relevance ordering owns.
  * - Union cursor: a FIXED-SIZE opaque id (`w1.` + 22 base64url chars)
  *   naming walk state kept server-side ({@link UnionWalkStore}, 30 min
  *   TTL, bounded) — `{ k, s }` where `k` binds the FULL issued filter
@@ -265,11 +264,14 @@ export class UnionWalkStore {
   }
 
   private evict(): void {
+    // Every put re-inserts at the end with the same TTL, so insertion
+    // order IS expiry order: the sweep stops at the first live entry.
     const now = this.now();
     for (const [id, entry] of this.entries) {
-      if (entry.expiresAt <= now) {
-        this.remove(id);
+      if (entry.expiresAt > now) {
+        break;
       }
+      this.remove(id);
     }
     // Map iteration is insertion order: the first key is the oldest.
     while (this.entries.size > this.maxEntries || this.bytes > this.maxBytes) {

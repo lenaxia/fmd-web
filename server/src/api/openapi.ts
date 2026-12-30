@@ -801,9 +801,9 @@ const OPERATIONS: readonly RouteOperation[] = [
       'whose state expired (30 min, a restart, store eviction) or whose site catalog was ' +
       're-installed since is the RESTART signal: 409 `conflict` with `details.reason: ' +
       '"restart_search"` (`details.cause`: `cursor_expired` | `catalog_changed`) — run the ' +
-      'search again from its first page. Inline pre-0.7 cursors are a typed 400. Cross-page ' +
-      'global order is documented best-effort (per-site store order need not agree with ' +
-      'the ladder; each page is fully ladder-ordered). Partial failure is TYPED, never ' +
+      'search again from its first page. Inline pre-0.7 cursors are a typed 400. Each page ' +
+      'is fully ladder-ordered; the cursor guarantees each row exactly once and termination, ' +
+      'not an order across pages. Partial failure is TYPED, never ' +
       'silent: a broken catalog yields the rest of the union plus a `warnings[]` entry ' +
       'naming it; enabled sites without an installed catalog are excluded and surfaced ' +
       'in `excluded[]` (reason `no-catalog`) so the UI chip can explain why. `facets[]` ' +

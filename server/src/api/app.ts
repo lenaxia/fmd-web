@@ -179,7 +179,6 @@ import type { SqliteLibraryFileStateService } from '../runtime/library-file-stat
 import type { SiteAvailabilityService } from '../runtime/site-availability.js';
 import type { InboxService } from '../runtime/inbox.js';
 import { TriageService } from '../runtime/triage.js';
-import { absoluteMangaUrl } from '../jobs/links.js';
 import type { PreferredSitesService } from '../runtime/preferred-sites.js';
 import { InMemoryAccountService, type AccountService } from '../accounts/account-service.js';
 import { Fmd2ImportService, FMD2_IMPORT_MAX_BYTES, type UploadedPart } from '../import/fmd2/service.js';
