@@ -20,9 +20,19 @@
  *   node_modules/.bin/tsx server/tools/sitecheck/run.ts --live --site FanFox
  *   node_modules/.bin/tsx server/tools/sitecheck/run.ts --live --limit 5
  *
+ * Bounds (story 70): --listing-timeout-ms (each site's directory sample,
+ * run in its own process: list-child.ts), --site-budget-minutes (no new
+ * series attempt after it), --budget-minutes (no new site after it).
+ *
  * Exit codes: 0 = plan or report written (site health lives IN the
  * state file, the exit code does not gate); 2 = usage error.
  */
+// First import: the process-wide V8 mitigation for nodejs/node#67556
+// (story 40). runtime-entry.ts sets it for the server; this harness runs
+// the same runtime (wasmoon engines included) in its own process, so it
+// has to set it too (story 70).
+import '../../src/runtime/v8-flags.js';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -31,12 +41,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadRuntimeConfig, buildRuntime } from '../../src/runtime/assembly.js';
 import { respondAsync } from '../../src/main.js';
 import { attachWebSocketHub } from '../../src/api/ws/attach.js';
-import { createLuaHostFactory } from '../../src/engine/lua/host.js';
-import { DeadlineAbortHandle, createDeadlineCells } from '../../src/engine/lua/abort.js';
-import { createMemoryLogger } from '../../src/engine/lua/logger.js';
-import { initShimsHook, installShims, loadRealModuleFile } from '../../src/engine/shims/install.js';
-import { RecordedResponseResolver } from '../../src/engine/shims/http-shim.js';
-import { LoopbackHttpTransport } from '../../src/engine/shims/http-transport.js';
+import { LISTING_LINE_PREFIX, type Listing } from './list-child.js';
 import {
   DEFAULT_MAX_TRIES,
   DEFAULT_WEEKS_TO_FAILED,
@@ -74,6 +79,10 @@ export interface SitecheckArgs {
   readonly statePath: string;
   readonly chapterTimeoutMs: number;
   readonly budgetMs: number;
+  /** Wall-clock cap on one site's directory sample (child process). */
+  readonly listingTimeoutMs: number;
+  /** No new series attempt starts once a site has used this much time. */
+  readonly siteBudgetMs: number;
 }
 
 export function parseArgs(argv: readonly string[]): SitecheckArgs | { error: string } {
@@ -87,6 +96,8 @@ export function parseArgs(argv: readonly string[]): SitecheckArgs | { error: str
     statePath: DEFAULT_STATE_PATH,
     chapterTimeoutMs: 300_000,
     budgetMs: 300 * 60_000,
+    listingTimeoutMs: DEFAULT_LISTING_TIMEOUT_MS,
+    siteBudgetMs: DEFAULT_SITE_BUDGET_MS,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -106,6 +117,8 @@ export function parseArgs(argv: readonly string[]): SitecheckArgs | { error: str
       else if (arg === '--state') a.statePath = next();
       else if (arg === '--chapter-timeout-ms') a.chapterTimeoutMs = Number.parseInt(next(), 10);
       else if (arg === '--budget-minutes') a.budgetMs = Number.parseInt(next(), 10) * 60_000;
+      else if (arg === '--listing-timeout-ms') a.listingTimeoutMs = Number.parseInt(next(), 10);
+      else if (arg === '--site-budget-minutes') a.siteBudgetMs = Number.parseInt(next(), 10) * 60_000;
       else return { error: `unknown argument: ${arg}` };
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e) };
@@ -176,62 +189,119 @@ async function bootServer(log: (m: string) => void): Promise<RunnerDeps> {
   throw new Error('server failed to become ready within 300s');
 }
 
-/** The one listing event the harness samples (FMD2 TModuleContainer.OnGetNameAndLink). */
-export const LISTING_EVENT = 'GetNameAndLink';
+/** Wall-clock cap on one site's directory sample (its own process). */
+export const DEFAULT_LISTING_TIMEOUT_MS = 120_000;
+/** Per-site time after which no further series attempt starts. */
+export const DEFAULT_SITE_BUDGET_MS = 10 * 60_000;
+/** Heap cap of the listing child: a runaway module dies alone, early. */
+export const LISTING_CHILD_HEAP_MB = 1024;
+/** Kept tail of the child's stdout (the result line is last) / stderr. */
+const LISTING_STDOUT_CAP = 16 * 1024 * 1024;
+const LISTING_STDERR_CAP = 4096;
+
+function appendCapped(buf: string, chunk: string, cap: number): string {
+  const next = buf + chunk;
+  return next.length > cap ? next.slice(next.length - cap) : next;
+}
+
+/** The last `SITECHECK_LISTING {json}` line of the child's stdout, if well-formed. */
+export function parseListingLine(stdout: string): Listing | undefined {
+  const at = stdout.lastIndexOf(LISTING_LINE_PREFIX);
+  if (at < 0) return undefined;
+  const line = stdout.slice(at + LISTING_LINE_PREFIX.length).split('\n')[0] ?? '';
+  try {
+    const v = JSON.parse(line) as unknown;
+    if (typeof v !== 'object' || v === null) return undefined;
+    if ('error' in v && typeof v.error === 'string') return { error: v.error };
+    if ('links' in v && 'names' in v && Array.isArray(v.links) && Array.isArray(v.names)) {
+      return { links: v.links.map(String), names: v.names.map(String) };
+    }
+  } catch {
+    // fall through: a truncated/garbled line is no listing
+  }
+  return undefined;
+}
 
 /**
- * Directory walk: the module's own GetNameAndLink, FIRST page. May
- * throw (Lua load error, shim failure, unbound event) — the sweep's
- * per-site guard turns any throw into that site's skip.
+ * Run one listing child (`node <nodeArgs>`) under a wall-clock deadline.
+ * Whatever the child does (hang, loop, exhaust its heap, abort in V8)
+ * comes back as a Listing: the result line, or an `{ error }` naming
+ * the timeout, signal or exit code. Never throws, never outlives
+ * `timeoutMs` by more than the kill.
  */
-async function listSeries(
-  deps: RunnerDeps,
-  site: SiteRow,
+export function runListingChild(
+  nodeArgs: readonly string[],
+  opts: { readonly timeoutMs: number; readonly cwd?: string },
 ): Promise<Listing> {
-  const inner = new LoopbackHttpTransport({ allowedHosts: ['*'] });
-  const logger = createMemoryLogger();
-  const host = createLuaHostFactory().createHost(logger);
-  try {
-    const abort = new DeadlineAbortHandle(createDeadlineCells());
-    const resolver = new RecordedResponseResolver([]);
-    const hook = initShimsHook({ resolver, abort, logger, moduleId: site.file, luaRoot: deps.luaRoot });
-    const descriptors = await loadRealModuleFile(host, deps.luaRoot, `modules/${site.file}`, hook);
-    const descriptor = descriptors[0];
-    if (descriptor === undefined) return { error: 'module produced no descriptor' };
-    // FMD2 only walks a directory when the module assigned the handler
-    // (uUpdateThread.pas:233 `if Assigned(...OnGetNameAndLink)`); a
-    // module without one (8Muses, URL-only sites) has no series listing
-    // to sample — a skip with that reason, not a sweep abort (the
-    // dispatcher would throw EventNotBoundError).
-    const handler = descriptor.eventHandlers[LISTING_EVENT];
-    if (handler === undefined || handler === '') return { error: `no ${LISTING_EVENT} handler (module has no directory listing)` };
-    const engine = await host.createEngine();
-    let installed: ReturnType<typeof installShims> | undefined;
-    await engine.loadModule(`modules/${site.file}`, (a, b): void => {
-      installed = installShims(a, b, { resolver, abort, logger, moduleId: descriptor.id, luaRoot: deps.luaRoot, transport: inner });
+  return new Promise((resolve): void => {
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let child: ChildProcess;
+    try {
+      child = spawn(process.execPath, [...nodeArgs], {
+        cwd: opts.cwd,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: process.env,
+      });
+    } catch (error: unknown) {
+      resolve({ error: `listing child failed to start: ${messageOf(error, 120)}` });
+      return;
+    }
+    const timer = setTimeout((): void => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, opts.timeoutMs);
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (c: string): void => {
+      stdout = appendCapped(stdout, c, LISTING_STDOUT_CAP);
     });
-    if (installed === undefined) return { error: 'shim install did not run' };
-    const dispatcher = host.createDispatcher(engine, abort, undefined, { makeHTTP: installed.makeHTTP });
-    // URL = the 0-based directory page index: FMD2 passes
-    // IntToStr(FWorkPtr) (uUpdateThread.pas:234) and the directory-page
-    // walk starts workPtr at 0 (uUpdateThread.pas:695). '1' sampled the
-    // SECOND page, which single-page directories do not have.
-    const result = dispatcher.dispatch(descriptor, LISTING_EVENT, { url: '0' });
-    if (result.kind !== 'code' || result.value !== 0) {
-      return { error: `${LISTING_EVENT} failed: ${JSON.stringify(result).slice(0, 80)}` };
-    }
-    const count = Number(engine.doStringSync('return LINKS.Count'));
-    const links: string[] = [];
-    const names: string[] = [];
-    for (let i = 0; i < count; i += 1) {
-      links.push(String(engine.doStringSync(`return LINKS[${String(i)}]`)));
-      names.push(String(engine.doStringSync(`return NAMES[${String(i)}]`)));
-    }
-    return { names, links };
-  } finally {
-    inner.dispose();
-    await host.dispose().catch((): void => undefined);
-  }
+    child.stderr?.on('data', (c: string): void => {
+      stderr = appendCapped(stderr, c, LISTING_STDERR_CAP);
+    });
+    child.once('error', (error: Error): void => {
+      clearTimeout(timer);
+      resolve({ error: `listing child failed: ${error.message.slice(0, 120)}` });
+    });
+    child.once('close', (code, signal): void => {
+      clearTimeout(timer);
+      if (timedOut) {
+        resolve({ error: `listing timed out after ${String(Math.round(opts.timeoutMs / 1000))}s (child killed)` });
+        return;
+      }
+      const listing = parseListingLine(stdout);
+      if (listing !== undefined) {
+        resolve(listing);
+        return;
+      }
+      const oom = /heap out of memory/i.test(stderr) ? ' (heap out of memory)' : '';
+      const how = signal !== null ? `signal ${signal}` : `exit code ${String(code)}`;
+      resolve({ error: `listing child died: ${how}${oom}` });
+    });
+  });
+}
+
+/** node argv that runs list-child for one module: from source (tsx) or the built .js. */
+function listingChildArgs(luaRoot: string, file: string): string[] {
+  const here = fileURLToPath(import.meta.url);
+  const fromSource = here.endsWith('.ts');
+  const childPath = join(dirname(here), fromSource ? 'list-child.ts' : 'list-child.js');
+  return [
+    `--max-old-space-size=${String(LISTING_CHILD_HEAP_MB)}`,
+    ...(fromSource ? ['--import', import.meta.resolve('tsx')] : []),
+    childPath,
+    luaRoot,
+    file,
+  ];
+}
+
+/**
+ * Directory sample in a child process (list-child.ts says why). Any
+ * failure there is this site's skip; the harness process is untouched.
+ */
+function listSeriesIsolated(deps: RunnerDeps, site: SiteRow, timeoutMs: number): Promise<Listing> {
+  return runListingChild(listingChildArgs(deps.luaRoot, site.file), { timeoutMs, cwd: ROOT });
 }
 
 async function apiJson<T>(base: string, path: string, init?: RequestInit): Promise<T> {
@@ -329,7 +399,7 @@ export interface SitecheckReport {
   }>;
 }
 
-export type Listing = { names: string[]; links: string[] } | { error: string };
+export type { Listing } from './list-child.js';
 export type AttemptResult = { ok: true } | { ok: false; error: string };
 
 /** The per-site live operations the sweep drives (injected — tests stub them). */
@@ -372,9 +442,13 @@ export async function sweepSites(
     readonly now: string;
     readonly tries: number;
     readonly budgetMs: number;
+    /** Per-site: no new series attempt starts past this (default: no cap). */
+    readonly siteBudgetMs?: number;
     readonly rng: () => number;
     readonly log: (m: string) => void;
     readonly clock?: () => number;
+    /** After every site: the state so far (the CLI checkpoints it to disk). */
+    readonly onProgress?: (partial: SweepResult) => void;
   },
 ): Promise<SweepResult> {
   const clock = opts.clock ?? Date.now;
@@ -388,6 +462,11 @@ export async function sweepSites(
   let skipped = 0;
   let notRun = 0;
   let tried = 0;
+
+  const siteBudgetMs = opts.siteBudgetMs ?? Number.POSITIVE_INFINITY;
+  const progress = (): void => {
+    opts.onProgress?.({ entries, reportSites: [...reportSites], tried, skipped, notRun, ok, warned, failed });
+  };
 
   const skip = (site: SiteRow, reason: string): void => {
     skipped += 1;
@@ -410,6 +489,7 @@ export async function sweepSites(
     }
     if ('error' in listing) {
       skip(site, listing.error);
+      progress();
       continue;
     }
     const pairs = listing.links
@@ -417,12 +497,17 @@ export async function sweepSites(
       .filter((p): boolean => p.link !== '');
     if (pairs.length === 0) {
       skip(site, 'empty directory');
+      progress();
       continue;
     }
     tried += 1;
+    const siteStartMs = clock();
     const attempts: SeriesAttempt[] = [];
     const usedIdx = new Set<number>();
     for (let t = 0; t < opts.tries && attempts.length < opts.tries; t += 1) {
+      // Bounded per site and overall: a slow site uses at most its
+      // budget (plus the one attempt in flight), never the run's.
+      if (t > 0 && (clock() - siteStartMs > siteBudgetMs || clock() - startMs > opts.budgetMs)) break;
       let idx = Math.floor(rng() * pairs.length);
       for (let guard = 0; guard < pairs.length && usedIdx.has(idx); guard += 1) {
         idx = (idx + 1) % pairs.length;
@@ -451,13 +536,20 @@ export async function sweepSites(
       ...(week.outcome === 'ok' ? { series: week.successfulSeries } : { error: week.lastError }),
     });
     log(`${site.name}: ${week.outcome}${week.outcome === 'ok' ? ` (${week.successfulSeries})` : ` — ${week.lastError}`}`);
+    progress();
   }
   return { entries, reportSites, tried, skipped, notRun, ok, warned, failed };
+}
+
+function reportOf(now: string, seed: number, swept: SweepResult): SitecheckReport {
+  const { reportSites, ok, warned, failed, skipped, notRun, tried } = swept;
+  return { ranAt: now, seed, tried, skipped, notRun, ok, warned, failed, sites: reportSites };
 }
 
 export async function runSitecheck(
   args: SitecheckArgs,
   log: (m: string) => void,
+  onCheckpoint?: (state: LivenessState, report: SitecheckReport) => void,
 ): Promise<{ state: LivenessState; report: SitecheckReport }> {
   const now = new Date().toISOString();
   const rng = makeRng(args.seed);
@@ -478,35 +570,43 @@ export async function runSitecheck(
     .map((c): { r: number; c: SiteRow } => ({ r: rng(), c }))
     .sort((x, y): number => x.r - y.r)
     .map((x): SiteRow => x.c);
+  log(`seed ${String(args.seed)}: ${String(candidates.length)} sites, budget ${String(Math.round(args.budgetMs / 60_000))} min, per site ${String(Math.round(args.siteBudgetMs / 60_000))} min, listing ${String(Math.round(args.listingTimeoutMs / 1000))} s`);
 
   let swept: SweepResult;
   try {
     swept = await sweepSites(
       candidates,
       {
-        list: (site): Promise<Listing> => listSeries(deps, site),
+        list: (site): Promise<Listing> => listSeriesIsolated(deps, site, args.listingTimeoutMs),
         attempt: (site, link): Promise<AttemptResult> => trySeries(deps, site, link, rng, args.chapterTimeoutMs),
       },
-      { entries: prev.entries, now, tries: args.tries, budgetMs: args.budgetMs, rng, log },
+      {
+        entries: prev.entries,
+        now,
+        tries: args.tries,
+        budgetMs: args.budgetMs,
+        siteBudgetMs: args.siteBudgetMs,
+        rng,
+        log,
+        onProgress: (partial): void => {
+          const done = partial.reportSites.length;
+          if (done % 25 === 0) {
+            log(`progress: ${String(done)}/${String(candidates.length)} sites, heap ${String(Math.round(process.memoryUsage().heapUsed / 1048576))} MB`);
+          }
+          onCheckpoint?.({ updatedAt: now, entries: partial.entries }, reportOf(now, args.seed, partial));
+        },
+      },
     );
   } finally {
     // discard: the temp data dir held every download
     rmSync(deps.dataDir, { recursive: true, force: true });
   }
-  const { entries, reportSites, ok, warned, failed, skipped, notRun, tried } = swept;
+  return { state: { updatedAt: now, entries: swept.entries }, report: reportOf(now, args.seed, swept) };
+}
 
-  const report: SitecheckReport = {
-    ranAt: now,
-    seed: args.seed,
-    tried,
-    skipped,
-    notRun,
-    ok,
-    warned,
-    failed,
-    sites: reportSites,
-  };
-  return { state: { updatedAt: now, entries }, report };
+function writeStateFiles(statePath: string, state: LivenessState, report: SitecheckReport): void {
+  writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+  writeFileSync(statePath.replace(/\.json$/, '.report.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
 }
 
 // ── CLI main ───────────────────────────────────────────────────────────
@@ -526,13 +626,12 @@ async function main(): Promise<number> {
     console.log(`  sites:        ${parsed.sites.length > 0 ? parsed.sites.join(', ') : 'all enabled (known-broken excluded)'}`);
     return 0;
   }
-  const { state, report } = await runSitecheck(parsed, log);
-  writeFileSync(parsed.statePath, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
-  writeFileSync(
-    parsed.statePath.replace(/\.json$/, '.report.json'),
-    `${JSON.stringify(report, null, 2)}\n`,
-    'utf8',
-  );
+  // Checkpoint after every site: whatever ends the run early, the
+  // sites already checked are on disk for the commit step.
+  const { state, report } = await runSitecheck(parsed, log, (s, r): void => {
+    writeStateFiles(parsed.statePath, s, r);
+  });
+  writeStateFiles(parsed.statePath, state, report);
   log(`state written: ${parsed.statePath}`);
   log(`ok ${String(report.ok)} | warn ${String(report.warned)} | failed ${String(report.failed)} | skipped ${String(report.skipped)} | not-run ${String(report.notRun)}`);
   return 0;

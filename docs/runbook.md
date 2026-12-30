@@ -502,9 +502,45 @@ So the server applies the same flag:
   `%CountUnoptimizedWasmToJSWrapper` still reports the import wrapper as
   generic, on the main thread and in a worker thread. A control run
   without the entry shows the probe does see tier-up.
+- The weekly site-liveness harness (`server/tools/sitecheck/run.ts`) and
+  its per-site listing child (`list-child.ts`) boot the same engine in
+  their own processes, so both import `v8-flags.ts` first (story 70).
+  `server/test/tools/sitecheck/isolation.test.ts` proves it with the same
+  probe.
 - Not covered: `server/src/main.ts`'s standalone mode (no engine, no
   wasm) and the short-lived CLI tools. Neither runs the long-lived engine.
 - Exit criterion: the same as for CI (above).
+
+### Weekly site-liveness run (story 70)
+
+`.github/workflows/site-liveness.yml` runs every Monday at 06:00 UTC and
+can be dispatched by hand. For each enabled site it samples the first
+directory page, then tries up to 3 random series through the real
+download pipeline. Results go to `server/tools/sitecheck/liveness.json`
+(per-site counters) and `liveness.report.json` (this run). They are
+committed back on `main` only and are uploaded as an artifact on every run.
+
+How the run is bounded:
+
+- Each site's directory sample runs in its own process, capped at 120 s
+  (`--listing-timeout-ms`) and a 1 GB heap. A module that hangs, loops or
+  exhausts memory there becomes that site's `skipped` week, with the
+  reason, and the run goes on. This is what killed the scheduled runs
+  before story 70: MangaDex's `GetNameAndLink` ignores the page index and
+  walks the whole catalog (one page every 4 s; over 1.4 GB of memory after
+  4 min in a local run), so on 2026-12-28 (run 52327837500) it blocked the
+  harness for 33 min and the process died with `JavaScript heap out of
+  memory` (exit 134).
+- No new series attempt starts once a site has used 10 min
+  (`--site-budget-minutes`). No new site starts after 240 min
+  (`--budget-minutes`); those sites are reported as `not-run`.
+- The state files are rewritten after every site, so a run that ends
+  early still commits what it checked. With `--report-on-fatalerror`, a
+  fatal V8 error leaves a node report in the `site-liveness-<run id>`
+  artifact.
+
+A red site is an upstream or module problem to triage from the report. It
+is not a failed run: the job fails only when the harness itself fails.
 
 ## Pin bump (D9) — a deployment act, never automatic
 
