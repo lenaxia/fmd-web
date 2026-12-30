@@ -64,9 +64,15 @@ const u32be = (b: Uint8Array, at: number): number =>
 const isAvif: ImageCheck = (b) => {
   if (b.length < 12 || !ascii(b, 4, 'ftyp')) return false;
   const brand = (at: number): boolean => ascii(b, at, 'avif') || ascii(b, at, 'avis');
-  if (brand(8)) return true;
-  const boxEnd = Math.min(u32be(b, 0), b.length);
-  for (let at = 16; at + 4 <= boxEnd; at += 4) {
+  // ISO/IEC 14496-12 §4.2: size 0 = the box runs to the end of the
+  // stream; size 1 = a 64-bit largesize follows the type, so the major
+  // brand moves 8 bytes on (story 61, PR #35 review).
+  const size = u32be(b, 0);
+  const header = size === 1 ? 16 : 8;
+  if (brand(header)) return true;
+  const declared = size === 0 ? b.length : size === 1 ? u32be(b, 8) * 0x100000000 + u32be(b, 12) : size;
+  const boxEnd = Math.min(declared, b.length);
+  for (let at = header + 8; at + 4 <= boxEnd; at += 4) {
     if (brand(at)) return true;
   }
   return false;

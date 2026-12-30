@@ -513,7 +513,25 @@ describe('the dim state keeps AA (composited, both themes)', (): void => {
  */
 const FORBIDDEN_FILLS = ['success', 'warning'] as const;
 
-function tsxSources(): { file: string; text: string }[] {
+/**
+ * Story 61 (PR #23 round-3 gap): a near-solid alpha (`bg-success/90`,
+ * `/[0.75]`, `/60%`) paints the same sub-AA pair as the solid fill, and
+ * a CSS `@apply` or `var(--success)` background bypassed a .ts/.tsx-only
+ * scan. Tints (alpha below 50) stay allowed: they carry the token's text
+ * color, never its *-foreground.
+ */
+function forbiddenFillPattern(fill: string): RegExp {
+  const nearSolid = String.raw`(?:/(?:[5-9]\d|100)|/\[(?:0?\.[5-9]\d*|1(?:\.0*)?|[5-9]\d%|100%)\])`;
+  return new RegExp(
+    [
+      String.raw`(?<![\w-])bg-${fill}${nearSolid}?(?![\w/-])`,
+      String.raw`text-${fill}-foreground`,
+      String.raw`background(?:-color)?\s*:[^;]*var\(\s*--${fill}\s*\)`,
+    ].join('|'),
+  );
+}
+
+function styledSources(): { file: string; text: string }[] {
   const srcRoot = join(webRoot, 'src');
   const out: { file: string; text: string }[] = [];
   const walk = (dir: string): void => {
@@ -521,7 +539,7 @@ function tsxSources(): { file: string; text: string }[] {
       const path = join(dir, name);
       if (statSync(path).isDirectory()) {
         walk(path);
-      } else if (name.endsWith('.tsx') || name.endsWith('.ts')) {
+      } else if (name.endsWith('.tsx') || name.endsWith('.ts') || name.endsWith('.css')) {
         out.push({ file: path.slice(srcRoot.length + 1), text: readFileSync(path, 'utf8') });
       }
     }
@@ -538,13 +556,40 @@ describe('forbidden fills stay unused', (): void => {
         measure('light', { fg: `${fill}-foreground`, bg: fill }),
       );
       expect(worst).toBeLessThan(AA);
-      const solid = new RegExp(`(?<![\\w-])bg-${fill}(?![\\w/-])|text-${fill}-foreground`);
-      const hits = tsxSources()
-        .filter((f): boolean => solid.test(f.text))
-        .map((f): string => f.file);
+      const solid = forbiddenFillPattern(fill);
+      const sources = styledSources();
+      expect(sources.some((f): boolean => f.file === 'styles/tokens.css')).toBe(true);
+      const hits = sources.filter((f): boolean => solid.test(f.text)).map((f): string => f.file);
       expect(hits).toEqual([]);
     });
   }
+
+  it('the scan catches near-solid alphas and CSS fills, and lets tints through (story 61)', (): void => {
+    const solid = forbiddenFillPattern('success');
+    const caught = [
+      'className="bg-success text-white"',
+      'className="bg-success/90 text-white"',
+      'className="hover:bg-success/50"',
+      'className="bg-success/100"',
+      'className="bg-success/[0.75]"',
+      'className="bg-success/[80%]"',
+      '.ok { @apply bg-success/90 text-white; }',
+      '.ok { background-color: var(--success); }',
+      '.ok { background: color-mix(in oklab, var(--success) 90%, transparent); }',
+      'className="text-success-foreground"',
+    ];
+    const allowed = [
+      'className="bg-success/5"',
+      'className="bg-success/10 text-success"',
+      'className="bg-success/40"',
+      'className="bg-success/[0.15]"',
+      'className="border-success/40 text-success"',
+      'className="bg-successor"',
+      '.ok { color: var(--success); }',
+    ];
+    expect(caught.filter((line): boolean => !solid.test(line))).toEqual([]);
+    expect(allowed.filter((line): boolean => solid.test(line))).toEqual([]);
+  });
 });
 
 /**
@@ -561,7 +606,7 @@ const LINK_IN_TEXT = 3;
 
 function primaryLinkClasses(): { file: string; line: number; className: string }[] {
   const out: { file: string; line: number; className: string }[] = [];
-  for (const source of tsxSources()) {
+  for (const source of styledSources()) {
     if (!source.file.endsWith('.tsx') || source.file.startsWith('components/ui/')) {
       continue;
     }

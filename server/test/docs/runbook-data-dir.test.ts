@@ -35,11 +35,28 @@ describe('runbook § What is in the data dir', () => {
     expect(row).not.toContain('exactly once');
   });
 
-  it('the catalogs row quotes the bootstrap "not installed" line as the code writes it', () => {
+  const bootstrap = readFileSync(join(repoRoot, 'server', 'src', 'runtime', 'bootstrap.ts'), 'utf8');
+
+  /**
+   * Every `…`-separated fragment of the row's quoted log line that the
+   * bootstrap source does not write. Story 61 (PR #36 review): only the
+   * first fragment was checked, so a stale tail passed.
+   */
+  function missingFragments(row: string): string[] {
+    const quote = /`(…[^`]*…)`/u.exec(row)?.[1];
+    if (quote === undefined) return ['(no `… … …` quote in the row)'];
+    return quote
+      .split('…')
+      .map((fragment) => fragment.trim())
+      .filter((fragment) => fragment !== '' && !bootstrap.includes(fragment));
+  }
+
+  it('the catalogs row quotes the bootstrap "not installed" line as the code writes it, every fragment', () => {
     const row = tableRow('`catalogs/`');
-    const quote = /`… ([^`]*?) …/u.exec(row)?.[1];
-    expect(quote).toBeDefined();
-    const bootstrap = readFileSync(join(repoRoot, 'server', 'src', 'runtime', 'bootstrap.ts'), 'utf8');
-    expect(bootstrap).toContain(quote ?? '\u0000');
+    expect(missingFragments(row)).toEqual([]);
+    // The check reads past the first fragment: a stale tail is caught.
+    const stale = row.replace('… not an error …', '… install them from Settings → Sites …');
+    expect(stale).not.toBe(row);
+    expect(missingFragments(stale)).toEqual(['install them from Settings → Sites']);
   });
 });

@@ -1301,15 +1301,15 @@ export function useInbox(view: InboxViewT): UseQueryResult<InboxListT, ApiError>
   });
 }
 
+/** POST /api/inbox/ack `chapterKeys` maxItems (InboxAckRequestSchema). */
+export const INBOX_ACK_MAX = 500;
+
 /**
  * POST /api/inbox/ack — acknowledge EXACTLY the named chapters (the
  * per-row seen action; unknown/already-seen keys are server-side
  * no-ops). Invalidates every inbox view (the row leaves the feed and
  * joins the archive) and the favorites list (its `unseenCount` badge).
  */
-/** POST /api/inbox/ack `chapterKeys` maxItems (InboxAckRequestSchema). */
-export const INBOX_ACK_MAX = 500;
-
 export function useAckInboxChapters(): UseMutationResult<InboxAckResponseT, ApiError, readonly string[]> {
   const client = useApiClient();
   const queryClient = useQueryClient();

@@ -700,14 +700,17 @@ FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191 \
       your ISP's prefix as well as ULA/link-local ones. The fixed ranges
       below do not cover a GUA LAN, so put your LAN's GUA prefix(es)
       (`ip -6 route` on a LAN host, for example `2001:db8:1234::/56`)
-      in `LAN6`, or the LAN stays reachable over IPv6.
+      in `LAN6`, or the LAN stays reachable over IPv6. If the router's
+      IPv6 resolver has an address inside a `LAN6` prefix, list it in
+      `DNS6` too: the DNS exceptions come before the `LAN6` drops, so
+      name resolution keeps working.
     - Neighbour discovery (ICMPv6 neighbour/router solicitation and
       advertisement) to the host and gateway is never `ESTABLISHED`.
       Without the ICMPv6 exceptions the `INPUT` drop cuts the sidecar's
       IPv6 completely, and Chromium falls back to IPv4.
 
     ```sh
-    SRC6=fd00:30::10/128; NET6=fd00:30::/64; DNS6=""   # e.g. the router's ULA resolver
+    SRC6=fd00:30::10/128; NET6=fd00:30::/64; DNS6=""   # the router's IPv6 resolver(s), ULA or GUA
     BRIDGE=br-0123456789ab      # the same bridge as in the IPv4 block
     LAN6=""                     # your LAN's GUA prefix(es), e.g. "2001:db8:1234::/56"
     PROXY6=""                   # LAN/host proxy as [addr]:port, e.g. [2001:db8:1234::10]:8118; "" = none
@@ -729,6 +732,9 @@ FMD_WEB_BROWSER_SIDECAR_URL=http://flaresolverr:8191 \
       || ip6tables -I DOCKER-USER -s "$SRC6" -j FMD-SIDECAR-FWD
     ip6tables -N FMD-SIDECAR-IN 2>/dev/null || ip6tables -F FMD-SIDECAR-IN
     ip6tables -A FMD-SIDECAR-IN -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+    # only if the upstream resolver runs ON the host (dnsmasq, a local unbound):
+    # ip6tables -A FMD-SIDECAR-IN -p udp --dport 53 -j RETURN
+    # ip6tables -A FMD-SIDECAR-IN -p tcp --dport 53 -j RETURN
     for t in neighbour-solicitation neighbour-advertisement router-solicitation; do
       ip6tables -A FMD-SIDECAR-IN -p ipv6-icmp --icmpv6-type "$t" -j RETURN
     done
