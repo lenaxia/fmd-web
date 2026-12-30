@@ -141,7 +141,10 @@ describe('docker/compose.yml — the bundled reverse proxy', (): void => {
       .filter((line): boolean => !line.trim().startsWith('#') && line.trim() !== '');
     // Outpost path proxied BEFORE forward_auth (the Caddyfile wraps the import in route{}).
     expect(authentik[0]).toMatch(/^reverse_proxy \/outpost\.goauthentik\.io\/\* /);
-    expect(authentik[1]).toMatch(/^forward_auth /);
+    // (its block sets the forwarded headers: sso-forwarded-headers.test.ts)
+    const forwardAuth = authentik.findIndex((line): boolean => line.startsWith('forward_auth '));
+    expect(forwardAuth).toBeGreaterThan(0);
+    expect(authentik.slice(1, forwardAuth).every((line): boolean => line.startsWith('\t') || line === '}')).toBe(true);
     expect(readFileSync(root('docker/caddy-auth/none.caddy'), 'utf8').split('\n').every((l) => l.startsWith('#') || l.trim() === '')).toBe(true);
   });
 

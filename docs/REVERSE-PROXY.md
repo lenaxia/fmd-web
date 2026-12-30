@@ -275,8 +275,11 @@ required.
 > `docker/caddy-auth/` were checked with `caddy adapt` and run against
 > *stub* auth servers (2026-12-28): unauthenticated → 401 or redirect to
 > sign-in, authenticated → app, and the Authentik outpost path reached
-> the outpost without auth. That covers the Caddy plumbing only. The
-> Traefik and nginx SSO snippets were not run at all. **Verify your
+> the outpost without auth. That covers the Caddy plumbing only. CI
+> replays a spoofed `X-Forwarded-Host` through every Caddy recipe
+> against a stub (`server/test/docker/sso-forwarded-headers.test.ts`).
+> The Traefik and nginx SSO snippets were run against the stubs by
+> hand only (2026-12-30). **Verify your
 > setup before relying on it**: an unauthenticated request must not
 > reach the app.
 
@@ -306,6 +309,51 @@ browser's SSO session cookie.
 > (`http://localhost:8080`, no SSO in the default setup), or
 > `docker compose exec app` for one-off calls.
 
+### Forwarded headers and the auth server
+
+The auth server decides from the `X-Forwarded-*` (or `X-Original-*`)
+headers the proxy sends it, and the Authentik outpost even picks *which
+application* to check by `X-Forwarded-Host`. If a client can set those
+headers, it can name another application it is allowed into (an
+Authentik app with unauthenticated paths, one the attacker has an
+account for, an Authelia `bypass` domain), the auth server says yes, and
+the request reaches fmd-web unauthenticated. So every recipe below sets
+these headers **from the real request** and never passes a client's:
+
+- **Caddy**: `header_up X-Forwarded-Host {hostport}`, `-Proto {scheme}`,
+  `-For {remote_host}`, `X-Original-URL`, `X-Original-Method` and
+  `X-Real-IP` in every `forward_auth`, with the client's `Forwarded`,
+  `X-Forwarded-Prefix` and `X-Original-URI` dropped; the first three
+  also on the proxied `/outpost.goauthentik.io/*` and `/oauth2/*` paths.
+  `forward_auth` itself sets `X-Forwarded-Method` and `-Uri`. **Do not add `trusted_proxies private_ranges`** (Authentik's
+  Caddy example has it, and fmd-web 0.5.0 and 0.6.0 shipped it): it
+  makes every LAN client, and under Docker's userland proxy every
+  client, a "trusted proxy" whose headers Caddy passes on. A global
+  `servers { trusted_proxies … }` has the same effect without the
+  explicit `header_up` lines.
+- **Traefik**: `trustForwardHeader: false` on the `forwardAuth`
+  middleware (Traefik then sets the headers from the request). With
+  `true`, any address in the entrypoint's `forwardedHeaders.trustedIPs`
+  (or `insecure: true`) can send its own.
+- **nginx**: `auth_request` passes every client header to the auth
+  server; the auth location must `proxy_set_header` each forwarded
+  header itself, and build the host from **`$host`, never
+  `$http_host`**. With an absolute-form request line
+  (`GET http://fmd.example.com/… HTTP/1.1`) nginx picks the server block
+  by the request-line host, while `$http_host` is the client's raw
+  `Host` header, which can name another application. `$host` has no
+  port: on a non-default port use `$host:$server_port`.
+
+**A proxy or CDN in front of this one** (it terminates TLS and forwards
+to Caddy): keep the `X-Forwarded-Host` line, and trust only that edge's
+exact address, never a range your clients are in: in Caddy's global
+options `servers { trusted_proxies static 203.0.113.7 }`, then change
+the snippet's `X-Forwarded-Proto` line to `header_up X-Forwarded-Proto
+https` (and `X-Forwarded-For` to `{client_ip}`) if the auth server must
+see the edge's scheme and client address. **Warning:** every address on
+that list can choose the host and scheme the auth server checks; a
+shared or LAN-wide entry reopens the bypass.
+
 ### Authelia
 
 *Untested against a live Authelia.* Add Authelia to the compose file.
@@ -318,6 +366,16 @@ fmd.example.com {
 		forward_auth authelia:9091 {
 			uri /api/authz/forward-auth
 			copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+			# forwarded headers from the real request, never from the client
+			header_up X-Forwarded-Host {hostport}
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Original-URL {scheme}://{hostport}{uri}
+			header_up X-Original-Method {method}
+			header_up X-Real-IP {remote_host}
+			header_up -Forwarded
+			header_up -X-Forwarded-Prefix
+			header_up -X-Original-URI
 		}
 		reverse_proxy app:3000
 	}
@@ -332,7 +390,7 @@ http:
     authelia:
       forwardAuth:
         address: "http://authelia:9091/api/authz/forward-auth"
-        trustForwardHeader: true
+        trustForwardHeader: false  # never true: see "Forwarded headers" above
         authResponseHeaders: [Remote-User, Remote-Groups, Remote-Email, Remote-Name]
   routers:
     fmd-web:
@@ -346,8 +404,18 @@ location /internal/authelia/authz {
   internal;
   proxy_pass http://authelia:9091/api/authz/auth-request;
   proxy_set_header X-Original-Method $request_method;
-  proxy_set_header X-Original-URL $scheme://$http_host$request_uri;
+  proxy_set_header X-Original-URL $scheme://$host$request_uri;
+  # overwrite what the client sent (auth_request passes its headers on);
+  # $host, never $http_host: see "Forwarded headers" above
+  proxy_set_header X-Forwarded-Host $host;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_set_header X-Forwarded-Uri $request_uri;
+  proxy_set_header X-Forwarded-Method $request_method;
   proxy_set_header X-Forwarded-For $remote_addr;
+  proxy_set_header X-Real-IP $remote_addr;
+  proxy_set_header Forwarded "";
+  proxy_set_header X-Forwarded-Prefix "";
+  proxy_set_header X-Original-URI "";
   proxy_set_header Content-Length "";
   proxy_pass_request_body off;
 }
@@ -364,8 +432,10 @@ location / {
 *Untested against a live Authentik.* Create a Proxy Provider in
 *Forward auth (single application)* mode for `https://fmd.example.com`
 and add it to the embedded outpost. Then use `FMD_AUTH=authentik`, or
-take the configuration from
-[Authentik's Caddy docs](https://docs.goauthentik.io/add-secure-apps/providers/proxy/server_caddy/).
+the snippet below. It follows
+[Authentik's Caddy docs](https://docs.goauthentik.io/add-secure-apps/providers/proxy/server_caddy/)
+except for their `trusted_proxies private_ranges` line, which lets a
+LAN client pick the application (see "Forwarded headers" above).
 The `route` block matters: Caddy otherwise orders `forward_auth` before
 `reverse_proxy`, so the outpost's own `/outpost.goauthentik.io/*` path
 (the login callback) would itself be sent through forward auth. This
@@ -377,14 +447,29 @@ fmd.example.com {
 	# directive execution order is only as stated if enclosed with route.
 	route {
 		# always forward outpost path to actual outpost
-		reverse_proxy /outpost.goauthentik.io/* http://authentik-server:9000
+		reverse_proxy /outpost.goauthentik.io/* http://authentik-server:9000 {
+			header_up X-Forwarded-Host {hostport}
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-For {remote_host}
+		}
 
 		# forward authentication to outpost
 		forward_auth http://authentik-server:9000 {
 			uri /outpost.goauthentik.io/auth/caddy
 			# capitalization of the headers is important, otherwise they will be empty
 			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Entitlements X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
-			trusted_proxies private_ranges
+			# NOT `trusted_proxies private_ranges` (Authentik's example):
+			# the outpost picks the application by X-Forwarded-Host, so a
+			# LAN client could name another app. Set it from the request.
+			header_up X-Forwarded-Host {hostport}
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Original-URL {scheme}://{hostport}{uri}
+			header_up X-Original-Method {method}
+			header_up X-Real-IP {remote_host}
+			header_up -Forwarded
+			header_up -X-Forwarded-Prefix
+			header_up -X-Original-URI
 		}
 
 		reverse_proxy app:3000
@@ -394,8 +479,44 @@ fmd.example.com {
 
 Traefik (untested): a `forwardAuth` middleware with
 `address: http://authentik-server:9000/outpost.goauthentik.io/auth/traefik`
-and `trustForwardHeader: true`. nginx: `auth_request` against
-`/outpost.goauthentik.io/auth/nginx` (Authentik's nginx snippet).
+and `trustForwardHeader: false` (Authentik's example says `true`; see
+"Forwarded headers" above). nginx (untested): Authentik's nginx snippet,
+with the forwarded headers overwritten in the outpost location, because
+`auth_request` passes the client's `X-Forwarded-Host` on and the outpost
+picks the application by it:
+
+```nginx
+location /outpost.goauthentik.io {
+  proxy_pass http://authentik-server:9000/outpost.goauthentik.io;
+  proxy_set_header Host $host;
+  # $host, never $http_host: see "Forwarded headers" above
+  proxy_set_header X-Original-URL $scheme://$host$request_uri;
+  proxy_set_header X-Forwarded-Host $host;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_set_header X-Forwarded-Uri $request_uri;
+  proxy_set_header X-Forwarded-For $remote_addr;
+  proxy_set_header X-Real-IP $remote_addr;
+  proxy_set_header Forwarded "";
+  proxy_set_header X-Forwarded-Prefix "";
+  proxy_set_header X-Original-URI "";
+  add_header Set-Cookie $auth_cookie;
+  auth_request_set $auth_cookie $upstream_http_set_cookie;
+  proxy_pass_request_body off;
+  proxy_set_header Content-Length "";
+}
+location @goauthentik_proxy_signin {
+  internal;
+  add_header Set-Cookie $auth_cookie;
+  return 302 /outpost.goauthentik.io/start?rd=$scheme://$host$request_uri;
+}
+location / {
+  auth_request /outpost.goauthentik.io/auth/nginx;
+  error_page 401 = @goauthentik_proxy_signin;
+  auth_request_set $auth_cookie $upstream_http_set_cookie;
+  add_header Set-Cookie $auth_cookie;
+  # … the proxy_pass block from the nginx section above …
+}
+```
 
 ### PocketID (OIDC, through oauth2-proxy)
 
@@ -423,11 +544,25 @@ Then use `FMD_AUTH=oauth2-proxy`, or:
 fmd.example.com {
 	route {
 		handle /oauth2/* {
-			reverse_proxy oauth2-proxy:4180
+			reverse_proxy oauth2-proxy:4180 {
+				header_up X-Forwarded-Host {hostport}
+				header_up X-Forwarded-Proto {scheme}
+				header_up X-Forwarded-For {remote_host}
+			}
 		}
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth
 			copy_headers X-Auth-Request-User X-Auth-Request-Email
+			# forwarded headers from the real request, never from the client
+			header_up X-Forwarded-Host {hostport}
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Original-URL {scheme}://{hostport}{uri}
+			header_up X-Original-Method {method}
+			header_up X-Real-IP {remote_host}
+			header_up -Forwarded
+			header_up -X-Forwarded-Prefix
+			header_up -X-Original-URI
 			@unauthorized status 401
 			handle_response @unauthorized {
 				redir * /oauth2/sign_in?rd={scheme}://{hostport}{uri}
@@ -440,7 +575,8 @@ fmd.example.com {
 
 Traefik and nginx (untested) use oauth2-proxy the same way: a `forwardAuth` or
 `auth_request` against `http://oauth2-proxy:4180/oauth2/auth`, with
-`/oauth2/*` routed to oauth2-proxy.
+`/oauth2/*` routed to oauth2-proxy, `trustForwardHeader: false`, and in
+nginx the forwarded headers overwritten as in the Authelia location.
 
 ## Threat model (what the guard stops, and what it does not)
 

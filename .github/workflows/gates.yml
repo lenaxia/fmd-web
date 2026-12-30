@@ -155,6 +155,35 @@ jobs:
           echo "serif        -> $(fc-match serif)"
           fc-list | sed 's/:.*//' | sort -u
 
+      # The SSO recipes' live leg (server/test/docker/
+      # sso-forwarded-headers.test.ts, story 64 / GAP-1: a client-set
+      # X-Forwarded-Host must never reach the auth server) and the
+      # caddy-startup-refusals replay need a caddy binary: the same
+      # 2.11.9 the compose proxy image pins, from the release tarball,
+      # checked against the release's published SHA-512. The nginx leg
+      # (the docs auth_request recipes) uses Debian's nginx, installed
+      # without starting its service. FMD_REQUIRE_CADDY=1 /
+      # FMD_REQUIRE_NGINX=1 turn a missing binary into a failure.
+      - name: Install Caddy 2.11.9 + nginx (proxy recipe tests)
+        run: |
+          printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+          chmod +x /usr/sbin/policy-rc.d
+          apt-get install -y --no-install-recommends nginx
+          rm -f /usr/sbin/policy-rc.d
+          /usr/sbin/nginx -v
+          echo "NGINX_BIN=/usr/sbin/nginx" >> "$GITHUB_ENV"
+          echo "FMD_REQUIRE_NGINX=1" >> "$GITHUB_ENV"
+          v=2.11.9
+          sha512=0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75
+          tgz="$RUNNER_TEMP/caddy.tar.gz"
+          curl -fsSL -o "$tgz" "https://github.com/caddyserver/caddy/releases/download/v${v}/caddy_${v}_linux_amd64.tar.gz"
+          echo "$sha512  $tgz" | sha512sum -c -
+          mkdir -p "$RUNNER_TEMP/caddy"
+          tar -xzf "$tgz" -C "$RUNNER_TEMP/caddy" caddy
+          "$RUNNER_TEMP/caddy/caddy" version
+          echo "CADDY_BIN=$RUNNER_TEMP/caddy/caddy" >> "$GITHUB_ENV"
+          echo "FMD_REQUIRE_CADDY=1" >> "$GITHUB_ENV"
+
       - name: Full gate battery (scripts/ci.sh — the single gate definition)
         # release.yml: fail-fast (input unset). ci.yml: --keep-going, so
         # a red gate never hides the gates after it on a PR. The input
