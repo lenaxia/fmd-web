@@ -134,7 +134,7 @@ import { runRootUrlProbe, type AvailabilitySink } from '../engine/facade.js';
 import { SqliteFavoritesService } from './favorites-service.js';
 import { SqliteInboxService } from './inbox.js';
 import { FavoritesEngine } from '../jobs/favorites/engine.js';
-import { transferSeedPorts } from './manga-url.js';
+import { transferSeedPorts } from './transfer-seed-ports.js';
 import {
   DEFAULT_INTERVAL_MS,
   DEFAULT_JITTER_MS,

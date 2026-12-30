@@ -1,23 +1,5 @@
 import type { LibraryStore } from '../jobs/library/store.js';
-
-/**
- * The ONE canonical manga url: catalog links (and favorites created from
- * them) are stored HOST-RELATIVE (§5.8 RemoveHostFromURLsPair parity);
- * the downloaded ledger, the library provenance and the engine use the
- * absolute url joined against the module's RootURL (FMD2 MaybeFillHost).
- * POST /api/info and the favorites transfer both go through here, so a
- * ledger row written by one is the row the other reads.
- */
-export function absoluteMangaUrl(rootUrl: string | undefined, url: string): string {
-  if (/^https?:\/\//iu.test(url) || rootUrl === undefined || rootUrl === '') {
-    return url;
-  }
-  try {
-    return new URL(url, rootUrl).toString();
-  } catch {
-    return url; // malformed join — the caller surfaces the typed failure
-  }
-}
+import { absoluteMangaUrl } from '../jobs/links.js';
 
 /**
  * [transfer-seed] The favorites engine's transfer ports, as the assembly

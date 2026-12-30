@@ -8,7 +8,8 @@
  *    (`RemoveHostFromURL` = SplitURL's path part, uBaseUnit.pas:969-972;
  *    §5.8 stores catalog/chapter links host-relative the same way),
  *    compared ASCII-case-insensitively like every ledger line
- *    (`AnsiCompareText`) — the ONE shared helper, engine/link-normalize.ts.
+ *    (`AnsiCompareText`) — the ONE shared helper pair, jobs/links.ts
+ *    (storedChapterLink = the engine's RemoveHostFromURL port).
  *    This is what a mirror / domain move keeps;
  * 2. the chapter TITLE as data: exact equality after case, punctuation
  *    and whitespace folding (library file names are sanitized renderings
@@ -20,9 +21,17 @@
  * identifies stays not-downloaded on the new site (honest, and its file
  * stays on disk).
  */
-import { chapterLinkKey } from '../../engine/facade.js';
+import { asciiLowerCase } from '../library/merge.js';
+import { storedChapterLink } from '../links.js';
 
-export { chapterLinkKey };
+/**
+ * The comparison key of a chapter link: its STORED form (jobs/links.ts
+ * storedChapterLink — FMD2 RemoveHostFromURL), ASCII-folded like every
+ * ledger line. Not a second normaliser: a fold over the shared one.
+ */
+export function chapterLinkKey(link: string): string {
+  return asciiLowerCase(storedChapterLink(link));
+}
 
 /** Title fold: lowercase, every run of non-letters/digits → one space. */
 export function chapterTitleKey(title: string): string {

@@ -42,6 +42,7 @@
  */
 
 import { createHmac } from 'node:crypto';
+import { z } from 'zod';
 import type { WebhookEnvelope, WebhookEventClass } from '@fmd/contract';
 import { WEBHOOK_SIGNATURE_HEADER, isProxyFailureText } from '@fmd/contract';
 import type { WebhookSettingsT } from '../api/schemas.js';
@@ -144,6 +145,13 @@ export interface ParkedStore {
 /** [proxy-blame] The app_settings key the assembly persists the parked queue under. */
 export const WEBHOOK_PARKED_SETTING = 'webhook.parked';
 
+/** [proxy-blame] One parked delivery as persisted (`webhook.parked` entries). */
+export const PersistedParkedEventSchema = z.object({
+  event: z.enum(['chapter.downloaded', 'chapter.new', 'favorites.digest', 'failure.digest', 'job.failed', 'webhook.test']),
+  data: z.unknown(),
+  sentAt: z.number().int().nonnegative(),
+});
+
 /**
  * [proxy-blame] The parked queue over a key/value settings store (the
  * app_settings table — the assembly's wiring, exported so the restart
@@ -160,8 +168,16 @@ export function settingsParkedStore(settings: {
         return [];
       }
       try {
+        // validated like story 50's persisted windows (zod, whole row);
+        // a malformed row reads as empty, malformed entries are skipped
         const parsed: unknown = JSON.parse(raw);
-        return Array.isArray(parsed) ? (parsed as ParkedEvent[]) : [];
+        if (!Array.isArray(parsed)) {
+          return [];
+        }
+        return parsed.flatMap((entry: unknown): ParkedEvent[] => {
+          const one = PersistedParkedEventSchema.safeParse(entry);
+          return one.success ? [{ event: one.data.event, data: one.data.data, sentAt: one.data.sentAt }] : [];
+        });
       } catch {
         return [];
       }

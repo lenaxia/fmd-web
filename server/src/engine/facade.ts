@@ -208,8 +208,8 @@ export { InMemoryModuleStatePersistence } from './state/persistence.js';
 export { decryptString, encryptString } from './shims/crypto-core.js';
 export { PascalTStrings as LegacyStringTable, compareText as compareLegacyText } from './lua/tstrings.js';
 export { pascalLowerCase as fmdLowerCase } from './normalize/fmdstrings.js';
-// the ONE chapter/manga link normalisation (FMD2 RemoveHostFromURL, uBaseUnit.pas:969)
-export { chapterLinkKey, hostRelativeUrl, linkOriginKey } from './link-normalize.js';
+// FMD2 RemoveHostFromURL (uBaseUnit.pas:969): the stored chapter/catalog link form
+export { removeHostFromURL as hostRelativeUrl } from './normalize/fmdstrings.js';
 
 // ── query-engine domain types (the §5.6 expression engine surface; the
 //    implementations live engine-side, the corpus replays the same types) ──

@@ -35,7 +35,10 @@ import {
   mergeCaseInsensitive,
   splitTextLines,
 } from '../library/merge.js';
-import type { FavoriteRow, LibraryStore } from '../library/store.js';
+import type { FavoritePriorSite, FavoriteRow, LibraryStore } from '../library/store.js';
+
+/** [transfer-seed] How many earlier sites a favorite remembers. */
+const MAX_PRIOR_SITES = 20;
 import type { HostPacerPort } from '../host-pacing.js';
 import { doCheck } from './do-check.js';
 import { missingChapters, newChapters } from './diff.js';
@@ -700,6 +703,7 @@ export class FavoritesEngine {
       this.deps.store.deleteFavorite(id);
       this.deps.store.upsertFavorite(pending);
       this.deps.store.recordFavoriteCheck(targetKey, { knownSeedPending: true });
+      this.recordPriorSites(targetKey, fresh, this.deps.canonicalUrl ?? ((_m: string, url: string): string => url));
       return this.deps.store.getFavorite(targetKey) ?? pending;
     }
     const liveList = linesToText([...live.chapterLinks]);
@@ -718,14 +722,18 @@ export class FavoritesEngine {
     // Both sides on the canonical absolute url (what /api/info reads the
     // ledger by), whatever form the favorite and the target were stored in.
     const canonical = this.deps.canonicalUrl ?? ((_moduleId: string, url: string): string => url);
-    const oldUrl = canonical(fresh.moduleId, fresh.url);
     const targetUrl = canonical(target.moduleId, target.url);
-    const oldUrls = [...new Set([oldUrl, fresh.url])];
-    const files = oldUrls.flatMap((url) => this.deps.libraryChapters?.(fresh.moduleId, url) ?? []);
+    // Every site this series lived on (the one it leaves now, then the
+    // ones earlier transfers left): A → B → C still finds the files
+    // downloaded on A. Each is read under its canonical absolute url and
+    // the form the favorite stored (favorite-made auto-downloads key the
+    // ledger by the stored url).
+    const sources = this.transferSources(fresh, canonical);
+    const files = sources.flatMap((site) => this.deps.libraryChapters?.(site.moduleId, site.url) ?? []);
     const matched = matchDownloadedChapters(
       {
         links: [
-          ...oldUrls.flatMap((url) => splitTextLines(this.deps.store.getDownloadedChapters(fresh.moduleId, url))),
+          ...sources.flatMap((site) => splitTextLines(this.deps.store.getDownloadedChapters(site.moduleId, site.url))),
           ...files.flatMap((file) => (file.chapterLink !== null ? [file.chapterLink] : [])),
         ],
         titles: files.map((file) => titleOfLibraryFileName(file.fileName)),
@@ -735,8 +743,45 @@ export class FavoritesEngine {
     if (matched.length > 0) {
       this.deps.store.setDownloadedChapters(target.moduleId, targetUrl, linesToText(matched));
     }
+    this.recordPriorSites(targetKey, fresh, canonical);
     this.deps.onTransferSeed?.(reloaded, live.chapterLinks.length, matched.length);
-    return reloaded;
+    return this.deps.store.getFavorite(targetKey) ?? reloaded;
+  }
+
+  /** [transfer-seed] The sites to read downloads from: the one left now first. */
+  private transferSources(
+    fresh: FavoriteRow,
+    canonical: (moduleId: string, url: string) => string,
+  ): FavoritePriorSite[] {
+    const seen = new Set<string>();
+    const out: FavoritePriorSite[] = [];
+    const add = (moduleId: string, url: string): void => {
+      const key = `${moduleId}\u0000${url}`;
+      if (url !== '' && !seen.has(key)) {
+        seen.add(key);
+        out.push({ moduleId, url });
+      }
+    };
+    add(fresh.moduleId, canonical(fresh.moduleId, fresh.url));
+    add(fresh.moduleId, fresh.url);
+    for (const site of fresh.priorSites ?? []) {
+      add(site.moduleId, site.url);
+    }
+    return out;
+  }
+
+  /** [transfer-seed] The moved row remembers where it came from (capped). */
+  private recordPriorSites(
+    targetKey: string,
+    fresh: FavoriteRow,
+    canonical: (moduleId: string, url: string) => string,
+  ): void {
+    const left = { moduleId: fresh.moduleId, url: canonical(fresh.moduleId, fresh.url) };
+    const prior = [left, ...(fresh.priorSites ?? [])].filter(
+      (site, index, all): boolean =>
+        all.findIndex((other) => other.moduleId === site.moduleId && other.url === site.url) === index,
+    );
+    this.deps.store.recordFavoriteCheck(targetKey, { priorSites: prior.slice(0, MAX_PRIOR_SITES) });
   }
 
   /**

@@ -35,7 +35,7 @@ import {
   matchDownloadedChapters,
   titleOfLibraryFileName,
 } from '../../../src/jobs/favorites/transfer-match.js';
-import { transferSeedPorts } from '../../../src/runtime/manga-url.js';
+import { transferSeedPorts } from '../../../src/runtime/transfer-seed-ports.js';
 import type { NormalizedInfo } from '../../../src/api/services.js';
 import { mkTmpDir, rmDir } from '../helpers.js';
 
@@ -49,9 +49,17 @@ const OLD_URL = '/manga/one-piece';
 const NEW_URL = '/series/one-piece';
 const OLD_ABS = `${OLD_ROOT}${OLD_URL}`;
 const NEW_ABS = `${NEW_ROOT}${NEW_URL}`;
+// a third site for the chained transfer (A → B → C)
+const THIRD_MODULE = '0123456789abcdef0123456789abcdef';
+const THIRD_ROOT = 'https://www.third.example';
+const THIRD_URL = '/read/one-piece';
+const THIRD_ABS = `${THIRD_ROOT}${THIRD_URL}`;
+const THIRD_KEY = downloadedChaptersKey(THIRD_MODULE, THIRD_URL);
+const thirdLink = (n: number): string => `${THIRD_URL}/ep-${String(n)}`;
 const ROOTS = new Map([
   [OLD_MODULE, OLD_ROOT],
   [NEW_MODULE, NEW_ROOT],
+  [THIRD_MODULE, THIRD_ROOT],
 ]);
 const OLD_KEY = downloadedChaptersKey(OLD_MODULE, OLD_URL);
 const NEW_KEY = downloadedChaptersKey(NEW_MODULE, NEW_URL);
@@ -82,6 +90,7 @@ class SitesInfo {
   public readonly lists = new Map<string, number>([
     [OLD_MODULE, 5],
     [NEW_MODULE, 8],
+    [THIRD_MODULE, 6],
   ]);
   public readonly down = new Set<string>();
   async getInfo(moduleId: string, url: string): Promise<NormalizedInfo> {
@@ -94,6 +103,9 @@ class SitesInfo {
     ns.reverse();
     // the new site names its chapters differently — except chapter 1,
     // whose title is the same on both (the exact-title match)
+    if (moduleId === THIRD_MODULE) {
+      return info(url, ns.map(thirdLink), ns.map((k) => (k === 1 ? 'Chapter 1' : `Episode ${String(k)}`)));
+    }
     return moduleId === OLD_MODULE
       ? info(url, ns.map(oldLink), ns.map((k) => `Chapter ${String(k)}`))
       : info(url, ns.map(newLink), ns.map((k) => (k === 1 ? 'Chapter 1' : `One Piece Ch.${String(k).padStart(3, '0')}`)));
@@ -113,6 +125,7 @@ function harness(): {
   inbox: SqliteInboxService;
   sites: SitesInfo;
   queued: string[];
+  matches: number[];
 } {
   dir = mkTmpDir('fav-transfer-seed');
   const db = new Database(path.join(dir, 'app.db'));
@@ -120,6 +133,7 @@ function harness(): {
   const inbox = new SqliteInboxService(db);
   const sites = new SitesInfo();
   const queued: string[] = [];
+  const matches: number[] = [];
   const engine = new FavoritesEngine({
     store,
     info: sites,
@@ -140,10 +154,13 @@ function harness(): {
         return { jobId: String(queued.length) };
       },
     },
-    // the assembly's own wiring (runtime/manga-url.ts)
+    // the assembly's own wiring (runtime/transfer-seed-ports.ts)
     ...transferSeedPorts(store, (moduleId) => ROOTS.get(moduleId)),
+    onTransferSeed: (_favorite, _known, downloaded): void => {
+      matches.push(downloaded);
+    },
   });
-  return { engine, store, inbox, sites, queued };
+  return { engine, store, inbox, sites, queued, matches };
 }
 
 /** A followed series on the old site with Chapter 1 already on disk. */
@@ -205,6 +222,25 @@ describe('transfer site seeds the new site as known (lens L-01)', (): void => {
     expect(splitTextLines(h.store.getDownloadedChapters(OLD_MODULE, OLD_ABS))).toEqual([oldLink(1)]);
   });
 
+  it('chained transfers keep "downloaded": A → B → C, a match on every hop (PR #38 review round 2)', async (): Promise<void> => {
+    const h = harness();
+    await followedWithOneDownload(h);
+    await h.engine.transferFavorite(OLD_KEY, { moduleId: NEW_MODULE, url: NEW_URL, clearDownloadedList: false });
+    expect(splitTextLines(h.store.getDownloadedChapters(NEW_MODULE, NEW_ABS))).toEqual([newLink(1)]);
+    // the second hop: B's own records hold no file, the A file still counts
+    const moved = await h.engine.transferFavorite(NEW_KEY, { moduleId: THIRD_MODULE, url: THIRD_URL, clearDownloadedList: false });
+    expect(h.matches).toEqual([1, 1]);
+    expect(splitTextLines(h.store.getDownloadedChapters(THIRD_MODULE, THIRD_ABS))).toEqual([thirdLink(1)]);
+    expect(moved.priorSites).toEqual([
+      { moduleId: NEW_MODULE, url: NEW_ABS },
+      { moduleId: OLD_MODULE, url: OLD_ABS },
+    ]);
+    // and the move still announces / queues nothing
+    const check = await h.engine.checkFavorite(THIRD_KEY);
+    expect(check.newChapters).toEqual([]);
+    expect(h.queued).toEqual([]);
+  });
+
   it('a mirror (same paths, other host) matches by host-less link — names differ', async (): Promise<void> => {
     const h = harness();
     await h.engine.addFavorite({ moduleId: OLD_MODULE, url: OLD_URL, title: 'One Piece' });
@@ -261,6 +297,23 @@ describe('transfer site seeds the new site as known (lens L-01)', (): void => {
 });
 
 describe('transfer-match (link or title identity — no title parsing)', (): void => {
+  it('chapterLinkKey = ASCII fold of the shared storedChapterLink (FMD2 RemoveHostFromURL): the review table inputs', (): void => {
+    // inputs where the round-2 regex disagreed with the FMD2 port
+    expect(chapterLinkKey('mangakatana.com/manga/x/c1')).toBe('/manga/x/c1');
+    expect(chapterLinkKey('manga/x/c1')).toBe('/manga/x/c1');
+    // scheme, www, host case, port, relative vs absolute: one key
+    const variants = [
+      '/manga/x/c1',
+      'https://site.example/manga/x/c1',
+      'http://site.example/manga/x/c1',
+      'https://www.site.example/manga/x/c1',
+      'https://SITE.Example/manga/x/c1',
+      'https://site.example:443/manga/x/c1',
+      'http://www.site.example:8080/Manga/X/C1',
+    ];
+    expect(new Set(variants.map(chapterLinkKey))).toEqual(new Set(['/manga/x/c1']));
+  });
+
   it('chapterLinkKey is RemoveHostFromURL + ASCII fold', (): void => {
     expect(chapterLinkKey('https://Old.Example/Manga/X/c1')).toBe('/manga/x/c1');
     expect(chapterLinkKey('//cdn.example/manga/x/c1?p=2')).toBe('/manga/x/c1?p=2');

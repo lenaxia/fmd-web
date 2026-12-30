@@ -179,7 +179,7 @@ import type { SqliteLibraryFileStateService } from '../runtime/library-file-stat
 import type { SiteAvailabilityService } from '../runtime/site-availability.js';
 import type { InboxService } from '../runtime/inbox.js';
 import { TriageService } from '../runtime/triage.js';
-import { absoluteMangaUrl } from '../runtime/manga-url.js';
+import { absoluteMangaUrl } from '../jobs/links.js';
 import type { PreferredSitesService } from '../runtime/preferred-sites.js';
 import { InMemoryAccountService, type AccountService } from '../accounts/account-service.js';
 import { Fmd2ImportService, FMD2_IMPORT_MAX_BYTES, type UploadedPart } from '../import/fmd2/service.js';
@@ -1335,20 +1335,8 @@ export function buildApp(services: ApiServices, options: AppOptions): FastifyIns
   // download settle cascade keys `downloaded_chapters` by job.mangaUrl —
   // joining host-relative links against the module RootURL here keeps
   // the ledger key identical to the /api/info lookup key.
-  const canonicalMangaUrl = (moduleId: string, url: string): string => {
-    if (/^https?:\/\//i.test(url)) {
-      return url;
-    }
-    const root = services.modules.list().find((m): boolean => m.id === moduleId)?.rootURL;
-    if (root !== undefined && root !== '') {
-      try {
-        return new URL(url, root).toString();
-      } catch {
-        // malformed join — enqueue verbatim; the engine surfaces it
-      }
-    }
-    return url;
-  };
+  const canonicalMangaUrl = (moduleId: string, url: string): string =>
+    absoluteMangaUrl(services.modules.list().find((m): boolean => m.id === moduleId)?.rootURL, url);
 
   // ── D1 §7 `<numbering>` source ───────────────────────────────────
   // The chapter's 1-based ordinal position in the site's chapter list,

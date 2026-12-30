@@ -546,7 +546,8 @@ already known: the move adds nothing to the Inbox and downloads nothing,
 and only chapters the new site adds later are new. Chapters you already
 downloaded from the old site stay marked as downloaded on the new site
 when it lists the same chapter link (a mirror) or exactly the same
-chapter title — fmd-web never reads chapter numbers out of titles. If
+chapter title (this holds across several transfers in a row) —
+fmd-web never reads chapter numbers out of titles. If
 the new site cannot be
 reached at that moment, the favorite still moves (unless the box is
 ticked) and its first successful check stores the list the same way.

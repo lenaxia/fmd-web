@@ -115,6 +115,19 @@ export interface FavoriteRow {
    * upsert), so a user edit neither clears nor fakes it.
    */
   readonly checkFailure?: FavoriteCheckFailure;
+  /**
+   * [transfer-seed] The sites this favorite was transferred AWAY from
+   * (newest first, canonical absolute urls, capped) — a later transfer
+   * still finds the chapters downloaded there (A → B → C keeps
+   * "downloaded"). Engine-owned like {@link checkFailure}.
+   */
+  readonly priorSites?: readonly FavoritePriorSite[];
+}
+
+/** [transfer-seed] One site a favorite was transferred away from. */
+export interface FavoritePriorSite {
+  readonly moduleId: string;
+  readonly url: string;
 }
 
 /** [check-failure] One failed favorites check, as stored. */
@@ -142,6 +155,8 @@ export interface FavoriteCheckUpdate {
   readonly coverLink?: string;
   /** Replace the stored list (the tag-100 transfer and upgrade-seed branches). */
   readonly downloadedChapterList?: string;
+  /** [transfer-seed] Replace the prior-sites list (a transfer). */
+  readonly priorSites?: readonly FavoritePriorSite[];
   /** [check-failure] Record a failed check, or `null` to clear it (a check succeeded). */
   readonly checkFailure?: FavoriteCheckFailure | null;
   /** [upgrade-seed] Set (transfer carry-over) or clear (seeded) the marker. */
@@ -455,6 +470,10 @@ export function ensureLibrarySchema(db: Database.Database): void {
   }
   // [upgrade-seed] TLA+ FavoritesPipe F18: the seed-check count of a
   // pending seed (additive; only read while known_seed_pending = 1).
+  // [transfer-seed] the sites a favorite was transferred away from (JSON)
+  if (!favoriteColumns.has('prior_sites')) {
+    db.exec('ALTER TABLE favorite ADD COLUMN prior_sites TEXT');
+  }
   if (!favoriteColumns.has('known_seed_checks')) {
     db.exec('ALTER TABLE favorite ADD COLUMN known_seed_checks INTEGER NOT NULL DEFAULT 0');
   }
@@ -654,7 +673,7 @@ export class SqliteLibraryStore implements LibraryStore {
                 last_updated, auto_download, new_chapter_count, downloaded_chapter_list,
                 save_to, enabled, date_added, cover_link, library_folder, known_seed_pending,
                 known_seed_checks,
-                check_failed_at, check_error, check_error_cause
+                check_failed_at, check_error, check_error_cause, prior_sites
            FROM favorite WHERE manga_key = ?`,
       )
       .get(mangaKey) as FavoriteDbRow | undefined;
@@ -668,7 +687,7 @@ export class SqliteLibraryStore implements LibraryStore {
                 last_updated, auto_download, new_chapter_count, downloaded_chapter_list,
                 save_to, enabled, date_added, cover_link, library_folder, known_seed_pending,
                 known_seed_checks,
-                check_failed_at, check_error, check_error_cause
+                check_failed_at, check_error, check_error_cause, prior_sites
            FROM favorite ORDER BY rowid`,
       )
       .all() as FavoriteDbRow[];
@@ -696,6 +715,9 @@ export class SqliteLibraryStore implements LibraryStore {
         'known_seed_checks',
         update.knownSeedPending ? Math.max(0, Math.trunc(update.knownSeedChecks ?? 0)) : 0,
       ]);
+    }
+    if (update.priorSites !== undefined) {
+      columns.push(['prior_sites', update.priorSites.length === 0 ? null : JSON.stringify(update.priorSites)]);
     }
     if (update.checkFailure !== undefined) {
       const failure = update.checkFailure;
@@ -1475,6 +1497,7 @@ interface FavoriteDbRow {
   readonly check_failed_at: number | null;
   readonly check_error: string | null;
   readonly check_error_cause: string | null;
+  readonly prior_sites: string | null;
 }
 
 function toFavoriteRow(row: FavoriteDbRow): FavoriteRow {
@@ -1514,7 +1537,30 @@ function toFavoriteRow(row: FavoriteDbRow): FavoriteRow {
           },
         }
       : {}),
+    ...priorSitesOf(row.prior_sites),
   };
+}
+
+/** [transfer-seed] The stored prior-sites JSON (malformed entries dropped). */
+function priorSitesOf(raw: string | null): { priorSites?: readonly FavoritePriorSite[] } {
+  if (raw === null) {
+    return {};
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    const sites = Array.isArray(parsed)
+      ? parsed.filter(
+          (entry): entry is FavoritePriorSite =>
+            typeof entry === 'object' &&
+            entry !== null &&
+            typeof (entry as { moduleId?: unknown }).moduleId === 'string' &&
+            typeof (entry as { url?: unknown }).url === 'string',
+        )
+      : [];
+    return sites.length > 0 ? { priorSites: sites.map((site) => ({ moduleId: site.moduleId, url: site.url })) } : {};
+  } catch {
+    return {};
+  }
 }
 
 function toLibraryFileRow(row: LibraryFileDbRow): LibraryFileRow {
