@@ -538,7 +538,7 @@ export function MangaPage(props: { route: Route }): ReactElement {
                       }
                       className={cn(
                         'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium',
-                        badgeState === 'downloaded' ? 'bg-primary/10 text-primary' : 'bg-destructive/15 text-destructive',
+                        badgeState === 'downloaded' ? 'bg-primary/10 text-primary' : 'bg-destructive/10 text-destructive',
                       )}
                     >
                       {badgeState}

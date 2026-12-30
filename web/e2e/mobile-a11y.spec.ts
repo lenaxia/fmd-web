@@ -194,7 +194,25 @@ async function installRealisticApi(page: Page): Promise<void> {
         chapterNames: [`Chapter 1: ${LONG_TOKEN}`, 'Chapter 2: The Middle', 'Chapter 3'],
         chapterLinks: ['/manga/alpha/ch-1', '/manga/alpha/ch-2', '/manga/alpha/ch-3'],
         numChapter: 3,
-        downloaded: ['/manga/alpha/ch-2'],
+        // Every chapter badge state (v0.7.0 audit GAP 1): ch-1 none,
+        // ch-2 downloaded, ch-3 missing (the FMD2-history-import case:
+        // ledger says downloaded, no file) — both badges sit on the
+        // downloaded row's own tint.
+        downloaded: ['/manga/alpha/ch-2', '/manga/alpha/ch-3'],
+      }),
+    );
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/library\/title-files/, (route: Route): void => {
+    void route.fulfill(
+      json({
+        moduleId: SITE_ID,
+        url: 'https://fixtures.example/manga/alpha',
+        verifiedAt: NOW,
+        files: [
+          { id: '9', chapterLink: '/manga/alpha/ch-2', fileName: 'Chapter 2.cbz', path: `library/${LONG_TOKEN}/0002.cbz`, bytes: 2048, state: 'downloaded', verifiedAt: NOW },
+          { id: '10', chapterLink: '/manga/alpha/ch-3', fileName: 'Chapter 3.cbz', path: `library/${LONG_TOKEN}/0003.cbz`, state: 'missing', verifiedAt: NOW },
+        ],
+        orphans: [],
       }),
     );
   });
@@ -310,6 +328,8 @@ const PAGES: readonly PageCase[] = [
     h1: LONG_TITLE,
     ready: async (page): Promise<void> => {
       await expect(page.getByText(/Chapters \(3\)/)).toBeVisible();
+      await expect(page.locator('.chapter-list [data-state="downloaded"]')).toBeVisible();
+      await expect(page.locator('.chapter-list [data-state="missing"]')).toBeVisible();
     },
   },
   {

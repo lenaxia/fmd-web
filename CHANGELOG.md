@@ -434,6 +434,19 @@ favorites `unseenCount`) and story 50 (Operator dry-run fixes: durable
   the manga page heading and cover now show the catalog title the page
   was opened with. Modules are unchanged.
 
+- **The red "missing" chapter badge is readable in the light theme
+  (story 62, `tsk-rugged-marigold-slogs`)** — on the manga page the
+  badge's red tint sat on the downloaded row's own tint and measured
+  4.27:1 in the light theme (4.30:1 on a hovered row), below the 4.5:1
+  AA floor. Every chapter brought over by the FMD2 history import shows
+  it. The tint is now lighter (`bg-destructive/10`): 4.69:1 or more in
+  the light theme and 5.01:1 or more in the dark theme, on plain,
+  downloaded and hovered rows. The token-contrast test now measures the
+  manga page's badges tint on tint, read from `MangaPage.tsx`, and the
+  mobile/a11y axe fixture has a chapter in every badge state (none,
+  downloaded, missing) in both themes at 390, 360 and 1280 px. Found by
+  the v0.7.0 pre-tag audit (GAP 1).
+
 ### Security
 
 - **Settings secrets sealed at rest (story 49,

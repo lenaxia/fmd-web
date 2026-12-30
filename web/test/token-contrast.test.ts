@@ -8,7 +8,8 @@
  *     `*-foreground` on its fill, and the hover fills (`/90`);
  *  2. tinted pairs: accent text on its own `/5`–`/15` tint, composited
  *     over the surface below (Tailwind's `/NN` is alpha, painted over the
- *     backdrop);
+ *     backdrop); the manga page's file-state badges are also measured
+ *     tint-on-tint, on the downloaded row's own tint (stackedPairs);
  *  3. the DIM state: the shared DIMMED class (patterns/dim.ts) and every
  *     opacity-dimmed text container in web/src. Opacity multiplies EVERY
  *     color in the subtree against the backdrop, so each pair above is
@@ -93,6 +94,8 @@ interface Pair {
   readonly bg: string;
   readonly alpha?: number;
   readonly under?: string;
+  /** A tint between `under` and the `bg` tint (a badge on a tinted row). */
+  readonly row?: Tint;
 }
 
 function pairs(): Pair[] {
@@ -130,6 +133,48 @@ function pairs(): Pair[] {
   return out;
 }
 
+interface Tint {
+  readonly token: string;
+  readonly alpha: number;
+}
+
+/**
+ * Tint on tint (v0.7.0 audit GAP 1): the manga page paints each file-state
+ * badge (`bg-X/NN text-X`) on the downloaded chapter row's own tint, so the
+ * badge fill is badge tint over row tint over the page. Read from
+ * MangaPage.tsx so the measured pair is the rendered one. The old
+ * `bg-destructive/15` "missing" badge measured 4.27:1 there (light).
+ */
+function chapterRowStack(): { row: Tint; badges: Tint[] } {
+  const source = readFileSync(join(webRoot, 'src', 'pages', 'MangaPage.tsx'), 'utf8');
+  const row = /isDownloaded && 'bg-([a-z-]+)\/(\d+)'/.exec(source);
+  if (row === null || !source.includes('hover:bg-surface-hover')) {
+    throw new Error('MangaPage.tsx: chapter row tint / hover fill not found');
+  }
+  const badges = [...source.matchAll(/bg-([a-z-]+)\/(\d+) text-\1(?![\w/-])/g)].map(
+    (m): Tint => ({ token: m[1] ?? '', alpha: Number(m[2]) / 100 }),
+  );
+  if (!badges.some((b): boolean => b.token === 'primary') || !badges.some((b): boolean => b.token === 'destructive')) {
+    throw new Error('MangaPage.tsx: downloaded / missing badge tints not found');
+  }
+  return { row: { token: row[1] ?? '', alpha: Number(row[2]) / 100 }, badges };
+}
+
+function stackedPairs(): Pair[] {
+  const { row, badges } = chapterRowStack();
+  const out: Pair[] = [];
+  for (const badge of badges) {
+    for (const under of ['background', 'card']) {
+      // plain row, downloaded (tinted) row
+      out.push({ fg: badge.token, bg: badge.token, alpha: badge.alpha, under });
+      out.push({ fg: badge.token, bg: badge.token, alpha: badge.alpha, under, row });
+    }
+    // a hovered (or, on touch, last-tapped) row: the hover fill replaces the row tint
+    out.push({ fg: badge.token, bg: badge.token, alpha: badge.alpha, under: 'surface-hover' });
+  }
+  return out;
+}
+
 function measure(theme: Theme, pair: Pair, dimAlpha = 1, dimUnder = 'background'): number {
   const t = THEMES[theme];
   const get = (name: string): Rgb => {
@@ -142,7 +187,11 @@ function measure(theme: Theme, pair: Pair, dimAlpha = 1, dimUnder = 'background'
   const backdrop = get(dimUnder);
   let bg = get(pair.bg);
   if (pair.alpha !== undefined) {
-    bg = over(bg, pair.alpha, get(pair.under ?? 'background'));
+    let under = get(pair.under ?? 'background');
+    if (pair.row !== undefined) {
+      under = over(get(pair.row.token), pair.row.alpha, under);
+    }
+    bg = over(bg, pair.alpha, under);
   }
   // An opacity-dimmed subtree is painted opaque, then composited onto the
   // backdrop at dimAlpha: text and fill each blend with the backdrop.
@@ -152,7 +201,8 @@ function measure(theme: Theme, pair: Pair, dimAlpha = 1, dimUnder = 'background'
 }
 
 function label(p: Pair): string {
-  return `${p.fg} on ${p.bg}${p.alpha !== undefined ? `/${String(Math.round(p.alpha * 100))} over ${p.under ?? 'background'}` : ''}`;
+  const row = p.row !== undefined ? ` over ${p.row.token}/${String(Math.round(p.row.alpha * 100))}` : '';
+  return `${p.fg} on ${p.bg}${p.alpha !== undefined ? `/${String(Math.round(p.alpha * 100))}${row} over ${p.under ?? 'background'}` : ''}`;
 }
 
 const AA = 4.5;
@@ -165,7 +215,19 @@ describe('token contrast (WCAG AA 4.5:1) — every text/background pair, both th
         .filter((line): boolean => Number(line.split(' = ')[1]) < AA);
       expect(failing).toEqual([]);
     });
+
+    it(`${theme}: manga page file-state badges on plain, downloaded (tint-on-tint) and hovered rows`, (): void => {
+      const failing = stackedPairs()
+        .map((p): string => `${label(p)} = ${measure(theme, p).toFixed(2)}`)
+        .filter((line): boolean => Number(line.split(' = ')[1]) < AA);
+      expect(failing).toEqual([]);
+    });
   }
+
+  it('the stacked measurement reproduces the audit: light destructive/15 over primary/5 over background = 4.27:1', (): void => {
+    const pair: Pair = { fg: 'destructive', bg: 'destructive', alpha: 0.15, under: 'background', row: { token: 'primary', alpha: 0.05 } };
+    expect(measure('light', pair)).toBeCloseTo(4.27, 2);
+  });
 
   it('the measurement reproduces the validator: old dark violet-500 under white = 4.22:1', (): void => {
     const white = oklchToLinearSrgb(0.985, 0, 0);
