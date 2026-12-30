@@ -287,3 +287,60 @@ describe('forbidden fills stay unused', (): void => {
     });
   }
 });
+
+/**
+ * Links in running text (WCAG 1.4.1, axe `link-in-text-block`; story 56,
+ * mobile lens P2-6): a link inside a sentence must differ from the text
+ * around it by 3:1, or carry a non-color cue. The accent token cannot
+ * reach 3:1 against the body text tokens: both must reach 4.5:1 on the
+ * same surface, which squeezes them together (the onboarding's
+ * "Settings → Favorites" link measured 1.11:1 against its muted
+ * sentence in dark). So every `text-primary` link carries a resting
+ * underline — `hover:underline` alone is invisible on touch.
+ */
+const LINK_IN_TEXT = 3;
+
+function primaryLinkClasses(): { file: string; line: number; className: string }[] {
+  const out: { file: string; line: number; className: string }[] = [];
+  for (const source of tsxSources()) {
+    if (!source.file.endsWith('.tsx') || source.file.startsWith('components/ui/')) {
+      continue;
+    }
+    // Every <a …> opening tag (attributes may span lines; JSX arrow
+    // bodies inside attributes never hold a className before it).
+    for (const m of source.text.matchAll(/<a\b(?:[^>]|=>)*?className=(?:"([^"]*)"|\{'([^']*)'\})/g)) {
+      const className = m[1] ?? m[2] ?? '';
+      if (/(?<![\w:-])text-primary(?![\w/-])/.test(className)) {
+        out.push({ file: source.file, line: source.text.slice(0, m.index).split('\n').length, className });
+      }
+    }
+  }
+  return out;
+}
+
+describe('links in running text are not told apart by color alone (WCAG 1.4.1)', (): void => {
+  it('primary vs the body text tokens is below 3:1 in some theme (why the underline is required)', (): void => {
+    const measured = (['dark', 'light'] as const).flatMap((theme): number[] =>
+      ['foreground', 'muted-foreground'].map((body): number => {
+        const t = THEMES[theme];
+        return ratio(t.get('primary') as Rgb, t.get(body) as Rgb);
+      }),
+    );
+    expect(Math.min(...measured)).toBeLessThan(LINK_IN_TEXT);
+  });
+
+  it('the measurement reproduces the lens: dark primary in the muted onboarding sentence = 1.11:1', (): void => {
+    const t = THEMES.dark;
+    expect(ratio(t.get('primary') as Rgb, t.get('muted-foreground') as Rgb)).toBeCloseTo(1.11, 1);
+  });
+
+  it('every text-primary link in web/src carries a resting underline (not hover-only)', (): void => {
+    const links = primaryLinkClasses();
+    // The scan must see the onboarding links it exists for.
+    expect(links.some((l): boolean => l.file.endsWith('onboarding/OnboardingFlow.tsx'))).toBe(true);
+    const bare = links
+      .filter((l): boolean => !/(?<![\w:-])underline(?![\w-])/.test(l.className))
+      .map((l): string => `${l.file}:${String(l.line)} "${l.className}"`);
+    expect(bare).toEqual([]);
+  });
+});

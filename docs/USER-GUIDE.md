@@ -129,6 +129,14 @@ or *Choose sites…* (an explicit multi-select).
   together, each row carrying its **site badge**.
 - **Per-site facet chips** with counts appear above the results — click one
   to narrow into that site carrying your query.
+- On a phone, once results show, the scope selector, **Browse sites** and the
+  per-site chips fold behind one **Search options** toggle, and **Add by URL**
+  moves below the results, so the first results are on the first screen.
+- Results keep one relevance order across **Load more**: exact title matches
+  first, then titles that start with your words, contain them as words,
+  contain them anywhere, and last the rows that matched only through the
+  summary, genres or other titles. A later page never holds a better match
+  than an earlier one.
 - Chips also warn you: a *failed* catalog (warning chip) and sites **skipped
   because no catalog is installed** (excluded chip). Install/open those sites
   first from the picker.
@@ -306,9 +314,12 @@ The Downloads page (`#/downloads`) is the live queue.
 
 ### Monitoring
 
-- An **Event stream** status line (Live / Connecting… / Reconnecting… /
-  Backfilling missed events…) reflects the live WebSocket feed; missed
-  events are backfilled, so counts and progress do not go stale.
+- A **Live updates** status line (On / Connecting… / Reconnecting… /
+  Catching up…) reflects the live WebSocket feed; updates missed during a
+  connection gap are caught up, so counts and progress do not go stale.
+- On a phone, the search box, the bulk actions and the filters sit behind
+  one **Search and filters** toggle, so the first job row is on the first
+  screen.
 - Each row shows a **status badge** (waiting, preparing, downloading,
   compressing, converting, finishing, finished, stopped, problem, failed), a
   real **progress bar** with `done/total` image counts, and the **transfer
@@ -595,7 +606,8 @@ Settings → **Accounts** — one account per site, exactly like FMD2's account
 manager.
 
 - Each account-capable site gets a card: **username / password** fields and
-  **Save**.
+  **Save**. On a phone a site with no saved account is one line until you tap
+  **Add account**.
 - **Check login** runs the site's login routine and the card's badge reports
   the verdict: **Login valid / Login invalid / Checking… / Unknown**.
 - **Cookies…** jumps to that site's module editor, where a raw **Cookie
@@ -605,7 +617,8 @@ manager.
 ## Settings
 
 `#/settings`, top to bottom (the sticky chips at the top jump to each
-section):
+section). On a phone the page shows one section at a time: the chips switch
+between them, and Sites is the one you land on.
 
 - **Sites (<count>)** — the site-module registry:
   - **Search** by name or category, and facet chips (Language, H status,

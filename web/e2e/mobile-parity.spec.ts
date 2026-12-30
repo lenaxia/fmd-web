@@ -382,7 +382,11 @@ test('settings: facets + module search narrow; bulk toggles fire scoped writes; 
 
   // The collapsed global proxy box expands IN PLACE via its header
   // tap (accordion — no bottom sheet) and the SetProxy editor
-  // inside is usable; a second tap collapses it again.
+  // inside is usable; a second tap collapses it again. On a phone
+  // Settings shows one section at a time (story 56): the Proxy chip
+  // opens it.
+  await page.getByTestId('settings-section-link-proxy').tap();
+  await expect(page.getByTestId('settings-section-link-proxy')).toHaveAttribute('aria-current', 'true');
   const section = page.getByTestId('proxy-section');
   const toggle = section.getByTestId('proxy-toggle');
   await toggle.tap();

@@ -139,7 +139,7 @@ describe('SitePickerPage (browse default state)', (): void => {
     expect(row).toBeDisabled();
     expect(row.getAttribute('title')).toContain('cloudflare-loop');
     // Both the row badge and the capability list carry the flag.
-    expect(screen.getAllByText(/known broken:/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('not working').length).toBeGreaterThan(0);
     expect(screen.queryByText(HEX32)).toBeNull();
   });
 

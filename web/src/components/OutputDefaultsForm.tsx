@@ -145,7 +145,7 @@ export function OutputDefaultsForm(): ReactElement {
             Renaming
           </span>
           <div role="group" aria-labelledby="output-rename-toggles" className="flex flex-col gap-1 text-sm">
-            <label htmlFor="output-remove-manga" className="flex items-center gap-2">
+            <label htmlFor="output-remove-manga" className="flex items-center gap-2 max-md:min-h-touch-target">
               <input
                 id="output-remove-manga"
                 type="checkbox"
@@ -157,7 +157,7 @@ export function OutputDefaultsForm(): ReactElement {
               />
               Remove manga name from chapter names
             </label>
-            <label htmlFor="output-unicode" className="flex items-center gap-2">
+            <label htmlFor="output-unicode" className="flex items-center gap-2 max-md:min-h-touch-target">
               <input
                 id="output-unicode"
                 type="checkbox"

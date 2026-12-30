@@ -174,7 +174,7 @@ export function RetentionSection(): ReactElement {
           update.mutate({ days: forever ? 0 : days });
         }}
       >
-        <label className="flex items-center gap-2 text-sm font-medium">
+        <label className="flex items-center gap-2 text-sm font-medium max-md:min-h-touch-target">
           <Checkbox
             aria-label="Keep job history forever"
             checked={forever}
@@ -240,7 +240,7 @@ export function FilenamePolicySection(): ReactElement {
           update.mutate({ normalizePaths });
         }}
       >
-        <label className="flex items-center gap-2 text-sm font-medium">
+        <label className="flex items-center gap-2 text-sm font-medium max-md:min-h-touch-target">
           <Checkbox
             aria-label="Linux-normalized filenames"
             checked={normalizePaths}
@@ -289,7 +289,7 @@ export function DiagnosticsSection(): ReactElement {
           update.mutate(draft);
         }}
       >
-        <label className="flex items-center gap-2 text-sm font-medium">
+        <label className="flex items-center gap-2 text-sm font-medium max-md:min-h-touch-target">
           <Checkbox
             aria-label="Enable structured logging"
             checked={draft.logEnabled}
@@ -323,11 +323,11 @@ export function DiagnosticsSection(): ReactElement {
         {update.isError ? <ErrorBanner error={update.error} /> : null}
       </form>
       <p className="mt-2 flex flex-wrap gap-4 text-sm">
-        <a className="underline underline-offset-4" href="/api/metrics" target="_blank" rel="noreferrer">
+        <a className="underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center" href="/api/metrics" target="_blank" rel="noreferrer">
           Prometheus metrics
         </a>
         <a
-          className="underline underline-offset-4"
+          className="underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center"
           href={RUNBOOK_URL}
           target="_blank"
           rel="noreferrer"
@@ -375,18 +375,18 @@ export function AboutSection(): ReactElement {
             Install app
           </Button>
         ) : null}
-        <a className="underline underline-offset-4" href={RELEASES_URL} target="_blank" rel="noreferrer">
+        <a className="underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center" href={RELEASES_URL} target="_blank" rel="noreferrer">
           Releases
         </a>
         <a
-          className="underline underline-offset-4"
+          className="underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center"
           href={CHANGELOG_URL}
           target="_blank"
           rel="noreferrer"
         >
           Changelog
         </a>
-        <a className="underline underline-offset-4" href={REPO_URL} target="_blank" rel="noreferrer">
+        <a className="underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center" href={REPO_URL} target="_blank" rel="noreferrer">
           Repository
         </a>
       </div>

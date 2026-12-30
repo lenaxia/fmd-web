@@ -138,17 +138,19 @@ export function OptionsEditor(props: {
             if (descriptor.kind === 'checkbox') {
               const checked = drafts[descriptor.name] === true || drafts[descriptor.name] === 'true';
               return (
+                // The label wraps the box: the whole row is the touch
+                // target (44px on phones), not the 16px input.
                 <div className="option-row flex items-center gap-3" key={descriptor.name}>
-                  <input
-                    id={controlId}
-                    type="checkbox"
-                    className="size-4 accent-(--primary)"
-                    checked={checked}
-                    onChange={(e): void => {
-                      setDraft(descriptor.name, e.target.checked);
-                    }}
-                  />
-                  <label htmlFor={controlId} className="text-sm font-medium">
+                  <label htmlFor={controlId} className="flex items-center gap-3 text-sm font-medium max-md:min-h-touch-target">
+                    <input
+                      id={controlId}
+                      type="checkbox"
+                      className="size-4 accent-(--primary)"
+                      checked={checked}
+                      onChange={(e): void => {
+                        setDraft(descriptor.name, e.target.checked);
+                      }}
+                    />
                     {label}
                   </label>
                 </div>

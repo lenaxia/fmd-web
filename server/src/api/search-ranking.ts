@@ -71,6 +71,9 @@ export interface RankableEntry {
   readonly link: string;
   /** Precomputed tier (see {@link titleMatchTier}). */
   readonly tier: MatchTier;
+  /** Optional precomputed {@link canonicalTitle} of `title` (a sort of
+   * thousands of rows canonicalizes each title once, not per compare). */
+  readonly canonical?: string;
 }
 
 /**
@@ -147,8 +150,8 @@ export function compareRankedEntries(a: RankableEntry, b: RankableEntry): number
   if (a.site !== b.site) {
     return a.site < b.site ? -1 : 1;
   }
-  const ca: string = canonicalTitle(a.title);
-  const cb: string = canonicalTitle(b.title);
+  const ca: string = a.canonical ?? canonicalTitle(a.title);
+  const cb: string = b.canonical ?? canonicalTitle(b.title);
   if (ca !== cb) {
     return ca < cb ? -1 : 1;
   }

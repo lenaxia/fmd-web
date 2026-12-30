@@ -44,6 +44,7 @@ import {
   type SearchScopeState,
 } from '../state/search-scope-state';
 import { useHighlightNew } from '../state/highlight-new';
+import { useMediaQuery } from '../state/use-media-query';
 import {
   clearRecentManga,
   clearRecentSites,
@@ -60,6 +61,7 @@ import { EmptyState } from '@/components/patterns/EmptyState';
 import { ErrorBanner } from '@/components/patterns/ErrorBanner';
 import { AwaySummaryCard } from '@/components/patterns/AwaySummaryCard';
 import { ListPanel } from '@/components/patterns/ListPanel';
+import { MOBILE_QUERY, MobileDisclosure } from '@/components/patterns/MobileDisclosure';
 import { PageHeader } from '@/components/patterns/PageHeader';
 import { StatPill } from '@/components/patterns/StatPill';
 import { CatalogEntryRow } from '@/components/catalog/CatalogEntryRow';
@@ -79,6 +81,17 @@ const PAGE_LIMIT = 20;
 const QUICK_CHIP_COUNT = 8;
 
 export const HOME_SEARCH_INPUT_ID = 'home-search';
+
+/** The collapsed search-options toggle's state, in the scope's own words. */
+export function scopeSummary(state: SearchScopeState): string {
+  if (state.scope === 'preferred') {
+    return 'preferred sites';
+  }
+  if (state.scope === 'specific') {
+    return `${String(state.picks.length)} picked site${state.picks.length === 1 ? '' : 's'}`;
+  }
+  return 'all sites';
+}
 
 function focusHomeSearch(): void {
   globalThis.document?.getElementById(HOME_SEARCH_INPUT_ID)?.focus();
@@ -446,17 +459,39 @@ export function SearchHomePage(props: { route: Route }): ReactElement {
     }
   };
 
+  // On a phone with results showing, the per-site chips ride inside
+  // the folded search options (story 56 first screen).
+  const facetChips = (
+    <FacetChips
+      facets={facets}
+      onPickSite={(siteId): void => {
+        // Chip click narrows into that site's browse context
+        // carrying the query (site-scoped search).
+        navigate('browse', { site: siteId, q });
+      }}
+    />
+  );
+
   const onSearchSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault(); // live results; submit only keeps focus stable
   };
 
   const idle = q === '';
+  const isMobile = useMediaQuery(MOBILE_QUERY);
+  const compact: boolean = isMobile && !idle;
 
   return (
     <section aria-label="Search home" data-search-home={idle ? 'idle' : 'results'}>
+      {/* Story 56 (first screen): while results show on a phone, the
+       * helper line, the scope controls and the Add-by-URL box step out
+       * of the way (the scope folds behind one toggle; the URL box moves
+       * below the results), so the first result sits high on the first
+       * screen instead of at its bottom edge. */}
       <PageHeader
         title="Browse"
-        description="Search every installed site at once, or browse sites by name."
+        {...(compact
+          ? { className: 'mb-3' }
+          : { description: 'Search every installed site at once, or browse sites by name.' })}
       />
 
       {/* R5 arrival: the 'While you were away' summary renders above
@@ -464,9 +499,12 @@ export function SearchHomePage(props: { route: Route }): ReactElement {
        * server has news since (self-nulling otherwise). */}
       <AwaySummaryCard />
 
-      <div className="search-hero mx-auto mb-6 max-w-2xl">
+      <div className={compact ? 'search-hero mx-auto mb-3 max-w-2xl' : 'search-hero mx-auto mb-6 max-w-2xl'}>
         <form onSubmit={onSearchSubmit}>
-          <label htmlFor={HOME_SEARCH_INPUT_ID} className="mb-1.5 block text-sm font-medium">
+          <label
+            htmlFor={HOME_SEARCH_INPUT_ID}
+            className={compact ? 'sr-only' : 'mb-1.5 block text-sm font-medium'}
+          >
             {scopeState.scope === 'all'
               ? 'Search all sites'
               : scopeState.scope === 'preferred'
@@ -500,40 +538,48 @@ export function SearchHomePage(props: { route: Route }): ReactElement {
         {/* [fuzzy-javelin-pearls] the scope selector rides under the
          * search box — all (default, zero network) / preferred (the
          * allowlist) / specific (explicit picks). */}
-        <div className="mt-3">
-          <ScopeSelector
-            scope={scopeState.scope}
-            picks={scopeState.picks}
-            preferred={preferredRows}
-            registry={registry}
-            onChange={onScopeChange}
-          />
-        </div>
-        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            aria-label="Browse sites: the full site picker"
-            onClick={(): void => {
-              navigate('browse', { sites: '1' });
-            }}
-          >
-            <LayoutGrid aria-hidden="true" />
-            Browse sites
-          </Button>
-          {pages.isFetching && !idle ? (
-            <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
-              <Loader2 aria-hidden="true" className="mr-1 inline size-3.5 animate-spin align-[-2px]" />
-              Searching every installed catalog…
-            </p>
-          ) : null}
-        </div>
+        <MobileDisclosure
+          label="Search options"
+          summary={scopeSummary(scopeState)}
+          testId="search-options"
+          enabled={!idle}
+        >
+          <div className="mt-3">
+            <ScopeSelector
+              scope={scopeState.scope}
+              picks={scopeState.picks}
+              preferred={preferredRows}
+              registry={registry}
+              onChange={onScopeChange}
+            />
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              aria-label="Browse sites: the full site picker"
+              onClick={(): void => {
+                navigate('browse', { sites: '1' });
+              }}
+            >
+              <LayoutGrid aria-hidden="true" />
+              Browse sites
+            </Button>
+            {compact ? <div className="w-full">{facetChips}</div> : null}
+            {pages.isFetching && !idle ? (
+              <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
+                <Loader2 aria-hidden="true" className="mr-1 inline size-3.5 animate-spin align-[-2px]" />
+                Searching every installed catalog…
+              </p>
+            ) : null}
+          </div>
+        </MobileDisclosure>
       </div>
 
       {/* [crystal-nectar-pricks] D1 §2 ENTER: paste-URL — the
        * universal front door (always on the search home; the palette's
        * Add-by-URL action arms this box). */}
-      <PasteUrlAdd />
+      {compact ? null : <PasteUrlAdd />}
 
       {idle ? (
         <>
@@ -591,14 +637,7 @@ export function SearchHomePage(props: { route: Route }): ReactElement {
 
           <UnionWarningChips warnings={warnings} />
           <UnionExcludedChips excluded={excluded} />
-          <FacetChips
-            facets={facets}
-            onPickSite={(siteId): void => {
-              // Chip click narrows into that site's browse context
-              // carrying the query (site-scoped search).
-              navigate('browse', { site: siteId, q });
-            }}
-          />
+          {compact ? null : facetChips}
 
           {entries.length > 0 ? (
             <>
@@ -661,6 +700,11 @@ export function SearchHomePage(props: { route: Route }): ReactElement {
             </Button>
           </div>
             </EmptyState>
+          ) : null}
+          {compact ? (
+            <div className="mt-8">
+              <PasteUrlAdd />
+            </div>
           ) : null}
         </>
       )}

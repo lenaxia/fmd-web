@@ -10,7 +10,7 @@
  * The cookies editor is a link-OUT to the existing per-module cookies
  * form in the module list (§5.3 module_state — one cookie home).
  */
-import { useState, type FormEvent, type ReactElement } from 'react';
+import { useEffect, useState, type FormEvent, type ReactElement } from 'react';
 import { Eye, EyeOff, KeyRound, LogIn, Trash2 } from 'lucide-react';
 import {
   useAccounts,
@@ -26,6 +26,8 @@ import { Input } from '@/components/ui/input';
 import { EmptyState } from '@/components/patterns/EmptyState';
 import { ErrorBanner } from '@/components/patterns/ErrorBanner';
 import { adultLastRank } from '../state/module-facets';
+import { MOBILE_QUERY } from '@/components/patterns/MobileDisclosure';
+import { useMediaQuery } from '@/state/use-media-query';
 
 /** §5.2 account-status badge (frmAccountManager state captions). */
 function AccountStatusBadge(props: { status: AccountStatusT | undefined }): ReactElement | null {
@@ -59,11 +61,21 @@ function AccountCard(props: {
   readonly module: ModuleSummaryT;
   readonly stored?: { readonly username: string; readonly status: AccountStatusT };
   readonly onOpenCookies: (moduleId: string) => void;
+  /** Story 56: start as a one-line row (phones, no stored account). */
+  readonly startCollapsed?: boolean;
 }): ReactElement {
   const { module, stored } = props;
   const upsert = useUpsertAccount();
   const remove = useRemoveAccount();
   const check = useCheckAccountLogin();
+  const [expanded, setExpanded] = useState(false);
+  useEffect((): void => {
+    // The tapped "Add account" button is gone once the form opens:
+    // focus lands on the form's first field, never on <body>.
+    if (expanded) {
+      document.getElementById(`account-username-${module.id}`)?.focus();
+    }
+  }, [expanded, module.id]);
 
   const [username, setUsername] = useState(stored?.username ?? '');
   const [password, setPassword] = useState('');
@@ -79,6 +91,38 @@ function AccountCard(props: {
     });
     setPassword('');
   };
+
+  if (props.startCollapsed === true && !expanded) {
+    // Story 56 (progressive disclosure): a site with no stored account
+    // is one line until the user decides to add one — two dozen open
+    // login forms made Accounts alone 6,700 px tall on a phone.
+    return (
+      <div
+        role="group"
+        className="account-card flex items-center gap-2 rounded-lg border bg-surface/40 px-4 py-1"
+        aria-label={`Account for ${module.name}`}
+        data-module-id={module.id}
+        data-collapsed="true"
+      >
+        <KeyRound aria-hidden="true" className="size-4 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{module.name}</span>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-expanded={false}
+          // WCAG 2.5.3 label in name: the accessible name STARTS with
+          // the visible words ("Add account"), then names the site.
+          aria-label={`Add account for ${module.name}`}
+          onClick={(): void => {
+            setExpanded(true);
+          }}
+        >
+          Add account
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <form
@@ -121,7 +165,7 @@ function AccountCard(props: {
         <div className="relative">
           <Input
             id={`account-password-${module.id}`}
-            className="w-44 pr-9"
+            className="w-44 pr-9 max-md:pr-11"
             type={showPassword ? 'text' : 'password'}
             autoComplete="new-password"
             placeholder={stored !== undefined ? 'password (unchanged)' : 'password'}
@@ -134,7 +178,7 @@ function AccountCard(props: {
             type="button"
             aria-label={showPassword ? `Hide password for ${module.name}` : `Show password for ${module.name}`}
             aria-pressed={showPassword}
-            className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+            className="absolute inset-y-0 right-0 flex w-9 max-md:w-11 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
             onClick={(): void => {
               setShowPassword((prev) => !prev);
             }}
@@ -219,6 +263,7 @@ export function AccountsSection(props: {
 }): ReactElement {
   const accounts = useAccounts();
   const [showAll, setShowAll] = useState(false);
+  const isMobile = useMediaQuery(MOBILE_QUERY);
   const supported: readonly ModuleSummaryT[] = props.modules.filter(
     (m): boolean => m.accountSupport && m.enabled,
   );
@@ -267,7 +312,12 @@ export function AccountsSection(props: {
               );
             })}
             {visibleUnstored.map((module): ReactElement => (
-              <AccountCard key={module.id} module={module} onOpenCookies={props.onOpenCookies} />
+              <AccountCard
+                key={module.id}
+                module={module}
+                onOpenCookies={props.onOpenCookies}
+                startCollapsed={isMobile}
+              />
             ))}
           </div>
           {hidden > 0 ? (

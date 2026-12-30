@@ -80,7 +80,8 @@ import { NativeSelect } from '@/components/patterns/NativeSelect';
 import { OptionsEditor } from '../components/OptionsEditor';
 import { navigate, replaceRoute } from '../router';
 import { useRoute } from '../state/use-route';
-import { motionSafeScrollBehavior } from '../state/use-media-query';
+import { motionSafeScrollBehavior, useMediaQuery } from '../state/use-media-query';
+import { MOBILE_QUERY } from '@/components/patterns/MobileDisclosure';
 import { mirrorCountsByName, originLabel } from '../state/site-management';
 import {
   facetCounts,
@@ -168,7 +169,10 @@ function ModuleProxyEditor(props: { module: ModuleSummaryT }): ReactElement {
         save();
       }}
     >
-      <label htmlFor={`proxy-override-${props.module.id}`} className="col-span-2 flex items-center gap-2 text-sm font-medium">
+      <label
+        htmlFor={`proxy-override-${props.module.id}`}
+        className="col-span-2 flex items-center gap-2 text-sm font-medium max-md:min-h-touch-target"
+      >
         <input
           id={`proxy-override-${props.module.id}`}
           type="checkbox"
@@ -466,7 +470,7 @@ function ModuleRow(props: {
         leading={
           <label
             htmlFor={`enabled-${props.module.id}`}
-            className="flex items-center gap-2 max-md:min-h-touch-target"
+            className="flex items-center gap-2 max-md:min-h-touch-target max-md:min-w-touch-target max-md:justify-center"
           >
             <input
               id={`enabled-${props.module.id}`}
@@ -592,6 +596,15 @@ export function SettingsPage(): ReactElement {
   // return" job is the first thing seen and announced.
   const handoffBannerRef = useRef<HTMLDivElement>(null);
   const handoffFocused = useRef<string | undefined>(undefined);
+  // Story 56 (progressive disclosure): on a phone the page shows ONE
+  // section at a time — the chip nav switches it, Sites is the
+  // default — instead of a 12,000 px scroll through every form. Desktop
+  // keeps the single printable, find-in-page scroll. The other sections
+  // stay mounted (hidden), so a draft survives a section switch.
+  const isMobile = useMediaQuery(MOBILE_QUERY);
+  const shownSection: string = activeSection === '' ? 'websites' : activeSection;
+  const sectionHidden = (id: string): boolean => isMobile && id !== shownSection;
+  const currentChip: string = isMobile ? shownSection : activeSection;
   useEffect((): void => {
     if (routeFrom !== undefined) {
       const banner = handoffBannerRef.current;
@@ -963,11 +976,11 @@ export function SettingsPage(): ReactElement {
                   type="button"
                   data-testid={`settings-section-link-${section.id}`}
                   className={
-                    activeSection === section.id
+                    currentChip === section.id
                       ? 'site-chip max-md:min-h-touch-target whitespace-nowrap rounded-full border border-transparent bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-colors'
                       : 'site-chip max-md:min-h-touch-target whitespace-nowrap rounded-full border border-border px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground'
                   }
-                  aria-current={activeSection === section.id ? 'true' : undefined}
+                  aria-current={currentChip === section.id ? 'true' : undefined}
                   onClick={(): void => {
                     // PUSH (back/forward restore the jump); the facet
                     // params ride along so the registry filters survive
@@ -992,7 +1005,7 @@ export function SettingsPage(): ReactElement {
       {/* Websites registry FIRST (UX audit T-2): the page's main job —
        * every site with facets + bulk controls — above the global
        * forms, so the default view is the content users come for. */}
-      <div id={settingsSectionAnchor('websites')} className="scroll-mt-28">
+      <div id={settingsSectionAnchor('websites')} className="scroll-mt-28" hidden={sectionHidden('websites')}>
         <h2 className="mb-2 mt-6 text-lg font-semibold">Sites ({list.length})</h2>
         <ModuleFacets
           filter={filter}
@@ -1050,35 +1063,35 @@ export function SettingsPage(): ReactElement {
         )}
       </div>
 
-      <div id={settingsSectionAnchor('proxy')} className="scroll-mt-28">
+      <div id={settingsSectionAnchor('proxy')} className="scroll-mt-28" hidden={sectionHidden('proxy')}>
         <ProxySettingsSection />
       </div>
 
       {/* R4 single app-wide API token (Settings → API) */}
-      <div id={settingsSectionAnchor('api-token')} className="scroll-mt-28">
+      <div id={settingsSectionAnchor('api-token')} className="scroll-mt-28" hidden={sectionHidden('api-token')}>
         <ApiTokenSection />
       </div>
 
       {/* [parity-sweep] audit M2/M4/M10/M12/M13 groups */}
-      <div id={settingsSectionAnchor('performance')} className="scroll-mt-28">
+      <div id={settingsSectionAnchor('performance')} className="scroll-mt-28" hidden={sectionHidden('performance')}>
         <PerformanceSection />
       </div>
-      <div id={settingsSectionAnchor('retention')} className="scroll-mt-28">
+      <div id={settingsSectionAnchor('retention')} className="scroll-mt-28" hidden={sectionHidden('retention')}>
         <RetentionSection />
       </div>
-      <div id={settingsSectionAnchor('filename-policy')} className="scroll-mt-28">
+      <div id={settingsSectionAnchor('filename-policy')} className="scroll-mt-28" hidden={sectionHidden('filename-policy')}>
         <FilenamePolicySection />
       </div>
 
-      <div id={settingsSectionAnchor('output')} className="scroll-mt-28">
+      <div id={settingsSectionAnchor('output')} className="scroll-mt-28" hidden={sectionHidden('output')}>
         <OutputDefaultsForm />
       </div>
 
-      <div id={settingsSectionAnchor('favorites')} className="scroll-mt-28">
+      <div id={settingsSectionAnchor('favorites')} className="scroll-mt-28" hidden={sectionHidden('favorites')}>
         <FavoritesSettingsForm />
       </div>
 
-      <div id={settingsSectionAnchor('import')} className="scroll-mt-28">
+      <div id={settingsSectionAnchor('import')} className="scroll-mt-28" hidden={sectionHidden('import')}>
         <ImportFromFmd2Card />
       </div>
 
@@ -1087,11 +1100,11 @@ export function SettingsPage(): ReactElement {
        * component, but the surface must be reachable outside the flow
        * (webhook config was API-only on main before this) — a visible
        * section + deep-linkable ?section=webhook anchor. */}
-      <div id={settingsSectionAnchor('webhook')} className="scroll-mt-28">
+      <div id={settingsSectionAnchor('webhook')} className="scroll-mt-28" hidden={sectionHidden('webhook')}>
         <WebhookNotifyForm surface="settings" />
       </div>
 
-      <div id={settingsSectionAnchor('accounts')} className="scroll-mt-28">
+      <div id={settingsSectionAnchor('accounts')} className="scroll-mt-28" hidden={sectionHidden('accounts')}>
         <AccountsSection
           modules={list}
           onOpenCookies={(moduleId): void => {
@@ -1105,10 +1118,10 @@ export function SettingsPage(): ReactElement {
       </div>
 
       {/* Reference + troubleshooting close the page. */}
-      <div id={settingsSectionAnchor('diagnostics')} className="scroll-mt-28">
+      <div id={settingsSectionAnchor('diagnostics')} className="scroll-mt-28" hidden={sectionHidden('diagnostics')}>
         <DiagnosticsSection />
       </div>
-      <div id={settingsSectionAnchor('about')} className="scroll-mt-28">
+      <div id={settingsSectionAnchor('about')} className="scroll-mt-28" hidden={sectionHidden('about')}>
         <AboutSection />
       </div>
     </section>

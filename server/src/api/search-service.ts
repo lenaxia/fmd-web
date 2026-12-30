@@ -52,11 +52,17 @@
  *   `limit` new rows (so the cursor strictly advances and the walk
  *   terminates after at most ⌈rows / limit⌉ + 1 pages), and every
  *   matching row surfaces exactly once (siblings excepted).
- * - Order: each page is ladder-ordered and the whole stream is a
- *   deterministic function of the per-site scan state. The cursor's
- *   contract is exactly-once + termination; it makes no claim about how
- *   rows order ACROSS pages (each site serves rows in its own store
- *   order — FTS rank / jdn), which the relevance ordering owns.
+ * - Order (story 56): the whole walk is in ladder order, not just
+ *   each page. Each site streams in the ladder order itself (`order:
+ *   'relevance'` on the catalog store — FMD2's own all-sites list is
+ *   site-APPENDED, so this is the web adaptation's own contract), and
+ *   the take is bounded by the MERGE FRONTIER (mergeFrontierTake): a
+ *   row is emitted only when it ranks at or before every live lane's
+ *   last-served row, so no unseen row can outrank it. That is a k-way
+ *   merge of sorted streams: concatenated pages are non-decreasing
+ *   under compareRankedEntries, and the stream is a deterministic
+ *   function of the per-site scan state. The cursor (below) owns
+ *   exactly-once + termination; the order rides on it unchanged.
  * - Union cursor: a FIXED-SIZE opaque id (`w1.` + 22 base64url chars)
  *   naming walk state kept server-side ({@link UnionWalkStore}, 30 min
  *   TTL, bounded) — `{ k, s }` where `k` binds the FULL issued filter
@@ -399,8 +405,46 @@ interface SiteLane {
   exhausted: boolean;
   /** Set when the site's search rejected (typed partial failure). */
   failure?: SiteSearchFailure;
+  /**
+   * Story 56: the LAST row this lane's stream has served (consumed or
+   * not). The relevance stream is sorted by the union's comparator, so
+   * every row the lane has not served yet ranks at or after it — the
+   * lane's merge frontier.
+   */
+  lastFetched?: RankedSearchEntry;
   /** Round-1 total for the facet chip (absent when the store omitted it). */
   total?: number;
+}
+
+/**
+ * The frontier-bounded take (story 56): the top `room` rows of `ranked`
+ * that rank at or before every live lane's last-served row. A lane whose
+ * stream ended (or failed) holds back nothing. Never empty while
+ * `ranked` is not: with ladder-sorted streams the frontier lane's own
+ * window always qualifies, and a store that ignores the relevance order
+ * still makes progress one row at a time (best-effort order, every row
+ * still emitted exactly once by the walk's accounting).
+ */
+function mergeFrontierTake(
+  ranked: readonly WindowRow[],
+  lanes: readonly SiteLane[],
+  room: number,
+): WindowRow[] {
+  let frontier: RankedSearchEntry | undefined;
+  for (const lane of lanes) {
+    if (lane.failure !== undefined || lane.streamEnded || lane.lastFetched === undefined) {
+      continue;
+    }
+    if (frontier === undefined || compareRankedEntries(lane.lastFetched, frontier) < 0) {
+      frontier = lane.lastFetched;
+    }
+  }
+  const bound: RankedSearchEntry | undefined = frontier;
+  const eligible: readonly WindowRow[] =
+    bound === undefined
+      ? ranked
+      : ranked.filter((row): boolean => compareRankedEntries(row.entry, bound) <= 0);
+  return (eligible.length > 0 ? eligible : ranked.slice(0, 1)).slice(0, room);
 }
 
 /**
@@ -570,6 +614,9 @@ export class UnionSearchService {
             const pageStart: number = (page - 1) * windowK;
             const result = await this.catalogs.search(lane.siteId, {
               ...filters,
+              // Story 56: each site streams in the union's own ladder
+              // order, so the merge below is exact across pages.
+              order: 'relevance',
               limit: windowK,
               page,
             });
@@ -580,6 +627,10 @@ export class UnionSearchService {
             slice.forEach((entry, i): void => {
               rows.push({ pos: pos + i, entry: toRanked(entry, lane) });
             });
+            const tail: WindowRow | undefined = rows[rows.length - 1];
+            if (tail !== undefined) {
+              lane.lastFetched = tail.entry;
+            }
             pos += slice.length;
             const pageEnd: number = pageStart + result.entries.length;
             // Hard termination: an empty slice, or reading to the end of
@@ -671,7 +722,15 @@ export class UnionSearchService {
       const ranked: WindowRow[] = [...byFamily.values()].sort((a, b): number =>
         compareRankedEntries(a.entry, b.entry),
       );
-      const take: WindowRow[] = ranked.slice(0, limit - entries.length);
+      // Story 56 — the MERGE FRONTIER: a row may be emitted only when no
+      // row a lane has NOT served yet could outrank it. Each lane streams
+      // in ladder order, so its unseen rows all rank at or after the last
+      // row it served; rows beyond the smallest such tail wait for the
+      // next refetch. This turns "each page is ladder-ordered" into "the
+      // whole walk is ladder-ordered": page N+1 never serves a row that
+      // outranks one on page N (the lens saw MangaKatana's exact-title
+      // "One Piece" first on page 7, behind summary-only matches).
+      const take: WindowRow[] = mergeFrontierTake(ranked, lanes, limit - entries.length);
       entries.push(...take.map((row): RankedSearchEntry => row.entry));
       // Consume the take: remove it from the lane's window, mark its
       // position consumed, record the family digest in the ledger

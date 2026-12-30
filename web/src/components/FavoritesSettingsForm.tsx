@@ -81,7 +81,7 @@ export function FavoritesSettingsForm(): ReactElement {
             }}
           />
         </label>
-        <label htmlFor="favorites-startup" className="flex items-center gap-2 text-sm font-medium" data-testid="favorites-startup-label">
+        <label htmlFor="favorites-startup" className="flex items-center gap-2 text-sm font-medium max-md:min-h-touch-target" data-testid="favorites-startup-label">
           <Checkbox
             id="favorites-startup"
             checked={checkAtStartup}

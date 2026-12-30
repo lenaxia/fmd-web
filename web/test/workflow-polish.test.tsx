@@ -294,7 +294,11 @@ describe('SFW first run (owner decision: SFW starters, adult catalogs opt-in)', 
       expect(list).toHaveTextContent('Starter 1');
     });
     const intro = screen.getByTestId('onboarding-sites-intro');
-    expect(intro).toHaveTextContent('installed during first-run setup and are ready to search');
+    // Story 56: 'ready' only once a starter ANSWERED a check (this mock
+    // has no check route, so the rows stay 'not checked' — and the intro
+    // claims installation, not readiness).
+    expect(intro).toHaveTextContent('installed during first-run setup');
+    expect(intro).not.toHaveTextContent('ready to search');
     expect(intro).not.toHaveTextContent('each row');
     for (const module of installed) {
       expect(screen.queryByTestId(`install-catalog-${module.id}`)).toBeNull();

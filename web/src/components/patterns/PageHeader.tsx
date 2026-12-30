@@ -21,6 +21,8 @@ export function PageHeader(props: {
   className?: string;
   /** Overrides the tab title's page part (default: `title`). */
   documentTitle?: string;
+  /** Story 56: phones skip the helper line (the list owns the first screen). */
+  descriptionDesktopOnly?: boolean;
 }): ReactElement {
   const tabTitle = `${props.documentTitle ?? props.title} · ${APP_NAME}`;
   useEffect((): void => {
@@ -31,7 +33,14 @@ export function PageHeader(props: {
       <div className="min-w-0">
         <h1 className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">{props.title}</h1>
         {props.description !== undefined ? (
-          <p className="mt-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">{props.description}</p>
+          <p
+            className={cn(
+              'mt-1 text-sm text-muted-foreground [overflow-wrap:anywhere]',
+              props.descriptionDesktopOnly === true ? 'max-md:hidden' : '',
+            )}
+          >
+            {props.description}
+          </p>
         ) : null}
       </div>
       {props.actions !== undefined ? <div className="flex min-w-0 flex-wrap items-center gap-2">{props.actions}</div> : null}

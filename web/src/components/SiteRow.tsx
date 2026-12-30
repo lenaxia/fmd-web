@@ -87,6 +87,9 @@ export function SiteRow(props: {
   trailing?: ReactElement | undefined;
   /** Mirror-count annotation for name-deduped lists (R3, ×N). */
   mirrors?: number | undefined;
+  /** Replaces the catalog chip (story 56: the first-run starters show
+   * real reachability, not the catalog-only 'ready'). */
+  stateChip?: ReactElement | undefined;
 }): ReactElement {
   const { module } = props;
   const brokenReason = siteRowDisabledReason(module);
@@ -116,7 +119,7 @@ export function SiteRow(props: {
             ×{String(props.mirrors)}
           </span>
         ) : null}
-        <CatalogStateChip module={module} />
+        {props.stateChip ?? <CatalogStateChip module={module} />}
         <AvailabilityChip
           availability={module.availability}
           testId={`availability-${module.id}`}
