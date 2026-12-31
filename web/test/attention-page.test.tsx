@@ -103,6 +103,8 @@ describe('AttentionPage — the healthy state', (): void => {
     renderWithProviders(<AttentionPage />, { fetch });
     expect(await screen.findByTestId('attention-empty')).toBeInTheDocument();
     expect(screen.getByText('Nothing needs you.')).toBeInTheDocument();
+    // 1.0 battery MA-11: the empty state's heading follows the page h1 (it was an h3)
+    expect(screen.getByRole('heading', { level: 2, name: 'Nothing needs you.' })).toBeInTheDocument();
     // no group cards render when there is nothing to triage
     expect(screen.queryByTestId('attention-group-site_dead')).toBeNull();
   });

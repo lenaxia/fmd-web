@@ -8,7 +8,8 @@
  * enable-disable / transfer / view-info) and the list import — fully
  * offline via the recorded mock fetch.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { FavoritesPage, toSheetRows } from '../src/pages/FavoritesPage';
@@ -534,6 +535,7 @@ describe('FavoritesPage row menu (pmFavorites parity)', (): void => {
   });
 
   it('Transfer website: picker → valid preview → apply POSTs the transfer', async (): Promise<void> => {
+    const success = vi.spyOn(toast, 'success');
     const state = favoritesState([favoriteFixture()]);
     const TARGET = 'b'.repeat(32);
     const TARGET_URL = 'https://ex.org/target/match';
@@ -586,6 +588,56 @@ describe('FavoritesPage row menu (pmFavorites parity)', (): void => {
         ),
       ).toBe(true);
     });
+    // [1.0 battery DSK-09] the move says it happened (it used to close silently)
+    await waitFor((): void => {
+      expect(success).toHaveBeenCalledWith('Fixture Favorite moved to BetaSite.');
+    });
+    success.mockRestore();
+  });
+
+  // 1.0 battery desktop NEW-V1: picking the target fired a preview and
+  // "Check mapping" a second one; the second failing (a transient 502)
+  // showed "Server unreachable" and threw the first one's valid mapping
+  // away, so Transfer stayed disabled.
+  it('Transfer website: a second preview of the same target never drops the first valid mapping', async (): Promise<void> => {
+    const state = favoritesState([favoriteFixture()]);
+    const TARGET = 'b'.repeat(32);
+    let release: () => void = (): void => undefined;
+    let previews = 0;
+    const { fetch } = mockFetch([
+      listRoute(state),
+      modulesRoute([{ id: TARGET, name: 'BetaSite' }]),
+      {
+        method: 'POST',
+        match: (url): boolean => url.pathname === `/api/favorites/${ENC_ID}/transfer/preview`,
+        respond: async (): Promise<{ body: object; status?: number }> => {
+          previews += 1;
+          if (previews > 1) {
+            return { status: 502, body: { error: { code: 'upstream_error', message: 'bad gateway' } } };
+          }
+          await new Promise<void>((resolve): void => {
+            release = resolve;
+          });
+          return {
+            body: { targetModuleId: TARGET, valid: true, targetUrl: 'https://ex.org/t', matchedTitle: 'Fixture Favorite' },
+          };
+        },
+      },
+    ]);
+    renderWithProviders(<FavoritesPage />, { fetch });
+
+    await openRowMenu();
+    await userEvent.click(screen.getByTestId(`favorite-menu-transfer-${FAV_ID}`));
+    const dialog = await screen.findByTestId('transfer-dialog');
+    await userEvent.click(within(dialog).getByRole('option', { name: 'BetaSite' }));
+    await userEvent.click(within(dialog).getByTestId('transfer-preview-button'));
+    await waitFor((): void => {
+      expect(previews).toBeGreaterThan(0);
+    });
+    release();
+    expect(await within(dialog).findByTestId('transfer-preview-valid')).toBeInTheDocument();
+    expect(within(dialog).getByTestId('transfer-apply')).toBeEnabled();
+    expect(previews).toBe(1);
   });
 });
 

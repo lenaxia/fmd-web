@@ -66,7 +66,7 @@ export function GlobalBulkControls(props: {
       {bulk.isError ? <span role="alert" className="text-xs text-destructive">Bulk update failed</span> : null}
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent className="max-w-sm" data-testid="module-disable-all-dialog">
+        <DialogContent className="sm:max-w-sm" data-testid="module-disable-all-dialog">
           <DialogHeader>
             <DialogTitle>Disable {props.scopeLabel}?</DialogTitle>
             <DialogDescription>

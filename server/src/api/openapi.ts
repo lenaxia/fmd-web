@@ -259,6 +259,12 @@ interface RouteOperation {
   readonly body?: z.ZodType;
   /** False when the route accepts an absent body (sync triggers). */
   readonly bodyRequired?: boolean;
+  /**
+   * The route also takes a multipart/form-data upload (the FMD2 import:
+   * any file fields, plus an optional `selections` JSON text field) —
+   * 1.0 battery API-06: the spec used to declare no request body at all.
+   */
+  readonly multipartUpload?: boolean;
   readonly responses: Readonly<Record<string, ResponseEntry>>;
 }
 
@@ -287,6 +293,15 @@ const notFound = (what: string): [string, ResponseEntry] => errorResponse(404, `
 const upstream = (why: string): [string, ResponseEntry] => errorResponse(502, why);
 const malformedCursor = (): [string, ResponseEntry] => errorResponse(400, 'Malformed cursor');
 const internal = (): [string, ResponseEntry] => errorResponse(500, 'Unhandled server failure (typed error envelope)');
+
+/** The FMD2 import upload: any number of file fields, plus `selections` (JSON text). */
+const MULTIPART_UPLOAD_SCHEMA = {
+  type: 'object',
+  properties: {
+    selections: { type: 'string', description: 'Optional JSON: the apply selections (apply only).' },
+  },
+  additionalProperties: { type: 'string', format: 'binary' },
+} as const;
 
 /** Merge error responses into a status-keyed record (stable order). */
 function errors(...pairs: readonly [string, ResponseEntry][]): Record<string, ResponseEntry> {
@@ -1034,7 +1049,12 @@ const OPERATIONS: readonly RouteOperation[] = [
       'range). `state` (single) predates the multi-select and stays for back-compat. ' +
       'R5 arrival adds `since` (ISO 8601 UTC timestamp): a floor on the row\'s LAST TRANSITION ' +
       '(`updatedAt`) — combined with `state=done` it selects chapters FINISHED since the ' +
-      "timestamp, the 'While you were away' summary's download-news source.",
+      "timestamp, the 'While you were away' summary's download-news source. " +
+      'One row per chapter (FMD2 keeps one task per chapter): when a later attempt of the same ' +
+      'chapter exists (a redownload, a retry, a resume), only the NEWEST attempt is listed — so a ' +
+      'chapter whose redownload was cancelled or failed lists as that attempt, not as `done`, ' +
+      'even though its file is intact. The older rows are kept: `GET /api/jobs/{id}` still ' +
+      'answers for them. To reconcile what is downloaded, read `GET /api/library`, not `state=done`.',
     tags: ['jobs'],
     query: JobsListQuerySchema,
     responses: {
@@ -1653,6 +1673,7 @@ const OPERATIONS: readonly RouteOperation[] = [
       'only — secret values are never echoed), and an analyzeToken the apply call may ' +
       'present instead of re-uploading. Corrupt or oversize uploads are a typed 400.',
     tags: ['favorites'],
+    multipartUpload: true,
     responses: {
       200: { description: 'The import preview (nothing written)', schema: Fmd2ImportPreviewSchema },
       ...errors(
@@ -1680,6 +1701,7 @@ const OPERATIONS: readonly RouteOperation[] = [
     tags: ['favorites'],
     body: Fmd2ImportApplyRequestSchema,
     bodyRequired: false,
+    multipartUpload: true,
     responses: {
       200: { description: 'The import report', schema: Fmd2ImportApplyReportSchema },
       ...errors(
@@ -2115,13 +2137,17 @@ export function generateOpenApiDocument(version: string): OpenApiDocument {
     if (parameters.length > 0) {
       operation['parameters'] = parameters;
     }
+    const content: Record<string, unknown> = {};
     if (op.body !== undefined) {
       const converted = convertSchema(op.body, 'input', `${capitalize(op.operationId)}Body`);
       hoist(converted);
-      operation['requestBody'] = {
-        required: op.bodyRequired ?? true,
-        content: { 'application/json': { schema: converted } },
-      };
+      content['application/json'] = { schema: converted };
+    }
+    if (op.multipartUpload === true) {
+      content['multipart/form-data'] = { schema: MULTIPART_UPLOAD_SCHEMA };
+    }
+    if (Object.keys(content).length > 0) {
+      operation['requestBody'] = { required: op.bodyRequired ?? true, content };
     }
     // No operation carries `security`: the optional-password gate was
     // removed (owner decision 2026-11) — every route serves

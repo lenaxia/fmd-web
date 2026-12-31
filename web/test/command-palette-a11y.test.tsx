@@ -187,3 +187,19 @@ describe('cmdk empty state sits outside the listbox (story 71)', () => {
     expect(listbox.parentElement?.querySelector(':scope > [role="status"]')).not.toBeNull();
   });
 });
+
+// 1.0 battery MA-10: CommandDialog rendered its sr-only header OUTSIDE
+// the dialog content, so a title + description sat in the page, outside
+// every landmark, while the palette was closed (axe best-practice
+// `region` in 95/149 scans).
+describe('the closed palette leaves nothing in the page', (): void => {
+  it('mounts its sr-only title only with the dialog', async (): Promise<void> => {
+    const { fetch } = mockFetch(routes);
+    renderWithProviders(<Harness />, { fetch });
+    expect(document.querySelector('[data-slot="dialog-header"]')).toBeNull();
+    expect(screen.queryByText('Command palette')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Open command palette' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Command palette' });
+    expect(dialog.querySelector('[data-slot="dialog-header"]')).not.toBeNull();
+  });
+});

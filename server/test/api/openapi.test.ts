@@ -114,4 +114,41 @@ describe('OpenAPI snapshot (contract-based API)', (): void => {
     expect(op.post.responses['201']).toBeDefined();
     expect(op.post.responses['409']?.description).toContain('different payload');
   });
+
+  // 1.0 battery API-02: Job.payload / Job.progress were bare `object`s,
+  // so a generated client had to cast payload.chapterLink.
+  it('Job.payload and Job.progress name their fields and stay open', (): void => {
+    const doc = generated();
+    const job = doc.components.schemas['Job'] as {
+      properties: Record<string, { properties?: Record<string, unknown>; additionalProperties?: unknown }>;
+    };
+    expect(Object.keys(job.properties['payload']?.properties ?? {})).toEqual(
+      expect.arrayContaining(['moduleId', 'mangaUrl', 'mangaTitle', 'chapterLink', 'chapterName', 'chapterPosition', 'saveTo']),
+    );
+    expect(Object.keys(job.properties['progress']?.properties ?? {})).toEqual(
+      expect.arrayContaining(['stage', 'done', 'total', 'libraryPath']),
+    );
+    expect(job.properties['payload']?.additionalProperties).toBeDefined();
+    expect(job.properties['progress']?.additionalProperties).toBeDefined();
+  });
+
+  // 1.0 battery API-06: the FMD2 import routes are multipart uploads,
+  // but analyze declared no request body and apply only JSON.
+  it('the FMD2 import routes declare their multipart upload', (): void => {
+    const doc = generated();
+    type Op = { post: { requestBody?: { required: boolean; content: Record<string, unknown> } } };
+    const analyze = (doc.paths['/api/import/fmd2/analyze'] as Op).post.requestBody;
+    const apply = (doc.paths['/api/import/fmd2/apply'] as Op).post.requestBody;
+    expect(Object.keys(analyze?.content ?? {})).toEqual(['multipart/form-data']);
+    expect(analyze?.required).toBe(true);
+    expect(Object.keys(apply?.content ?? {}).sort()).toEqual(['application/json', 'multipart/form-data']);
+    expect(apply?.required).toBe(false);
+  });
+
+  // 1.0 battery API NEW-V1: the one-row-per-chapter listing was undocumented.
+  it('GET /api/jobs says only the newest attempt of a chapter is listed', (): void => {
+    const doc = generated();
+    const op = doc.paths['/api/jobs'] as { get: { description: string } };
+    expect(op.get.description).toContain('only the NEWEST attempt is listed');
+  });
 });

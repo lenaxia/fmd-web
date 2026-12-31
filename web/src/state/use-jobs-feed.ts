@@ -67,6 +67,10 @@ export function useJobsFeed(options: {
     let disposed = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let retryAttempt = 0;
+    // [1.0 battery DSK-14 / MA-13] the hub answers a fresh page load's
+    // first hello with a resync too: that one is the initial sync, not
+    // a gap, so only a resync after the feed was primed counts.
+    let primed = false;
     // A resync/gap refetch that fails (a brief 503) would otherwise
     // leave the missed window unrecovered until some unrelated trigger:
     // retry it with capped backoff until the active jobs queries load.
@@ -97,6 +101,7 @@ export function useJobsFeed(options: {
         // Infinite-query caches hold InfiniteData — patch every page.
         // A query still loading its first page has no data to patch:
         // the remembered snapshot is merged into that page on arrival.
+        primed = true;
         const wire = eventJobToWire(event);
         known.observe(wire);
         queryClient.setQueriesData<InfiniteData<JobsPageT>>({ queryKey: ['jobs'] }, (data) =>
@@ -115,9 +120,11 @@ export function useJobsFeed(options: {
       onResync: (): void => {
         retryAttempt = 0;
         refetchJobs();
+        const gap = primed;
+        primed = true;
         setFeed((prev) => ({
           ...prev,
-          resyncCount: prev.resyncCount + 1,
+          resyncCount: gap ? prev.resyncCount + 1 : prev.resyncCount,
           status: controller.status,
           lastEventId: controller.lastEventId,
           reconnectAttempt: controller.reconnectAttempt,

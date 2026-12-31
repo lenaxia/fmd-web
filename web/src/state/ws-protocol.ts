@@ -74,6 +74,12 @@ export type WsServerMessage = WsServerMessageT;
  * discipline as the server's REST `toJobWire`). The shared zod schema
  * stays the source — this only adapts the optional-property typing.
  */
+function definedOnly<T extends Record<string, unknown>>(record: T): { [K in keyof T]: Exclude<T[K], undefined> } {
+  return Object.fromEntries(Object.entries(record).filter(([, value]): boolean => value !== undefined)) as {
+    [K in keyof T]: Exclude<T[K], undefined>;
+  };
+}
+
 export function eventJobToWire(event: JobEventMessage): JobWire {
   const job = event.job;
   return {
@@ -81,10 +87,10 @@ export function eventJobToWire(event: JobEventMessage): JobWire {
     type: job.type,
     moduleId: job.moduleId,
     ...(job.siteName !== undefined ? { siteName: job.siteName } : {}),
-    payload: job.payload,
+    payload: definedOnly(job.payload),
     state: job.state,
     priority: job.priority,
-    ...(job.progress !== undefined ? { progress: job.progress } : {}),
+    ...(job.progress !== undefined ? { progress: definedOnly(job.progress) } : {}),
     ...(job.error !== undefined ? { error: job.error } : {}),
     ...(job.idempotencyKey !== undefined ? { idempotencyKey: job.idempotencyKey } : {}),
     ...(job.paused !== undefined ? { paused: job.paused } : {}),

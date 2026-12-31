@@ -24,6 +24,7 @@ import { Download, MoreHorizontal, RefreshCw, ScanSearch, Trash2 } from 'lucide-
 import { toast } from 'sonner';
 import {
   useDeleteLibraryFile,
+  useFavorites,
   useLastRescan,
   useLibrary,
   useRescanLibrary,
@@ -33,7 +34,7 @@ import {
   type RescanReportT,
 } from '../api/hooks';
 import { useRoute } from '../state/use-route';
-import { navigate, replaceRoute, type Route } from '../router';
+import { navigate, replaceRoute, routeToHash, type Route } from '../router';
 import { formatBytes } from '../components/library/format';
 import { FileStateBadge } from '../components/library/FileStateBadge';
 import { formatVerifiedAge } from '../components/library/FilesSection';
@@ -100,6 +101,34 @@ function CopyPathAction(props: { path: string }): ReactElement {
   );
 }
 
+/**
+ * D-26 + 1.0 battery DSK-02: a missing file has nothing to download, so
+ * the remedy is the series' manga page — as a LINK, not a sentence. The
+ * library row records no manga URL, so a followed series (same site,
+ * same title) links straight to its manga page; any other series links
+ * to a search for its title. Neither can 404.
+ */
+function MissingFileRemedy(props: { file: LibraryFileT }): ReactElement {
+  const { file } = props;
+  const favorites = useFavorites();
+  const title = file.manga.trim().toLowerCase();
+  const followed = favorites.data?.favorites.find(
+    (favorite): boolean => favorite.moduleId === file.moduleId && (favorite.title ?? '').trim().toLowerCase() === title,
+  );
+  const href = followed !== undefined
+    ? routeToHash('manga', { module: followed.moduleId, url: followed.url, title: followed.title ?? file.manga })
+    : routeToHash('browse', { q: file.manga });
+  return (
+    <a
+      href={href}
+      className="text-xs text-primary underline underline-offset-4 max-md:inline-flex max-md:min-h-touch-target max-md:items-center"
+      data-testid={`library-missing-hint-${file.id}`}
+    >
+      {followed !== undefined ? 'Re-download it from the manga page' : 'Find it to re-download'}
+    </a>
+  );
+}
+
 function FileRow(props: { file: LibraryFileT }): ReactElement {
   const file = props.file;
   // [UX-AUDIT L-2] file management from the row: delete-with-confirm
@@ -150,9 +179,7 @@ function FileRow(props: { file: LibraryFileT }): ReactElement {
           {/* D-26: a missing file has nothing to download — say where the
            * re-download lives instead of a link that can only 404 */}
           {file.state === 'missing' ? (
-            <span className="text-xs text-muted-foreground" data-testid={`library-missing-hint-${file.id}`}>
-              Re-download it from the series’ manga page
-            </span>
+            <MissingFileRemedy file={file} />
           ) : (
             <Button type="button" variant="outline" size="sm" className="library-download h-7" asChild>
               <a href={`/api/library/${file.id}/file`} download>
@@ -189,7 +216,7 @@ function FileRow(props: { file: LibraryFileT }): ReactElement {
             </DropdownMenuContent>
           </DropdownMenu>
           <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-            <DialogContent className="max-w-sm" data-testid={`library-delete-dialog-${file.id}`}>
+            <DialogContent className="sm:max-w-sm" data-testid={`library-delete-dialog-${file.id}`}>
               <DialogHeader>
                 <DialogTitle>Delete this file?</DialogTitle>
                 <DialogDescription>
@@ -264,7 +291,7 @@ function RescanReportView(props: { report: RescanReportT }): ReactElement {
         {String(counts.present)} present
         {counts.relinked > 0 ? `, ${String(counts.relinked)} re-linked` : ''}
         {counts.missing > 0 ? `, ${String(counts.missing)} missing` : ''}
-        {counts.orphans > 0 ? `, ${String(counts.orphans)} orphans` : ''}
+        {counts.orphans > 0 ? `, ${String(counts.orphans)} ${counts.orphans === 1 ? 'orphan' : 'orphans'}` : ''}
         {counts.outsideRoot > 0 ? `, ${String(counts.outsideRoot)} outside root (skipped)` : ''}.
       </p>
       {props.report.relinked.length > 0 ? (

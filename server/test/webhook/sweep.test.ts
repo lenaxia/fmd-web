@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { FavoriteCheckResult } from '../../src/jobs/favorites/engine.js';
-import { SweepAccumulator } from '../../src/webhook/sweep.js';
+import { SweepAccumulator, sweepLogLine } from '../../src/webhook/sweep.js';
 
 const T0 = Date.parse('2026-12-29T20:40:26.365Z');
 
@@ -55,5 +55,22 @@ describe('SweepAccumulator span', () => {
     expect(tally.take()).toBeNull();
     tally.recordCheck(checked(), T0 + 5_000);
     expect(tally.take()?.startedAt).toBe(new Date(T0 + 5_000).toISOString());
+  });
+});
+
+// 1.0 battery OP-05: a finished sweep reached the webhook only; the
+// runbook promises a plain `favorites` line for logs-only operators.
+describe('sweepLogLine', (): void => {
+  it('summarizes one sweep in one plain line', (): void => {
+    expect(
+      sweepLogLine({
+        startedAt: '2026-12-31T00:00:00.000Z',
+        endedAt: '2026-12-31T00:00:05.000Z',
+        favoritesChecked: 3,
+        newChaptersFound: 1,
+        downloadsQueued: 1,
+        checkFailures: 0,
+      }),
+    ).toBe('favorites: check sweep done — 3 favorites checked, 1 new chapter, 1 download queued, 0 checks failed');
   });
 });

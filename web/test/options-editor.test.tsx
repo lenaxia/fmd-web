@@ -189,3 +189,14 @@ describe('option labels — the module caption (FMD2 parity)', (): void => {
     expect(screen.queryByText(/showgroup/)).toBeNull();
   });
 });
+
+// 1.0 battery DSK-05 (jargon part): the form spoke storage internals —
+// "(combobox values store the item index)", "(stored: item index)".
+describe('OptionsEditor copy', (): void => {
+  it('labels the options without storage jargon', (): void => {
+    render(<OptionsEditor module={MODULE} onSave={(): void => {}} />);
+    expect(screen.getByRole('group', { name: 'Site options' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Quality')).toBeInTheDocument();
+    expect(document.body.textContent ?? '').not.toMatch(/item index/);
+  });
+});

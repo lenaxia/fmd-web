@@ -8,8 +8,9 @@
  * seeded as known server-side ([transfer-seed], lens L-01) and the
  * dialog says so.
  */
-import { useState, type ReactElement } from 'react';
+import { useRef, useState, type ReactElement } from 'react';
 import { ArrowRightLeft, Search } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -30,6 +31,7 @@ import {
   type FavoriteTransferPreviewT,
 } from '../../api/hooks';
 import type { ModuleSummaryT } from '../../api/hooks';
+import type { ApiError } from '../../api/errors';
 
 function previewReasonText(reason: string | undefined): string {
   switch (reason) {
@@ -59,20 +61,58 @@ export function TransferDialog(props: {
   const previewQuery = useTransferPreview();
   const transfer = useTransferFavorite();
 
+  // [1.0 battery desktop NEW-V1] Picking a target fires a preview and
+  // "Check mapping" used to fire a second one; TanStack runs per-call
+  // callbacks for the LATEST call only, so a transient failure of the
+  // second request threw away the first one's valid mapping. Each result
+  // is now kept if it answers the CURRENT target, and a target whose
+  // preview is already resolving is not asked twice (one GetInfo).
+  const currentTarget = useRef('');
+  const resolving = useRef<string | null>(null);
+  const [previewError, setPreviewError] = useState<ApiError | null>(null);
+
   const runPreview = (moduleId: string): void => {
+    currentTarget.current = moduleId;
     setTargetModuleId(moduleId);
-    setPreview(null);
-    if (moduleId !== '' && favorite !== null) {
-      previewQuery.mutate(
-        { id: favorite?.id ?? "", targetModuleId: moduleId },
-        { onSuccess: setPreview },
-      );
+    if (moduleId === '' || favorite === null) {
+      setPreview(null);
+      setPreviewError(null);
+      return;
     }
+    if (resolving.current === moduleId) {
+      return;
+    }
+    setPreview(null);
+    setPreviewError(null);
+    resolving.current = moduleId;
+    previewQuery
+      .mutateAsync({ id: favorite.id, targetModuleId: moduleId })
+      .then(
+        (result): void => {
+          if (currentTarget.current === moduleId) {
+            setPreview(result);
+            setPreviewError(null);
+          }
+        },
+        (error: ApiError): void => {
+          if (currentTarget.current === moduleId) {
+            setPreviewError(error);
+          }
+        },
+      )
+      .finally((): void => {
+        if (resolving.current === moduleId) {
+          resolving.current = null;
+        }
+      });
   };
 
   const close = (): void => {
     setTargetModuleId('');
+    currentTarget.current = '';
+    resolving.current = null;
     setPreview(null);
+    setPreviewError(null);
     setClearDownloadedList(false);
     previewQuery.reset();
     transfer.reset();
@@ -90,7 +130,11 @@ export function TransferDialog(props: {
         clearDownloadedList,
       },
       {
-        onSuccess: (): void => {
+        onSuccess: (result): void => {
+          // [1.0 battery DSK-09] the move used to close the dialog silently
+          const site = modules.find((m): boolean => m.id === targetModuleId)?.name ?? 'the new site';
+          const title = result.favorite.title ?? favorite?.title ?? favorite?.url ?? 'The favorite';
+          toast.success(`${title} moved to ${site}.`);
           onTransferred();
           close();
         },
@@ -131,13 +175,13 @@ export function TransferDialog(props: {
             Check mapping
           </Button>
 
-          {previewQuery.isPending ? (
+          {previewQuery.isPending && preview === null ? (
             <p role="status" className="text-sm text-muted-foreground" data-testid="transfer-preview-loading">
               Resolving the title on the target site…
             </p>
           ) : null}
-          {previewQuery.isError && preview === null ? (
-            <ErrorBanner error={previewQuery.error} />
+          {previewError !== null && preview === null ? (
+            <ErrorBanner error={previewError} />
           ) : null}
           {preview !== null ? (
             <div

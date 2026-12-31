@@ -473,21 +473,31 @@ export function MangaPage(props: { route: Route }): ReactElement {
           />
 
           {createJob.isError ? <ErrorBanner error={createJob.error} /> : null}
-          {createJob.isSuccess ? (
-            <p role="status" aria-live="polite" className="mb-3 text-sm">
-              Job <code className="rounded bg-surface px-1 py-0.5 font-mono text-xs">{createJob.data.job.id}</code> queued
-              {createJob.data.job.paused === true ? ' (paused; resume it from Downloads)' : ''}
-              {createJob.data.job.idempotencyKey !== undefined ? ' (idempotency key recorded)' : ''}.{' '}
-              {/* L-10: the enqueue names where to follow it */}
-              <a
-                href={routeToHash('downloads')}
-                className="font-medium text-(--primary) underline-offset-2 hover:underline"
-                data-testid="manga-enqueue-downloads-link"
-              >
-                Follow it in the queue
-              </a>
-            </p>
-          ) : null}
+          {/* [1.0 battery MA-08] the live region is mounted from the start
+           * (empty and out of flow until a job is queued): a region
+           * inserted already populated is announced unreliably. */}
+          <p
+            role="status"
+            aria-live="polite"
+            className={createJob.isSuccess ? 'mb-3 text-sm' : 'sr-only'}
+            data-testid="manga-enqueue-status"
+          >
+            {createJob.isSuccess ? (
+              <>
+                Job <code className="rounded bg-surface px-1 py-0.5 font-mono text-xs">{createJob.data.job.id}</code> queued
+                {createJob.data.job.paused === true ? ' (paused; resume it from Downloads)' : ''}
+                {createJob.data.job.idempotencyKey !== undefined ? ' (idempotency key recorded)' : ''}.{' '}
+                {/* L-10: the enqueue names where to follow it */}
+                <a
+                  href={routeToHash('downloads')}
+                  className="font-medium text-(--primary) underline-offset-2 hover:underline"
+                  data-testid="manga-enqueue-downloads-link"
+                >
+                  Follow it in the queue
+                </a>
+              </>
+            ) : null}
+          </p>
 
           <ListPanel
             className="chapter-list rounded-lg border"

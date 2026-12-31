@@ -155,6 +155,22 @@ cp -a /app/data /backups/fmd-2026-11-14   # the WHOLE dir
 docker compose start app
 ```
 
+`/app/data` is the path INSIDE the container. With the bundled
+`docker/compose.yml` the data dir is the named volume `fmd-web_app-data`
+(project `fmd-web`, volume `app-data`), which has no host path to `cp`
+from: copy it out through a throwaway container while the app is stopped
+(a bind mount: copy the host directory instead):
+
+```sh
+docker compose stop app
+docker run --rm -v fmd-web_app-data:/app/data:ro -v /backups:/backups alpine \
+  cp -a /app/data /backups/fmd-2026-11-14
+docker compose start app
+# restore: the same in reverse, into an EMPTY volume, app stopped
+#   docker run --rm -v /backups/fmd-2026-11-14:/from:ro -v fmd-web_app-data:/app/data alpine \
+#     sh -c 'cp -a /from/. /app/data/'
+```
+
 - Copy only after the process has EXITED. A stop that has not finished
   yet, or a process that is still running, leaves `app.db` as a small
   shell with every write sitting in `app.db-wal`. Measured: 4096 B
@@ -273,6 +289,12 @@ done
 # Here (live) NEVER copy -wal/-journal/-shm sidecars — a live sidecar is
 # a torn read; the .backup snapshot already contains their content.
 ```
+
+The runtime image ships no `sqlite3` CLI, so `docker exec … sqlite3`
+fails; under Docker take the cold copy above, or run the same recipe in
+a throwaway container on the app's volume (`docker run --rm
+--volumes-from <app container> -v /backups:/backups alpine sh -c 'apk
+add --no-cache sqlite && …'`, the commands above unchanged).
 
 (For contributors: the same online backup plus the `/readyz` checks
 as restore validation exist as library functions,
@@ -1011,6 +1033,7 @@ inbox and triage routes).
 | Sync rate-limit (403/429 in sync logs, batch stalls) | GitHub rate budget exhausted (§6.1: 10 req/s, burst 50) | The batch stops CLEANLY — pending catalog ids stay in `data/sync/catalog-batch.json`; wait for the rate window, then `POST /api/sync/catalog/all` resumes from ETags (unchanged blobs skip). Never loop-retry inside the window |
 | /readyz 503 `bootstrap: …` / `bootstrap failed (attempt N): … — retrying in Ns` (a restart: `startup: …` / `startup failed (attempt N): …`) | D20 first-run bootstrap (or a restart's startup) still running, or failed and backing off | The bootstrap retries ON ITS OWN — indefinitely, capped exponential backoff 1.5 s → 60 s, until it succeeds or SIGTERM (`/healthz` stays 200, so the container is not restarted, and does not need to be). The reason carries the last failure: fix upstream reachability (GitHub codeload / FMD2-DB) and the next retry (≤ 60 s) completes it; stages already installed are skipped |
 | `/api/info` 502 `… loopback transport refuses non-loopback host: <host> — set FMD_HTTP_ALLOW_HOSTS …` (boot log: `egress: FMD_HTTP_ALLOW_HOSTS unset — …`) | The module HTTP allow-list is empty: loopback-only, every live site call refused | Set `FMD_HTTP_ALLOW_HOSTS='*'` (the image + `docker/compose.yml` default) or a csv including `<host>` (and the site's image CDN), then restart. The process twin (`node server/dist/src/runtime-entry.js`) has no default |
+| Boot exits 1 with `FATAL: <data dir>/app.db is not a readable SQLite database (SQLITE_NOTADB)` (or `SQLITE_CORRUPT`) | `app.db` is not a SQLite file any more: a partial copy, a bad restore, another file copied over it | Nothing was changed. Restore the whole data dir from a backup (Backup/restore). With no backup, move `app.db` (and any `app.db-wal`/`-shm`) aside and boot: the app starts as a first run — favorites, settings and the download history are in the moved file |
 | /readyz 503 `catalogs (…): file is not a database` | Catalog file corrupted (partial copy, bad restore) | /healthz stays 200 — do NOT restart-loop. Re-sync that catalog: `POST /api/sync/catalog/<ID>` (a missing/corrupt installed copy drops its stored ETag and is fetched unconditionally, then re-installed atomically), or restart (the bootstrap re-syncs a bootstrap catalog whose db does not verify), or full restore from backup (see Backup/restore) |
 | Catalog sync `failed` with `invalid-catalog: <reason>` | The downloaded catalog failed the pre-install probe (zero-byte, not SQLite, `quick_check` failure, no `masterlist` table) | Nothing was replaced: the previous catalog (if any) keeps serving. The batch keeps the old ETag, so the next sync retries the upstream file; persistent failures = a broken FMD2-DB upload upstream |
 | Queue depth grows, nothing claims | Lane stopped / worker drain stuck | `GET /api/jobs?state=queued` for the lane; restart is safe: a SIGTERM drain hands in-flight downloads back to the queue (`retry`, never `failed`), and after a SIGKILL/crash the orphaned `running` rows re-enter as `retry` at boot — progress (resume markers) preserved either way |
@@ -1159,7 +1182,11 @@ A green run leaves no trace artifacts (retained on failure only).
   `127.`, such as `127.0.0.1.nip.io`, is an ordinary name and refused), and a host named EXACTLY in the list (a LAN site, a compose
   container) may resolve privately; `*` never admits a private address.
   Proxied hops are resolved by the proxy (SOCKS5 uses remote resolution,
-  socks5h; SOCKS4 is socks4a). The browser sidecar's targets are
+  socks5h; SOCKS4 is socks4a), so through a proxy the private-address
+  guard sees only IP literals: a hostname that resolves privately is
+  reached if the PROXY can reach it, and `/api/info` reports the answer's
+  status (`details.httpStatus`). Use a proxy that cannot reach your
+  private ranges (1.0 battery OP-01). The browser sidecar's targets are
   checked the same way before they are sent (Browser sidecar profile,
   above). The transport re-checks the
   same set. Code default empty = loopback-only;
@@ -1382,8 +1409,10 @@ table in Backup / restore says what each one is).
   (troubleshooting below); the container cannot fix it (non-root by
   design).
 - **Backup/restore** interacts with volumes via the Backup/restore
-  section above — stop the app (or use the online-backup API) so
-  `-wal`/`-shm` sidecars are folded in before copying.
+  section above — stop the app (or take the Live backup recipe's
+  `sqlite3 .backup`) so `-wal`/`-shm` sidecars are folded in before
+  copying; a named volume is copied out through a throwaway container
+  (Cold copy).
 - **Library output:** downloads land under `data/library/` (inside the
   same volume); to serve them from the host, mount the volume (not a
   second path) or point `FMD_WEB_DATA_DIR` at the mounted tree and keep

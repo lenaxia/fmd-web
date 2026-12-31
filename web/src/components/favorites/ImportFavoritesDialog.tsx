@@ -196,12 +196,16 @@ export function ImportFavoritesDialog(props: {
           <Button
             type="button"
             variant="outline"
-            className="w-fit"
+            // [PR #66 review] a long file name used to make the dialog
+            // scroll sideways on phones: the button caps at the dialog
+            // width and the name truncates (full name in the tooltip).
+            className="w-fit max-w-full min-w-0"
             data-testid="import-choose-file"
+            {...(fileName === '' ? {} : { title: fileName })}
             onClick={(): void => fileInput.current?.click()}
           >
             <FileUp aria-hidden="true" />
-            {fileName === '' ? 'Choose list file…' : fileName}
+            <span className="min-w-0 truncate">{fileName === '' ? 'Choose list file…' : fileName}</span>
           </Button>
 
           {parseError !== null ? (

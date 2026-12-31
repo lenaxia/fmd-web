@@ -93,3 +93,19 @@ export class SweepAccumulator {
     };
   }
 }
+
+/**
+ * The plain `fmd: favorites: …` line for a finished sweep (1.0 battery
+ * OP-05): the runbook lists favorites checks among the plain stdout
+ * lines, but a successful sweep reached only the webhook, so a
+ * logs-only operator never saw the scheduler work.
+ */
+export function sweepLogLine(digest: FavoritesDigestData): string {
+  const plural = (n: number, one: string, many: string): string => `${String(n)} ${n === 1 ? one : many}`;
+  return (
+    `favorites: check sweep done — ${plural(digest.favoritesChecked, 'favorite', 'favorites')} checked, ` +
+    `${plural(digest.newChaptersFound, 'new chapter', 'new chapters')}, ` +
+    `${plural(digest.downloadsQueued, 'download', 'downloads')} queued, ` +
+    `${plural(digest.checkFailures, 'check', 'checks')} failed`
+  );
+}

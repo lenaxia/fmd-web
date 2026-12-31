@@ -130,7 +130,7 @@ export function OptionsEditor(props: {
       }}
     >
       <fieldset className="rounded-lg border px-4 py-3">
-        <legend className="px-1 text-xs text-muted-foreground">Options (combobox values store the item index)</legend>
+        <legend className="px-1 text-xs text-muted-foreground">Site options</legend>
         <div className="flex flex-col gap-3">
           {descriptors.map((descriptor): ReactElement => {
             const controlId = `option-${props.module.id}-${descriptor.name}`;
@@ -162,7 +162,7 @@ export function OptionsEditor(props: {
               return (
                 <div className="option-row grid grid-cols-[14rem_1fr] items-center gap-3" key={descriptor.name}>
                   <label htmlFor={controlId} className="text-sm font-medium">
-                    {label} <span className="option-hint text-xs font-normal text-muted-foreground">(stored: item index)</span>
+                    {label}
                   </label>
                   <NativeSelect
                     id={controlId}

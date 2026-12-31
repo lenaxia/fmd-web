@@ -183,8 +183,49 @@ describe('D-26: the Library views', (): void => {
   it('a missing file offers the re-download pointer, not a browser download that can only fail', async (): Promise<void> => {
     const { fetch } = mockFetch(routes());
     renderWithProviders(<LibraryPage />, { fetch });
-    expect(await screen.findByTestId('library-missing-hint-8')).toHaveTextContent('manga page');
+    expect(await screen.findByTestId('library-missing-hint-8')).toHaveTextContent(/re-download/i);
     expect(document.querySelector('a[href="/api/library/8/file"]')).toBeNull();
+  });
+
+  // 1.0 battery DSK-02: the remedy was plain text; it is a link now.
+  it('a missing file of a followed series links to its manga page', async (): Promise<void> => {
+    const favorite = favoriteFixture({ moduleId: MODULE_ID, title: 'Fixture Manga', url: 'https://ex.org/manga/fixture' });
+    const { fetch } = mockFetch([
+      ...routes(),
+      { method: 'GET', match: (url): boolean => url.pathname === '/api/favorites', respond: (): { body: object } => ({ body: { favorites: [favorite] } }) },
+    ]);
+    renderWithProviders(<LibraryPage />, { fetch });
+    const link = await screen.findByRole('link', { name: 'Re-download it from the manga page' });
+    const route = parseHash(link.getAttribute('href') ?? '');
+    expect(route.name).toBe('manga');
+    expect(route.query).toEqual({ module: MODULE_ID, url: 'https://ex.org/manga/fixture', title: 'Fixture Manga' });
+  });
+
+  it('a missing file of a series not followed links to a search for its title', async (): Promise<void> => {
+    const { fetch } = mockFetch(routes());
+    renderWithProviders(<LibraryPage />, { fetch });
+    const link = await screen.findByRole('link', { name: 'Find it to re-download' });
+    expect(parseHash(link.getAttribute('href') ?? '')).toEqual({ name: 'browse', query: { q: 'Fixture Manga' } });
+  });
+
+  // 1.0 battery DSK-13: the rescan summary read "1 orphans".
+  it('the rescan summary counts one orphan in the singular', async (): Promise<void> => {
+    const report = {
+      startedAt: '2026-11-19T00:00:00.000Z',
+      finishedAt: '2026-11-19T00:00:01.000Z',
+      durationMs: 1000,
+      scope: 'library',
+      counts: { scanned: 1, present: 0, relinked: 0, missing: 1, orphans: 1, outsideRoot: 0 },
+      relinked: [],
+      missing: [],
+      orphans: [ORPHAN],
+    };
+    const { fetch } = mockFetch([
+      { method: 'GET', match: (url): boolean => url.pathname === '/api/library/rescan', respond: (): { body: object } => ({ body: { report } }) },
+      ...routes(),
+    ]);
+    renderWithProviders(<LibraryPage />, { fetch, hash: '#/library?filter=orphans' });
+    expect(await screen.findByTestId('rescan-counts')).toHaveTextContent('0 present, 1 missing, 1 orphan.');
   });
 });
 
@@ -254,6 +295,32 @@ describe('D-29: the command palette', (): void => {
     await userEvent.click(await screen.findByTestId('palette-action-pause-all'));
     await waitFor((): void => {
       expect(requests.find((r) => r.path === '/api/jobs/bulk-action')?.body).toEqual({ action: 'pause', scope: 'all' });
+    });
+  });
+
+  // 1.0 battery DSK-01: "one piece" selected the fuzzy SITE "Read One
+  // Piece" first, so Enter opened (and auto-installed) a site instead of
+  // the followed series the user typed.
+  it('a followed series that matches the query outranks a site whose name merely contains it', async (): Promise<void> => {
+    const fav = favoriteFixture({ title: 'One Piece' });
+    const { fetch } = mockFetch([
+      {
+        method: 'GET',
+        match: (url): boolean => url.pathname === '/api/modules',
+        respond: (): { body: object } => ({
+          body: { modules: [moduleFixture({ id: '7'.repeat(32), name: 'Read One Piece', category: 'English' })], count: 1 },
+        }),
+      },
+      { method: 'GET', match: (url): boolean => url.pathname === '/api/favorites', respond: (): { body: object } => ({ body: { favorites: [fav] } }) },
+    ]);
+    renderWithProviders(<CommandPalette open onOpenChange={(): void => {}} />, { fetch });
+    const input = await screen.findByTestId('palette-input');
+    const list = screen.getByTestId('palette-list');
+    await userEvent.type(input, 'one piece');
+    await within(list).findByTestId('palette-site');
+    await within(list).findByTestId('palette-favorite');
+    await waitFor((): void => {
+      expect(list.querySelector('[cmdk-item][aria-selected="true"]')).toHaveAttribute('data-testid', 'palette-favorite');
     });
   });
 });

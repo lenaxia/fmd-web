@@ -193,6 +193,28 @@ export class DownloadChapterRunner {
     return detail === undefined || detail === '' ? base : `${base}: ${detail}`;
   }
 
+  /** The "no pages" error text: when the engine saw the chapter page's
+   * hop fail, say what the site answered (an anti-bot challenge, a 404),
+   * not only that the module listed nothing (1.0 battery API-01, DSK-03). */
+  private noPagesError(cause: JobFailureCause): string {
+    const base = 'GetPageNumber produced no pages';
+    if (cause === 'module_error') {
+      return base;
+    }
+    if (cause === 'policy') {
+      return this.hookFalseError(base);
+    }
+    const detail = this.deps.module.lastFailureDetail?.() ?? '';
+    if (cause === 'antibot') {
+      const status = detail === '' ? '' : ` (${detail})`;
+      return `${base}: the site answered with an anti-bot challenge page${status}, not the chapter`;
+    }
+    if (/^HTTP (?:404|410)\b/.test(detail)) {
+      return `${base}: the site answered ${detail} — the chapter may have been removed; open the chapter link to check`;
+    }
+    return detail === '' ? base : `${base}: ${detail}`;
+  }
+
   async run(): Promise<DownloadChapterResult> {
     const pipeline = new ChapterPipeline();
     const failures: DownloadChapterFailure[] = [];
@@ -233,14 +255,8 @@ export class DownloadChapterRunner {
       // GetPageNumber returned true over a clean hop and listed nothing:
       // the module's parser found no pages (module_error) — unless the
       // engine saw the hop fail.
-      return this.result(
-        pipeline,
-        savedFiles,
-        failures,
-        'failed',
-        'GetPageNumber produced no pages',
-        this.deps.module.lastFailureCause?.() ?? 'module_error',
-      );
+      const cause = this.deps.module.lastFailureCause?.() ?? 'module_error';
+      return this.result(pipeline, savedFiles, failures, 'failed', this.noPagesError(cause), cause);
     }
     // PageNumber := PageLinks.Count (:1196-1198) + container-link adoption
     pipeline.pageNumber = pipeline.pageLinks.length;

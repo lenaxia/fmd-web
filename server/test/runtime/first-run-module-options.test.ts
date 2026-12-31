@@ -162,6 +162,10 @@ describe('story 44: a fresh data dir defaults MangaKatana to Server 2', (): void
     await first.dispose();
     expect(svrpref(dataDir)).toBe(1);
 
+    // v1.0.0-rc1 audit GAP 2: the seed IS the migration, so the first run
+    // records it — the second boot used to log "already stored (1); kept".
+    expect(readSetting(dataDir, MIGRATIONS_SETTING)).toBe(JSON.stringify(['mangakatana-svrpref-server2']));
+
     const restart = await bootAndRun(dataDir, deadBase);
     expect(restart.bootstrap.isFirstRun).toBe(false);
     await restart.dispose();

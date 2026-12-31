@@ -278,7 +278,7 @@ describe('MangaPage parity: enqueue options (Start paused + Save to)', (): void 
     expect(preview.textContent).not.toContain('"saveTo"');
 
     await userEvent.click(screen.getByRole('button', { name: /Download 1 chapter/ }));
-    await screen.findByRole('status');
+    await screen.findByText(/queued/);
     expect(posted[0]).not.toMatchObject({ paused: expect.anything(), saveTo: expect.anything() });
 
     // The enqueue consumed the selection (no silent double-submit, D-09).
@@ -292,7 +292,7 @@ describe('MangaPage parity: enqueue options (Start paused + Save to)', (): void 
     expect(preview.textContent).toContain('"saveTo": "custom/dir"');
 
     await userEvent.click(screen.getByRole('button', { name: /Download 1 chapter/ }));
-    await screen.findByRole('status');
+    await screen.findByText(/queued/);
     expect(posted[1]).toMatchObject({ paused: true, saveTo: 'custom/dir', chapterLink: '/manga/fixture/ch-2' });
   });
 
@@ -308,7 +308,7 @@ describe('MangaPage parity: enqueue options (Start paused + Save to)', (): void 
     await userEvent.click(screen.getByLabelText('Chapter 2'));
     expect(screen.getByLabelText('Download request preview').textContent).toContain('"redownload": true');
     await userEvent.click(screen.getByRole('button', { name: /Download 2 chapters/ }));
-    await screen.findByRole('status');
+    await screen.findByText(/queued/);
     expect(posted[0]).toMatchObject({ chapterLink: '/manga/fixture/ch-1', redownload: true });
     expect(posted[1]).toMatchObject({ chapterLink: '/manga/fixture/ch-2' });
     expect(posted[1]).not.toHaveProperty('redownload');

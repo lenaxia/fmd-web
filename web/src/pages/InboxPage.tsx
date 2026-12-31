@@ -377,7 +377,7 @@ function CaughtUpEmpty(): ReactElement {
       <span className="text-muted-foreground" aria-hidden="true">
         <Coffee className="size-10" />
       </span>
-      <h3 className="text-lg font-semibold">You're all caught up.</h3>
+      <h2 className="text-lg font-semibold">You're all caught up.</h2>
       <p className="max-w-md text-sm text-muted-foreground">
         Nothing new has arrived since you last looked. The scheduler keeps checking whether or not
         this page is open — new chapters will land here the moment the pipe finds them.

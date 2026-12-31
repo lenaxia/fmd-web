@@ -69,7 +69,7 @@ describe('module-option migrations', (): void => {
     // that Save wrote with another option, so the log says how to switch
     expect(h.logs).toEqual([
       'settings: migration mangakatana-svrpref-server2 — module 29826228ef9e4d1bad17f4c22e8d9951 option svrpref ' +
-        "already stored (0); kept — Server 1 answers 403 to image requests: set it to 1 in the module's settings if downloads fail",
+        "already stored (0); kept — Server 1 answers 403 to image requests: set it to \"Server 2\" (stored as 1) in the module's settings if downloads fail",
     ]);
   });
 
