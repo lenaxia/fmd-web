@@ -133,6 +133,65 @@ export function SiteRow(props: {
     </span>
   );
 
+  const install: ReactElement | null =
+    installable && noCatalog ? (
+      <span
+        className="flex shrink-0 items-center py-2 pr-2 text-xs text-muted-foreground"
+        data-testid={`no-catalog-hint-${module.id}`}
+      >
+        No published list — open titles by URL
+      </span>
+    ) : installable ? (
+      <span className="flex shrink-0 items-center py-2 pr-1">
+        {props.installProvision !== undefined ? (
+          <InstallCatalogCore
+            module={module}
+            provision={props.installProvision}
+            onStarted={props.onInstallStart}
+            onSettled={props.onInstallSettled}
+          />
+        ) : (
+          <InstallCatalogButton
+            module={module}
+            onStarted={props.onInstallStart}
+            onSettled={props.onInstallSettled}
+          />
+        )}
+      </span>
+    ) : null;
+  const preferredToggle: ReactElement | null =
+    props.onTogglePreferred !== undefined ? (
+      <button
+        type="button"
+        onClick={(): void => {
+          props.onTogglePreferred?.(module);
+        }}
+        disabled={disabled}
+        title={
+          props.isPreferred === true
+            ? `Remove ${module.name} from preferred sites`
+            : `Add ${module.name} to preferred sites (searches prefer it)`
+        }
+        aria-label={
+          props.isPreferred === true
+            ? `${module.name}: remove from preferred sites`
+            : `${module.name}: add to preferred sites`
+        }
+        aria-pressed={props.isPreferred === true}
+        data-testid={`prefer-toggle-${module.id}`}
+        className={cn(
+          'flex min-h-11 w-11 shrink-0 items-center justify-center rounded-md',
+          'transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+          props.isPreferred === true ? 'text-preferred' : 'text-muted-foreground',
+        )}
+      >
+        <Star
+          aria-hidden="true"
+          className={cn('size-4', props.isPreferred === true ? 'fill-current' : '')}
+        />
+      </button>
+    ) : null;
+
   return (
     <div
       data-site-id={module.id}
@@ -186,63 +245,22 @@ export function SiteRow(props: {
           {identity}
         </div>
       )}
-      {installable && noCatalog ? (
-        <span
-          className="flex shrink-0 items-center py-2 pr-2 text-xs text-muted-foreground"
-          data-testid={`no-catalog-hint-${module.id}`}
-        >
-          No published list — open titles by URL
+      {preferredToggle !== null ? (
+        // v1.0.0-rc1 audit GAP 1: Install and the star wrap as ONE
+        // cluster. As separate flex items, a 390 px row fitted the
+        // identity + Install and pushed the star onto a line of its own,
+        // a 44 x 16 px target (min-h-11 keeps it 44 px tall regardless).
+        <span className="flex shrink-0 items-stretch gap-1">
+          {install}
+          {props.trailing}
+          {preferredToggle}
         </span>
-      ) : installable ? (
-        <span className="flex shrink-0 items-center py-2 pr-1">
-          {props.installProvision !== undefined ? (
-            <InstallCatalogCore
-              module={module}
-              provision={props.installProvision}
-              onStarted={props.onInstallStart}
-              onSettled={props.onInstallSettled}
-            />
-          ) : (
-            <InstallCatalogButton
-              module={module}
-              onStarted={props.onInstallStart}
-              onSettled={props.onInstallSettled}
-            />
-          )}
-        </span>
-      ) : null}
-      {props.trailing}
-      {props.onTogglePreferred !== undefined ? (
-        <button
-          type="button"
-          onClick={(): void => {
-            props.onTogglePreferred?.(module);
-          }}
-          disabled={disabled}
-          title={
-            props.isPreferred === true
-              ? `Remove ${module.name} from preferred sites`
-              : `Add ${module.name} to preferred sites (searches prefer it)`
-          }
-          aria-label={
-            props.isPreferred === true
-              ? `${module.name}: remove from preferred sites`
-              : `${module.name}: add to preferred sites`
-          }
-          aria-pressed={props.isPreferred === true}
-          data-testid={`prefer-toggle-${module.id}`}
-          className={cn(
-            'flex w-11 shrink-0 items-center justify-center rounded-md',
-            'transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-            props.isPreferred === true ? 'text-preferred' : 'text-muted-foreground',
-          )}
-        >
-          <Star
-            aria-hidden="true"
-            className={cn('size-4', props.isPreferred === true ? 'fill-current' : '')}
-          />
-        </button>
-      ) : null}
+      ) : (
+        <>
+          {install}
+          {props.trailing}
+        </>
+      )}
     </div>
   );
 }

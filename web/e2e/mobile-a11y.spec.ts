@@ -30,6 +30,7 @@ import {
   job as jobFixture,
   module as moduleFixture,
   settingsFixture,
+  starWrapModules,
 } from './fixtures';
 import type { FavoriteT } from '../src/api/hooks';
 
@@ -88,6 +89,7 @@ const MODULES = [
   { ...moduleFixture, id: '9'.repeat(32), name: 'SwitchedOff', category: 'English', enabled: false, capabilities: { ...CAPS, known_broken_flags: [] } },
   { ...moduleFixture, id: 'a'.repeat(32), name: 'MangaPark', category: 'English', capabilities: { ...CAPS, known_broken_flags: [] } },
   { ...moduleFixture, id: '8'.repeat(32), name: 'MangaPark', category: 'English', rootURL: 'https://mangapark-mirror.example', catalogInstalled: false, capabilities: { ...CAPS, known_broken_flags: ['madara.run_html_load'] } },
+  ...starWrapModules,
 ];
 
 const ENTRIES = [
@@ -607,6 +609,93 @@ for (const theme of ['dark', 'light'] as const) {
       });
     }
   });
+}
+
+/**
+ * v1.0.0-rc1 audit GAP 1: on catalog-required rows the Install button
+ * pushed the "preferred" star onto a flex line of its own, 44 x 16 px
+ * (axe target-size, serious). The page scan above samples only the first
+ * screen and these rows sit below it, so each star is scrolled into
+ * view, measured, and axe runs with it on screen. Two registries: the
+ * short fixture list, and one over VIRTUALIZE_THRESHOLD (the real
+ * 454-site registry), where rows abut and axe sees the 16 px star with
+ * the next row's button 1 px below it.
+ */
+const FILLER_MODULES = Array.from({ length: 110 }, (_, i) => ({
+  ...moduleFixture,
+  id: (i + 1).toString(16).padStart(4, '0').repeat(8),
+  name: `Filler ${String(i + 1).padStart(3, '0')}`,
+  category: 'Filler',
+  rootURL: `https://filler-${String(i + 1)}.example`,
+  capabilities: { ...CAPS, known_broken_flags: [] },
+}));
+
+for (const theme of ['dark', 'light'] as const) {
+  for (const registry of ['short', 'virtualized'] as const) {
+    test(`site picker (${registry} list) theme=${theme}: every "preferred" star is a full-size target, axe clean`, async ({ page, isMobile }, testInfo): Promise<void> => {
+      await page.addInitScript((t): void => {
+        window.localStorage.setItem('fmd-web-theme', t);
+      }, theme);
+      if (registry === 'virtualized') {
+        const modules = [...MODULES, ...FILLER_MODULES];
+        await page.route(/^https?:\/\/[^/]+\/api\/modules(\?.*)?$/, (route: Route): void => {
+          void route.fulfill(json({ modules, count: modules.length }));
+        });
+      }
+      const floor = isMobile ? 44 : 24;
+      for (const width of widthsFor(testInfo.project.name)) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto('about:blank');
+        await page.goto('/#/browse?sites=1');
+        await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`));
+        await expect(page.locator('[data-testid^="prefer-toggle-"]').first()).toBeVisible();
+        await expect(page.locator('[data-virtualized="true"]')).toHaveCount(registry === 'virtualized' ? 1 : 0);
+        const ids =
+          registry === 'short'
+            ? await page
+                .locator('[data-testid^="prefer-toggle-"]')
+                .evaluateAll((els): string[] => els.map((el): string => (el.getAttribute('data-testid') ?? '').replace('prefer-toggle-', '')))
+            : starWrapModules.map((m): string => m.id);
+        check(ids.length, `@${String(width)}px: the stars rendered`).toBeGreaterThanOrEqual(starWrapModules.length);
+        for (const id of ids) {
+          const star = page.getByTestId(`prefer-toggle-${id}`);
+          if (registry === 'virtualized') {
+            // Scroll the panel until the virtualizer renders the row.
+            await expect
+              .poll(async (): Promise<number> => {
+                if ((await star.count()) === 0) {
+                  await page.locator('[data-virtualized="true"]').evaluate((panel): void => {
+                    panel.scrollTop += panel.clientHeight / 2;
+                  });
+                }
+                return await star.count();
+              })
+              .toBe(1);
+          }
+          // The virtualized list scrolls inside its own panel; the page
+          // stays at the top so the sticky header obscures nothing.
+          await star.evaluate((el): void => {
+            const panel = el.closest('[data-virtualized="true"]');
+            if (panel === null) {
+              el.scrollIntoView({ block: 'center' });
+              return;
+            }
+            panel.scrollTop += el.getBoundingClientRect().top - panel.getBoundingClientRect().top - panel.clientHeight / 2;
+            window.scrollTo(0, 0);
+          });
+          await page.waitForTimeout(150);
+          const box = await star.boundingBox();
+          const at = `${(await star.getAttribute('aria-label')) ?? id} @${String(width)}px ${theme}`;
+          check(box?.width ?? 0, `${at}: star width`).toBeGreaterThanOrEqual(floor);
+          check(box?.height ?? 0, `${at}: star height`).toBeGreaterThanOrEqual(floor);
+          if (registry === 'virtualized') {
+            await check(star, `${at}: on screen for axe`).toBeInViewport();
+            check(await axeBlocking(page), `${at}, on screen: axe serious/critical`).toEqual([]);
+          }
+        }
+      }
+    });
+  }
 }
 
 /**

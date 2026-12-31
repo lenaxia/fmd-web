@@ -25,6 +25,7 @@ import {
   installMockApi,
   job as jobFixture,
   module as moduleFixture,
+  starWrapModules,
 } from './fixtures';
 import type { FavoriteT, JobT } from '../src/api/hooks';
 
@@ -39,6 +40,19 @@ async function installCleanModules(page: Page): Promise<void> {
         modules: [{ ...moduleFixture, capabilities: { ...moduleFixture.capabilities, known_broken_flags: [] } }],
         count: 1,
       }),
+    });
+  });
+}
+
+/** The fixture site plus catalog-required rows with long names
+ * (fixtures.ts starWrapModules) for the site picker. */
+async function installStarWrapModules(page: Page): Promise<void> {
+  const modules = [moduleFixture, ...starWrapModules];
+  await page.route(/\/api\/modules/, (route): void => {
+    void route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ modules, count: modules.length }),
     });
   });
 }
@@ -369,7 +383,9 @@ test.describe('R3a trigger audit — every overlay opens via tap/focus at 390×8
 test.describe('R3b touch-target audit — 44px floor on every interactive element', (): void => {
   const ROUTES: readonly { readonly route: string; readonly setup?: (page: Page) => void }[] = [
     { route: '/#/browse' },
-    { route: '/#/browse?sites=1' },
+    // v1.0.0-rc1 audit GAP 1: catalog-required rows whose Install button
+    // pushed the "preferred" star onto a 16 px tall line of its own.
+    { route: '/#/browse?sites=1', setup: async (page): Promise<void> => await installStarWrapModules(page) },
     { route: `/#/browse?site=${MODULE_ID}`, setup: async (page): Promise<void> => await installCleanModules(page) },
     { route: MANGA_ROUTE },
     { route: '/#/downloads', setup: async (page): Promise<void> => await installJobs(page, [doneJob()]) },

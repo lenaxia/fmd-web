@@ -67,6 +67,27 @@ export const module: ModuleSummaryT = {
   },
 };
 
+/**
+ * Catalog-required rows from the real FMD2 registry (ARESManga.lua,
+ * AzoraManga.lua) plus a long-named one, with the plain capability set
+ * most real sites have. In the site picker at 390 and 360 px the
+ * identity + Install button filled the line, so the "preferred" star
+ * wrapped onto a line of its own as a 44 x 16 px target (v1.0.0-rc1
+ * audit GAP 1).
+ */
+export const starWrapModules: readonly ModuleSummaryT[] = [
+  { id: '1fd00c70f0b04a5e91eaf59b3e73de25', name: 'ARESManga', rootURL: 'https://fl-ares.com', category: 'Arabic-Scanlation' },
+  { id: '27c2c6db9ce24942a89a28aa6c6ed35d', name: 'Azora Manga', rootURL: 'https://azorafly.com', category: 'Arabic-Scanlation' },
+  { id: '5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a', name: 'Tenshi Scanlations Reader', rootURL: 'https://reader.tenshi-scans.example', category: 'English-Scanlation' },
+].map((row): ModuleSummaryT => ({
+  ...module,
+  ...row,
+  file: `modules/${row.name.replace(/ /g, '')}.lua`,
+  catalogInstalled: false,
+  options: [],
+  capabilities: { ...module.capabilities, requires_browser: false, known_broken_flags: [] },
+}));
+
 export const info: InfoResponseT = {
   title: 'Alpha Quest',
   moduleId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
