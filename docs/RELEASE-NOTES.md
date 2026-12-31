@@ -109,6 +109,10 @@ in the sections below for each earlier release.
   and the first run, and a "preferred site" star that reaches 3:1 in the
   light theme and stays a full-size target (at least 44 px tall) on every
   site-picker row.
+- **Phones and screen readers (stories 77, 78; after `v1.0.0-rc1`).**
+  The command palette's result list no longer points screen readers at a
+  filtered-out option, and every dialog fits the screen and scrolls, with
+  its buttons on screen and at least 44 px tall on touch screens.
 - **Library (story 63).** A chapter in the downloaded list that this
   server never stored a file for (FMD2 history, a transfer) reads **no
   file recorded** instead of a red `missing`, and a download after a site
