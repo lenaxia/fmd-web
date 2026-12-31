@@ -151,7 +151,9 @@ xdg-open http://localhost:8080     # Browse → search → manga → download
 FMD_WEB_IMAGE_TAG=v0.7.0 docker compose -f docker/compose.yml build app
 ```
 
-No Docker? The process twin is the same app without the container:
+No Docker? The process twin is the same app without the container. It
+needs **Node ≥ 22.19** (`engines.node`; the image runs Node 24). npm only
+warns about an older Node, and the server may then fail at runtime:
 
 ```sh
 npm install
@@ -431,7 +433,7 @@ everything runs on the built-in `GITHUB_TOKEN`. The weekly
 | `FMD_HTTP_ALLOW_HOSTS` | empty (image + `docker/compose.yml`: `*`) | Non-loopback hosts module HTTP, page images and covers may reach over http/https (csv; `*` = any public host — required for live site traffic; TLS-verified, SNI set); loopback is always allowed; private/link-local targets stay refused even under `*` (IP literals and hostnames whose DNS answer is private — checked on the dialed address, and on every URL sent to the FlareSolverr sidecar before it is sent; a name like `127.0.0.1.nip.io` is not loopback; name a LAN host exactly to admit it); with an explicit csv, a site's off-domain image CDN needs its own entry. Unset/empty = loopback-only: every site call fails `loopback transport refuses non-loopback host: <host> — set FMD_HTTP_ALLOW_HOSTS …` (502 on `/api/info`) |
 | `FMD_STATIC_DIR` | image: `/app/web/dist-web` | SPA dist dir served at `/` (explicit value always wins; unset = the image's bundle dir when that path exists, else API-only) |
 | `FMD_WEB_BROWSER_SIDECAR_URL` | empty | §5.11 browser sidecar (FlareSolverr) — enables the `browser` profile wiring |
-| `FMD_FAVORITE_THREADS` / `FMD_FAVORITE_INTERVAL_MS` / `FMD_FAVORITE_JITTER_MS` | scheduler defaults | §7.2 favorites scheduler bounds |
+| `FMD_FAVORITE_THREADS` / `FMD_FAVORITE_INTERVAL_MS` / `FMD_FAVORITE_JITTER_MS` | 1 / 3600000 (1 h) / 30000 | §7.2 favorites scheduler: parallel checks, check interval, random delay added to each check. `FMD_FAVORITE_INTERVAL_MS` only seeds the interval: it is rounded to whole minutes (a value under 60000 is clamped to 1 min, with a startup warning), and once Settings → Favorites checks is saved (`favorites.scheduler` in `app.db`) the saved value wins and the variable is ignored |
 | `FMD_CATALOG_LIVE_CONCURRENCY` | `2` | §6.8 live-scrape walks that run at once (browse of a site without a catalog); values above `4` are clamped to `4` |
 | `FMD_CATALOG_LIVE_HOST_LIMIT` / `FMD_CATALOG_LIVE_TTL_MS` | `4` / 6 h | §6.8 per-host connection limit for scrape page fetches / live-scrape cache lifetime |
 | `FMD_DOWNLOAD_STALL_TIMEOUT_MS` | 10 min | download lane watchdog: a chapter run that reports no progress this long is aborted and retried (failed `worker_stalled` once its attempts are spent) |
