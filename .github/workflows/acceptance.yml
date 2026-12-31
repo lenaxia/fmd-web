@@ -71,9 +71,12 @@ jobs:
       image: ${{ steps.plan.outputs.image }}
       tag: ${{ steps.plan.outputs.tag }}
       version: ${{ steps.plan.outputs.version }}
+      core: ${{ steps.plan.outputs.core }}
       from: ${{ steps.plan.outputs.from }}
     steps:
       - uses: actions/checkout@v7
+      - name: Version checks behave (.github/acceptance/version.test.sh)
+        run: bash .github/acceptance/version.test.sh
       - name: Build the image from this ref (tag=build)
         if: inputs.tag == 'build'
         run: |
@@ -98,10 +101,10 @@ jobs:
           read -r arch version revision < <(docker image inspect "$ref" --format '{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.version"}} {{index .Config.Labels "org.opencontainers.image.revision"}}')
           echo "image $ref: arch=$arch version=$version revision=$revision"
           [ "$arch" = amd64 ] || { echo "::error::image arch $arch != amd64"; exit 1; }
-          if [[ $TAG == v* ]]; then
-            core=${TAG#v}; core=${core%%-*}
-            [ "$version" = "${TAG#v}" ] || [ "$version" = "$core" ] || { echo "::error::image version label $version != $TAG"; exit 1; }
-          fi
+          . .github/acceptance/version.sh
+          if [[ $TAG == v* ]]; then label_version_ok "$TAG" "$version" || exit 1; fi
+          # what /healthz must report: the label's core version (1.0.0 for 1.0.0-rc1)
+          core=$(core_version "$version") || { echo "::error::image version label '$version' is not a version"; exit 1; }
           from=()
           IFS=',' read -ra want <<< "$UPGRADE_FROM"
           for f in "${want[@]}"; do
@@ -123,6 +126,7 @@ jobs:
             echo "image=$repo"
             echo "tag=$TAG"
             echo "version=$version"
+            echo "core=$core"
             echo "from=$(printf '%s\n' "${from[@]}" | jq -R . | jq -sc 'map(select(. != ""))')"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -134,7 +138,7 @@ jobs:
     env:
       FMD_WEB_IMAGE: ${{ needs.plan.outputs.image }}
       FMD_WEB_IMAGE_TAG: ${{ needs.plan.outputs.tag }}
-      WANT_VERSION: ${{ needs.plan.outputs.version }}
+      WANT_VERSION: ${{ needs.plan.outputs.core }}
       BASE: http://localhost:8080
       COMPOSE_FILE: docker/compose.yml
     steps:
@@ -150,9 +154,10 @@ jobs:
           . .github/acceptance/lib.sh
           # the real first-run bootstrap (modules + catalogs from GitHub)
           wait_ready 600
+          . .github/acceptance/version.sh
           v=$(curl -fsS "$BASE/healthz" | jq -r .version)
-          echo "/healthz version $v"
-          [ "$v" = "$WANT_VERSION" ] || { echo "::error::/healthz version $v != image label $WANT_VERSION"; exit 1; }
+          echo "/healthz version $v (image label core version $WANT_VERSION)"
+          healthz_version_ok "$WANT_VERSION" "$v"
       - name: Exposure (loopback bind, app port unpublished, foreign Host, cross-site POST, no secrets)
         run: |
           fail() { echo "::error::$*"; exit 1; }
@@ -264,7 +269,7 @@ jobs:
     env:
       UT_IMAGE: ${{ needs.plan.outputs.image }}
       UT_TAG: ${{ needs.plan.outputs.tag }}
-      WANT_VERSION: ${{ needs.plan.outputs.version }}
+      WANT_VERSION: ${{ needs.plan.outputs.core }}
       FROM: ${{ matrix.from }}
     steps:
       - uses: actions/checkout@v7
@@ -295,11 +300,12 @@ jobs:
       - name: "Image under test on the same volume"
         run: |
           . .github/acceptance/lib.sh
+          . .github/acceptance/version.sh
           export FMD_WEB_IMAGE=$UT_IMAGE FMD_WEB_IMAGE_TAG=$UT_TAG
           docker compose -p upg up -d --no-build --wait app
           wait_ready 180
           v=$(curl -fsS "$BASE/healthz" | jq -r .version)
-          [ "$v" = "$WANT_VERSION" ] || { echo "::error::/healthz $v != $WANT_VERSION"; exit 1; }
+          healthz_version_ok "$WANT_VERSION" "$v"
           TOKEN=$(api_token); export TOKEN
           snapshot after
           sleep 30
@@ -347,7 +353,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      WANT_VERSION: ${{ needs.plan.outputs.version }}
+      WANT_VERSION: ${{ needs.plan.outputs.core }}
       FMD_WEB_IMAGE: ${{ needs.plan.outputs.image }}
       FMD_WEB_IMAGE_TAG: ${{ needs.plan.outputs.tag }}
       # digest-pinned like e2e-mock (docker/compose.e2e.yml); ships GNU tar
