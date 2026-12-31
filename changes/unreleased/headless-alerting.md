@@ -7,7 +7,9 @@ operator now hears when scheduled favorites checks stop. Two new event
 classes, `health.degraded` and `health.recovered`, are sent once each per
 episode: `cause: "db_unavailable"` when 3 scheduler passes in a row
 (about 2 minutes) could not read the favorites from the database,
-including a database that fails from boot, and `cause:
+including reads that fail from the first pass after boot (if `app.db`
+cannot be opened at all, the process exits at boot and sends no
+webhook), and `cause:
 "scheduler_stalled"` when favorites are scheduled but no scheduled check
 has started for 3 × the interval (the 0.7.x stall warning). Nothing more
 is sent while an episode lasts. An open episode is kept in the data-dir
