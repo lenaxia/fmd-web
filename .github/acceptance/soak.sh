@@ -15,7 +15,8 @@
 #     chapter exactly once (nothing fetched twice, nothing re-downloaded);
 #   - the startup check after each restart ran and found 0 new chapters;
 #   - one `favorites.digest` per scheduled sweep (≥ the run length divided
-#     by interval + max jitter), none with check failures;
+#     by interval + max jitter, minus one; the startup check after each
+#     restart is not counted), none with check failures;
 #   - every webhook delivery carries an X-FMD-Signature that verifies
 #     (HMAC-SHA256 of the raw body under HOOK_SECRET);
 #   - no error/fatal line in the app log;
@@ -146,9 +147,15 @@ done
 unsigned=$(jq '[.[] | select(.sigOk != true)] | length' <<<"$HOOKS")
 total=$(jq 'length' <<<"$HOOKS")
 [ "$unsigned" = 0 ] && (( total > 0 )) && pass "webhooks: $total deliveries, all signed + verified" || err "webhooks: $unsigned of $total not verifiably signed"
-ndig=$(jq '[.[] | select(.event == "favorites.digest")] | length' <<<"$HOOKS")
+# the minimum counts SCHEDULED sweeps only: the first digest after each
+# restart is that boot's startup check (asserted per restart below)
+RTISO=$(for rt in "${RESTARTS[@]}"; do date -u -d "@$rt" +%FT%TZ; done | jq -R . | jq -sc .)
+read -r ndig nsched < <(jq -r --argjson rts "$RTISO" '[.[] | select(.event == "favorites.digest")] as $d
+  | [$rts[] as $r | first($d[] | select(.t > $r)) | .t] as $s
+  | "\($d | length) \([$d[] | select(.t as $t | $s | any(. == $t) | not)] | length)"' <<<"$HOOKS")
 mindig=$(( D / (I + 30) - 1 ))
-(( ndig >= mindig )) && pass "favorites.digest: $ndig sweeps (≥ $mindig)" || err "favorites.digest: $ndig sweeps < $mindig"
+(( nsched >= mindig )) && pass "favorites.digest: $nsched scheduled sweeps (≥ $mindig) + $(( ndig - nsched )) startup checks" \
+  || err "favorites.digest: $nsched scheduled sweeps < $mindig (+ $(( ndig - nsched )) startup checks, not counted)"
 bad=$(jq '[.[] | select(.event == "favorites.digest" and (.body.data.checkFailures > 0 or .body.data.favoritesChecked != 1))] | length' <<<"$HOOKS")
 [ "$bad" = 0 ] || err "$bad digests with check failures / not exactly one favorite checked"
 for rt in "${RESTARTS[@]}"; do
