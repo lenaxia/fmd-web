@@ -41,8 +41,12 @@ in the sections below for each earlier release.
 - **Outbound fails closed (0.5.0, 0.6.0).** Every site request, module
   and catalog sync, FlareSolverr solve and webhook delivery goes through
   the global proxy and the allow-list. A dead proxy fails the request
-  instead of going direct, and a hostname whose DNS answer is a private
-  address is refused.
+  instead of going direct. Unlisted private IP literals are refused on
+  every hop.
+  On a direct hop, a hostname whose DNS answer is a private address is
+  refused too. With a proxy set, the proxy resolves the hostname, so a
+  name that resolves to a private address is not refused before the
+  hop: use a proxy that cannot reach private ranges.
 - **Follow and walk away (0.5.0–1.0.0).** A new favorite seeds its
   current chapters as known, every check reports exactly the new
   chapters once, a crash never downloads a chapter twice, a hung
@@ -111,8 +115,9 @@ in the sections below for each earlier release.
   site-picker row.
 - **Phones and screen readers (stories 77, 78; after `v1.0.0-rc1`).**
   The command palette's result list no longer points screen readers at a
-  filtered-out option, and every dialog fits the screen and scrolls, with
-  its buttons on screen and at least 44 px tall on touch screens.
+  filtered-out option, and every dialog is capped at the screen height
+  and scrolls, with its buttons on screen and at least 44 px tall on
+  touch screens (narrow-screen leftovers: Known issues).
 - **Library (story 63).** A chapter in the downloaded list that this
   server never stored a file for (FMD2 history, a transfer) reads **no
   file recorded** instead of a red `missing`, and a download after a site
@@ -299,9 +304,11 @@ Do the 0.6.x and 0.7.x parts above, and first:
    `health.*`) start right away on a configured webhook, deliveries now
    go through the global proxy, and a LAN receiver must be reachable
    from that proxy.
-4. **Outbound:** with `FMD_HTTP_ALLOW_HOSTS=*`, a hostname that resolves
-   to a private address is refused; name a LAN site exactly in the
-   allow-list. FlareSolverr's port is no longer published.
+4. **Outbound:** with `FMD_HTTP_ALLOW_HOSTS=*`, a private IP literal is
+   refused, and so is a hostname that resolves to a private address on
+   a direct hop; name a LAN site exactly in the allow-list. With a proxy
+   set, the proxy resolves hostnames, so only IP literals are refused
+   before the hop. FlareSolverr's port is no longer published.
 5. **Starter catalogs:** an upgraded dir is recorded as bootstrapped and
    gets no new starter catalog; install MangaKakalot or MangaNato from
    Settings → Sites if you want them. MangaKatana is moved to Server 2
@@ -418,6 +425,16 @@ shutdown (story 72), MangaKatana Server 1 on upgraded data dirs
   again.
 - A changed module option applies to the next module request; a manga
   page fetched in the last minute comes from the 60 s info cache.
+
+**Narrow phones (320–390 px)**
+- In *Import favorites list*, a long file name on the file button does
+  not truncate, so the dialog scrolls sideways (by about 88 px at 320,
+  48 at 360 and 18 at 390). The Close and Import buttons still work.
+- At 320 px the dialog's Close button (X) can cover the last word of a
+  long title, such as "Import favorites list".
+- The confirm dialogs (delete a download, a Library file or a favorite,
+  disable all sites, delete completed) reach the screen edges at 320 and
+  360 px instead of keeping a 16 px margin.
 
 **Upgrades**
 - A fresh 1.0 install logs the MangaKatana migration line ("already
