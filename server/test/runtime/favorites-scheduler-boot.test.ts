@@ -566,6 +566,50 @@ describe('headless health alerts + durable failure.digest on the real assembly (
     expect(events('health.recovered').map((d) => d.data.cause)).toEqual(['db_unavailable']);
   });
 
+  it('a DB down from boot: story 75\'s from-boot stall verdict joins the db_unavailable episode — ONE degraded, ONE recovered (#55 × #59)', async (): Promise<void> => {
+    await seedDataDir({ intervalMinutes: 10, checkAtStartup: true });
+    const clock = new FakeClock();
+    const stub = new CountingStub(() => 'http://127.0.0.1:9', { registryReleased: true });
+    const spy = vi.spyOn(FavoritesEngine.prototype, 'listFavorites').mockImplementation((): never => {
+      throw new Error('SQLITE_IOERR: disk I/O error');
+    });
+    const rt = await boot(stub, clock).catch((error: unknown): never => {
+      spy.mockRestore();
+      throw error;
+    });
+    try {
+      await rt.bootstrap.run();
+      // never listed once: the stall window runs on the 10-min default
+      // (3 × 10 min + jitter), and every 60 s retry fails meanwhile
+      await clock.advance(60 * MIN);
+      await waitFor(() => logs.some((l) => l.includes('looks stalled')));
+      await waitFor(() => events('health.degraded').length > 0);
+      await sleep(200);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(stub.getInfoCalls).toBe(0);
+    expect(logs.filter((l) => l.includes('looks stalled'))).toHaveLength(1);
+    expect(events('health.degraded').map((d) => d.data.cause)).toEqual(['db_unavailable']);
+    expect(events('health.degraded')[0]?.data).toMatchObject({ failedPasses: 3 });
+    expect(events('health.recovered')).toHaveLength(0);
+    const since = events('health.degraded')[0]?.data.since;
+
+    // The DB is back: the next 60 s retry lists, runs the overdue check and
+    // clears the stall from that pass (story 75) — still one pair in total.
+    await clock.advance(MIN);
+    await waitFor(() => stub.getInfoCalls > 0);
+    await waitFor(() => events('health.recovered').length > 0);
+    await clock.advance(60 * MIN);
+    await sleep(200);
+    expect(logs.filter((l) => l.includes('scheduled checks are running again'))).toHaveLength(1);
+    expect(logs.filter((l) => l.includes('looks stalled'))).toHaveLength(1);
+    expect(events('health.degraded').map((d) => d.data.cause)).toEqual(['db_unavailable']);
+    expect(events('health.recovered').map((d) => d.data.cause)).toEqual(['db_unavailable']);
+    expect(events('health.recovered')[0]?.data).toMatchObject({ since });
+    await dispose(rt);
+  });
+
   it('a hung check stalls the scheduler: ONE health.degraded (scheduler_stalled), ONE health.recovered when checks run again', async (): Promise<void> => {
     const clock = new FakeClock();
     const stub = new FailingInfoStub(() => 'http://127.0.0.1:9', { registryReleased: true });
