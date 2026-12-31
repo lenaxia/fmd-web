@@ -100,7 +100,7 @@ export function TransferDialog(props: {
 
   return (
     <Dialog open={open} onOpenChange={(next): void => { if (!next) close(); }}>
-      <DialogContent className="transfer-dialog max-w-lg" data-testid="transfer-dialog">
+      <DialogContent className="transfer-dialog" data-testid="transfer-dialog">
         <DialogHeader>
           <DialogTitle>
             Transfer site: {favorite?.title ?? favorite?.url ?? ""}

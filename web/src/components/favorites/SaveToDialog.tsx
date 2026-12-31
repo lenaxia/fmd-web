@@ -38,7 +38,7 @@ export function SaveToDialog(props: {
 
   return (
     <Dialog open={open} onOpenChange={(next): void => { if (!next) close(); }}>
-      <DialogContent className="saveto-dialog max-w-md" data-testid="saveto-dialog">
+      <DialogContent className="saveto-dialog" data-testid="saveto-dialog">
         <DialogHeader>
           <DialogTitle>Change save-to: {favorite?.title ?? favorite?.url ?? ''}</DialogTitle>
           <DialogDescription>
