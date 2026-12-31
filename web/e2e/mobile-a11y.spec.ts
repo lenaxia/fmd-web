@@ -425,7 +425,36 @@ test.beforeEach(async ({ page }: { page: Page }): Promise<void> => {
  * default: without it here no case could see an undersized control
  * (the palette's 16 px close button passed every overlay case — PR #57
  * review). The run fails if target-size did not actually run. */
+/** Resolves once the page has stopped scrolling (scrollY unchanged for
+ * 12 frames, about 200 ms; gives up after 5 s). A ?section= deep link
+ * smooth-scrolls about 2,800 px once the module list is ready, and that
+ * scroll is still running when the case's fixed 300 ms wait ends. axe
+ * target-size counts the sticky section nav as an obscuring target, so
+ * a mid-scroll sample flags whatever field is passing under the nav at
+ * that instant: #output-unicode-char at 64x19.7 on main's run
+ * 52856656041 (theme=light only, by timing). Every axe run here samples
+ * the settled page. */
+async function settleScroll(page: Page): Promise<void> {
+  await page.evaluate(async (): Promise<void> => {
+    const frame = (): Promise<void> =>
+      new Promise<void>((resolve): void => {
+        requestAnimationFrame((): void => {
+          resolve();
+        });
+      });
+    const deadline: number = performance.now() + 5_000;
+    let last = Number.NaN;
+    let still = 0;
+    while (still < 12 && performance.now() < deadline) {
+      await frame();
+      still = window.scrollY === last ? still + 1 : 0;
+      last = window.scrollY;
+    }
+  });
+}
+
 async function axeBlocking(page: Page): Promise<string[]> {
+  await settleScroll(page);
   const results = await new AxeBuilder({ page }).options({ rules: { 'target-size': { enabled: true } } }).analyze();
   const ran = [...results.passes, ...results.violations, ...results.incomplete, ...results.inapplicable].some(
     (r): boolean => r.id === 'target-size',
@@ -894,6 +923,7 @@ async function axeWcagBlocking(page: Page): Promise<string[]> {
   // withTags and withRules cannot be combined (the later one replaces
   // runOnly): the tag set runs, and the label-in-name rule is switched on
   // explicitly in case the installed axe still ships it disabled.
+  await settleScroll(page);
   const results = await new AxeBuilder({ page })
     .options({
       runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
@@ -1208,6 +1238,63 @@ for (const theme of ['dark', 'light'] as const) {
         expectToggleTargets(await toggleTargets(page, '[data-testid="fmd2-preview"]'), at, isMobile, 5);
         check(await axeBlocking(page), `${at}: axe serious/critical violations`).toEqual([]);
         check(await axeWcagBlocking(page), `${at}: axe WCAG 2.2 AA serious/critical`).toEqual([]);
+      }
+    });
+
+    test('Settings → Import from FMD2 preview deep link: axe samples the settled scroll, not the smooth scroll in flight', async ({ page }, testInfo): Promise<void> => {
+      test.skip(testInfo.project.name !== 'desktop', 'a phone shows one section; the deep link does not scroll past the others');
+      await page.route(/^https?:\/\/[^/]+\/api\/import\/fmd2\/analyze$/, (route: Route): void => {
+        void route.fulfill(json(FMD2_PREVIEW));
+      });
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto('/#/settings?section=import');
+      const section = page.getByTestId('fmd2-import-section');
+      await section.getByTestId('fmd2-file-input').setInputFiles({
+        name: 'favorites.db',
+        mimeType: 'application/octet-stream',
+        buffer: Buffer.from('SQLite format 3\0-a11y-fixture'),
+      });
+      await expect(section.getByTestId('fmd2-credential-proxy')).toBeVisible();
+      await settleScroll(page);
+      const settled: number = await page.evaluate((): number => window.scrollY);
+      await page.waitForTimeout(1_000);
+      expect(await page.evaluate((): number => window.scrollY), 'scrollY 1 s after settleScroll').toBe(settled);
+      expect(settled, 'the deep link scrolled down to Import').toBeGreaterThan(1_000);
+    });
+
+    test('Settings, every section: text fields, number boxes and selects are >= 24 px at 1280 and 44 px tall on a phone', async ({ page, isMobile }, testInfo): Promise<void> => {
+      test.setTimeout(120_000);
+      for (const width of widthsFor(testInfo.project.name)) {
+        await page.setViewportSize({ width, height: 800 });
+        for (const section of isMobile ? SETTINGS_SECTIONS : (['all'] as const)) {
+          await page.goto('about:blank');
+          await page.goto(section === 'all' ? '/#/settings' : `/#/settings?section=${section}`);
+          await expect(page.locator(section === 'all' ? '#output-unicode-char' : `#settings-section-${section}`)).toBeVisible();
+          const at = `settings ${section} @${String(width)}px ${theme}`;
+          const fields = await page.evaluate((): { name: string; w: number; h: number }[] =>
+            Array.from(
+              document.querySelectorAll<HTMLElement>(
+                'main input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]),main select,main textarea',
+              ),
+            )
+              .filter((el): boolean => el.getClientRects().length > 0 && el.closest('[hidden],[inert]') === null)
+              .map((el): { name: string; w: number; h: number } => {
+                const b = el.getBoundingClientRect();
+                return { name: el.id !== '' ? el.id : el.outerHTML.slice(0, 80), w: Math.round(b.width * 10) / 10, h: Math.round(b.height * 10) / 10 };
+              }),
+          );
+          // Several sections hold only buttons and toggles; Output always
+          // holds the narrowest field (the maxlength-1 replacement char).
+          if (section === 'all' || section === 'output') {
+            check(fields.map((f): string => f.name), `${at}: the one-character Output field is measured`).toContain('output-unicode-char');
+          }
+          for (const f of fields) {
+            check(Math.min(f.w, f.h), `${at}: ${f.name} is a ${String(f.w)}x${String(f.h)} target (WCAG 2.5.8 wants 24)`).toBeGreaterThanOrEqual(24);
+            if (isMobile) {
+              check(f.h, `${at}: ${f.name} sits on the 44 px touch token`).toBeGreaterThanOrEqual(43.5);
+            }
+          }
+        }
       }
     });
 
