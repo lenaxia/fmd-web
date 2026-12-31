@@ -1441,3 +1441,95 @@ for (const theme of ['dark', 'light'] as const) {
     });
   });
 }
+
+/**
+ * Story 77 (MA-01, 1.0 audit): cmdk sets `aria-activedescendant` on the
+ * listbox as well as the combobox. A query typed KEY BY KEY moves the
+ * selection while the filter removes the old option, and the listbox
+ * kept naming that removed option (axe aria-valid-attr-value, critical).
+ * A one-shot `fill` never reaches that state, so this test types and
+ * arrows, and checks both references plus axe after every step.
+ */
+interface ActiveDescendantState {
+  readonly combobox: string | null;
+  readonly listbox: string | null;
+  readonly selected: string | null;
+  readonly problems: readonly string[];
+}
+
+async function activeDescendantState(page: Page): Promise<ActiveDescendantState> {
+  return page.evaluate((): ActiveDescendantState => {
+    const problems: string[] = [];
+    const combobox = document.querySelector('[data-testid="palette-input"]');
+    const listbox = document.querySelector('[data-testid="palette-list"]');
+    const selected = listbox?.querySelector('[role="option"][aria-selected="true"]') ?? null;
+    const selectedId = selected?.id ?? null;
+    for (const [name, el] of [['combobox', combobox], ['listbox', listbox]] as const) {
+      const id = el?.getAttribute('aria-activedescendant') ?? null;
+      if (id === null) {
+        if (selectedId !== null) problems.push(`${name}: no aria-activedescendant while "${selectedId}" is selected`);
+        continue;
+      }
+      const target = document.getElementById(id);
+      if (target === null) problems.push(`${name}: aria-activedescendant="${id}" names no element`);
+      else if (target.getAttribute('role') !== 'option') problems.push(`${name}: aria-activedescendant="${id}" is not an option`);
+      else if (id !== selectedId) problems.push(`${name}: aria-activedescendant="${id}" but "${selectedId ?? ''}" is selected`);
+    }
+    return {
+      combobox: combobox?.getAttribute('aria-activedescendant') ?? null,
+      listbox: listbox?.getAttribute('aria-activedescendant') ?? null,
+      selected: selected?.textContent?.trim() ?? null,
+      problems,
+    };
+  });
+}
+
+for (const theme of ['dark', 'light'] as const) {
+  test.describe(`story 77: palette typed query theme=${theme}`, (): void => {
+    test.beforeEach(async ({ page }): Promise<void> => {
+      await page.addInitScript((t): void => {
+        window.localStorage.setItem('fmd-web-theme', t);
+      }, theme);
+    });
+
+    test('a query typed key by key, then arrowed through: the active option stays real, axe WCAG 2.2 AA clean', async ({ page }, testInfo): Promise<void> => {
+      test.setTimeout(180_000); // axe after every key and every arrow
+      for (const width of testInfo.project.name === 'mobile' ? [390] : [1280]) {
+        for (const query of ['one', 'sett']) {
+          await page.setViewportSize({ width, height: 800 });
+          await page.goto('about:blank');
+          await page.goto('/#/browse');
+          await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`));
+          await expect(page.locator('h1')).toBeVisible();
+          await page.getByRole('button', { name: /open command palette/i }).click();
+          const input = page.getByTestId('palette-input');
+          await expect(input).toBeFocused();
+          await page.waitForTimeout(450); // enter animation settles
+          const steps: string[] = [...query].map((_, i): string => `typed "${query.slice(0, i + 1)}"`);
+          steps.push('ArrowDown', 'ArrowDown', 'ArrowUp');
+          const visited: (string | null)[] = [];
+          for (const [i, step] of steps.entries()) {
+            if (i < query.length) await page.keyboard.type(query.charAt(i));
+            else await page.keyboard.press(step);
+            await page.waitForTimeout(150);
+            const at = `palette ${step} (query "${query}") @${String(width)}px ${theme}`;
+            const state = await activeDescendantState(page);
+            if (i >= query.length - 1) visited.push(state.combobox);
+            check(state.problems, `${at}: aria-activedescendant`).toEqual([]);
+            check(await axeWcagBlocking(page), `${at}: axe WCAG 2.2 AA serious/critical`).toEqual([]);
+            check(await axeBlocking(page), `${at}: axe serious/critical violations`).toEqual([]);
+          }
+          // Keyboard navigation still works: focus never left the combobox,
+          // and the arrows moved the selection the combobox announces.
+          await expect(input).toBeFocused();
+          await expect(input).toHaveValue(query);
+          // visited = [typed, Down, Down, Up]: Down moves, Up comes back.
+          const nav = `query "${query}" @${String(width)}px ${theme}: arrows`;
+          check(visited[0], `${nav}: an option is active after typing`).not.toBeNull();
+          check(visited[1], `${nav}: ArrowDown moves the active option`).not.toBe(visited[0]);
+          check(visited[3], `${nav}: ArrowUp returns to the previous option`).toBe(visited[1]);
+        }
+      }
+    });
+  });
+}

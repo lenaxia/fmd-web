@@ -66,15 +66,20 @@ function Harness(): ReactElement {
   );
 }
 
+// Story 77 (MA-01): cmdk puts the reference on the listbox too.
 function expectActiveDescendantRendered(): void {
-  const input = screen.getByTestId('palette-input');
-  const id = input.getAttribute('aria-activedescendant');
-  if (id === null || id === '') {
-    return;
+  const selected = document.querySelector('[cmdk-item][aria-selected="true"]');
+  for (const testId of ['palette-input', 'palette-list']) {
+    const id = screen.getByTestId(testId).getAttribute('aria-activedescendant');
+    if (id === null || id === '') {
+      expect(selected, `${testId}: no aria-activedescendant while an option is selected`).toBeNull();
+      continue;
+    }
+    const target = document.getElementById(id);
+    expect(target, `${testId}: aria-activedescendant="${id}" names no element`).not.toBeNull();
+    expect(target?.getAttribute('role')).toBe('option');
+    expect(target, `${testId}: aria-activedescendant names the selected option`).toBe(selected);
   }
-  const target = document.getElementById(id);
-  expect(target, `aria-activedescendant="${id}" names no element`).not.toBeNull();
-  expect(target?.getAttribute('role')).toBe('option');
 }
 
 describe('command palette ARIA + focus (P2-4)', () => {
@@ -86,6 +91,10 @@ describe('command palette ARIA + focus (P2-4)', () => {
     await waitFor(expectActiveDescendantRendered);
     for (const text of ['o', 'n', 'e']) {
       await userEvent.type(screen.getByTestId('palette-input'), text);
+      await waitFor(expectActiveDescendantRendered);
+    }
+    for (const key of ['{ArrowDown}', '{ArrowDown}', '{ArrowUp}']) {
+      await userEvent.keyboard(key);
       await waitFor(expectActiveDescendantRendered);
     }
     await userEvent.clear(screen.getByTestId('palette-input'));
