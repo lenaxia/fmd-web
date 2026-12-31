@@ -352,6 +352,11 @@ export const WebhookEventTogglesSchema = z.object({
   chapterNew: z.boolean().default(true),
   /** `job.failed` — terminal download failures, per-site coalesced (15-min window). */
   jobFailed: z.boolean().default(true),
+  /**
+   * `health.degraded` / `health.recovered` — one pair per episode of a
+   * stalled favorites scheduler or an unreadable database.
+   */
+  health: z.boolean().default(true),
 });
 export type WebhookEventTogglesT = z.infer<typeof WebhookEventTogglesSchema>;
 
@@ -362,6 +367,7 @@ export const DEFAULT_WEBHOOK_EVENT_TOGGLES: WebhookEventTogglesT = {
   failureDigest: true,
   chapterNew: true,
   jobFailed: true,
+  health: true,
 };
 
 /**

@@ -520,7 +520,7 @@ describe('OnboardingFlow — step 3 embeds the webhook surface; finish sets the 
       url: '',
       secretSet: false,
       secretState: 'unset',
-      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true, chapterNew: true, jobFailed: true },
+      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true, chapterNew: true, jobFailed: true, health: true },
     };
     const settingsStateful: MockRoute = {
       method: 'GET',
@@ -580,7 +580,7 @@ describe('OnboardingFlow — step 3 embeds the webhook surface; finish sets the 
     expect(call.body).toEqual({
       url: 'https://receiver.example/hook',
       secret: 's3cret',
-      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true, chapterNew: true, jobFailed: true },
+      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true, chapterNew: true, jobFailed: true, health: true },
     });
 
     // Test-send unlocks once the SAVED url is non-empty.
@@ -680,7 +680,7 @@ describe('SettingsPage — the webhook settings form’s permanent home [tsk-wea
       url: 'https://existing.example/hook',
       secretSet: false,
       secretState: 'unset',
-      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true, chapterNew: true, jobFailed: true },
+      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true, chapterNew: true, jobFailed: true, health: true },
     };
     const settingsStateful: MockRoute = {
       method: 'GET',
@@ -727,7 +727,7 @@ describe('SettingsPage — the webhook settings form’s permanent home [tsk-wea
     expect(call?.body).toEqual({
       url: 'https://existing.example/hook',
       secret: 's3cret',
-      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true, chapterNew: true, jobFailed: true },
+      events: { chapterDownloaded: true, favoritesDigest: false, failureDigest: true, chapterNew: true, jobFailed: true, health: true },
     });
   });
 });

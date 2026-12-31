@@ -318,7 +318,7 @@ export interface paths {
         get?: never;
         /**
          * Replace the outbound webhook config (url + secret + event toggles)
-         * @description THE outbound webhook (DESIGN-NORTHSTAR §3 Pipeline: "at most one webhook, zero channel adapters") — one generic JSON POST destination; translating events into any chat/push service is the receiving operator's business, never adapter code in this app. `url` is the OFF state when empty (default); a non-empty url must be http(s) (typed 400 otherwise). `secret` is write-only: omitted keeps the stored secret only while `url` is unchanged (a new url without a secret clears it, so the old key is never sent to a new receiver), `""` makes deliveries unsigned; responses report only `webhook.secretSet`. A non-empty `secret` HMAC-SHA256-signs every delivery: X-FMD-Signature: sha256=<hex> over the exact request body. `events` toggles the five runtime classes independently: chapter.downloaded (individual, per finalized chapter), chapter.new (ONE per favorites check that found new chapters, listing them), favorites.digest (ONE summary per completed SCHEDULED check sweep — a manual check-now or batch check answers with its own results and never emits a digest), failure.digest (per-SITE coalesced failures of scheduled checks — a dead site with 50 favorites produces ONE entry per 15-minute digest window, never 50) and job.failed (terminal download failures, per-SITE coalesced in the same 15-minute window, counted per `failureKinds` and per typed source `failureCauses`, each sample carrying its `failureCause` — `policy` = fmd-web's own outbound policy refused the hop; each failure also writes one structured `job_failed` log line with the same `failureCause`). chapter.new and job.failed are also published on /ws as `notice` frames (not toggle-gated). Delivery is fire-and-forget with 2 retries then drop (logged) — advisory and lossy-tolerated; the inbox remains the source of truth. The one exception: a delivery whose every attempt failed on the global proxy is parked (persisted in app_settings `webhook.parked`, at most 100 events, 24 h each) and redelivered at most once after the proxy answers. Persisted in app.db (app_settings `webhook.config`).
+         * @description THE outbound webhook (DESIGN-NORTHSTAR §3 Pipeline: "at most one webhook, zero channel adapters") — one generic JSON POST destination; translating events into any chat/push service is the receiving operator's business, never adapter code in this app. `url` is the OFF state when empty (default); a non-empty url must be http(s) (typed 400 otherwise). `secret` is write-only: omitted keeps the stored secret only while `url` is unchanged (a new url without a secret clears it, so the old key is never sent to a new receiver), `""` makes deliveries unsigned; responses report only `webhook.secretSet`. A non-empty `secret` HMAC-SHA256-signs every delivery: X-FMD-Signature: sha256=<hex> over the exact request body. `events` toggles the runtime classes independently: chapter.downloaded (individual, per finalized chapter), chapter.new (ONE per favorites check that found new chapters, listing them), favorites.digest (ONE summary per completed SCHEDULED check sweep — a manual check-now or batch check answers with its own results and never emits a digest), failure.digest (per-SITE coalesced failures of scheduled checks — a dead site with 50 favorites produces ONE entry per 15-minute digest window, never 50) and job.failed (terminal download failures, per-SITE coalesced in the same 15-minute window, counted per `failureKinds` and per typed source `failureCauses`, each sample carrying its `failureCause` — `policy` = fmd-web's own outbound policy refused the hop; each failure also writes one structured `job_failed` log line with the same `failureCause`); `health` gates health.degraded + health.recovered (ONE pair per episode of a stalled favorites scheduler or an unreadable database). Open failure.digest / job.failed windows and open health episodes survive a restart (app_settings) and are delivered once. chapter.new and job.failed are also published on /ws as `notice` frames (not toggle-gated). Delivery is fire-and-forget with 2 retries then drop (logged) — advisory and lossy-tolerated; the inbox remains the source of truth. The one exception: a delivery whose every attempt failed on the global proxy is parked (persisted in app_settings `webhook.parked`, at most 100 events, 24 h each) and redelivered at most once after the proxy answers. Persisted in app.db (app_settings `webhook.config`).
          */
         put: operations["updateWebhookSettings"];
         post?: never;
@@ -1394,6 +1394,46 @@ export interface webhooks {
         patch?: never;
         trace?: never;
     };
+    "health.degraded": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scheduled favorites checks stopped (scheduler stalled or database unreadable)
+         * @description ONE delivery when an episode opens: `cause` = `scheduler_stalled` (no scheduled check has started for 3 × the interval + jitter) or `db_unavailable` (3 scheduler passes in a row could not read the favorites — retried every 60 s — including a database that fails from boot). Never repeated while the episode lasts, also not after a restart inside it. Toggle: `events.health`. Delivered as a JSON POST to the URL set in PUT /api/settings/webhook; fire-and-forget with up to 3 attempts (any non-2xx answer or a timeout is a failed attempt), then dropped — the inbox stays the source of truth.
+         */
+        post: operations["webhookHealthDegraded"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "health.recovered": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scheduled favorites checks run again
+         * @description ONE delivery when an open episode closes (the first pass that lists again; the next scheduled check start), with the episode `since` and its `durationMs`. Toggle: `events.health`. Delivered as a JSON POST to the URL set in PUT /api/settings/webhook; fire-and-forget with up to 3 attempts (any non-2xx answer or a timeout is a failed attempt), then dropped — the inbox stays the source of truth.
+         */
+        post: operations["webhookHealthRecovered"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "webhook.test": {
         parameters: {
             query?: never;
@@ -1543,6 +1583,8 @@ export interface components {
                 chapterNew: boolean;
                 /** @default true */
                 jobFailed: boolean;
+                /** @default true */
+                health: boolean;
             };
         };
         OutputDefaults: {
@@ -1960,6 +2002,34 @@ export interface components {
             error: string;
             failedAt: components["schemas"]["Timestamp"];
         };
+        WebhookHealthDegraded: {
+            /** @constant */
+            event: "health.degraded";
+            sentAt: components["schemas"]["Timestamp"];
+            data: {
+                /** @enum {string} */
+                cause: "scheduler_stalled" | "db_unavailable";
+                since: components["schemas"]["Timestamp"];
+                detectedAt: components["schemas"]["Timestamp"];
+                message: string;
+                failedPasses: number;
+                lastCheckAt?: components["schemas"]["Timestamp"];
+                thresholdMs?: number;
+            };
+        };
+        WebhookHealthRecovered: {
+            /** @constant */
+            event: "health.recovered";
+            sentAt: components["schemas"]["Timestamp"];
+            data: {
+                /** @enum {string} */
+                cause: "scheduler_stalled" | "db_unavailable";
+                since: components["schemas"]["Timestamp"];
+                recoveredAt: components["schemas"]["Timestamp"];
+                durationMs: number;
+                message: string;
+            };
+        };
         WebhookTest: {
             /** @constant */
             event: "webhook.test";
@@ -2008,7 +2078,8 @@ export interface components {
          *       "favoritesDigest": true,
          *       "failureDigest": true,
          *       "chapterNew": true,
-         *       "jobFailed": true
+         *       "jobFailed": true,
+         *       "health": true
          *     }
          */
         UpdateWebhookSettingsBody2: {
@@ -2022,6 +2093,8 @@ export interface components {
             chapterNew: boolean;
             /** @default true */
             jobFailed: boolean;
+            /** @default true */
+            health: boolean;
         };
         /** @enum {string} */
         CompleteOnboarding200Response0: "set" | "unset" | "sealed-unreadable";
@@ -6097,6 +6170,56 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["WebhookJobFailed"];
+            };
+        };
+        responses: {
+            /** @description Accepted by the receiver (the body is ignored) */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    webhookHealthDegraded: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `sha256=<hex>`: HMAC-SHA256 of the raw body bytes under the configured webhook secret; absent when no secret is set. */
+                "X-FMD-Signature"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookHealthDegraded"];
+            };
+        };
+        responses: {
+            /** @description Accepted by the receiver (the body is ignored) */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    webhookHealthRecovered: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `sha256=<hex>`: HMAC-SHA256 of the raw body bytes under the configured webhook secret; absent when no secret is set. */
+                "X-FMD-Signature"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookHealthRecovered"];
             };
         };
         responses: {

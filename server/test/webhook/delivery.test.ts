@@ -47,7 +47,7 @@ function settings(overrides: Partial<WebhookSettingsT> = {}): WebhookSettingsT {
   return {
     url: 'http://receiver.example/hook',
     secret: '',
-    events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true },
+    events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true, health: true },
     ...overrides,
   };
 }
@@ -189,7 +189,7 @@ describe('WebhookNotifier delivery contract', (): void => {
   it('per-event-class toggles gate delivery (muted class = no POST)', async (): Promise<void> => {
     const fake = makePost();
     const n = notifier({
-      settings: settings({ events: { chapterDownloaded: false, favoritesDigest: true, failureDigest: false, chapterNew: true, jobFailed: true } }),
+      settings: settings({ events: { chapterDownloaded: false, favoritesDigest: true, failureDigest: false, chapterNew: true, jobFailed: true, health: true } }),
       post: fake.post,
     });
     n.emit('chapter.downloaded', SAMPLE);

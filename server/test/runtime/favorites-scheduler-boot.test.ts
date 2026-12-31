@@ -25,10 +25,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as path from 'node:path';
+import Database from 'better-sqlite3';
 import type { AddressInfo } from 'node:net';
 import type { NormalizedInfo } from '@fmd/contract';
 import { buildRuntime } from '../../src/runtime/assembly.js';
 import { FavoritesEngine } from '../../src/jobs/favorites/engine.js';
+import { SqliteLibraryStore } from '../../src/jobs/library/store.js';
 import type { EngineInfoOptions, ModuleHostFactory, ModuleInfoPort } from '../../src/engine/facade.js';
 import type { LuaChunkCache, LuaHost } from '../../src/engine/contract.js';
 import type { FavoriteClock } from '../../src/jobs/favorites/scheduler.js';
@@ -100,6 +102,10 @@ class FakeClock implements FavoriteClock {
       this.timers.push({ at: this.t + ms, resolve });
       this.timers.sort((a, b) => a.at - b.at);
     });
+  }
+  /** Time spent inside a call (a slow SQLite error: the busy timeout). */
+  bump(ms: number): void {
+    this.t += ms;
   }
   /** Fire every timer due within `ms` (the scheduler's wake dispatches). */
   async advance(ms: number): Promise<void> {
@@ -426,3 +432,315 @@ describe('a DB error while the scheduler lists favorites (story 68)', (): void =
     expect(gauge(text, 'fmd_favorites_scheduler_list_failures')).toBe(0);
   });
 });
+
+describe('headless health alerts + durable failure.digest on the real assembly (story 72)', (): void => {
+  const MIN = 60 * 1000;
+  const events = (name: string): Delivery[] => deliveries.filter((d) => d.event === name);
+
+  it('a DB outage sends ONE health.degraded and, after a restart inside it, ONE health.recovered', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const stub = new CountingStub(() => 'http://127.0.0.1:9', { registryReleased: true });
+    const rt = await boot(stub, clock);
+    await rt.bootstrap.run();
+    await putSettings(rt, '/api/settings/favorites', { intervalMinutes: 10, checkAtStartup: false });
+    await putSettings(rt, '/api/settings/webhook', { url: receiverUrl, secret: '' });
+    const id = await addFavorite(rt);
+    await clock.advance(10 * MIN);
+    await waitFor(() => lastCheck(rt, id) !== null);
+
+    const spy = vi.spyOn(FavoritesEngine.prototype, 'listFavorites').mockImplementation((): never => {
+      throw new Error('SQLITE_BUSY: database is locked');
+    });
+    try {
+      await clock.advance(40 * MIN); // ~40 failed passes + the 3 × interval stall verdict
+      await waitFor(() => events('health.degraded').length > 0);
+      await sleep(200);
+    } finally {
+      spy.mockRestore();
+    }
+    // main: no health.* event class exists — only the log line and the metric
+    expect(events('health.degraded')).toHaveLength(1);
+    expect(events('health.degraded')[0]?.data).toMatchObject({ cause: 'db_unavailable', failedPasses: 3 });
+    expect(String(events('health.degraded')[0]?.data.message)).toContain('SQLITE_BUSY');
+    expect(events('health.recovered')).toHaveLength(0);
+    const since = events('health.degraded')[0]?.data.since;
+
+    // SIGTERM while the episode is open, then the database is back.
+    await dispose(rt);
+    const stub2 = new CountingStub(() => 'http://127.0.0.1:9', { registryReleased: true });
+    const rt2 = await boot(stub2, new FakeClock());
+    await rt2.bootstrap.run();
+    await waitFor(() => events('health.recovered').length > 0);
+    await sleep(200);
+    expect(events('health.degraded')).toHaveLength(1);
+    expect(events('health.recovered')).toHaveLength(1);
+    expect(events('health.recovered')[0]?.data).toMatchObject({ cause: 'db_unavailable', since });
+    await dispose(rt2);
+
+    // A third boot owes nothing.
+    const rt3 = await boot(new CountingStub(() => 'http://127.0.0.1:9', { registryReleased: true }), new FakeClock());
+    await rt3.bootstrap.run();
+    await sleep(300);
+    expect(events('health.degraded')).toHaveLength(1);
+    expect(events('health.recovered')).toHaveLength(1);
+  });
+
+  it('app.db really dead (reads AND writes fail) → restart → app.db fine: ONE degraded, then ONE recovered', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const stub = new CountingStub(() => 'http://127.0.0.1:9', { registryReleased: true });
+    const rt = await boot(stub, clock);
+    await rt.bootstrap.run();
+    await putSettings(rt, '/api/settings/favorites', { intervalMinutes: 10, checkAtStartup: false });
+    await putSettings(rt, '/api/settings/webhook', { url: receiverUrl, secret: '' });
+    const id = await addFavorite(rt);
+    await clock.advance(10 * MIN);
+    await waitFor(() => lastCheck(rt, id) !== null);
+
+    const dead = (): never => {
+      throw new Error('SQLITE_IOERR: disk I/O error');
+    };
+    const spies = [
+      vi.spyOn(FavoritesEngine.prototype, 'listFavorites').mockImplementation(dead),
+      vi.spyOn(SqliteLibraryStore.prototype, 'setSetting').mockImplementation(dead),
+      vi.spyOn(SqliteLibraryStore.prototype, 'getSetting').mockImplementation(dead),
+    ];
+    try {
+      await clock.advance(20 * MIN); // the next due check finds app.db dead, then 60 s retries
+      await waitFor(() => events('health.degraded').length > 0);
+      await sleep(200);
+      // SIGTERM while app.db is still dead (nothing could be written to it)
+      await dispose(rt);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(events('health.degraded')).toHaveLength(1);
+    const since = events('health.degraded')[0]?.data.since;
+
+    // The operator repairs the volume and restarts: the one recovered is owed.
+    // (b6ccdf5 kept the episode in app.db: the write had failed, so this boot sent nothing.)
+    const rt2 = await boot(new CountingStub(() => 'http://127.0.0.1:9', { registryReleased: true }), new FakeClock());
+    await rt2.bootstrap.run();
+    await waitFor(() => events('health.recovered').length > 0);
+    await sleep(200);
+    expect(events('health.degraded')).toHaveLength(1);
+    expect(events('health.recovered')).toHaveLength(1);
+    expect(events('health.recovered')[0]?.data).toMatchObject({ cause: 'db_unavailable', since });
+  });
+
+  it('interval 1 min, slow DB errors: ONE outage = ONE db_unavailable pair, no scheduler_stalled episode (PR #55 review round 2)', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const stub = new CountingStub(() => 'http://127.0.0.1:9', { registryReleased: true });
+    const rt = await boot(stub, clock);
+    await rt.bootstrap.run();
+    await putSettings(rt, '/api/settings/favorites', { intervalMinutes: 1, checkAtStartup: false });
+    await putSettings(rt, '/api/settings/webhook', { url: receiverUrl, secret: '' });
+    const id = await addFavorite(rt);
+    await clock.advance(MIN);
+    await waitFor(() => lastCheck(rt, id) !== null);
+    // Healthy for 20 min: the watchdog (15-min cap) settles onto the
+    // 1-min cadence and wakes at each 3-min stall deadline.
+    await clock.advance(20 * MIN);
+    const checksBefore = stub.getInfoCalls;
+
+    // Every failed read takes 30 s (SQLITE_BUSY after the busy timeout), so
+    // the 3 × 1 min stall deadline arrives after only 2 failed passes.
+    const spy = vi.spyOn(FavoritesEngine.prototype, 'listFavorites').mockImplementation((): never => {
+      clock.bump(30_000);
+      throw new Error('SQLITE_BUSY: database is locked');
+    });
+    try {
+      await clock.advance(20 * MIN);
+      await waitFor(() => events('health.degraded').length > 0);
+      await sleep(200);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(logs.filter((l) => l.includes('looks stalled'))).toHaveLength(1);
+    await clock.advance(2 * MIN);
+    await waitFor(() => stub.getInfoCalls > checksBefore);
+    await waitFor(() => events('health.recovered').length > 0);
+    await clock.advance(5 * MIN);
+    await sleep(200);
+    // b4ea1f3: scheduler_stalled degraded (stall after 2 failed passes) + db_unavailable degraded, then 2 recovered
+    expect(events('health.degraded').map((d) => d.data.cause)).toEqual(['db_unavailable']);
+    expect(events('health.recovered').map((d) => d.data.cause)).toEqual(['db_unavailable']);
+  });
+
+  it('a DB down from boot: story 75\'s from-boot stall verdict joins the db_unavailable episode — ONE degraded, ONE recovered (#55 × #59)', async (): Promise<void> => {
+    await seedDataDir({ intervalMinutes: 10, checkAtStartup: true });
+    const clock = new FakeClock();
+    const stub = new CountingStub(() => 'http://127.0.0.1:9', { registryReleased: true });
+    const spy = vi.spyOn(FavoritesEngine.prototype, 'listFavorites').mockImplementation((): never => {
+      throw new Error('SQLITE_IOERR: disk I/O error');
+    });
+    const rt = await boot(stub, clock).catch((error: unknown): never => {
+      spy.mockRestore();
+      throw error;
+    });
+    try {
+      await rt.bootstrap.run();
+      // never listed once: the stall window runs on the 10-min default
+      // (3 × 10 min + jitter), and every 60 s retry fails meanwhile
+      await clock.advance(60 * MIN);
+      await waitFor(() => logs.some((l) => l.includes('looks stalled')));
+      await waitFor(() => events('health.degraded').length > 0);
+      await sleep(200);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(stub.getInfoCalls).toBe(0);
+    expect(logs.filter((l) => l.includes('looks stalled'))).toHaveLength(1);
+    expect(events('health.degraded').map((d) => d.data.cause)).toEqual(['db_unavailable']);
+    expect(events('health.degraded')[0]?.data).toMatchObject({ failedPasses: 3 });
+    expect(events('health.recovered')).toHaveLength(0);
+    const since = events('health.degraded')[0]?.data.since;
+
+    // The DB is back: the next 60 s retry lists, runs the overdue check and
+    // clears the stall from that pass (story 75) — still one pair in total.
+    await clock.advance(MIN);
+    await waitFor(() => stub.getInfoCalls > 0);
+    await waitFor(() => events('health.recovered').length > 0);
+    await clock.advance(60 * MIN);
+    await sleep(200);
+    expect(logs.filter((l) => l.includes('scheduled checks are running again'))).toHaveLength(1);
+    expect(logs.filter((l) => l.includes('looks stalled'))).toHaveLength(1);
+    expect(events('health.degraded').map((d) => d.data.cause)).toEqual(['db_unavailable']);
+    expect(events('health.recovered').map((d) => d.data.cause)).toEqual(['db_unavailable']);
+    expect(events('health.recovered')[0]?.data).toMatchObject({ since });
+    await dispose(rt);
+  });
+
+  it('a hung check stalls the scheduler: ONE health.degraded (scheduler_stalled), ONE health.recovered when checks run again', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const stub = new FailingInfoStub(() => 'http://127.0.0.1:9', { registryReleased: true });
+    const rt = await boot(stub, clock);
+    await rt.bootstrap.run();
+    await putSettings(rt, '/api/settings/favorites', { intervalMinutes: 10, checkAtStartup: false });
+    await putSettings(rt, '/api/settings/webhook', { url: receiverUrl, secret: '' });
+    const id = await addFavorite(rt);
+    stub.hang = true;
+    await clock.advance(10 * MIN); // the check starts and never returns
+    await waitFor(() => stub.hung.length === 1);
+    await clock.advance(60 * MIN); // well past 3 × 10 min (+ jitter), several watchdog wakes
+    await waitFor(() => events('health.degraded').length > 0);
+    await sleep(200);
+    expect(logs.filter((l) => l.includes('looks stalled'))).toHaveLength(1);
+    expect(events('health.degraded')).toHaveLength(1);
+    expect(events('health.degraded')[0]?.data).toMatchObject({ cause: 'scheduler_stalled', failedPasses: 0 });
+    expect(events('health.recovered')).toHaveLength(0);
+
+    stub.hang = false;
+    const before = lastCheck(rt, id);
+    for (const release of stub.hung.splice(0)) release();
+    await waitFor(() => lastCheck(rt, id) !== before); // the hung check completes and re-arms
+    await sleep(100);
+    await clock.advance(15 * MIN); // the next scheduled check starts; the watchdog clears too
+    await waitFor(() => events('health.recovered').length > 0);
+    await clock.advance(30 * MIN);
+    await sleep(200);
+    expect(events('health.degraded')).toHaveLength(1);
+    expect(events('health.recovered')).toHaveLength(1);
+    expect(events('health.recovered')[0]?.data).toMatchObject({ cause: 'scheduler_stalled' });
+    expect(logs.filter((l) => l.includes('scheduled checks are running again'))).toHaveLength(1);
+  });
+
+  it('the `health` toggle off: the same outage sends no health.* webhook', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const stub = new CountingStub(() => 'http://127.0.0.1:9', { registryReleased: true });
+    const rt = await boot(stub, clock);
+    await rt.bootstrap.run();
+    await putSettings(rt, '/api/settings/favorites', { intervalMinutes: 10, checkAtStartup: false });
+    await putSettings(rt, '/api/settings/webhook', {
+      url: receiverUrl,
+      secret: '',
+      events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true, health: false },
+    });
+    await addFavorite(rt);
+    const spy = vi.spyOn(FavoritesEngine.prototype, 'listFavorites').mockImplementation((): never => {
+      throw new Error('SQLITE_BUSY: database is locked');
+    });
+    try {
+      await clock.advance(10 * MIN);
+    } finally {
+      spy.mockRestore();
+    }
+    await clock.advance(MIN);
+    await sleep(300);
+    expect(logs.filter((l) => l.includes('scheduler could not list the favorites'))).toHaveLength(1);
+    expect(deliveries.filter((d) => d.event.startsWith('health.'))).toEqual([]);
+  });
+
+  it('a failure.digest window open at SIGTERM is delivered once by the next boot', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const stub = new FailingInfoStub(() => 'http://127.0.0.1:9', { registryReleased: true });
+    const rt = await boot(stub, clock);
+    await rt.bootstrap.run();
+    await putSettings(rt, '/api/settings/favorites', { intervalMinutes: 10, checkAtStartup: false });
+    await putSettings(rt, '/api/settings/webhook', { url: receiverUrl, secret: '' });
+    await addFavorite(rt);
+    stub.failing = true;
+    await clock.advance(10 * MIN);
+    await waitFor(() => logs.some((l) => l.includes('favorites: check failed')));
+    const row = appSetting('webhook.failureDigestWindows');
+    expect(row).toBeDefined();
+    await dispose(rt); // inside the 15-min window: nothing sent
+    expect(events('failure.digest')).toEqual([]);
+
+    // The process stayed down past the window's end (shift the stored
+    // start back 15 min instead of waiting): the next boot delivers it.
+    const db = new Database(path.join(dataDir, 'app.db'));
+    const stored = JSON.parse(String(row)) as Array<{ startedAt: number }>;
+    const shifted = stored.map((w) => ({ ...w, startedAt: w.startedAt - 15 * MIN }));
+    db.prepare('UPDATE app_settings SET value = ? WHERE key = ?').run(JSON.stringify(shifted), 'webhook.failureDigestWindows');
+    db.close();
+
+    const rt2 = await boot(new CountingStub(() => 'http://127.0.0.1:9', { registryReleased: true }), new FakeClock());
+    await waitFor(() => events('failure.digest').length > 0);
+    await sleep(200);
+    expect(events('failure.digest')).toHaveLength(1);
+    expect(events('failure.digest')[0]?.data).toMatchObject({ moduleId: STUB_MODULE_ID, failureCount: 1, affectedFavoritesCount: 1 });
+    await dispose(rt2);
+    const rt3 = await boot(new CountingStub(() => 'http://127.0.0.1:9', { registryReleased: true }), new FakeClock());
+    await sleep(300);
+    expect(events('failure.digest')).toHaveLength(1);
+    expect(appSetting('webhook.failureDigestWindows')).toBe('[]');
+    await dispose(rt3);
+  });
+});
+
+/** One app_settings value, read straight from the data dir's app.db. */
+function appSetting(key: string): string | undefined {
+  const db = new Database(path.join(dataDir, 'app.db'), { readonly: true });
+  try {
+    const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(key) as { value: string } | undefined;
+    return row?.value;
+  } finally {
+    db.close();
+  }
+}
+
+/** Live info that fails on demand (a dead site) once the favorite exists. */
+class FailingInfoStub extends CountingStub {
+  public failing = false;
+  /** Checks block until released (a hung site connection). */
+  public hang = false;
+  public readonly hung: Array<() => void> = [];
+
+  override createInfoService(options: EngineInfoOptions): ModuleInfoPort {
+    const inner = super.createInfoService(options);
+    return {
+      getInfo: async (moduleId: string, url: string): Promise<NormalizedInfo> => {
+        if (this.failing) {
+          throw new Error('HTTP 503 from the site');
+        }
+        if (this.hang) {
+          await new Promise<void>((resolve) => {
+            this.hung.push(resolve);
+          });
+        }
+        return inner.getInfo(moduleId, url);
+      },
+      dispose: (): Promise<void> => inner.dispose(),
+    };
+  }
+}

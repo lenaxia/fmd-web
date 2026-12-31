@@ -44,7 +44,7 @@
 import { createHmac } from 'node:crypto';
 import { z } from 'zod';
 import type { WebhookEnvelope, WebhookEventClass } from '@fmd/contract';
-import { WEBHOOK_SIGNATURE_HEADER, isProxyFailureText } from '@fmd/contract';
+import { WEBHOOK_SIGNATURE_HEADER, WebhookEventClassSchema, isProxyFailureText } from '@fmd/contract';
 import type { WebhookSettingsT } from '../api/schemas.js';
 import type { PlatformFetch } from '../engine/facade.js';
 
@@ -147,7 +147,7 @@ export const WEBHOOK_PARKED_SETTING = 'webhook.parked';
 
 /** [proxy-blame] One parked delivery as persisted (`webhook.parked` entries). */
 export const PersistedParkedEventSchema = z.object({
-  event: z.enum(['chapter.downloaded', 'chapter.new', 'favorites.digest', 'failure.digest', 'job.failed', 'webhook.test']),
+  event: WebhookEventClassSchema,
   data: z.unknown(),
   sentAt: z.number().int().nonnegative(),
 });
@@ -252,6 +252,9 @@ export function eventEnabled(settings: WebhookSettingsT, event: WebhookEventClas
       return settings.events.chapterNew;
     case 'job.failed':
       return settings.events.jobFailed;
+    case 'health.degraded':
+    case 'health.recovered':
+      return settings.events.health;
     case 'webhook.test':
       // Explicit user action — never toggle-gated (and never emitted
       // by the runtime either; only the test-send route reaches it).

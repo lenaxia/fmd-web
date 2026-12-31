@@ -1141,6 +1141,43 @@ describe('FavoriteScheduler — a DB error while listing favorites never stops t
     expect(errors).toHaveLength(2);
     scheduler.stop();
   });
+
+  it('story 72: onListFailed fires on EVERY failed pass with the streak length; onListed on every good pass', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const db = flakyDb('k');
+    const failed: number[] = [];
+    let listed = 0;
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => db.list(),
+      check: (): Promise<void> => Promise.resolve(),
+      onListFailed: ({ failedPasses }): void => {
+        failed.push(failedPasses);
+      },
+      onListed: (): void => {
+        listed += 1;
+        // a throwing alert seam never breaks the loop
+        throw new Error('webhook sink EPIPE');
+      },
+      clock,
+      intervalMs: 60 * 60_000,
+      jitterMs: 0,
+    });
+    db.down = true;
+    scheduler.start();
+    await settle();
+    await clock.advance(4 * LIST_RETRY_MS);
+    expect(failed).toEqual([1, 2, 3, 4, 5]);
+    expect(listed).toBe(0);
+    db.down = false;
+    await clock.advance(LIST_RETRY_MS);
+    expect(listed).toBeGreaterThanOrEqual(1);
+    expect(failed).toEqual([1, 2, 3, 4, 5]);
+    db.down = true;
+    scheduler.poke();
+    await settle();
+    expect(failed).toEqual([1, 2, 3, 4, 5, 1]);
+    scheduler.stop();
+  });
 });
 
 /**

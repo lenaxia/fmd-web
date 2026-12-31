@@ -102,7 +102,8 @@ import type {
   WebhookSettingsT,
 } from '../api/schemas.js';
 import { WebhookNotifier, proxiedWebhookPost, settingsParkedStore } from '../webhook/delivery.js';
-import { SiteFailureCoalescer } from '../webhook/digest.js';
+import { SiteFailureCoalescer, settingsFailureWindowStore } from '../webhook/digest.js';
+import { HealthAlerts, fileHealthEpisodeStore } from '../webhook/health.js';
 import { SweepAccumulator } from '../webhook/sweep.js';
 import { HeadlessNotices, settingsWindowStore } from '../webhook/headless.js';
 import { openQueueDb, ensureJobSchema } from '../jobs/queue/connection.js';
@@ -1472,6 +1473,20 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     onDigest: (entry): void => {
       webhookNotifier.emit('failure.digest', entry);
     },
+    // Story 72: an open window survives a restart like job.failed's —
+    // restored and re-armed for its remaining time, delivered once.
+    persist: settingsFailureWindowStore(libraryStore),
+  });
+  // Story 72: a stalled scheduler or an unreadable database reaches a
+  // webhook-only operator — one health.degraded + one health.recovered
+  // per episode. Open episodes live in a data-dir file, NOT in app.db:
+  // the database may be what failed, and the restart after its repair
+  // must still send the one health.recovered.
+  const healthAlerts = new HealthAlerts({
+    emit: (event, data): void => {
+      webhookNotifier.emit(event, data);
+    },
+    persist: fileHealthEpisodeStore(config.dataDir),
   });
   const sweepTally = new SweepAccumulator();
   // ── [headless-events] chapter.new + job.failed (story 23) ─────────
@@ -1710,6 +1725,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     list: (): readonly { mangaKey: string }[] =>
       favoritesEngine.listFavorites().filter((row): boolean => row.enabled !== false),
     check: async (favorite): Promise<void> => {
+      healthAlerts.checksRunning();
       sweepTally.begin();
       const result = await favoritesEngine.checkFavorite(favorite.mangaKey);
       // favorites.digest tally (webhook story): per-check outcomes
@@ -1747,6 +1763,15 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     onListRecovered: ({ failedPasses }): void => {
       log(`favorites: scheduler lists the favorites again after ${String(failedPasses)} failed pass(es)`);
     },
+    onListFailed: (info): void => {
+      healthAlerts.listFailed(info);
+    },
+    onListed: (): void => {
+      healthAlerts.listSucceeded();
+      if (favoritesScheduler.health().thresholdMs === undefined) {
+        healthAlerts.nothingScheduled();
+      }
+    },
     // Story 68: a stalled scheduler is never silent — one warning when
     // no scheduled check has started for 3 × the interval (+ jitter),
     // and the same state on GET /api/metrics (fmd_favorites_scheduler_*).
@@ -1756,9 +1781,11 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
         `favorites: warning: no scheduled check has run for ${String(Math.round((health.thresholdMs ?? 0) / 60_000))} min (${String(STALL_INTERVALS)} × the interval + jitter) — the favorites scheduler looks stalled` +
           (health.listFailures > 0 ? `; the last ${String(health.listFailures)} pass(es) could not list the favorites` : ''),
       );
+      healthAlerts.stalled(health);
     },
     onStallCleared: (): void => {
       log('favorites: scheduled checks are running again');
+      healthAlerts.checksRunning();
     },
     maxConcurrent: config.favoriteMaxConcurrent,
     intervalMs: favoritesSettingsSeed.intervalMinutes * 60_000,
@@ -2093,10 +2120,9 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     auth: authService,    dispose: async (): Promise<void> => {
       favoritesScheduler.stop();
       await favoritesScheduler.drain();
-      // Webhook story: pending windows stop WITHOUT emitting. The
-      // failure.digest ones are lossy by contract (the inbox stays the
-      // truth); open job.failed windows stay persisted and the next
-      // boot delivers them (operator dry run P2-1).
+      // Webhook story: pending windows stop WITHOUT emitting. Open
+      // job.failed (operator dry run P2-1) and failure.digest (story 72)
+      // windows stay persisted and the next boot delivers them.
       failureCoalescer.dispose();
       headlessNotices.dispose();
       webhookNotifier.dispose();
@@ -2307,6 +2333,7 @@ function coerceWebhook(row: Record<string, unknown>): WebhookSettingsT {
       ...(typeof events.failureDigest === 'boolean' ? { failureDigest: events.failureDigest } : {}),
       ...(typeof events.chapterNew === 'boolean' ? { chapterNew: events.chapterNew } : {}),
       ...(typeof events.jobFailed === 'boolean' ? { jobFailed: events.jobFailed } : {}),
+      ...(typeof events.health === 'boolean' ? { health: events.health } : {}),
     },
   };
 }

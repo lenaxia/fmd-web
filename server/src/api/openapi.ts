@@ -171,6 +171,24 @@ const WEBHOOKS: readonly WebhookDoc[] = [
       'sample of the failed jobs. The WS `notice` frame carries the same payload.',
   },
   {
+    event: 'health.degraded',
+    component: 'WebhookHealthDegraded',
+    summary: 'Scheduled favorites checks stopped (scheduler stalled or database unreadable)',
+    description:
+      'ONE delivery when an episode opens: `cause` = `scheduler_stalled` (no scheduled check has ' +
+      'started for 3 × the interval + jitter) or `db_unavailable` (3 scheduler passes in a row could ' +
+      'not read the favorites — retried every 60 s — including a database that fails from boot). ' +
+      'Never repeated while the episode lasts, also not after a restart inside it. Toggle: `events.health`.',
+  },
+  {
+    event: 'health.recovered',
+    component: 'WebhookHealthRecovered',
+    summary: 'Scheduled favorites checks run again',
+    description:
+      'ONE delivery when an open episode closes (the first pass that lists again; the next scheduled ' +
+      'check start), with the episode `since` and its `durationMs`. Toggle: `events.health`.',
+  },
+  {
     event: 'webhook.test',
     component: 'WebhookTest',
     summary: 'The test delivery',
@@ -588,7 +606,7 @@ const OPERATIONS: readonly RouteOperation[] = [
       '`""` makes deliveries unsigned; ' +
       'responses report only `webhook.secretSet`. ' +
       'A non-empty `secret` HMAC-SHA256-signs every delivery: X-FMD-Signature: sha256=<hex> over ' +
-      'the exact request body. `events` toggles the five runtime classes independently: ' +
+      'the exact request body. `events` toggles the runtime classes independently: ' +
       'chapter.downloaded (individual, per finalized chapter), chapter.new (ONE per favorites ' +
       'check that found new chapters, listing them), favorites.digest (ONE summary per ' +
       'completed SCHEDULED check sweep — a manual check-now or batch check answers with its own ' +
@@ -598,7 +616,10 @@ const OPERATIONS: readonly RouteOperation[] = [
       'job.failed (terminal download failures, per-SITE coalesced in the same 15-minute window, ' +
       'counted per `failureKinds` and per typed source `failureCauses`, each sample carrying its ' +
       '`failureCause` — `policy` = fmd-web\'s own outbound policy refused the hop; ' +
-      'each failure also writes one structured `job_failed` log line with the same `failureCause`). chapter.new and ' +
+      'each failure also writes one structured `job_failed` log line with the same `failureCause`); ' +
+      '`health` gates health.degraded + health.recovered (ONE pair per episode of a stalled favorites ' +
+      'scheduler or an unreadable database). Open failure.digest / job.failed windows and open health ' +
+      'episodes survive a restart (app_settings) and are delivered once. chapter.new and ' +
       'job.failed are also published on /ws as `notice` frames (not toggle-gated). Delivery is ' +
       'fire-and-forget with 2 retries then drop (logged) — advisory and lossy-tolerated; the ' +
       'inbox remains the source of truth. The one exception: a delivery whose every attempt failed on the ' +

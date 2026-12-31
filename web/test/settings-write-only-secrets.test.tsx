@@ -22,7 +22,7 @@ const STORED = {
     url: 'https://hooks.example/x',
     secretSet: true,
     secretState: 'set',
-    events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true },
+    events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true, health: true },
   },
 };
 

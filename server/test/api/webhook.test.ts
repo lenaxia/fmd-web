@@ -30,7 +30,7 @@ describe('webhook settings API', (): void => {
       url: '',
       secretSet: false,
       secretState: 'unset',
-      events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true },
+      events: { chapterDownloaded: true, favoritesDigest: true, failureDigest: true, chapterNew: true, jobFailed: true, health: true },
     });
   });
 
@@ -54,6 +54,7 @@ describe('webhook settings API', (): void => {
       failureDigest: false,
       chapterNew: true,
       jobFailed: true,
+      health: true,
     });
     const get = await h.app.inject({ method: 'GET', url: '/api/settings' });
     expect(((get.json() as { webhook: { url: string } }).webhook).url).toBe(WEBHOOK_URL);

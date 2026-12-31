@@ -78,6 +78,13 @@ export interface FavoriteSchedulerOptions {
   /** The first pass that read the favorites again after a streak. */
   readonly onListRecovered?: (info: { readonly failedPasses: number }) => void;
   /**
+   * EVERY failed pass (story 72's health alerts count the streak):
+   * `failedPasses` is the streak length including this pass.
+   */
+  readonly onListFailed?: (info: { readonly failedPasses: number; readonly error: unknown }) => void;
+  /** EVERY pass that listed the favorites (story 72: closes a database episode, also one restored after a restart). */
+  readonly onListed?: () => void;
+  /**
    * Stall watchdog: its LONGEST sleep (ms; absent/<= 0 = no watchdog).
    * It wakes at the stall deadline (or after this cap, whichever comes
    * first — so a shortened interval is picked up) and judges
@@ -424,9 +431,19 @@ export class FavoriteScheduler {
         // a log seam must never break the loop
       }
     }
+    try {
+      this.deps.onListFailed?.({ failedPasses: this.listFailures, error });
+    } catch {
+      // an alert seam must never break the loop
+    }
   }
 
   private listRecovered(): void {
+    try {
+      this.deps.onListed?.();
+    } catch {
+      // an alert seam must never break the loop
+    }
     if (this.listFailures === 0) {
       return;
     }
