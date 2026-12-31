@@ -267,7 +267,7 @@ the queue writes:
 ```sh
 B=/backups/2026-11-14; mkdir -p "$B"
 sqlite3 /app/data/app.db ".backup '$B/app.db'"
-for d in catalogs lua sync-state.json bootstrap-state.json secret.key library fts covers; do
+for d in catalogs lua sync-state.json bootstrap-state.json secret.key health-episodes.json library fts covers; do
   if [ -e "/app/data/$d" ]; then cp -a "/app/data/$d" "$B/"; fi   # fts/ etc. may not exist yet
 done
 # Here (live) NEVER copy -wal/-journal/-shm sidecars — a live sidecar is
@@ -958,9 +958,10 @@ inbox and triage routes).
   `health.degraded` / `health.recovered` (one pair per episode of a
   stalled favorites scheduler or an unreadable `app.db`, toggle
   `health`). Delivery is at-least-once with 2 retries, then dropped
-  (logged). Open `job.failed` and `failure.digest` windows and an open
-  health episode survive a restart (stored in app.db, delivered once
-  after boot). A delivery whose every
+  (logged). Open `job.failed` and `failure.digest` windows (stored in
+  app.db) and an open health episode (stored in the data-dir file
+  `health-episodes.json`, not in app.db) survive a restart; each is
+  delivered at most once after boot. A delivery whose every
   attempt failed on the global proxy is NOT dropped: it is held
   (`webhook_parked` log line) in app.db (`webhook.parked`, survives a
   restart) and redelivered on a backoff (30 s doubling to 15 min) once
@@ -1004,7 +1005,7 @@ inbox and triage routes).
 
 | Symptom | Meaning | First actions |
 |---|---|---|
-| `worker_stalled` failures (`fmd_job_failures_total{kind="worker_stalled"}`) | A Lua worker missed its event deadline twice (§4 watchdog) — non-HTTP hang in a module | Check `fmd_module_request_latency_seconds` for the module; re-run the chapter (resume markers make it cheap); if one module stalls repeatedly, flag it known-broken upstream and disable it (`PUT /api/modules/:id {enabled:false}`) |
+| `worker_stalled` failures (`fmd_job_failures_total{kind="worker_stalled"}`) | A Lua worker missed its event deadline twice (§4 watchdog) — non-HTTP hang in a module; or (since 0.7.0) the download-lane watchdog aborted a chapter run that reported no progress for `FMD_DOWNLOAD_STALL_TIMEOUT_MS` (default 10 min) and its retries were spent (see RELEASE-NOTES 1.0.0, Known issues: the 60 s module event deadline does not interrupt an event that is still running) | Check `fmd_module_request_latency_seconds` for the module; re-run the chapter (resume markers make it cheap); if one module stalls repeatedly, flag it known-broken upstream and disable it (`PUT /api/modules/:id {enabled:false}`) |
 | `engine_oom` failures / RSS near budget | Engine pool memory (§5.12: 2 GB default budget) | Watch `fmd_engine_pool_rss_bytes` + GC counters; reduce concurrent downloads (queue concurrency per lane); pack failures under memory pressure are retryable by design (D16) |
 | Pack failures (`fmd_job_failures_total{kind="pack"}`) | Packer hit its 512 MB per-job budget or disk full (D16) | Check disk headroom under `library/`; retry the job — packing restarts from persisted markers; persistent failures on one chapter → inspect the page set size |
 | Sync rate-limit (403/429 in sync logs, batch stalls) | GitHub rate budget exhausted (§6.1: 10 req/s, burst 50) | The batch stops CLEANLY — pending catalog ids stay in `data/sync/catalog-batch.json`; wait for the rate window, then `POST /api/sync/catalog/all` resumes from ETags (unchanged blobs skip). Never loop-retry inside the window |

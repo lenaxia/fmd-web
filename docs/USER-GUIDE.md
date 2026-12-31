@@ -36,7 +36,8 @@ The stack builds the image and serves the web app through its bundled Caddy
 proxy on `http://localhost:8080`, bound to 127.0.0.1 (this machine only; the
 app's own port 3000 is not published). LAN or internet access needs SSO: see
 [`docs/REVERSE-PROXY.md`](REVERSE-PROXY.md).
-Without Docker, the process twin is the same app on `http://localhost:3000`:
+Without Docker, the process twin is the same app on `http://localhost:3000`.
+It needs Node ≥ 22.19 (the image runs Node 24):
 
 ```sh
 npm install
@@ -61,9 +62,10 @@ by itself, even when the starter list changes — install new ones from
 Settings → Sites.
 A fresh install also sets MangaKatana's **Server preference** to
 **Server 2** (a normal setting under Settings → Sites → MangaKatana →
-**Configure**): the site's default Server 1 refuses image requests. A data
-dir upgraded from 0.5.x is switched to Server 2 once, on its first boot of
-the new version, unless you had already saved a Server preference there
+**Configure**): the site's default Server 1 refuses image requests. Any
+upgraded data dir in which no Server preference was ever saved (for
+example a 0.5.x one, or a 0.6.x/0.7.x one that started on 0.5.x) is
+switched to Server 2 once, on its first 1.0 boot
 (a saved choice is kept, and a later change is never undone). MangaKakalot
 and MangaNato chapter pages answer a Cloudflare challenge to datacenter
 IPs (seen from a cloud VM; a home connection is normally not challenged),

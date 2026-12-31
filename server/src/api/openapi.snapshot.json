@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "fmd-web API",
-    "version": "0.7.0",
+    "version": "1.0.0",
     "description": "fmd-web server API (DESIGN.md §10). Contract-based: every schema here is generated from the zod source of truth (server/src/api/schemas.ts); the committed snapshot (server/src/api/openapi.snapshot.json) fails CI on unintended drift. Errors use one typed envelope: { error: { code, message, details? } }. Every route sits behind the network guard (a reverse proxy is REQUIRED — docs/REVERSE-PROXY.md): a peer that is neither loopback nor in FMD_TRUSTED_PROXIES gets 403 `forbidden` (details.reason `untrusted_peer`), a Host / X-Forwarded-Host that is not FMD_PUBLIC_ORIGIN gets 421 `misdirected_request`, and a state-changing request whose Origin is not the app's own gets 403 `forbidden` (details.reason `cross_origin`). Scripts send no Origin header and are unaffected. GET/HEAD /healthz and /readyz are exempt."
   },
   "servers": [

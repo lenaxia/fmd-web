@@ -6,6 +6,317 @@ semver (0.x = pre-1.0 development line).
 
 ## [Unreleased]
 
+## [1.0.0] — 2026-12-31
+
+The first stable release. 0.5.0 made the pipe safe and correct when
+nobody is watching, 0.6.0 made it last (a portable data dir, headless
+alerts, outbound hardening), and 0.7.0 made the UI and API honest. 1.0.0
+closes the 1.0 readiness gaps on top of 0.7.0 (`v0.7.0..` → main
+`b127e0d`, PRs #43, #45, #47, #49, #51–#61, #63 and #64): a stopped favorites
+scheduler is retried, warned about and announced by webhook, the weekly
+site-liveness run finishes, the app is axe-clean on its pickers and
+toggles, MangaPill covers load, upgraded data dirs get MangaKatana's
+working image server, and a manual acceptance workflow runs the compose,
+SSO, upgrade, backup and soak checks on an image. The highlights since
+0.4.4, the upgrade steps from 0.4.x, 0.5.x, 0.6.x and 0.7.x, the
+supported deployment and the full known limitations are in
+`docs/RELEASE-NOTES.md` (1.0.0); this section has no Known issues
+group. The `ws` 8.23.4 fix for two high-rated denial-of-service
+advisories on `/ws` (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr) is
+listed under Fixed.
+
+### Added
+
+- **1.0 acceptance workflow (story 65, `tsk-lunar-radar-drills`)** —
+  `.github/workflows/acceptance.yml` (manual, `workflow_dispatch` with an
+  image tag or `build`, amd64) runs the docker legs of the 1.0 acceptance
+  battery: the README quickstart (compose up, `/healthz` version, exposure
+  checks, restart), the public overlay with every `FMD_AUTH` value against
+  a local SSO stub (deny without a session, allow with one, no
+  client-chosen forwarded host), upgrades from the published releases with
+  seeded data, a volume backup restored into a new project, and a
+  45-minute hands-off soak on the offline mock site (no duplicate or
+  repeated downloads across restarts, every webhook signed). The bundled
+  Caddyfile now drops client-sent `Remote-*`, `X-Authentik-*` and
+  `X-Auth-Request-*` headers before the SSO snippet, and the oauth2-proxy
+  recipe sets `OAUTH2_PROXY_WHITELIST_DOMAINS` (users land back on the page
+  they asked for after login).
+
+- **Webhook alerts for a stopped scheduler; check-failure alerts survive a
+  restart (story 72, `tsk-savvy-spiral-restricts`)** — A webhook-only
+  operator now hears when scheduled favorites checks stop. Two new event
+  classes, `health.degraded` and `health.recovered`, are sent once each per
+  episode: `cause: "db_unavailable"` when 3 scheduler passes in a row
+  (about 2 minutes) could not read the favorites from the database,
+  including reads that fail from the first pass after boot (if `app.db`
+  cannot be opened at all, the process exits at boot and sends no
+  webhook), and `cause:
+  "scheduler_stalled"` when favorites are scheduled but no scheduled check
+  has started for 3 × the interval (the 0.7.x stall warning). Nothing more
+  is sent while an episode lasts. An open episode is kept in the data-dir
+  file `health-episodes.json` (not in `app.db`, which may be what failed),
+  so a restart inside it is not announced twice and the restart after a
+  repair still sends the one `health.recovered`. The new `health` toggle (Settings → Webhook, "Scheduled
+  checks stopped or recovered") is on by default. A `failure.digest`
+  window that is still open at shutdown is now kept in `app.db` like
+  `job.failed`'s and delivered after the restart, at most once, instead of
+  being dropped (0.7.0 known issue).
+
+### Changed
+
+- **Changelog fragments: one file per change, assembled at release (story 60,
+  `tsk-wrinkled-beacon-snorts`)** — a change now adds its entry as
+  `changes/unreleased/<slug>.md` (front matter `type: added | changed | fixed
+  | security | known-issue`, then the text) instead of editing
+  `CHANGELOG.md`, so merging one PR no longer forces a CHANGELOG rebase and a
+  new CI run on every other open PR. Release prep runs `npm run
+  changelog:assemble -- --version X.Y.Z --date YYYY-MM-DD`, which moves the
+  fragments into a dated `## [X.Y.Z]` section grouped as Added, Changed,
+  Fixed, Security, Known issues, deletes them, and leaves `[Unreleased]`
+  empty. A second run changes nothing. The new `changelog` workflow fails a
+  PR that changes product code without a fragment (label or description
+  line `changelog: none` for docs/CI-only work) or that edits `CHANGELOG.md`
+  without bumping the `package.json` version. The GitHub Release body still
+  comes from the assembled section (`scripts/release/notes.ts`, unchanged).
+  See `CONTRIBUTING.md`.
+
+- **The 0.7.0 release notes list every PR, and the release examples name
+  `v0.7.0` (story 69, `tsk-vanilla-moonlight-sings`)** — the 0.7.0 section
+  of `docs/RELEASE-NOTES.md` now gives the full range up to the tagged
+  commit (`v0.6.0..528c1fd`, which adds PRs #44, #46, #48 and #50) and
+  includes the file-state badge contrast fix (story 62). The "pushing
+  `v*`" release examples in the README and the runbook use `v0.7.0`
+  instead of `v0.6.0`.
+
+### Fixed
+
+- **No axe violations on empty pickers and toggle lists (story 71,
+  `tsk-robust-engine-tasks`).** When the Transfer site picker had no
+  matching site, its "No site matches …" text sat inside the list that
+  screen readers treat as a listbox. axe flags that as
+  `aria-required-children` (critical). The empty message for every
+  search list, the command palette included, now renders after the list
+  in a polite live region, so screen readers also announce it. The
+  webhook event switches, the "Remove the stored secret" checkbox (in
+  Settings and in the first-run Notify step), the two Output renaming
+  toggles and the Import-from-FMD2 opt-ins are now 24 px targets and no
+  longer shrink on narrow phones. Before, they were 16 px (13 px for the
+  import opt-ins) on a 24 px pitch. That passed the WCAG 2.5.8 spacing
+  exception by exactly 0 px, so any sub-pixel layout change made it an
+  axe `target-size` violation (serious). On phones the import opt-ins and
+  the secret checkbox also get the 44 px touch row. Also fixed: the dialog
+  and sheet close button (×) was a 16 px target on desktop; it is now a
+  24 px button, with the icon still 16 px in the same place. The site
+  Configure option checkboxes and the site proxy override no longer
+  shrink to 13 px next to a long label on phones. An Inbox series title
+  no longer reaches under its "Download all" button. The mobile/a11y axe
+  run now includes WCAG 2.2 target-size, which axe leaves off by default. New mobile/a11y
+  fixtures check every case at 390, 360 and 1280 px in both themes. They
+  also check that any toggle smaller than 24 px anywhere in Settings
+  clears the spacing exception by at least 2 px. These were found by the
+  PR #39/#40 reviews and the 1.0 readiness audit (GAP-B).
+
+- **Upgraded data dirs get MangaKatana's working image server; anti-bot
+  blocked starter sites are reported, not warned (story 73,
+  `tsk-claret-toolbar-thirsts`)** — an upgraded data dir in which no
+  *Server preference* was ever saved (one that started on 0.5.x or
+  earlier, before the first-run seed existed) kept MangaKatana on the
+  module default Server 1, whose
+  image CDN answers 403, so every MangaKatana download failed until the
+  user changed it by hand. Its first boot on this version now stores
+  Server 2, the value a fresh install is seeded with, but only when no
+  value was ever saved for that option. A saved choice, Server 1 included,
+  is kept. The migration runs once per data dir (recorded in `app.db`
+  `modules.option-migrations`) and is logged. FMD2 has no such migration
+  because its modules.json saves every option, defaults included, so it
+  cannot tell a default from a choice. MangaKakalot and MangaNato chapter
+  pages answer a Cloudflare managed challenge to datacenter IPs. A plain
+  `curl` with a browser User-Agent from the same AWS address is challenged
+  the same way, and FMD2 stops at the same challenge unless FlareSolverr
+  is set up, so this is an environment limitation, not a product bug. It
+  is now listed as a known issue. The weekly site-liveness check counts a
+  site whose every attempt met an anti-bot challenge as **blocked**. A
+  blocked site shows in the report and the state file, is not a warning,
+  and never escalates to `failed`.
+
+- **`ws` 8.23.4: two denial-of-service advisories closed, and a flaky
+  Settings accessibility check made deterministic.** The server's WebSocket
+  library moves from 8.23.0 to 8.23.4, which fixes GHSA-rx28-c24h-x234
+  (memory exhaustion through retained buffers) and GHSA-w7p6-25gg-jppr (an
+  uncaught TypeError while parsing frames). Both are rated high and reach
+  every `/ws` connection. The same version also covers the copy jsdom uses
+  in the web tests. The moderate `glob`/`minimatch` advisories remain:
+  they come in through `archiver` (glob 10), and no patched glob 10
+  exists. Separately, the mobile/a11y axe check on the Import-from-FMD2
+  preview failed once on CI because axe ran while the `?section=import`
+  deep link was still smooth-scrolling (about 2,800 px). In that frame axe
+  reported the Output "replacement character" field (`#output-unicode-char`)
+  as partly hidden under the sticky section bar. The field itself is
+  64×36 px on desktop and 64×44 px on phones, and nothing changed in the app.
+  Every axe run in that spec now waits until the page stops scrolling. A new
+  check confirms the wait really outlasts the deep-link scroll. It fails if
+  the check goes back to a fixed 300 ms wait. Another new check measures
+  every text field, number box and select in Settings: each must be at
+  least 24 px at 1280 px and 44 px tall on phones, in both themes.
+
+- **v0.7.0 audit P3s (story 63)** — A chapter in the downloaded list that
+  this server never stored a file for (FMD2 history import, a transfer, a
+  queued chapter) no longer reads as a red `missing` on the manga page: it
+  keeps the downloaded row and reads **no file recorded** (FMD2 marks it
+  downloaded from the list alone), and `GET /api/library/title-files` gives
+  it the new state `ledger_only`; `missing` now only means a stored file is
+  gone. The manga page's error state has its h1 and tab title. A download
+  started from the manga page after a site transfer goes into the series'
+  existing folder instead of a new `<title> [<site id>]` one. A series that
+  0.7.0 already split keeps both folders, and new downloads go to the
+  original folder; no file is moved. To merge them, move the files into the
+  original folder and run Rescan, which now re-links a file moved between
+  two folders of the same series. Where both folders hold a file with the
+  same name, the other site's leftover entry is deleted by hand (runbook
+  § "Library: a series split into two folders"). docs/API.md
+  now covers `lastCheckFailure`, `options[].caption`, pre-dedup facet
+  counts and foreign-host chapter links, and the webhook route says
+  proxy-failed deliveries are parked.
+
+- **Fixed: MangaPill covers load; focus and other P3 follow-ups (story 61,
+  `tsk-basic-column-pricks`)** — `/api/cover` now also serves a cover url
+  that the site's module itself returned, from any manga info read since
+  the start or stored on a favorite. Before, it only fetched covers from
+  the module's own domain and a short list of image CDNs, so MangaPill
+  (covers on `cdn.readdetectiveconan.com`) showed "No cover" everywhere.
+  The url must match exactly, apart from rotating `token`/`ttl` params;
+  other urls on that host are still refused, so the proxy is still not
+  open, and `FMD_HTTP_ALLOW_HOSTS` and the private-address guard still
+  apply. FMD2 also loads whatever cover url the module returned
+  (`uGetMangaInfosThread.pas:143-147`). Smaller fixes:
+  - After **Add by URL → Preview**, focus moves to the preview's title,
+    so Tab reaches Follow. A failed preview returns focus to the field.
+    Before, focus fell to the page.
+  - Leaving a favorite's inline Rename (Esc, Cancel or Save) puts focus
+    back on its actions button.
+  - The Attention nav badge is announced as "N need attention", because it
+    counts failing favorite checks as well as failed downloads.
+  - AVIF detection reads `ftyp` boxes with a size of 0 (to the end of the
+    file) or 1 (64-bit size).
+  - `package.json` `engines.node` is now `>=22.19.0`, the floor the
+    runtime dependencies declare (undici 8 needs 22.19; it said `>=20.10`).
+    The Docker image runs Node 24 and is not affected.
+  - Docs: WebSocket frames may gain fields and new frame types, so clients
+    ignore what they do not know (as the webhook payloads already said).
+    The runbook's IPv6 sidecar firewall gets the host-resolver exception
+    the IPv4 block has, and a note to list a GUA resolver inside `LAN6` in
+    `DNS6`.
+  - Tests: the forbidden-fill contrast scan also catches near-solid fills
+    (`bg-success/90`) and CSS files. The HTTP drain tests no longer use
+    wall-clock upper bounds. The runbook log-quote check reads every
+    fragment.
+
+- **Scheduler watchdog and interval fixes (story 75,
+  `tsk-worldly-sturgeon-leaves`).** If the database is down from the
+  moment the app starts, the favorites scheduler is now reported as
+  stalled after 3 × the default check interval, in the log and as
+  `fmd_favorites_scheduler_stalled` on `GET /api/metrics`. Before, it
+  only learned the interval from a listing that worked, so it never
+  counted as stalled. When checks start again, the "scheduled checks are
+  running again" line is logged by the pass that runs them. Before, it
+  could come up to 15 min late. An `FMD_FAVORITE_INTERVAL_MS` below one
+  minute is now clamped to 1 min, with a warning at startup. Before, a
+  value under 30 s rounded to 0 minutes, which silently turned scheduled
+  checks off. If the download lane's registry readiness check throws, it
+  is logged once per run of failures instead of not at all.
+  When an upgrade keeps a saved MangaKatana Server setting other than
+  Server 2, the startup log now says to switch it to Server 2 by hand if
+  downloads fail.
+
+- **Favorites scheduler resilience (story 68, `tsk-shaded-vocalist-mines`)** —
+  If the database failed while the favorites scheduler was reading the
+  favorites list, scheduled checks stopped until a restart, without any
+  message: the same silent stall as the early-timer bug fixed in 0.7.0,
+  reached another way. Now a failed read is retried every 60 s and logged
+  once for the whole outage, with one more line when reads work again. The
+  check at startup and a changed check interval are retried the same way.
+  A new warning appears when favorites exist but no scheduled check has
+  started for 3 × the check interval, and `GET /api/metrics` shows the
+  same state (`fmd_favorites_scheduler_stalled`,
+  `fmd_favorites_scheduler_last_check_timestamp_seconds`,
+  `fmd_favorites_scheduler_list_failures`). The same review fixed three
+  smaller cases of an error stopping a background loop: a webhook waiting
+  for the proxy is no longer lost when the settings read fails, the
+  download queue no longer stays stuck waiting for the module registry
+  when its readiness check or its log line fails, and a download worker
+  no longer stops when writing its log line fails.
+
+- **The "preferred site" star is a full-size target on every site-picker
+  row (story 76, `tsk-tidal-sunrise-plumbs`).** On a 390 px phone, a row
+  whose catalog is not installed fitted its name and the Install button
+  on one line and pushed the star onto a line of its own, where it was a
+  44 × 16 px target (axe `target-size`, serious, in both themes; seen on
+  real sites such as ARESManga and Azora Manga). The Install button and
+  the star now wrap together, and the star is always at least 44 px
+  tall, at 390, 360 and 1280 px. The same rows in the first-run site
+  list get the fix too; the search site filter and the Transfer site
+  picker have no star and were already fine. The mobile/a11y tests now
+  include catalog-required rows with long names, in a short and in a
+  virtualized (over 100 sites) list, scroll each star on screen, measure
+  it and run axe with it in view; the touch-target audit covers the
+  picker with those rows. Found by the v1.0.0-rc1 pre-tag audit (GAP 1).
+
+- **The weekly site-liveness run finishes (story 70,
+  `tsk-arctic-wagon-seizes`)** — every scheduled run had failed. The early
+  ones never got past the build. The latest (2026-12-28) died after 73 min
+  with `JavaScript heap out of memory` (exit 134): MangaDex's directory
+  listing ignores the page index and walks the whole catalog, and the
+  harness ran it on its own main thread, where nothing could stop it. Each
+  site's directory sample now runs in its own process, capped at 120 s and
+  a 1 GB heap, so a hung or runaway module is that site's `skipped` week
+  with the reason. Each site gets at most 10 min of series attempts, no new
+  site starts after 240 min, and the state files are written after every
+  site, so a run that ends early still keeps what it checked. The harness
+  and the listing child now also set the V8 wasm flag from story 40, which
+  they never loaded. The workflow uploads the report (and a node report on
+  a fatal V8 error) on every run, and commits the state back only on
+  `main`. See docs/runbook.md "Weekly site-liveness run".
+
+- **The '/' search shortcut is no longer lost while the page starts (story
+  74, `tsk-mild-rift-hauls`)** — the '/' and Cmd/Ctrl+K listener was attached
+  in a React effect that runs only after the app's first render, so a key
+  pressed as soon as the page loaded could be dropped and the page stayed
+  where it was (seen once in about 60 CI runs as a failure of
+  `search-home.spec.ts`). The listener is now installed when the app's
+  script starts, before the first render: a '/' pressed at that point still
+  opens the search home with the input focused, and a Cmd/Ctrl+K is held
+  until the shell can open the palette. '/' typed inside a text field, and
+  '/' while the palette is open, are still left alone. The shell now sets
+  `data-app-ready` on `<html>` once it is mounted; the search-home e2e spec
+  waits for it instead of racing the first render, and a new stress test
+  presses '/' on 15 fresh page loads the moment the document is
+  interactive (it fails on the old code within 1–2 loads).
+
+- **The acceptance soak counts scheduled favorites checks only (story 75,
+  `tsk-worldly-sturgeon-leaves`).** The soak's minimum number of
+  `favorites.digest` webhooks used to count the startup check after each
+  restart too, so two restarts let a run with too few scheduled checks
+  pass. The minimum now counts scheduled checks only. The startup check
+  after each restart is still asserted on its own.
+
+- **The "preferred site" star is visible in the light theme (story 67,
+  `tsk-fierce-border-verifies`)** — the filled star that marks a
+  preferred site in the site picker and the first-run site list was
+  amber-500 and measured 2.05:1 on the light page (1.88:1 on a hovered
+  row), below the 3:1 that WCAG 1.4.11 asks of a state indicator. It now
+  uses a new `--preferred` theme token: a darker amber in the light
+  theme (4.42:1 or more, hovered included) and the same amber as before
+  in the dark theme (7.79:1 or more). The token-contrast test now checks
+  state icons at 3:1 on every surface in both themes, and the
+  mobile/a11y fixtures measure the pressed star in the browser, at rest
+  and hovered, at 390, 360 and 1280 px. Also from the v0.7.0 reviews:
+  the README and `docker/compose.yml` image pins name `v0.7.0`; the
+  REVERSE-PROXY nginx note says when `$host:$server_port` is right and
+  when it is not (behind a TLS edge on another port); and the SSO recipe
+  test rejects `$http_host` anywhere in the SSO nginx blocks, sign-in
+  redirects included. Found by the v0.7.0 pre-tag audit (GAP 11 and
+  GAP 8) and the PR #48 review.
+
 ## [0.7.0] — 2026-12-30
 
 "Honest UI & API": the desktop, mobile/accessibility, API and operator

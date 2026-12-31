@@ -1,6 +1,6 @@
 {
   "name": "@fmd/contract",
-  "version": "0.7.0",
+  "version": "1.0.0",
   "private": true,
   "license": "GPL-2.0-only",
   "type": "module",

@@ -607,8 +607,10 @@ Event classes (the `event` field every envelope carries):
   however long it lasts. `data.cause` is:
   - `db_unavailable` — 3 scheduler passes in a row (≈ 2 min; the
     scheduler retries every 60 s) could not read the favorites from
-    `app.db`, including a database that fails from boot. Recovered on
-    the first pass that reads them again.
+    `app.db`, including reads that fail from the first pass after boot.
+    Recovered on the first pass that reads them again. If `app.db`
+    cannot be opened at all, the process exits at boot and sends no
+    webhook: watch the container's restarts instead.
   - `scheduler_stalled` — favorites are scheduled but no scheduled check
     has started for 3 × the shortest interval + the jitter (the same
     condition as `fmd_favorites_scheduler_stalled` and the `… looks

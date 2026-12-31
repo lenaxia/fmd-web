@@ -1,35 +1,515 @@
 # Release notes — fmd-web
 
-## Unreleased
+## 1.0.0 — 2026-12-31
+
+**Released:** 2026-12-31 · **Tag:** `v1.0.0` (annotated, after
+`v1.0.0-rc1` and the pre-tag audit) · **Commits:** `v0.7.0..` → main
+`b127e0d` (PRs #43, #45, #47, #49, #51–#61, #63 and #64) → the
+release-prep commit (story 33)
+
+The first stable release. In December 2026 fmd-web went from 0.4.4, an
+app that was open to its whole LAN, to a self-hosted FMD2 you can follow
+a series with and walk away from:
+
+- **0.5.0** made the pipe safe and correct when nobody is watching: a
+  required reverse proxy, write-only secrets, fail-closed outbound
+  traffic, and 17 correctness fixes found by six TLA+ models.
+- **0.6.0** made it last: a portable data dir, webhook alerts for new
+  chapters and failed downloads, and every outbound path through the
+  proxy and the allow-list.
+- **0.7.0** made the UI and API honest: real failure causes, durable
+  alerts, a search walk that ends, secrets sealed at rest, and XPath
+  parity with FMD2.
+- **1.0.0** closes the gaps the 1.0 readiness audit found on top of 0.7.0
+  (below).
+
+"1.0" has a fixed meaning here: safe in the documented deployment,
+hands-off correct across restarts, durable settings and a data dir you
+can copy as a backup, failures reported truthfully (also without the
+UI), site health checked every week, and CI gates that do not hide
+flakes. Per-fix detail is in `CHANGELOG.md` `[1.0.0]` (since 0.7.0) and
+in the sections below for each earlier release.
+
+### Highlights, 0.4.4 → 1.0.0
+
+- **Safe by construction (0.5.0).** The app accepts connections only from
+  loopback and `FMD_TRUSTED_PROXIES`, checks the `Host` against
+  `FMD_PUBLIC_ORIGIN`, refuses cross-site writes and WebSockets, cannot
+  be framed, and never returns a stored secret. The repo compose puts
+  Caddy in front on `127.0.0.1:8080`, and LAN or internet exposure goes
+  through an overlay that requires single sign-on.
+- **Outbound fails closed (0.5.0, 0.6.0).** Every site request, module
+  and catalog sync, FlareSolverr solve and webhook delivery goes through
+  the global proxy and the allow-list. A dead proxy fails the request
+  instead of going direct, and a hostname whose DNS answer is a private
+  address is refused.
+- **Follow and walk away (0.5.0–1.0.0).** A new favorite seeds its
+  current chapters as known, every check reports exactly the new
+  chapters once, a crash never downloads a chapter twice, a hung
+  download is aborted by a watchdog, and the scheduler can no longer
+  stop silently (0.7.0 and 1.0.0).
+- **Your data dir is the backup (0.6.0).** Library paths are stored
+  relative to the data dir, so a cold copy boots at any path or host and
+  serves every file.
+- **Alerts without opening the UI (0.6.0–1.0.0).** Webhook events for new
+  chapters, failed downloads (grouped per site), check failures, the
+  favorites digest and, new in 1.0.0, a stopped scheduler. Open alert
+  windows survive a restart. `GET /api/metrics` exposes the same state
+  to Prometheus.
+- **Truthful failures (0.6.0, 0.7.0).** Typed failure causes on jobs and
+  webhooks, the failing hop in download errors, "proxy unreachable"
+  instead of "every site down", and check failures in Attention with a
+  Retry.
+- **Secrets sealed at rest (0.7.0).** Proxy passwords, site cookies and
+  the webhook secret are AES-256-GCM sealed in `app.db`, as module
+  accounts already were.
+- **FMD2 parity (0.5.0–0.7.0).** The same Lua modules and FMD2-DB
+  catalogs, unchanged: `MaxConnectionLimit`, module options, liberal
+  `json()`, XPath collation and attribute order as in FMD2. The corpus
+  gate stays at 915/915 against the FPC oracle.
+- **A UI for people and an API for scripts (0.6.0, 0.7.0).** One
+  vocabulary (Follow, Download, Adult), an Inbox grouped by series, WCAG
+  AA contrast and no serious or critical axe violation in the
+  mobile/accessibility suite (390, 360 and 1280 px, both themes), a
+  served OpenAPI document, pagination that runs to the end and typed 4xx
+  errors.
+- **Honest gates.** Every PR runs the full 14-gate battery on amd64
+  (visual included) and builds the image and the compose stack. The x64
+  V8 crash is mitigated, not retried away.
+
+### New in 1.0.0 (since 0.7.0)
+
+- **The favorites scheduler cannot stop silently any more (story 68,
+  story 72).** A database error while the scheduler reads the favorites
+  list is retried every 60 s and logged once per outage. A warning, a
+  metric (`fmd_favorites_scheduler_stalled` and two more) and a new
+  webhook pair, `health.degraded` / `health.recovered` (`cause`
+  `scheduler_stalled` or `db_unavailable`), report a scheduler that ran
+  no check for 3 × the check interval. An open `failure.digest` window
+  is kept across a restart, like `job.failed`'s.
+- **Site health is checked every week again (story 70).** The weekly
+  site-liveness run had never finished; it died of a heap overflow in
+  MangaDex's catalog listing. Each site's listing now runs in its own
+  bounded process. The proof dispatch checked all 454 sites in 66 min
+  (34 ok, 82 warn, 0 failed, 338 skipped with a reason). A site whose
+  every attempt met an anti-bot challenge is reported as **blocked**
+  (story 73).
+- **MangaKatana works on upgraded data dirs (story 73).** A data dir that
+  never saved MangaKatana's *Server preference* is moved once to
+  Server 2, the server that serves images; a saved choice is kept.
+- **Security: `ws` 8.23.4 (PR #60).** The WebSocket library behind
+  `/ws` fixes two high-rated denial-of-service advisories
+  (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr). The moderate
+  `glob`/`minimatch` advisories via `archiver` remain (no patched glob
+  10 exists).
+- **MangaPill covers load (story 61).** `/api/cover` also fetches a cover
+  url that the module itself returned, from any host.
+- **Accessibility (stories 67, 71, 76).** No axe violations on empty
+  pickers or in the command palette, 24 px toggles everywhere in Settings
+  and the first run, and a "preferred site" star that reaches 3:1 in the
+  light theme and stays a full-size target (at least 44 px tall) on every
+  site-picker row.
+- **Library (story 63).** A chapter in the downloaded list that this
+  server never stored a file for (FMD2 history, a transfer) reads **no
+  file recorded** instead of a red `missing`, and a download after a site
+  transfer goes into the series' existing folder.
+- **The '/' search shortcut works from the first moment (story 74).**
+- **Acceptance workflow (story 65).** `.github/workflows/acceptance.yml`
+  runs the README quickstart, the SSO overlay for every `FMD_AUTH` value,
+  upgrades from published images, a volume backup and restore, and a
+  45-minute hands-off soak against an image. The bundled Caddyfile drops
+  client-sent SSO identity headers.
+- **Contributors: changelog fragments (story 60).** A change adds
+  `changes/unreleased/<slug>.md` instead of editing `CHANGELOG.md`
+  (`CONTRIBUTING.md`).
+
+### Supported deployment
+
+- **The published image** `ghcr.io/lenaxia/fmd-web:v1.0.0` (also
+  `:v1.0` and `:latest`), **linux/amd64**, run with the repo's
+  `docker/compose.yml` or the README's two-container `docker run` form:
+  the app port unpublished, Caddy in front on `127.0.0.1:8080`,
+  `stop_grace_period: 30s` (`--stop-timeout 30`), `--init`, a volume at
+  `/app/data`.
+- **LAN or internet:** only through `docker/compose.public.yml` (a DNS
+  name with automatic TLS, `FMD_PUBLIC_ORIGIN` and `FMD_AUTH` =
+  `authelia`, `authentik` or `oauth2-proxy`; Docker Compose ≥ 2.24.4),
+  or behind your own proxy with SSO in front, `FMD_TRUSTED_PROXIES` and
+  `FMD_PUBLIC_ORIGIN` set (`docs/REVERSE-PROXY.md`). fmd-web has no login
+  of its own: an exposed proxy without SSO hands the instance to anyone
+  who reaches it.
+- **Set in production:** `FMD_WEB_SECRET` (seals module accounts and
+  settings secrets; without it the key lives in `<dataDir>/secret.key`),
+  and `FMD_HTTP_ALLOW_HOSTS` (the image and compose default `*`: any
+  public host).
+- **Backups:** a cold copy of the whole data dir after the app has
+  exited, or the live-backup loop in `docs/runbook.md`. Keep `secret.key`
+  with `app.db`, and the environment with both.
+- **Also works, not the supported path:** the process twin from a
+  checkout (Node ≥ 22.19, the image uses Node 24; `npm run build && npm
+  run build -w @fmd/web`), arm64 builds from source (no published arm64
+  image; the visual baselines are amd64-only), and the FlareSolverr
+  sidecar (`--profile browser`, for Cloudflare-challenged sites).
+  `FMD_ALLOW_DIRECT=1` is for throwaway tests only.
+
+### Upgrading to 1.0.0
+
+**First, from any version: stop the app, wait for it to exit, and take a
+cold copy of the whole data dir** (`cp -a`: `app.db` with its `-wal`,
+`secret.key`, `health-episodes.json`, everything). **That copy is your
+rollback.** The upgrade is one-way from 0.5.x and 0.6.x (see below), and
+1.0.0 adds no downgrade path.
+
+**How:** pull the new image and recreate the container (`docker compose
+pull && docker compose up -d`). `:latest` moves to 1.0.0 and `:v1.0` is
+the new minor alias; there is **no `:v1` tag**, so pin `:v1.0.0` or
+`:v1.0`. Process twin: Node ≥ 22.19 now, and run both builds after the
+pull (`npm run build && npm run build -w @fmd/web`).
+
+You can upgrade straight to 1.0.0. The one-time steps are boot steps
+that look for the old state, not version gates, so an older data dir
+gets every step it is missing on its first 1.0.0 boot. How much of this
+is tested:
+- **0.6.x → 1.0 code:** end to end in the acceptance workflow's
+  `upgrade` job (run 52819537083: the published v0.6.0 image with seeded
+  settings, webhook and secret, a favorite, a finished download and a
+  proxy password, upgraded to an image built from main `c0537d8` plus
+  PR #49): additive-only state, no refetch, no plaintext secret left,
+  the old secret still signs. The release-candidate run repeats it from
+  v0.6.0 and v0.7.0 against the `v1.0.0-rc1` image.
+- **0.5.x → 0.6.0 → 0.7.0:** end to end in the 1.0 acceptance dry run.
+- **0.4.x → 1.0.0:** a real 0.4.4 `app.db` boots on 1.0.0 and its
+  favorites are seeded (`server/test/runtime/favorites-upgrade-seed.test.ts`,
+  and a 1.0.0 boot on that db in the release check). **A whole 0.4.x or
+  0.5.x data dir straight to 1.0.0 has not been run end to end**; with a
+  large library, keep the cold copy until a rescan comes back clean.
+
+Read the steps for your version **and every newer one**: 0.4.x users
+read all four parts.
+
+#### From 0.7.x
+
+Nothing is required. You may notice:
+
+1. **Webhook: a new event class, on by default (story 72).** A
+   configured webhook starts receiving `health.degraded` and
+   `health.recovered` right after the upgrade: a stored webhook config
+   without the new `health` switch reads it as on. One pair per episode,
+   `cause` `scheduler_stalled` (no scheduled check for 3 × the interval)
+   or `db_unavailable` (3 scheduler passes in a row could not read the
+   favorites). A receiver that switches strictly on `event` must ignore
+   events and keys it does not know; to turn them off, untick
+   "Scheduled checks stopped or recovered" in Settings → Webhook or send
+   `"events": {"health": false, …}` with `PUT /api/settings/webhook`.
+   The open episode is kept in a new data-dir file,
+   `health-episodes.json`; back it up with the rest of the dir.
+2. **`failure.digest` survives a restart (story 72).** An open window is
+   stored in `app.db` (`webhook.failureDigestWindows`) and sent after the
+   restart, at most once, instead of being dropped.
+3. **MangaKatana's server preference (story 73).** On any upgraded data
+   dir (from 0.4.x to 0.7.x) where no *Server preference* was ever
+   saved, the first boot stores Server 2 (log line `settings: migration
+   mangakatana-svrpref-server2 …`, recorded once in `app.db`
+   `modules.option-migrations`). A saved choice, Server 1 included,
+   stays; the startup log then says to switch it to Server 2 by hand if
+   MangaKatana downloads fail (story 75). A fresh 1.0 install, which is
+   seeded with Server 2 at its first run, logs `settings: migration
+   mangakatana-svrpref-server2 — … already stored (1); kept` once at its
+   second boot: harmless, nothing changes.
+4. **Library file states (story 63).** `GET /api/library/title-files`
+   gains the state `ledger_only` (a chapter in the downloaded list with
+   no file this server stored); `missing` now always means a stored file
+   is gone. A client that switches exhaustively on the state must handle
+   it. A series that 0.7.0 split into `<title>` and `<title> [<site id>]`
+   after a site transfer keeps both folders; new downloads go to the
+   first. To merge them, follow `docs/runbook.md` "Library: a series
+   split into two folders".
+5. **SSO through the bundled Caddy (story 65).** `docker/Caddyfile` now
+   drops client-sent `Remote-*`, `X-Authentik-*` and `X-Auth-Request-*`
+   headers before the SSO snippet. Pull the new `docker/` files with the
+   image. With your own Caddy, add the same three `request_header` lines
+   before `forward_auth`. With oauth2-proxy, set
+   `OAUTH2_PROXY_WHITELIST_DOMAINS=<your host>` so users land back on
+   the page they asked for after login (`docs/REVERSE-PROXY.md`).
+6. **Process mode only: Node ≥ 22.19.** `engines.node` is now
+   `>=22.19.0` (was `>=20.10`; undici 8 needs 22.19). npm only warns on
+   an older Node, so upgrade Node first. The image runs Node 24 and is
+   not affected.
+7. **`FMD_FAVORITE_INTERVAL_MS` below one minute (story 75).** It is now
+   clamped to 1 min with a startup warning. Before, a value under 30 s
+   rounded to 0 minutes and silently turned scheduled checks off. A value
+   saved in Settings → Favorites checks still wins over the variable.
+8. **Prometheus:** new series `fmd_favorites_scheduler_stalled`,
+   `fmd_favorites_scheduler_last_check_timestamp_seconds` and
+   `fmd_favorites_scheduler_list_failures`; alert on
+   `fmd_favorites_scheduler_stalled == 1`. It also turns to 1 when the
+   database fails from the moment the app starts (story 75).
+
+#### From 0.6.x
+
+Do the 0.7.x part above, and first:
+
+1. **Secrets are sealed at the first boot.** Proxy passwords, per-site
+   cookie strings and the webhook signing secret are sealed in place
+   (`enc1.…` values) with `FMD_WEB_SECRET`, or with a new
+   `<dataDir>/secret.key` when it is unset, and the old plaintext is
+   scrubbed from `app.db` and its WAL. **Back up `secret.key` with
+   `app.db`.** Backups taken before the upgrade still hold the plaintext:
+   delete or re-encrypt them, or rotate the proxy password and webhook
+   secret. **0.6.x cannot use a sealed data dir** (it reads `enc1.…` as
+   the password): roll back with the cold copy. Details: the 0.7.0
+   "Upgrading from 0.6.0" note 1 below.
+2. **Scheduled checks keep running.** 0.6.x could stop checking
+   favorites for good, without a log line, when a wake timer fired 1 ms
+   early (about 1 in 10 long timers; story 66, fixed in 0.7.0). If your
+   checks had stopped, the first 1.0.0 check of each favorite reports
+   everything published since its last check as new: expect a larger
+   first digest and, with auto-download on, those downloads. To watch
+   for a stall from now on, see 0.7.x notes 1 and 8.
+3. **Authentik SSO recipe (security, story 64).** If you use
+   `FMD_AUTH=authentik` or copied any SSO snippet, take the new
+   `docker/caddy-auth/` or follow the 0.7.0 "Security" upgrade note
+   below: the 0.6.0 Authentik snippet let a LAN client pick another
+   Authentik application by `X-Forwarded-Host` and skip sign-in.
+4. **Scripts:** `GET /api/favorites` gains `unseenCount` (what the badge
+   counts); a search cursor saved by 0.6.x is a typed `400` (start the
+   search again), and an expired one is `409` `restart_search`. XPath
+   now compares strings like FMD2, so a module can return more or
+   different chapters or pages than on 0.6.x. AVIF pages are saved again,
+   and PDF refuses them. The rest is in the 0.7.0 section below.
+
+#### From 0.5.x
+
+Do the 0.6.x and 0.7.x parts above, and first:
+
+1. **One-way data-dir migration.** The first boot converts the absolute
+   library paths 0.5.x recorded into paths relative to
+   `<dataDir>/library` (log line `library_path_migration`). Nothing on
+   disk moves. **0.5.x cannot read a converted dir**: roll back with the
+   cold copy, put back at the path 0.5.x ran at (`docs/runbook.md`,
+   "Upgrading a v0.5 data dir — ONE-WAY").
+2. **Stop grace 30 s.** Add `stop_grace_period: 30s` to your own compose
+   file, `--stop-timeout 30` to `docker run`, or
+   `terminationGracePeriodSeconds: 30` in Kubernetes.
+3. **Webhook:** `chapter.new` and `job.failed` (and, from 1.0.0,
+   `health.*`) start right away on a configured webhook, deliveries now
+   go through the global proxy, and a LAN receiver must be reachable
+   from that proxy.
+4. **Outbound:** with `FMD_HTTP_ALLOW_HOSTS=*`, a hostname that resolves
+   to a private address is refused; name a LAN site exactly in the
+   allow-list. FlareSolverr's port is no longer published.
+5. **Starter catalogs:** an upgraded dir is recorded as bootstrapped and
+   gets no new starter catalog; install MangaKakalot or MangaNato from
+   Settings → Sites if you want them. MangaKatana is moved to Server 2
+   unless you saved a choice (0.7.x note 3).
+6. **Process mode:** `web/dist-web` is no longer in the repository; run
+   `npm run build && npm run build -w @fmd/web` after every pull.
+7. API changes for scripts (truthful ids, pagination to the end, 400
+   instead of 500 for bad requests, typed sync failures, `failureCause`,
+   the `blocked` availability): the 0.6.0 section below.
+
+#### From 0.4.x
+
+Do the 0.5.x, 0.6.x and 0.7.x parts above, and first move the app behind
+a reverse proxy. **This is the one step that breaks a 0.4.x setup:**
+0.4.x published port 3000 to every interface; 1.0.0 answers other peers
+with `403 untrusted_peer`. Pick one shape (`docs/REVERSE-PROXY.md`):
+
+1. **Repo compose, this machine only.** Replace your compose file with
+   the 1.0.0 `docker/compose.yml` (or the README install form), keep the
+   data volume, and `docker compose up -d`. Caddy now listens on
+   **`127.0.0.1:8080`** and the app port is not published: move
+   bookmarks, uptime checks and scripts from `host:3000` to
+   `http://localhost:8080`. The API token stays the same.
+2. **LAN or internet.** Add `-f docker/compose.public.yml` and set
+   `FMD_SITE_ADDRESS` (a DNS name gets automatic TLS),
+   `FMD_PUBLIC_ORIGIN` (the URL people type) and `FMD_AUTH`
+   (`authelia`, `authentik` or `oauth2-proxy`). The overlay refuses to
+   start without all three, and `FMD_AUTH=none` answers 403.
+3. **Your own proxy (Traefik, nginx, Caddy, an ingress).** Stop
+   publishing the app port, set `FMD_TRUSTED_PROXIES` to the proxy's
+   address, CIDR or container name, and set `FMD_PUBLIC_ORIGIN` (the app
+   exits at boot, code 2, without it). A host proxy in front of
+   `-p 127.0.0.1:3000:3000` connects from the bridge gateway (usually
+   `172.17.0.1`), not from 127.0.0.1. Pass the original `Host` (or
+   overwrite `X-Forwarded-Host` from `$host`, never from `$http_host`),
+   support WebSocket upgrades on `/ws`, and allow 100 MB uploads.
+4. **Check:** the UI loads through the proxy; `curl
+   http://<host>:3000/` from another machine gets no answer, or a 403;
+   `/healthz` reads `1.0.0`. A `421 misdirected_request` means
+   `FMD_PUBLIC_ORIGIN` does not match the URL; `403 cross_origin` means a
+   browser on another origin.
+
+Then, also from 0.4.x:
+
+5. **No iframes.** Every response carries `X-Frame-Options: DENY` and
+   `frame-ancestors 'none'`; dashboard iframe tiles show a blank panel.
+   Use a link tile.
+6. **Secrets are write-only** in the API (`passSet`, `secretSet`, and
+   from 0.7.0 `passState` / `secretState`).
+7. **Favorites from 0.4.x are seeded once.** 0.4.x stored no known
+   chapters for a new favorite. The first check after the upgrade stores
+   the site's current list as known and reports 0 new, instead of the
+   whole backlog. Download an older backlog from the series page. This
+   is checked on a real 0.4.4 `app.db`
+   (`server/test/runtime/favorites-upgrade-seed.test.ts`).
+8. **Check these settings:** `FMD_HTTP_ALLOW_HOSTS` defaults to `*` in the
+   image and compose (set a list to keep egress narrow); a favorite with
+   an absolute save-to fails its downloads until you make the path
+   relative to the library root; settings an earlier version lost on
+   restart must be set once more. The full 0.4.x list is in the 0.5.0
+   section below.
 
 ### Known issues
 
-- **Starter sites MangaKakalot and MangaNato are challenged from
-  datacenter IPs (medium; environment, not a product bug).** Their
-  manga and chapter pages answer a Cloudflare managed challenge (HTTP
-  403, `cf-mitigated: challenge`) to datacenter networks, so a download
-  fails with the `antibot` cause ("Anti-bot" in Attention). The same
-  network gets the home page and the chapter-list JSON API with 200, and
-  a plain `curl` with a desktop Chrome User-Agent is challenged exactly
-  like the app, so the request shape is not the trigger: the IP is
-  (checked 2026-12-30 from an AWS address, AS16509). FMD2 stops at the
-  same challenge: its Cloudflare bypass only solves the old JavaScript
-  challenge and needs FlareSolverr for anything else
-  (`lua/websitebypass/cloudflare.lua:156-238`), which it ships turned off
-  (`websitebypass_config.json` `use_webdriver: false`). On a home
-  connection these sites are normally not challenged (not verified
-  here). MangaKatana, the third starter, is not affected.
-  - The weekly `site-liveness` check runs on GitHub-hosted (datacenter)
-    runners. A site whose every attempt hits an anti-bot challenge is
-    now reported as **blocked**: it is listed in the report and the
-    state file, but it is not a warning and it never escalates to
-    `failed`. A warning streak from real failures is kept as it was.
-- **Fixed: a data dir upgraded from 0.5.x no longer keeps MangaKatana on
-  Server 1.** Its first boot on this version sets *Server preference* to
-  Server 2, the value a fresh install gets, if no value was ever saved
-  for it. A saved choice, Server 1 included, is kept. The change runs
-  once per data dir (recorded in `app.db`) and is logged as `settings:
-  migration mangakatana-svrpref-server2`.
+Checked against main `b127e0d` (code reads, the readiness audit and the
+evidence of each 1.0 story). Fixed since 0.7.0 and removed from this
+list: MangaPill covers (story 61), a `failure.digest` window dropped at
+shutdown (story 72), MangaKatana Server 1 on upgraded data dirs
+(story 73).
+
+**Sites and modules**
+- **MangaKakalot and MangaNato chapter pages are challenged from
+  datacenter networks (environment, story 73).** Search, catalog and
+  chapter lists work; their chapter pages answer a Cloudflare managed
+  challenge to datacenter IPs, so downloads fail with the `antibot`
+  cause ("Anti-bot" in Attention) and their info pages have no title.
+  The same network gets their home page and chapter-list API with 200,
+  and a plain `curl` with a desktop Chrome User-Agent is challenged the
+  same way (checked 2026-12-30 from an AWS address), so the IP is the
+  trigger, not the request. FMD2 stops at the same challenge: its
+  Cloudflare bypass needs FlareSolverr for this challenge
+  (`lua/websitebypass/cloudflare.lua:156-238`) and ships with it off.
+  From a residential connection, or with the FlareSolverr sidecar, they
+  may work; otherwise use another site. MangaKatana, the third starter, downloads.
+- **Known-broken modules: the same set as 0.1.0.** 83 of 454 modules
+  carry a known-broken flag (`madara.run_html_load` 76,
+  `webdriver.bypass` 4, `fmd.subprocess` 3), shown in-app
+  (`known_broken_flags` on `/api/modules`, Settings badges). 5 of 417
+  Lua files fail to register (JapScan, MangaPlus, Shakai, acqqcom,
+  dm5); the first-run log names them.
+- **Site-liveness has not had a green scheduled run yet.** Every
+  scheduled run before the story-70 fix failed (the last, 52327837500,
+  died after 73 min). The fix was proven by a manual dispatch,
+  52788336034, which went green. The first scheduled run with the fix is
+  due on Mon 2027-01-04 06:00Z, after this release.
+- **Site-liveness skips many sites.** A site whose directory listing
+  fails or does not end within 120 s is `skipped` for the week, with the
+  reason in the report: 338 of 454 in the proof run. MangaDex walks its
+  whole catalog and is skipped every week, never checked. A site that is
+  challenged every week stays `blocked` and never becomes `failed`.
+- **XPath differences left:** `node-name()`, and `name()` over JSON
+  values, still differ from FMD2.
+- **The 60 s module event deadline is applied after the event returns.**
+  A module event that hangs (an endless directory walk, a stuck login) is
+  not interrupted at 60 s; the engine reports the overrun when the event
+  ends. Downloads are still aborted by the 10-minute lane watchdog
+  (`FMD_DOWNLOAD_STALL_TIMEOUT_MS`).
+- **A connection wait holds an engine thread.** With a low
+  `MaxConnectionLimit`, a module request waiting for a free connection
+  holds its engine thread, so other sites' info and search requests can
+  wait behind it.
+- **Anti-bot clearance is not kept across a restart** (TLA+ EngineState
+  F8): the first request to a challenged site after a restart solves
+  again.
+- A changed module option applies to the next module request; a manga
+  page fetched in the last minute comes from the 60 s info cache.
+
+**Upgrades**
+- A fresh 1.0 install logs the MangaKatana migration line ("already
+  stored (1); kept") once at its second boot (0.7.x note 3): harmless.
+- **An interrupted 0.5.0 first run is adopted as bootstrapped (low).**
+  Install the missing starter catalogs from Settings → Sites.
+- **Upgrade-seed residuals (low, 0.4.x only).** A 0.4.x favorite whose
+  series had no chapters at the upgrade keeps its seed marker until a
+  check sees a non-empty list, and that check marks those chapters as
+  known (not announced, not auto-downloaded). A chapter dropped from the
+  first listing while a new one appeared is reported once when it comes
+  back. Download such chapters from the series page.
+- **Old backups hold plaintext secrets** (0.6.x and older). A lost
+  `secret.key` (or a changed `FMD_WEB_SECRET`) leaves the sealed settings
+  secrets unreadable until the key is back.
+- A series that 0.7.0 split into two folders after a site transfer stays
+  split until you merge it by hand (runbook).
+- **0.4.x and 0.5.x data dirs straight to 1.0.0 are not tested end to
+  end** (see "Upgrading to 1.0.0"); keep the cold copy.
+
+**Alerts and API**
+- **`health.*` alerts have limits (story 72).** If `app.db` cannot be
+  *opened* at boot, the process exits before the scheduler starts and no
+  webhook is sent: watch the container's restarts. `db_unavailable`
+  covers a database that opens but whose reads fail. If the data dir is
+  not writable, an open episode is kept in memory only and can be
+  announced again after a restart. An episode that opened while the
+  `health` switch was off (or no webhook URL was set) is still recorded,
+  so turning the switch on can send a `health.recovered` with no
+  `health.degraded` before it. The events are not sent on `/ws`.
+- **Webhook delivery is lossy outside proxy outages.** With no global
+  proxy set, a delivery whose receiver fails is dropped after 3
+  attempts. With a proxy set, every delivery that fails on the proxy is
+  held (100 events, 24 h each), and that includes a receiver that is
+  down behind a *working* proxy (the proxy reports the failed connect;
+  this errs on the safe side). A crash during a held redelivery or an at-boot alert
+  send loses that one event. The inbox, Attention and `GET
+  /api/jobs?state=failed` stay the source of truth.
+- A proxy-caused download failure is `failureCause: "network"` in the
+  `job.failed` webhook but grouped under the proxy in Attention (a
+  documented divergence: the webhook carries the job's stored cause).
+- A `job.failed` window sent at boot, before the module registry loads,
+  may lack `siteName` (`moduleId` is there).
+- A very long search walk can push other clients' cursor positions out
+  of the 32 MiB walk store sooner; they get `409 restart_search`.
+- *Seen all* on a very large Inbox is acked in chunks of 500; if a later
+  chunk fails, the UI says "failed" although the first chunks were acked.
+  A retry is safe.
+- A catalog whose `numchapter` column holds text answers `500` from
+  response validation (malformed FMD2-DB uploads only).
+
+**Security and deployment**
+- **The app cannot be embedded in an iframe** (by design since 0.5.0).
+- **The SSO recipes are untested against a live identity provider.** The
+  Caddy snippets run against stub auth servers in CI and the acceptance
+  workflow; the nginx recipes run against the same stub in CI; Traefik
+  was run by hand only. Verify that an unauthenticated request does not
+  reach the app.
+- **No Public Suffix List.** Redirect credential scoping and the cover
+  proxy treat private suffixes such as `github.io` as one site.
+- **`[::1]` with an empty allow-list** is refused while `127.0.0.1` and
+  `localhost` are allowed; list it to use it.
+- **x64 V8 crash (nodejs/node#67556, open upstream, mitigated).** The
+  server and, since 1.0.0, the site-liveness harness run with
+  `--wasm-wrapper-tiering-budget=2147483647` (logged at boot). If a
+  process still dies with `Check failed: jit_page.has_value()` or `Mutex
+  corrupt`, let the container restart and report it.
+- No published arm64 image.
+
+**Formal and CI (contributors)**
+- TLA+ FavoritesPipe F14 (benign): a manual missing-chapter check can
+  run alongside a scheduled check of the same favorite. The
+  FavoritesPipe model does not represent timer early-fire, which is how
+  the story-66 stall escaped it.
+- The release workflow does not run the compose stack itself: `ci.yml`
+  does on every PR and main push, and the acceptance workflow is a
+  manual run.
+- The `mangafoxwatermark-shim` chromium-gated test can fail under load in
+  the local full suite.
+- The process can stay visible for 6–10 s after "drain complete" (seen in
+  the acceptance dry run), well inside the 30 s stop grace.
+- `main` is not branch-protected: the merge gate (green CI and an
+  independent review) is enforced by the maintainers (`docs/runbook.md`,
+  "Merge gate").
+
+### Version string
+
+`package.json` (root and the four workspaces), `/healthz`, Settings →
+About, the boot log and the OpenAPI `info.version` read **1.0.0**. The image's
+`org.opencontainers.image.version` label comes from the tag
+(`FMD_WEB_VERSION`); `v1.0.0-rc1` is labelled `1.0.0-rc1` while
+`/healthz` reads `1.0.0`, and only the final tag moves `:v1.0` and
+`:latest`. The README and compose image pins move to `v1.0.0` after the
+tag is published.
+
+---
 
 ## 0.7.0 — 2026-12-30
 

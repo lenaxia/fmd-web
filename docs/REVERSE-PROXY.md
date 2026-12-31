@@ -284,7 +284,9 @@ required.
 > (WebSocket included) and still refuses cross-site writes. CI also
 > replays a spoofed `X-Forwarded-Host` through every Caddy recipe
 > against a stub (`server/test/docker/sso-forwarded-headers.test.ts`).
-> The Traefik and nginx SSO snippets were run against the stubs by
+> The nginx `auth_request` recipes run in CI too, with a real nginx
+> against the same stub (the same test, `FMD_REQUIRE_NGINX=1` in
+> `gates.yml`). The Traefik SSO snippets were run against the stubs by
 > hand only (2026-12-30). That covers the proxy plumbing only. **Verify
 > your setup before relying on it**: an unauthenticated request must
 > not reach the app.
