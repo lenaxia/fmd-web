@@ -45,6 +45,12 @@
 		# snippet runs; a plain name with no file never starts Caddy.
 		@fmd_auth_unsupported not expression `{env.FMD_AUTH} in ["", "none", "authelia", "authentik", "oauth2-proxy"]`
 		respond @fmd_auth_unsupported "fmd-web: unsupported FMD_AUTH value — use none, authelia, authentik or oauth2-proxy (docs/REVERSE-PROXY.md)" 403
+		# A client never supplies its own identity: drop every SSO vendor's
+		# identity headers first, so only the active snippet's copy_headers
+		# (taken from the auth server's answer) reach the app.
+		request_header -Remote-*
+		request_header -X-Authentik-*
+		request_header -X-Auth-Request-*
 		import /etc/caddy/auth/{$FMD_AUTH:none}.caddy
 		reverse_proxy app:3000
 	}

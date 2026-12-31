@@ -1,0 +1,35 @@
+# Acceptance overlay (.github/workflows/acceptance.yml jobs upgrade,
+# backup-restore, soak), on top of docker/compose.yml + docker/compose.e2e.yml:
+#
+#   docker compose -f docker/compose.yml -f docker/compose.e2e.yml \
+#     -f .github/acceptance/compose.acceptance.yml --profile test up -d
+#
+# Adds the webhook receiver (hook-receiver.mjs) on the compose network, so
+# the app delivers to http://hook:8099/hook and every delivery lands in
+# $ACCEPTANCE_OUT/hook.log with its HMAC verified. Relative paths resolve
+# against docker/ (the first file's directory, i.e. the project directory).
+
+services:
+  hook:
+    # Same digest-pinned base as e2e-mock (docker/compose.e2e.yml).
+    image: node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+    profiles: ["test"]
+    restart: "no"
+    init: true
+    command: ["node", "/srv/hook-receiver.mjs", "8099", "/out/hook.log"]
+    environment:
+      HOOK_SECRET: ${HOOK_SECRET:?set HOOK_SECRET (the webhook signing secret the receiver verifies)}
+    volumes:
+      - ../.github/acceptance/hook-receiver.mjs:/srv/hook-receiver.mjs:ro
+      - ${ACCEPTANCE_OUT:?set ACCEPTANCE_OUT (absolute host dir for hook.log)}:/out
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8099/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      start_period: 10s
+      retries: 10
+
+  app:
+    depends_on:
+      hook:
+        condition: service_healthy

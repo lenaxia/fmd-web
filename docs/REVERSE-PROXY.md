@@ -250,7 +250,9 @@ server {
     proxy_pass http://app:3000;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-Host $http_host;
+    # $host, never $http_host (see "Forwarded headers" below); on a
+    # non-default port use $host:$server_port
+    proxy_set_header X-Forwarded-Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header Upgrade $http_upgrade;
@@ -271,23 +273,35 @@ required.
 > PocketID/oauth2-proxy recipe in this section, and in
 > `docker/caddy-auth/`, follows the vendor's documented forward-auth
 > endpoints. None has been run against a real Authelia, Authentik,
-> PocketID or oauth2-proxy instance. The **Caddy** snippets in
-> `docker/caddy-auth/` were checked with `caddy adapt` and run against
-> *stub* auth servers (2026-12-28): unauthenticated → 401 or redirect to
-> sign-in, authenticated → app, and the Authentik outpost path reached
-> the outpost without auth. That covers the Caddy plumbing only. CI
+> PocketID or oauth2-proxy instance. They were run against *stub* auth
+> servers that follow each vendor's documented contract. The bundled
+> Caddy snippets in `docker/caddy-auth/` run on every acceptance
+> workflow run (`.github/workflows/acceptance.yml`, job `sso`, with
+> `.github/acceptance/sso-stub.mjs`): without a session, GET, POST and
+> WebSocket are denied (401 or a redirect to sign-in); a wrong Bearer
+> token, spoofed identity headers and a client-chosen
+> `X-Forwarded-Host` do not get through; with a session the app answers
+> (WebSocket included) and still refuses cross-site writes. CI also
 > replays a spoofed `X-Forwarded-Host` through every Caddy recipe
 > against a stub (`server/test/docker/sso-forwarded-headers.test.ts`).
 > The Traefik and nginx SSO snippets were run against the stubs by
-> hand only (2026-12-30). **Verify your
-> setup before relying on it**: an unauthenticated request must not
-> reach the app.
+> hand only (2026-12-30). That covers the proxy plumbing only. **Verify
+> your setup before relying on it**: an unauthenticated request must
+> not reach the app.
 
 With the bundled compose, set `FMD_AUTH` (and `FMD_AUTH_UPSTREAM` if your
 SSO service is not at the snippet's default address) and use the public
 overlay (§Option 1). The snippets below are what
 `docker/caddy-auth/<FMD_AUTH>.caddy` contains, written as a standalone
 site for use with your own Caddy.
+
+Each snippet overwrites only **its own** vendor's identity headers, so
+the bundled `docker/Caddyfile` first drops every client-sent
+`Remote-*`, `X-Authentik-*` and `X-Auth-Request-*` header
+(`request_header -Remote-*` and so on). fmd-web ignores identity
+headers today; add the same three lines before `forward_auth` in your
+own Caddy config so nothing behind it ever sees a client-chosen
+identity.
 
 The proxy asks the SSO service whether each request is allowed before
 forwarding it. fmd-web needs no configuration for this. Protect the
@@ -539,6 +553,10 @@ OAUTH2_PROXY_REVERSE_PROXY=true
 OAUTH2_PROXY_HTTP_ADDRESS=0.0.0.0:4180
 OAUTH2_PROXY_REDIRECT_URL=https://fmd.example.com/oauth2/callback
 OAUTH2_PROXY_SET_XAUTHREQUEST=true
+# Back to the page you asked for after login: the sign-in redirect carries
+# an absolute rd=https://fmd.example.com/…, which oauth2-proxy follows only
+# for a whitelisted domain (append :<port> for a non-default port).
+OAUTH2_PROXY_WHITELIST_DOMAINS=fmd.example.com
 ```
 
 Then use `FMD_AUTH=oauth2-proxy`, or:

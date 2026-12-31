@@ -1,7 +1,9 @@
 # FMD_AUTH=oauth2-proxy — any OIDC provider (PocketID, Keycloak, …) through
 # oauth2-proxy. UNTESTED AGAINST A LIVE IdP: follows
 # https://oauth2-proxy.github.io/oauth2-proxy/configuration/integration#configuring-for-use-with-the-caddy-v2-forward_auth-directive
-# and was exercised only against a stub oauth2-proxy.
+# and was exercised only against a stub oauth2-proxy. Set
+# OAUTH2_PROXY_WHITELIST_DOMAINS=<your site> on oauth2-proxy, or it drops the
+# absolute rd= below and sends users to / after login (docs/REVERSE-PROXY.md).
 handle /oauth2/* {
 	reverse_proxy {$FMD_AUTH_UPSTREAM:oauth2-proxy:4180} {
 		header_up X-Forwarded-Host {hostport}

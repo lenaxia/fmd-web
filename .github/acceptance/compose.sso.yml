@@ -1,0 +1,32 @@
+# Acceptance overlay for the SSO job (.github/workflows/acceptance.yml `sso`),
+# on top of docker/compose.yml + docker/compose.public.yml:
+#
+#   docker compose -f docker/compose.yml -f docker/compose.public.yml \
+#     -f .github/acceptance/compose.sso.yml up -d
+#
+# One local stub (sso-stub.mjs) answers as Authelia, the Authentik outpost
+# and oauth2-proxy under each snippet's default upstream name, so the
+# shipped docker/caddy-auth/*.caddy run unmodified. No live IdP, and the
+# app's first-run bootstrap is off (no upstream traffic). Relative paths
+# resolve against docker/ (the project directory).
+
+services:
+  sso:
+    image: node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+    restart: "no"
+    init: true
+    command: ["node", "/srv/sso-stub.mjs", "9000", "/tmp/sso-stub.log"]
+    volumes:
+      - ../.github/acceptance/sso-stub.mjs:/srv/sso-stub.mjs:ro
+    networks:
+      default:
+        aliases: [authelia, authentik-server, oauth2-proxy]
+
+  proxy:
+    environment:
+      FMD_AUTH_UPSTREAM: sso:9000
+
+  app:
+    restart: "no"
+    environment:
+      FMD_BOOTSTRAP_DISABLE: "1"
