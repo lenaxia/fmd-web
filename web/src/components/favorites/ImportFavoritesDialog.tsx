@@ -168,7 +168,7 @@ export function ImportFavoritesDialog(props: {
 
   return (
     <Dialog open={open} onOpenChange={(next): void => { if (!next) close(); }}>
-      <DialogContent className="import-favorites-dialog max-w-lg" data-testid="import-favorites-dialog">
+      <DialogContent className="import-favorites-dialog" data-testid="import-favorites-dialog">
         <DialogHeader>
           <DialogTitle>Import favorites list</DialogTitle>
           <DialogDescription>

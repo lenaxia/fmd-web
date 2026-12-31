@@ -62,8 +62,12 @@ function DialogContent({
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        // VENDORED PATCH (R3, MA-03): never taller than the viewport. A
+        // long dialog scrolls inside itself and DialogFooter sticks to its
+        // bottom edge, so the actions stay on screen on a 390 px tall
+        // landscape phone and after content grows (the Transfer preview).
         className={cn(
-          "fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg",
+          "fixed top-[50%] left-[50%] z-50 grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto overscroll-contain rounded-lg border bg-background p-6 shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg",
           className
         )}
         {...props}
@@ -76,7 +80,8 @@ function DialogContent({
             // VENDORED PATCH (R3): 44px close target below md. Story 71: a
             // 24px box from md up (WCAG 2.5.8; the bare 16px icon was axe
             // target-size, serious), the icon still 16px at the same spot.
-            className="absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 max-md:top-3 max-md:right-3 max-md:size-touch-target md:top-3 md:right-3 md:grid md:size-6 md:place-items-center"
+            // MA-03: 44px on any touch screen, landscape phones included.
+            className="absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 max-md:top-3 max-md:right-3 max-md:size-touch-target md:top-3 md:right-3 md:grid md:size-6 md:place-items-center md:pointer-coarse:size-touch-target"
           >
             <XIcon />
             <span className="sr-only">Close</span>
@@ -108,8 +113,12 @@ function DialogFooter({
   return (
     <div
       data-slot="dialog-footer"
+      // VENDORED PATCH (R3, MA-03): sticky to the bottom of a scrolling
+      // DialogContent. The negative margins reach the content's p-6 edge
+      // (same layout as before when nothing scrolls); every action is a
+      // 44px target on a touch screen at any width.
       className={cn(
-        "flex flex-col-reverse gap-2 sm:flex-row sm:justify-end",
+        "sticky -bottom-6 z-10 -mx-6 -mt-2 -mb-6 flex flex-col-reverse gap-2 bg-background px-6 pt-2 pb-6 sm:flex-row sm:justify-end pointer-coarse:*:min-h-touch-target",
         className
       )}
       {...props}

@@ -90,8 +90,10 @@ export default defineConfig({
       },
       // site-install-handoff: the W3 round trip is the owner's daily
       // surface on mobile too (the spec's "runs under BOTH projects").
+      // dialog-viewport (MA-03): dialogs fit 320/360/390 portrait and
+      // 844x390 landscape, actions on screen and 44 px.
       testMatch:
-        /(search-home|mobile-parity|mobile-a11y|touch-audit|perf-mobile|arrival-experience|site-install-handoff|onboarding|install-progress-parity|first-screen)\.spec\.ts/,
+        /(search-home|mobile-parity|mobile-a11y|touch-audit|perf-mobile|arrival-experience|site-install-handoff|onboarding|install-progress-parity|first-screen|dialog-viewport)\.spec\.ts/,
     },
   ],
 });
