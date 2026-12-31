@@ -196,12 +196,12 @@ export function ImportFavoritesDialog(props: {
           <Button
             type="button"
             variant="outline"
-            className="w-fit"
+            className="w-fit max-w-full"
             data-testid="import-choose-file"
             onClick={(): void => fileInput.current?.click()}
           >
             <FileUp aria-hidden="true" />
-            {fileName === '' ? 'Choose list file…' : fileName}
+            <span className="truncate">{fileName === '' ? 'Choose list file…' : fileName}</span>
           </Button>
 
           {parseError !== null ? (
