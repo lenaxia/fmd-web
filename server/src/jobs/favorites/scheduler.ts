@@ -94,8 +94,10 @@ export interface FavoriteSchedulerOptions {
 /** Liveness snapshot: is the periodic check still running? */
 export interface SchedulerHealth {
   /**
-   * Scheduled favorites exist (as of the last successful listing) and no
-   * scheduled check has STARTED for {@link SchedulerHealth.thresholdMs}.
+   * Scheduled favorites exist (as of the last successful listing; before
+   * any listing has succeeded, a default interval above 0 counts as
+   * scheduled) and no scheduled check has STARTED for
+   * {@link SchedulerHealth.thresholdMs}.
    */
   readonly stalled: boolean;
   /** Start time of the last scheduled check (undefined = none yet). */
@@ -171,6 +173,8 @@ export class FavoriteScheduler {
   private minIntervalMs: number | undefined;
   /** Stall clock origin: start, or the last change of {@link minIntervalMs}. */
   private watchSince = 0;
+  /** A dispatch pass has listed the favorites at least once. */
+  private listedOnce = false;
   private stallReported = false;
   private drained: (() => void) | undefined;
 
@@ -258,11 +262,17 @@ export class FavoriteScheduler {
       return;
     }
     this.defaultIntervalMsField = ms;
+    if (!this.listedOnce) {
+      // never listed: the stall window runs on the default interval, so
+      // a new default opens a fresh one (see stallIntervalMs)
+      this.watchSince = this.clock.now();
+    }
     if (ms <= 0) {
       this.nextDue.clear();
       // paused: nothing is scheduled, so nothing can stall
       this.minIntervalMs = undefined;
       this.watchSince = this.clock.now();
+      this.reportStallCleared();
       return;
     }
     if (this.stopped) {
@@ -331,7 +341,9 @@ export class FavoriteScheduler {
       this.dispatching = false;
     }
     if (listed) {
+      this.listedOnce = true;
       this.listRecovered();
+      this.reportStallCleared();
       void this.arm(now);
     } else {
       void this.armRetry();
@@ -347,8 +359,8 @@ export class FavoriteScheduler {
    * new default, starts a fresh window).
    */
   public health(): SchedulerHealth {
-    const thresholdMs =
-      this.minIntervalMs === undefined ? undefined : STALL_INTERVALS * this.minIntervalMs + this.jitterMs;
+    const intervalMs = this.stallIntervalMs();
+    const thresholdMs = intervalMs === undefined ? undefined : STALL_INTERVALS * intervalMs + this.jitterMs;
     const since = Math.max(this.watchSince, this.lastCheckAt ?? Number.NEGATIVE_INFINITY);
     return {
       stalled: !this.stopped && thresholdMs !== undefined && this.clock.now() - since >= thresholdMs,
@@ -464,6 +476,38 @@ export class FavoriteScheduler {
       } catch {
         // a log seam must never stop the watchdog
       }
+    }
+  }
+
+  /**
+   * The cadence the stall window is judged on: the shortest listed
+   * interval. Before ANY listing has succeeded (the DB is down from boot)
+   * nothing is known about the favorites, so the default interval stands
+   * in — otherwise a scheduler that never read its favorites could never
+   * be stalled (PR #52 review suggestion 1). A good listing with nothing
+   * scheduled is genuinely idle (undefined).
+   */
+  private stallIntervalMs(): number | undefined {
+    if (this.minIntervalMs !== undefined) {
+      return this.minIntervalMs;
+    }
+    return !this.listedOnce && this.defaultIntervalMsField > 0 ? this.defaultIntervalMsField : undefined;
+  }
+
+  /**
+   * A reported stall that no longer holds is cleared at once, from the
+   * pass that ended it — not at the watchdog's next wake, up to
+   * {@link watchdogMs} later (PR #52 review suggestion 2).
+   */
+  private reportStallCleared(): void {
+    if (this.stopped || !this.stallReported || this.health().stalled) {
+      return;
+    }
+    this.stallReported = false;
+    try {
+      this.deps.onStallCleared?.(this.health());
+    } catch {
+      // a log seam must never break the loop
     }
   }
 

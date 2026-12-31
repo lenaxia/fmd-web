@@ -84,9 +84,15 @@ export function applyModuleOptionMigrations(
     }
     const stored = deps.storedOptions(migration.moduleId);
     if (Object.hasOwn(stored, migration.option)) {
+      // a saved value may only be the default that Save wrote alongside
+      // another option: say how to switch by hand
+      const kept = stored[migration.option];
       deps.log(
         `settings: migration ${migration.id} — module ${migration.moduleId} option ${migration.option} ` +
-          `already stored (${JSON.stringify(stored[migration.option])}); kept`,
+          `already stored (${JSON.stringify(kept)}); kept` +
+          (kept === migration.value
+            ? ''
+            : ` — ${migration.why}: set it to ${JSON.stringify(migration.value)} in the module's settings if downloads fail`),
       );
     } else {
       deps.storeOption(migration.moduleId, migration.option, migration.value);

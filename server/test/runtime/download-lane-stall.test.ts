@@ -11,6 +11,13 @@
  * that re-claimed the same chapter (MC_fixed_hang: S1-S7 with hangs).
  *
  * Old behaviour: no stall bound existed — the first `until` times out.
+ *
+ * Event-driven (story 75): the watchdog's timers are manual. A stall
+ * fires when the hung hook is entered, never on a wall-clock bound — CI
+ * run 52842462949 timed out because the RETRIED run, on a loaded runner,
+ * went 200 ms without progress and was stalled too (maxAttempts 1 →
+ * failed, never done). A grace window ends at once; every later step
+ * waits on the runner's own "late outcome dropped (fenced)" line.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
@@ -27,7 +34,13 @@ import {
 } from '../../src/runtime/download-lane.js';
 import type { DownloadLaneDeps } from '../../src/runtime/download-lane.js';
 import { SqliteLibraryStore } from '../../src/jobs/library/store.js';
-import { LaneRunner, type SqliteJobQueue } from '../../src/jobs/queue/queue.js';
+import {
+  LaneRunner,
+  type LaneTimer,
+  type LaneTimers,
+  type QueueJob,
+  type SqliteJobQueue,
+} from '../../src/jobs/queue/queue.js';
 import type { ChapterModuleHooks, TaskWriter } from '../../src/jobs/download/types.js';
 import type { EngineDownloadOptions, ModuleDownloadHooks } from '../../src/engine/facade.js';
 import { mkTmpDir, openHarness, rmDir } from '../jobs/helpers.js';
@@ -45,6 +58,42 @@ async function until(cond: () => boolean, ms = 10_000): Promise<void> {
       throw new Error('timeout waiting for condition');
     }
     await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+/**
+ * Manual lane-watchdog timers: a stall fires only through
+ * {@link ManualLaneTimers.stallLatest}; a grace window ends at once.
+ */
+class ManualLaneTimers implements LaneTimers {
+  private readonly stalls: Array<{ readonly jobId: string; readonly fire: () => void; cleared: boolean }> = [];
+
+  start(kind: 'stall' | 'grace', _ms: number, fire: () => void, job: QueueJob): LaneTimer {
+    if (kind === 'grace') {
+      queueMicrotask(fire);
+      return { refresh: (): void => undefined, clear: (): void => undefined };
+    }
+    const entry = { jobId: job.id, fire, cleared: false };
+    this.stalls.push(entry);
+    return {
+      refresh: (): void => undefined,
+      clear: (): void => {
+        entry.cleared = true;
+      },
+    };
+  }
+
+  /** Fire the watchdog of the run armed last (the one in the slot now). */
+  stallLatest(): void {
+    const entry = this.stalls[this.stalls.length - 1];
+    if (entry === undefined || entry.cleared) {
+      throw new Error('no armed stall timer');
+    }
+    entry.fire();
+  }
+
+  get armed(): number {
+    return this.stalls.length;
   }
 }
 
@@ -109,6 +158,7 @@ describe('download lane stall watchdog (JobLifecycle F6)', (): void => {
       ({
         getPageNumber: async (task: TaskWriter): Promise<boolean> => {
           if (hang) {
+            timers.stallLatest(); // no progress from here on: the watchdog fires
             await woke; // the site never answers (until long after the bound)
             lateReturned = true;
           }
@@ -117,6 +167,7 @@ describe('download lane stall watchdog (JobLifecycle F6)', (): void => {
         getImageURL: async (): Promise<boolean> => true,
         dispose: async (): Promise<void> => undefined,
       }) as unknown as ChapterModuleHooks as ModuleDownloadHooks;
+    const timers = new ManualLaneTimers();
     const library = new SqliteLibraryStore({ db, libraryRoot: path.join(dir, 'library') });
     const active = new ActiveDownloadRegistry();
     const logs: string[] = [];
@@ -135,14 +186,15 @@ describe('download lane stall watchdog (JobLifecycle F6)', (): void => {
         logs.push(message);
       },
       imageRetryBudget: 0,
-      stallTimeoutMs: 200,
+      stallTimeoutMs: DEFAULT_DOWNLOAD_STALL_TIMEOUT_MS, // never reached: the manual timers fire the stall
     };
     const runner = new LaneRunner(queue, {
+      laneTimers: timers,
       maxAttempts: 1,
       log: (message): void => {
         logs.push(message);
       },
-      lanes: { download: { ...downloadLane(deps), pollIntervalMs: 1, stallGraceMs: 20 } },
+      lanes: { download: { ...downloadLane(deps), pollIntervalMs: 1 } },
     });
     const service = new RuntimeJobService(queue, (): boolean => false);
     const mangaUrl = `${base}/m`;
@@ -166,7 +218,8 @@ describe('download lane stall watchdog (JobLifecycle F6)', (): void => {
       // the stalled run wakes now: fenced, it changes nothing
       wake();
       await until(() => lateReturned);
-      await new Promise((r) => setTimeout(r, 100));
+      await until(() => logs.some((line) => line.includes(`job ${stalled.id}: late`) && line.includes('dropped (fenced)')));
+      expect(timers.armed).toBe(2); // the stalled run and the retry; only the first ever fired
       expect(queue.get(stalled.id)?.state).toBe('failed');
       expect(queue.get(stalled.id)?.failureKind).toBe('worker_stalled');
       expect(queue.get(retried.id)?.state).toBe('done');
@@ -198,6 +251,8 @@ describe('download lane stall watchdog (JobLifecycle F6)', (): void => {
     });
     let hookCalls = 0;
     let zombieReturned = false;
+    const timers = new ManualLaneTimers();
+    const runnerLogs: string[] = [];
     const active = new ActiveDownloadRegistry();
     const library = new SqliteLibraryStore({ db, libraryRoot: path.join(harness.dir, 'library') });
     const deps: DownloadLaneDeps = {
@@ -211,6 +266,9 @@ describe('download lane stall watchdog (JobLifecycle F6)', (): void => {
         hookCalls += 1;
         return {
           getPageNumber: async (task: TaskWriter): Promise<boolean> => {
+            if (run === 0) {
+              timers.stallLatest(); // run 1 goes quiet: the watchdog fires
+            }
             await gates[run]?.wait;
             if (run === 0) {
               zombieReturned = true;
@@ -226,16 +284,20 @@ describe('download lane stall watchdog (JobLifecycle F6)', (): void => {
       active,
       log: (): void => undefined,
       imageRetryBudget: 0,
-      stallTimeoutMs: 400,
+      stallTimeoutMs: DEFAULT_DOWNLOAD_STALL_TIMEOUT_MS,
     };
     // the queue's fake clock never advances: a zero backoff makes the
     // retry row due at once, so the same job id is re-claimed
     const clock = { now: (): number => harness.clock.now(), delay: (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms)) };
     const runner = new LaneRunner(q, {
       clock,
+      laneTimers: timers,
+      log: (message): void => {
+        runnerLogs.push(message);
+      },
       maxAttempts: 3,
       retryBackoff: { baseMs: 0, capMs: 0, jitter: (): number => 0 },
-      lanes: { download: { ...downloadLane(deps), pollIntervalMs: 1, stallGraceMs: 20 } },
+      lanes: { download: { ...downloadLane(deps), pollIntervalMs: 1 } },
     });
     const service = new RuntimeJobService(q, (): boolean => false);
     const mangaUrl = `${base}/m`;
@@ -246,7 +308,7 @@ describe('download lane stall watchdog (JobLifecycle F6)', (): void => {
       expect(q.get(job.id)?.attempts).toBe(2);
       gates[0]?.open(); // the stalled run wakes while its job runs again
       await until(() => zombieReturned);
-      await new Promise((r) => setTimeout(r, 100));
+      await until(() => runnerLogs.some((line) => line.includes(`job ${job.id}: late`) && line.includes('dropped (fenced)')));
       expect(served).toBe(0); // the fenced run fetched nothing
       expect(library.getDownloadedChapters(MODULE, mangaUrl)).toBe('');
       expect(active.size).toBe(1); // run 2 is still hooked (cancel reaches it)

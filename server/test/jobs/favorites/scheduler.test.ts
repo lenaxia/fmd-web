@@ -1268,6 +1268,108 @@ describe('FavoriteScheduler — stall watchdog (story 68)', (): void => {
     scheduler.stop();
   });
 
+  it('a DB that is down from boot is reported as stalled after 3 × the default interval (story 75)', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const stalls: SchedulerHealth[] = [];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => {
+        throw new Error('SQLITE_IOERR');
+      },
+      check: (): Promise<void> => Promise.resolve(),
+      clock,
+      intervalMs: 5 * MIN,
+      jitterMs: 0,
+      watchdogMs: 15 * MIN,
+      onStall: (health): void => {
+        stalls.push(health);
+      },
+    });
+    scheduler.start();
+    await clock.advance(15 * MIN - 1);
+    expect(stalls).toEqual([]);
+    await clock.advance(1);
+    expect(stalls).toHaveLength(1);
+    expect(stalls[0]).toMatchObject({ stalled: true, lastCheckAt: undefined, thresholdMs: 15 * MIN });
+    expect(stalls[0]?.listFailures).toBeGreaterThan(0);
+    expect(scheduler.health().stalled).toBe(true);
+    scheduler.stop();
+  });
+
+  it('down from boot but paused (interval 0), or a good listing with no favorites: never stalled (story 75)', async (): Promise<void> => {
+    const clock = new FakeClock();
+    const stalls: SchedulerHealth[] = [];
+    const paused = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => {
+        throw new Error('SQLITE_IOERR');
+      },
+      check: (): Promise<void> => Promise.resolve(),
+      clock,
+      intervalMs: 0,
+      watchdogMs: MIN,
+      onStall: (health): void => {
+        stalls.push(health);
+      },
+    });
+    const empty = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => [],
+      check: (): Promise<void> => Promise.resolve(),
+      clock,
+      intervalMs: 5 * MIN,
+      watchdogMs: MIN,
+      onStall: (health): void => {
+        stalls.push(health);
+      },
+    });
+    paused.start();
+    empty.start();
+    await clock.advance(24 * 60 * MIN);
+    expect(stalls).toEqual([]);
+    expect(paused.health().thresholdMs).toBeUndefined();
+    expect(empty.health().thresholdMs).toBeUndefined();
+    paused.stop();
+    empty.stop();
+  });
+
+  it('"running again" is reported by the pass that ends the stall, not up to watchdogMs later (story 75)', async (): Promise<void> => {
+    const clock = new FakeClock();
+    let down = false;
+    const events: Array<{ at: number; kind: 'stall' | 'cleared' }> = [];
+    const scheduler = new FavoriteScheduler({
+      list: (): SchedulerFavorite[] => {
+        if (down) {
+          throw new Error('SQLITE_IOERR');
+        }
+        return favorites('a');
+      },
+      check: (): Promise<void> => Promise.resolve(),
+      clock,
+      intervalMs: 5 * MIN,
+      jitterMs: 0,
+      watchdogMs: 15 * MIN,
+      onStall: (): void => {
+        events.push({ at: clock.now(), kind: 'stall' });
+      },
+      onStallCleared: (): void => {
+        events.push({ at: clock.now(), kind: 'cleared' });
+      },
+    });
+    scheduler.start();
+    await settle();
+    down = true;
+    await clock.advance(31 * MIN);
+    expect(events.map((e) => e.kind)).toEqual(['stall']);
+    down = false;
+    // the next list retry (≤ LIST_RETRY_MS) runs the overdue check and
+    // clears the stall right there — the watchdog's own wake is at 45 min
+    await clock.advance(LIST_RETRY_MS);
+    expect(events.map((e) => e.kind)).toEqual(['stall', 'cleared']);
+    expect(events[1]!.at).toBeLessThanOrEqual(31 * MIN + LIST_RETRY_MS);
+    expect(scheduler.health().stalled).toBe(false);
+    await clock.advance(60 * MIN);
+    expect(events.map((e) => e.kind)).toEqual(['stall', 'cleared']);
+    scheduler.stop();
+  });
+
   it('without watchdogMs there is no watchdog timer; health() still answers', async (): Promise<void> => {
     const clock = new FakeClock();
     const delays: number[] = [];

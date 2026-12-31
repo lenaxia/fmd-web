@@ -65,6 +65,20 @@ describe('module-option migrations', (): void => {
     expect(applyModuleOptionMigrations(h.deps)).toEqual([]);
     expect(h.options[KATANA]).toEqual({ svrpref: 0 });
     expect(h.settings[MODULE_OPTION_MIGRATIONS_SETTING]).toBe('["mangakatana-svrpref-server2"]');
+    // story 75 (PR #54 review optional 1): a kept 0 may only be the default
+    // that Save wrote with another option, so the log says how to switch
+    expect(h.logs).toEqual([
+      'settings: migration mangakatana-svrpref-server2 — module 29826228ef9e4d1bad17f4c22e8d9951 option svrpref ' +
+        "already stored (0); kept — Server 1 answers 403 to image requests: set it to 1 in the module's settings if downloads fail",
+    ]);
+  });
+
+  it('a stored value equal to the migrated one is kept without the hint (story 75)', (): void => {
+    const h = harness({ [KATANA]: { svrpref: 1 } });
+    expect(applyModuleOptionMigrations(h.deps)).toEqual([]);
+    expect(h.logs).toEqual([
+      'settings: migration mangakatana-svrpref-server2 — module 29826228ef9e4d1bad17f4c22e8d9951 option svrpref already stored (1); kept',
+    ]);
   });
 
   it('an unreadable record re-applies only where no value is stored (never overwrites)', (): void => {
