@@ -317,6 +317,39 @@ listed under Fixed.
   redirects included. Found by the v0.7.0 pre-tag audit (GAP 11 and
   GAP 8) and the PR #48 review.
 
+- **The command palette's result list no longer points screen readers at
+  an option that is gone (story 77, `tsk-torrid-elephant-refrains`).**
+  cmdk marks the active option on the search field and on the result
+  list (`aria-activedescendant`). An earlier fix (story 55) kept only the
+  field's reference in step with the list. When a query was typed key by
+  key, the list kept the id of an option the filter had just removed. axe
+  reported this as `aria-valid-attr-value` (critical) in both themes, at
+  390 and 1280 px. Both references now always name the option that is
+  selected, or are removed when nothing is selected. Arrow-key navigation
+  and what the focused search field announces are unchanged. A new
+  mobile/a11y test types the query one key at a time and then arrows
+  through the results, checking both references and axe (WCAG 2.2 AA)
+  after every step. The existing test filled the query in one step, so it
+  never reached this state. Found by the 1.0 mobile/a11y audit (MA-01).
+
+- **Dialogs fit the phone screen, and their buttons can always be tapped
+  (story 78, `tsk-retro-harvest-types`, v1.0 mobile/a11y finding MA-03).**
+  On a phone held sideways (844 × 390), the Transfer site dialog was
+  taller than the screen and could not scroll, so Close, Cancel and
+  Transfer could not be reached. Upright phones hit the same problem once
+  the mapping preview appeared: Close and Cancel went off-screen at
+  390 × 844, and only 25 px of Transfer was left at 360 × 740. Every dialog
+  is now at most the screen's height and scrolls inside itself. Its
+  buttons stay pinned to the bottom edge, and on a touch screen they are
+  at least 44 px tall at every width, landscape included, as is the
+  Close button. The Import list dialog with a long list loaded, which went
+  off-screen at 320 × 568 and in landscape, and Change save-to, whose
+  buttons were 36 px tall in landscape, get the same fix. On phones the
+  Transfer, Import list and Change save-to dialogs also keep a 16 px
+  margin from the screen edges. New phone tests cover 320 × 568, 360 × 740,
+  390 × 844 and 844 × 390, including after a mapping preview. Desktop
+  layout is unchanged.
+
 ## [0.7.0] — 2026-12-30
 
 "Honest UI & API": the desktop, mobile/accessibility, API and operator
