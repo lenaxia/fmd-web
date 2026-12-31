@@ -3,8 +3,10 @@ type: fixed
 ---
 **Upgraded data dirs get MangaKatana's working image server; anti-bot
 blocked starter sites are reported, not warned (story 73,
-`tsk-claret-toolbar-thirsts`)** — a data dir upgraded from 0.5.x kept
-MangaKatana's *Server preference* on the module default Server 1, whose
+`tsk-claret-toolbar-thirsts`)** — an upgraded data dir in which no
+*Server preference* was ever saved (one that started on 0.5.x or
+earlier, before the first-run seed existed) kept MangaKatana on the
+module default Server 1, whose
 image CDN answers 403, so every MangaKatana download failed until the
 user changed it by hand. Its first boot on this version now stores
 Server 2, the value a fresh install is seeded with, but only when no
