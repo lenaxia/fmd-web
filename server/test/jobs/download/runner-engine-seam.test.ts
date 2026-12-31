@@ -86,4 +86,25 @@ describe('DownloadChapterRunner × the engine seam (story 25)', (): void => {
     expect(result.failures[0]?.cause).toBe(cause);
     expect(result.cause).toBe(cause);
   });
+
+  // 1.0 battery API-01 / DSK-03: a chapter page that answered 404 or an
+  // anti-bot challenge used to fail as the bare "GetPageNumber produced
+  // no pages" — the status the engine saw never reached the job's error.
+  it.each([
+    ['network', 'HTTP 404: Not Found', /produced no pages: the site answered HTTP 404: Not Found — the chapter may have been removed/],
+    ['network', 'HTTP 500: Internal Server Error', /produced no pages: HTTP 500: Internal Server Error$/],
+    ['antibot', 'HTTP 403: Forbidden', /produced no pages: the site answered with an anti-bot challenge page \(HTTP 403: Forbidden\), not the chapter/],
+    ['module_error', undefined, /^GetPageNumber produced no pages$/],
+  ] as const)('an empty page list after a %s hop (%s) names what the site answered', async (cause, detail, text): Promise<void> => {
+    const hooks: ChapterModuleHooks = {
+      getPageNumber: async (): Promise<boolean> => true,
+      getImageURL: async (): Promise<boolean> => true,
+      lastFailureCause: () => (cause === 'module_error' ? undefined : cause),
+      lastFailureDetail: () => detail,
+    };
+    const result = await runnerFor(hooks).run();
+    expect(result.state).toBe('failed');
+    expect(result.cause).toBe(cause);
+    expect(result.reason).toMatch(text);
+  });
 });

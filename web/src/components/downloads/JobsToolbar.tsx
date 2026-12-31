@@ -95,7 +95,7 @@ export function JobsToolbar(props: {
       </div>
 
       <Dialog open={props.confirmOpen} onOpenChange={props.onConfirmOpen}>
-        <DialogContent className="max-w-sm" data-testid="delete-completed-dialog">
+        <DialogContent className="sm:max-w-sm" data-testid="delete-completed-dialog">
           <DialogHeader>
             <DialogTitle>Delete completed jobs?</DialogTitle>
             <DialogDescription data-testid="delete-completed-count">

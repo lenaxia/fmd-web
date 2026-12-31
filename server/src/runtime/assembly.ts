@@ -83,7 +83,7 @@ import { ModuleTreeGuard, singleFlight } from '../sync/modules/tree-guard.js';
 import { loadModuleSyncConfig, type ModuleSyncConfig } from '../sync/modules/config.js';
 import { CatalogSync } from '../sync/db/sync-service.js';
 import { DEFAULT_BOOTSTRAP_CATALOGS, FIRST_RUN_MODULE_OPTIONS } from './catalog-defaults.js';
-import { applyModuleOptionMigrations } from './module-option-migrations.js';
+import { applyModuleOptionMigrations, recordModuleOptionMigrationsSeeded } from './module-option-migrations.js';
 import { DEFAULT_LIVE_SCRAPE_TTL_MS, LiveScrapeCatalogStore } from '../catalog/live-scrape-store.js';
 import { UpdateLaneScrapeGate } from '../catalog/update-lane-gate.js';
 import type { CatalogFileStore } from '../sync/db/catalog-store.js';
@@ -104,7 +104,7 @@ import type {
 import { WebhookNotifier, proxiedWebhookPost, settingsParkedStore } from '../webhook/delivery.js';
 import { SiteFailureCoalescer, settingsFailureWindowStore } from '../webhook/digest.js';
 import { HealthAlerts, fileHealthEpisodeStore } from '../webhook/health.js';
-import { SweepAccumulator } from '../webhook/sweep.js';
+import { SweepAccumulator, sweepLogLine } from '../webhook/sweep.js';
 import { HeadlessNotices, settingsWindowStore } from '../webhook/headless.js';
 import { openQueueDb, ensureJobSchema } from '../jobs/queue/connection.js';
 import { SqliteJobQueue } from '../jobs/queue/queue.js';
@@ -1749,6 +1749,7 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
     onSweepIdle: (): void => {
       const digest = sweepTally.take();
       if (digest !== null) {
+        log(sweepLogLine(digest));
         webhookNotifier.emit('favorites.digest', digest);
       }
     },
@@ -1943,6 +1944,12 @@ export async function buildRuntime(options: BuildRuntimeOptions): Promise<Runtim
           log(`bootstrap: first run — seeded module ${moduleId} options ${JSON.stringify(missing)}`);
         }
       }
+      recordModuleOptionMigrationsSeeded({
+        getSetting: (key) => libraryStore.getSetting(key),
+        setSetting: (key, value): void => {
+          libraryStore.setSetting(key, value);
+        },
+      });
     },
     ...(config.bootstrapStageDelayMs > 0 ? { stageDelayMs: config.bootstrapStageDelayMs } : {}),
     ...(config.bootstrapDisabled ? { disabled: true } : {}),

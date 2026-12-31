@@ -270,7 +270,7 @@ function HealthyEmpty(): ReactElement {
       <span className="text-muted-foreground" aria-hidden="true">
         <Coffee className="size-10" />
       </span>
-      <h3 className="text-lg font-semibold">Nothing needs you.</h3>
+      <h2 className="text-lg font-semibold">Nothing needs you.</h2>
       <p className="max-w-md text-sm text-muted-foreground">
         Every download the pipe attempted is accounted for — nothing failed, nothing is waiting on a
         decision. The scheduler keeps running with no screen open; go enjoy the backlog instead of

@@ -6,7 +6,7 @@
  * enqueue POSTs the same shape.
  */
 import { describe, expect, it } from 'vitest';
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MangaPage } from '../src/pages/MangaPage';
 import { buildDownloadJobBody, dryRunJson, idempotencyKeyFor } from '../src/api/dry-run';
@@ -84,10 +84,19 @@ describe('MangaPage', (): void => {
     expect(preview.textContent).toContain('"idempotencyKey"');
     expect(requests.filter((r): boolean => r.path === '/api/jobs/download')).toHaveLength(0);
 
+    // [1.0 battery MA-08] the confirmation's live region exists (empty)
+    // BEFORE the enqueue — a region inserted already populated is
+    // announced unreliably; this one only changes its text.
+    const status = screen.getByTestId('manga-enqueue-status');
+    expect(status).toHaveAttribute('role', 'status');
+    expect(status).toHaveTextContent('');
+
     // Enqueue POSTs the same shape
     await userEvent.click(screen.getByRole('button', { name: /Download 1 chapter/ }));
-    const status = await screen.findByRole('status');
-    expect(status).toHaveTextContent(/Job .* queued/);
+    expect(screen.getByTestId('manga-enqueue-status')).toBe(status);
+    await waitFor((): void => {
+      expect(status).toHaveTextContent(/Job .* queued/);
+    });
     expect(posted).toHaveLength(1);
     expect(posted[0]).toMatchObject({
       moduleId: MODULE_ID,
@@ -107,7 +116,7 @@ describe('MangaPage', (): void => {
     await userEvent.click(screen.getByLabelText('Chapter 1'));
     expect(screen.getByLabelText('Download request preview').textContent).toContain('"mangaTitle": "Fixture Manga"');
     await userEvent.click(screen.getByRole('button', { name: /Download 1 chapter/ }));
-    await screen.findByRole('status');
+    await screen.findByText(/queued/);
     expect(posted[0]).toMatchObject({ mangaTitle: 'Fixture Manga', chapterName: 'Chapter 1' });
   });
 

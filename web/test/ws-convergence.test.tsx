@@ -90,6 +90,7 @@ function mountApp(): {
   listState: () => string | undefined;
   activeCount: () => number;
   completionDot: () => boolean;
+  resyncCount: () => number;
 } {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 15_000 } } });
   const { fetch, pending } = heldFetch();
@@ -112,6 +113,7 @@ function mountApp(): {
       view.result.current.list.data?.pages[0]?.jobs.find((j) => j.id === 'A')?.state,
     activeCount: (): number => view.result.current.activity.activeCount,
     completionDot: (): boolean => view.result.current.activity.completionDot,
+    resyncCount: (): number => view.result.current.activity.feed.resyncCount,
   };
 }
 
@@ -364,5 +366,27 @@ describe('WsBackfill F8: a job deleted elsewhere leaves no ghost row', (): void 
     await answerAll(app, []);
     await waitFor(() => expect(app.listState()).toBeUndefined());
     expect(app.activeCount()).toBe(0);
+  });
+});
+
+// 1.0 battery DSK-14 / MA-13: every fresh Downloads load read "caught up
+// after a connection gap" — the hub's page-load resync counted as a gap.
+describe('the connection-gap note', (): void => {
+  it('the page-load resync is not a gap; a later one is', async (): Promise<void> => {
+    const app = mountApp();
+    await waitFor(() => expect(app.pending).toHaveLength(2));
+    act(() => {
+      MockSocket.last().onopen?.();
+      MockSocket.last().frame({ type: 'resync' });
+      MockSocket.last().frame({ type: 'event', id: '1', epoch: 'e1', replay: true, job: jobA('queued', '2026-12-01T00:00:01.000Z') });
+    });
+    await answerAll(app, []);
+    expect(app.resyncCount()).toBe(0);
+
+    act(() => {
+      MockSocket.last().frame({ type: 'resync' });
+    });
+    await answerAll(app, []);
+    expect(app.resyncCount()).toBe(1);
   });
 });

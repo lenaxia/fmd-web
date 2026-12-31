@@ -71,7 +71,7 @@ export function EnqueueOptions(props: {
         />
         Start paused
       </label>
-      <label htmlFor="enqueue-save-to" className="flex items-center gap-2 text-sm max-md:min-h-touch-target">
+      <label htmlFor="enqueue-save-to" className="flex min-w-0 max-w-full items-center gap-2 text-sm max-md:min-h-touch-target">
         <FolderInput aria-hidden="true" className="size-4 text-muted-foreground" />
         <span className="text-muted-foreground">Save to</span>
         <Input

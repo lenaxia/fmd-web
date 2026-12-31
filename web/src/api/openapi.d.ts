@@ -621,7 +621,7 @@ export interface paths {
         };
         /**
          * Job list with filters + keyset cursor (Downloads parity)
-         * @description Ordered by the v0.4.3 display ladder (the running download always surfaces first): running > failed > paused (held queued) > queued/retry > terminal (done/cancelled), newest transition (`updatedAt`) first within a tier, job id as the final tiebreak. `limit` ≤ 100. `cursor` is the keyset boundary (the previous page's last ladder key) — stable under concurrent inserts: newly created jobs never shift an in-flight walk. Downloads parity filters (FMD2 tsDownload filter tree + search box, web-adapted): `states` (csv multi-select of the §7.1 states), `q` (case-insensitive substring over the job's mangaTitle/chapterName) and `addedFrom`/`addedTo` (inclusive created-at calendar days, UTC — the client maps FMD2's History windows Today/7d/Month/Older and custom From/To into this range). `state` (single) predates the multi-select and stays for back-compat. R5 arrival adds `since` (ISO 8601 UTC timestamp): a floor on the row's LAST TRANSITION (`updatedAt`) — combined with `state=done` it selects chapters FINISHED since the timestamp, the 'While you were away' summary's download-news source.
+         * @description Ordered by the v0.4.3 display ladder (the running download always surfaces first): running > failed > paused (held queued) > queued/retry > terminal (done/cancelled), newest transition (`updatedAt`) first within a tier, job id as the final tiebreak. `limit` ≤ 100. `cursor` is the keyset boundary (the previous page's last ladder key) — stable under concurrent inserts: newly created jobs never shift an in-flight walk. Downloads parity filters (FMD2 tsDownload filter tree + search box, web-adapted): `states` (csv multi-select of the §7.1 states), `q` (case-insensitive substring over the job's mangaTitle/chapterName) and `addedFrom`/`addedTo` (inclusive created-at calendar days, UTC — the client maps FMD2's History windows Today/7d/Month/Older and custom From/To into this range). `state` (single) predates the multi-select and stays for back-compat. R5 arrival adds `since` (ISO 8601 UTC timestamp): a floor on the row's LAST TRANSITION (`updatedAt`) — combined with `state=done` it selects chapters FINISHED since the timestamp, the 'While you were away' summary's download-news source. One row per chapter (FMD2 keeps one task per chapter): when a later attempt of the same chapter exists (a redownload, a retry, a resume), only the NEWEST attempt is listed — so a chapter whose redownload was cancelled or failed lists as that attempt, not as `done`, even though its file is intact. The older rows are kept: `GET /api/jobs/{id}` still answers for them. To reconcile what is downloaded, read `GET /api/library`, not `state=done`.
          */
         get: operations["listJobs"];
         put?: never;
@@ -1715,12 +1715,27 @@ export interface components {
             moduleId: string;
             siteName?: string;
             payload: {
+                moduleId?: string;
+                mangaUrl?: string;
+                mangaTitle?: string;
+                chapterLink?: string;
+                chapterName?: string;
+                chapterPosition?: number;
+                mangaKey?: string;
+                saveTo?: string;
+            } & {
                 [key: string]: unknown;
             };
             /** @enum {string} */
             state: "queued" | "running" | "retry" | "done" | "failed" | "cancelled";
             priority: number;
             progress?: {
+                stage?: string;
+                done?: number;
+                total?: number;
+                rate?: number;
+                libraryPath?: string;
+            } & {
                 [key: string]: unknown;
             };
             error?: string;
@@ -5667,7 +5682,16 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** @description Optional JSON: the apply selections (apply only). */
+                    selections?: string;
+                } & {
+                    [key: string]: string;
+                };
+            };
+        };
         responses: {
             /** @description The import preview (nothing written) */
             200: {
@@ -5754,6 +5778,12 @@ export interface operations {
                     favorites?: boolean;
                     settings?: string[];
                     credentials?: string[];
+                };
+                "multipart/form-data": {
+                    /** @description Optional JSON: the apply selections (apply only). */
+                    selections?: string;
+                } & {
+                    [key: string]: string;
                 };
             };
         };

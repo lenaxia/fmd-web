@@ -126,6 +126,8 @@ describe('InboxPage — the new feed', () => {
 
     expect(await screen.findByTestId('inbox-empty')).toBeInTheDocument();
     expect(screen.getByText("You're all caught up.")).toBeInTheDocument();
+    // 1.0 battery MA-11: the empty state's heading follows the page h1 (it was an h3)
+    expect(screen.getByRole('heading', { level: 2, name: "You're all caught up." })).toBeInTheDocument();
     expect(screen.queryByTestId('inbox-feed')).toBeNull();
     // R7 (tsk-remote-papaya-folds): the celebration names W4's exit as
     // an ACTION — Browse when you want something new.

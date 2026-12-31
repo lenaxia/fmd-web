@@ -48,6 +48,43 @@ export type JobFailureCauseT = z.infer<typeof JobFailureCauseSchema>;
 export const ErrorCauseSchema = z.enum(['module_error', 'network', 'antibot', 'engine', 'storage', 'policy', 'proxy']);
 export type ErrorCauseT = z.infer<typeof ErrorCauseSchema>;
 
+/**
+ * A download job's `payload`: the fields the enqueue stored (1.0 battery
+ * API-02 — the spec used to say only "an object", so scripts cast
+ * `payload.chapterLink`). Every field is optional on the wire and the
+ * object stays open: rows written by older builds keep parsing.
+ */
+export const JobPayloadSchema = z.looseObject({
+  moduleId: z.string().optional(),
+  /** Manga page URL the chapter belongs to. */
+  mangaUrl: z.string().optional(),
+  mangaTitle: z.string().optional(),
+  chapterLink: z.string().optional(),
+  chapterName: z.string().optional(),
+  /** 1-based list position (FMD2 %NUMBERING%). */
+  chapterPosition: z.number().optional(),
+  mangaKey: z.string().optional(),
+  /** Per-job save-to override (relative to the library root). */
+  saveTo: z.string().optional(),
+});
+export type JobPayloadT = z.infer<typeof JobPayloadSchema>;
+
+/**
+ * A job's latest `progress` snapshot. `stage` is the pipeline step
+ * (prepare | download | pack | finalize), `done`/`total` count pages,
+ * `rate` is the recent image byte rate, and `libraryPath` is the
+ * finished file (relative to the library root) once the job is done.
+ * Open like the payload: an unknown key is never a parse failure.
+ */
+export const JobProgressSchema = z.looseObject({
+  stage: z.string().optional(),
+  done: z.number().optional(),
+  total: z.number().optional(),
+  rate: z.number().optional(),
+  libraryPath: z.string().optional(),
+});
+export type JobProgressT = z.infer<typeof JobProgressSchema>;
+
 /** The §9 `job` row projection shared by REST `/api/jobs*` and every WS event frame. */
 export const JobSchema = z.object({
   id: z.string(),
@@ -59,10 +96,10 @@ export const JobSchema = z.object({
    * absent when the module is no longer installed.
    */
   siteName: z.string().optional(),
-  payload: z.record(z.string(), z.unknown()),
+  payload: JobPayloadSchema,
   state: JobStateSchema,
   priority: z.number().int(),
-  progress: z.record(z.string(), z.unknown()).optional(),
+  progress: JobProgressSchema.optional(),
   error: z.string().optional(),
   idempotencyKey: z.string().optional(),
   /**

@@ -35,7 +35,7 @@ const STATE_LABELS: Record<FileState, string> = {
 
 /** The ledger_only hover text (the chapter list and the Files section share it). */
 export const LEDGER_ONLY_HINT =
-  'Marked downloaded (an FMD2 history import, a transfer from another site, a new chapter a favorites check found, or a queued download), but no file for it is recorded on this server';
+  'Marked downloaded (an FMD2 history import, a transfer from another site, a new chapter a favorites check found, a queued download, or a file deleted from the Library), but no file for it is recorded on this server';
 
 export function FileStateBadge(props: { state: FileState; className?: string }): ReactElement {
   return (

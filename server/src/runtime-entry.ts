@@ -10,6 +10,7 @@ import { SERVER_VERSION } from './main.js';
 import { attachWebSocketHub, type WsAttachment } from './api/ws/attach.js';
 import { NetworkGuardConfigError, wsAdmission } from './api/network-guard.js';
 import { installProcessSafetyNet } from './runtime/process-safety.js';
+import { unreadableDatabaseFatal } from './runtime/boot-fatal.js';
 import { closeHttpServer, trackSockets } from './runtime/http-drain.js';
 
 /**
@@ -50,11 +51,21 @@ async function main(): Promise<void> {
   log(`starting fmd-web ${SERVER_VERSION} (data dir ${config.dataDir}, port ${String(config.port)})`);
   log(`v8: ${WASM_WRAPPER_TIERING_BUDGET_FLAG.slice(2)} (nodejs/node#67556 mitigation)`);
 
-  const runtime = await buildRuntime({
-    config,
-    log,
-    version: SERVER_VERSION,
-  });
+  let runtime: Awaited<ReturnType<typeof buildRuntime>>;
+  try {
+    runtime = await buildRuntime({
+      config,
+      log,
+      version: SERVER_VERSION,
+    });
+  } catch (error: unknown) {
+    const fatal = unreadableDatabaseFatal(error, config.dataDir);
+    if (fatal !== undefined) {
+      log(fatal);
+      process.exit(1);
+    }
+    throw error;
+  }
 
   if (config.staticDir !== undefined) {
     registerStatic(runtime.app, config.staticDir);

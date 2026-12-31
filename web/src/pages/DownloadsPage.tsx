@@ -288,7 +288,7 @@ export function DownloadsPage(): ReactElement {
       ) : null}
 
       <Dialog open={deleteTarget !== null} onOpenChange={(next): void => { if (!next) setDeleteTarget(null); }}>
-        <DialogContent className="max-w-sm" data-testid="delete-job-dialog">
+        <DialogContent className="sm:max-w-sm" data-testid="delete-job-dialog">
           <DialogHeader>
             <DialogTitle>{deleteTarget?.data === true ? 'Delete job + downloaded file?' : 'Delete job?'}</DialogTitle>
             <DialogDescription>

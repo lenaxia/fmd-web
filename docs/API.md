@@ -61,7 +61,7 @@ Send the key on every request:
 
 ```bash
 TOKEN=e2e00000000000000000000000000000000000000000000000000000000cafe
-BASE=http://localhost:3000
+BASE=http://localhost:8080   # the bundled compose proxy; the process twin's own machine may use http://localhost:3000
 
 curl -H "Authorization: Bearer $TOKEN" "$BASE/api/modules"
 ```
@@ -352,13 +352,13 @@ Poll `GET /api/jobs` for snapshots; subscribe to `/ws` for live events:
 
 ```bash
 # websocat one-liner (token via query param — browsers/CLI clients cannot set headers)
-websocat "ws://localhost:3000/ws?token=$API_TOKEN"
+websocat "${BASE/http/ws}/ws?token=$API_TOKEN"
 # then send: {"type":"hello"}
 
 # node (header form preferred)
-node -e '
+BASE="$BASE" node -e '
   const WebSocket = require("ws");
-  const ws = new WebSocket("ws://localhost:3000/ws",
+  const ws = new WebSocket(process.env.BASE.replace(/^http/, "ws") + "/ws",
     { headers: { authorization: `Bearer ${process.env.API_TOKEN}` } });
   ws.on("open", () => ws.send(JSON.stringify({ type: "hello" })));
   ws.on("message", (d) => console.log(String(d)));
@@ -549,7 +549,9 @@ from this webhook — that translation is yours, not this app's.
 ```bash
 # Configure (url + optional secret + per-event-class toggles). The secret is
 # write-only: responses say `"secretSet":true`; omit `secret` on later PUTs to
-# keep it, send "" to make deliveries unsigned.
+# keep it, send "" to make deliveries unsigned. Changing the `url` without a
+# `secret` drops the stored one (a new destination is never signed with the
+# old receiver's secret): send the secret again with a new url.
 curl -s -X PUT -H "Authorization: Bearer $TOKEN" "$BASE/api/settings/webhook" \
   -H 'content-type: application/json' \
   -d '{"url":"https://receiver.example/hook","secret":"signing-secret",

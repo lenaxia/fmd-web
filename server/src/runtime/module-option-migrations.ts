@@ -25,6 +25,8 @@ export interface ModuleOptionMigration {
   readonly moduleId: string;
   readonly option: string;
   readonly value: boolean | string | number;
+  /** What the Settings editor shows for `value` (a combobox stores the item index). */
+  readonly valueLabel?: string;
   readonly why: string;
 }
 
@@ -42,6 +44,7 @@ export const UPGRADE_MODULE_OPTION_MIGRATIONS: readonly ModuleOptionMigration[] 
     moduleId: '29826228ef9e4d1bad17f4c22e8d9951',
     option: 'svrpref',
     value: 1,
+    valueLabel: 'Server 2',
     why: 'Server 1 answers 403 to image requests',
   },
 ];
@@ -63,6 +66,30 @@ function appliedIds(raw: string | undefined): string[] {
     return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
   } catch {
     return [];
+  }
+}
+
+/** The value as the log names it: the editor's label beside the stored
+ * index (1.0 battery OP-06 — "set it to 1" read as Server 1). */
+function shown(migration: ModuleOptionMigration): string {
+  const raw = JSON.stringify(migration.value);
+  return migration.valueLabel === undefined ? raw : `"${migration.valueLabel}" (stored as ${raw})`;
+}
+
+/**
+ * A FIRST run is seeded with every migration's value (catalog-defaults.ts
+ * FIRST_RUN_MODULE_OPTIONS), so it records them as applied: the next
+ * boot must not "migrate" the seed (v1.0.0-rc1 audit GAP 2 — the second
+ * boot of a fresh 1.0 dir logged "already stored (1); kept").
+ */
+export function recordModuleOptionMigrationsSeeded(
+  deps: Pick<ModuleOptionMigrationDeps, 'getSetting' | 'setSetting'>,
+  migrations: readonly ModuleOptionMigration[] = UPGRADE_MODULE_OPTION_MIGRATIONS,
+): void {
+  const applied = appliedIds(deps.getSetting(MODULE_OPTION_MIGRATIONS_SETTING));
+  const missing = migrations.map((m): string => m.id).filter((id): boolean => !applied.includes(id));
+  if (missing.length > 0) {
+    deps.setSetting(MODULE_OPTION_MIGRATIONS_SETTING, JSON.stringify([...applied, ...missing]));
   }
 }
 
@@ -92,14 +119,14 @@ export function applyModuleOptionMigrations(
           `already stored (${JSON.stringify(kept)}); kept` +
           (kept === migration.value
             ? ''
-            : ` — ${migration.why}: set it to ${JSON.stringify(migration.value)} in the module's settings if downloads fail`),
+            : ` — ${migration.why}: set it to ${shown(migration)} in the module's settings if downloads fail`),
       );
     } else {
       deps.storeOption(migration.moduleId, migration.option, migration.value);
       changed.push(migration.id);
       deps.log(
         `settings: migration ${migration.id} — module ${migration.moduleId} option ${migration.option} ` +
-          `set to ${JSON.stringify(migration.value)} (was the untouched module default; ${migration.why})`,
+          `set to ${shown(migration)} (was the untouched module default; ${migration.why})`,
       );
     }
     applied.push(migration.id);

@@ -336,6 +336,37 @@ export function CommandPalette(props: {
           </>
         ) : null}
 
+        {needle !== '' && !urlShaped && favoriteHits.length > 0 ? (
+          <>
+            <CommandGroup heading="Favorites" className={GROUP_RULE}>
+              {favoriteHits.map((favorite): ReactElement => (
+                <CommandItem
+                  key={favorite.id}
+                  // [1.0 battery DSK-01] the title LEADS the value: cmdk
+                  // scores a match at the start highest, so the series
+                  // the user typed outranks a site whose name merely
+                  // contains it ("Read One Piece").
+                  value={`${favorite.title ?? favorite.url} (followed)`}
+                  keywords={['Open followed']}
+                  onSelect={(): void => {
+                    runAndClose((): void => {
+                      navigateToManga({
+                        module: favorite.moduleId,
+                        url: favorite.url,
+                        ...(favorite.title !== null ? { title: favorite.title } : {}),
+                      });
+                    });
+                  }}
+                  data-testid="palette-favorite"
+                >
+                  <Heart aria-hidden="true" />
+                  <span className="max-w-80 truncate">{favorite.title ?? favorite.url}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </>
+        ) : null}
+
         {needle !== '' ? (
           <>
             <CommandGroup heading="Sites" className={GROUP_RULE}>
@@ -365,29 +396,6 @@ export function CommandPalette(props: {
 
         {needle !== '' && !urlShaped ? (
           <>
-            {favoriteHits.length > 0 ? (
-              <CommandGroup heading="Favorites" className={GROUP_RULE}>
-                {favoriteHits.map((favorite): ReactElement => (
-                  <CommandItem
-                    key={favorite.id}
-                    value={`Open followed ${favorite.title ?? favorite.url}`}
-                    onSelect={(): void => {
-                      runAndClose((): void => {
-                        navigateToManga({
-                          module: favorite.moduleId,
-                          url: favorite.url,
-                          ...(favorite.title !== null ? { title: favorite.title } : {}),
-                        });
-                      });
-                    }}
-                    data-testid="palette-favorite"
-                  >
-                    <Heart aria-hidden="true" />
-                    <span className="max-w-80 truncate">{favorite.title ?? favorite.url}</span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            ) : null}
             {/* D-29: never a dead end — the query searches every site. The
              * value carries the query so cmdk's filter always keeps it. */}
             <CommandGroup heading="Search" className={GROUP_RULE}>

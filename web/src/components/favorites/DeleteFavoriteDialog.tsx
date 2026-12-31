@@ -26,7 +26,7 @@ export function DeleteFavoriteDialog(props: {
 
   return (
     <Dialog open={favorite !== null} onOpenChange={(next): void => { if (!next) onClose(); }}>
-      <DialogContent className="delete-favorite-dialog max-w-sm" data-testid="delete-favorite-dialog">
+      <DialogContent className="delete-favorite-dialog sm:max-w-sm" data-testid="delete-favorite-dialog">
         <DialogHeader>
           <DialogTitle>Unfollow?</DialogTitle>
           <DialogDescription>
