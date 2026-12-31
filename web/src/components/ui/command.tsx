@@ -59,12 +59,15 @@ function CommandDialog({
 }
 
 /**
- * VENDORED PATCH (axe aria-valid-attr-value, critical — story 55): cmdk
- * 1.1.1 computes the input's `aria-activedescendant` in a layout effect
- * that runs before the newly selected option is marked, so after a query
+ * VENDORED PATCH (axe aria-valid-attr-value, critical — stories 55, 77):
+ * cmdk 1.1.1 computes `aria-activedescendant` in a layout effect that
+ * runs before the newly selected option is marked, so after a query
  * change it keeps naming the previous option — often one the filter just
- * removed (an id no element carries). Keep the attribute on the option
- * that is actually selected (`aria-selected="true"`), or drop it.
+ * removed (an id no element carries). cmdk puts the same value on the
+ * input (combobox) AND on the list (listbox): story 55 healed only the
+ * input, so a query typed key by key left the listbox pointing at a
+ * removed option (MA-01). Keep the attribute on BOTH elements on the
+ * option that is actually selected (`aria-selected="true"`), or drop it.
  */
 function useActiveDescendantSync(input: React.RefObject<HTMLInputElement | null>): void {
   React.useEffect(() => {
@@ -73,14 +76,20 @@ function useActiveDescendantSync(input: React.RefObject<HTMLInputElement | null>
     if (field === null || field === undefined || root === null || root === undefined) {
       return
     }
+    const ownLists = (): Element[] =>
+      Array.from(root.querySelectorAll("[cmdk-list]")).filter((list) => list.closest("[cmdk-root]") === root)
+    const syncOne = (element: Element, id: string): void => {
+      if (id === "") {
+        if (element.hasAttribute("aria-activedescendant")) element.removeAttribute("aria-activedescendant")
+      } else if (element.getAttribute("aria-activedescendant") !== id) {
+        element.setAttribute("aria-activedescendant", id)
+      }
+    }
     const sync = (): void => {
       const selected = root.querySelector('[cmdk-item][aria-selected="true"]')
       const id = selected?.id ?? ""
-      if (id === "") {
-        if (field.hasAttribute("aria-activedescendant")) field.removeAttribute("aria-activedescendant")
-      } else if (field.getAttribute("aria-activedescendant") !== id) {
-        field.setAttribute("aria-activedescendant", id)
-      }
+      syncOne(field, id)
+      for (const list of ownLists()) syncOne(list, id)
     }
     const observer = new MutationObserver(sync)
     observer.observe(root, {
