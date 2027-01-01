@@ -71,16 +71,14 @@ jobs:
           retention-days: 30
 
       # The state is checkpointed after every site, so a run that ends
-      # early still commits the sites it checked.
+      # early still commits the sites it checked. main is unprotected (no
+      # branch protection, no rulesets) and this workflow grants
+      # contents: write, so GITHUB_TOKEN pushes directly. The script
+      # rebases and retries if main moved during the run, marks the
+      # commit [skip ci], and exits 0 when nothing changed (story 83).
       - name: Commit liveness state
         if: always() && github.ref == 'refs/heads/main'
         run: |
           git config user.name 'fmd-web-ci'
           git config user.email 'ci@fmd-web.local'
-          git add server/tools/sitecheck/liveness.json server/tools/sitecheck/liveness.report.json
-          if git diff --cached --quiet; then
-            echo "no liveness changes to commit"
-          else
-            git commit -m "site-liveness weekly run [sitecheck]"
-            git push
-          fi
+          bash .github/scripts/commit-liveness-state.sh server/tools/sitecheck/liveness.json server/tools/sitecheck/liveness.report.json
