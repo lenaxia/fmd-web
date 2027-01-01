@@ -4,7 +4,7 @@ name: acceptance
 # acceptance-battery-dryrun.md). Manual only. Run it against a published
 # image before a release is accepted:
 #
-#   gh workflow run acceptance.yml --ref <tag-or-branch> -f tag=v0.7.0
+#   gh workflow run acceptance.yml --ref <tag-or-branch> -f tag=v1.0.0
 #
 # The workflow, scripts and compose files come from the DISPATCHED ref; the
 # image under test is ghcr.io/lenaxia/fmd-web:<tag> (amd64), or `tag=build`
@@ -30,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "image tag under test: ghcr.io/lenaxia/fmd-web:<tag> (e.g. v0.7.0), or `build` to build this ref"
+        description: "image tag under test: ghcr.io/lenaxia/fmd-web:<tag> (e.g. v1.0.0), or `build` to build this ref"
         required: true
       upgrade_from:
         description: "published tags to upgrade from (comma-separated); missing images and newer versions are skipped"
