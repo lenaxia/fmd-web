@@ -68,9 +68,23 @@ function DialogContent({
   // a sibling below it. Nothing can scroll under the actions, and the
   // browser's focus scrolling keeps a focused control inside the body,
   // which ends where the footer starts.
-  const parts = React.Children.toArray(children)
+  // Fragments are flattened first, so a footer inside a fragment or a
+  // conditional (`{ok ? <><p/><DialogFooter/></> : null}`) is lifted out
+  // too. A footer rendered by a custom component cannot be seen here; the
+  // dev guard below reports it instead of letting it scroll silently.
+  const parts = flattenChildren(children)
   const footer = parts.filter(isDialogFooter)
   const body = parts.filter((part) => !isDialogFooter(part))
+  // Radix mounts the portal after DialogContent's own effects, so the
+  // check runs when the body element attaches and on every later render.
+  const bodyRef = React.useRef<HTMLDivElement | null>(null)
+  const attachBody = React.useCallback((node: HTMLDivElement | null) => {
+    bodyRef.current = node
+    warnOnFooterInBody(node)
+  }, [])
+  React.useLayoutEffect(() => {
+    warnOnFooterInBody(bodyRef.current)
+  })
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />
@@ -89,6 +103,7 @@ function DialogContent({
         {...focusReturn}
       >
         <div
+          ref={attachBody}
           data-slot="dialog-body"
           // The scroller. scroll-padding keeps a focused control clear of
           // the edges: its focus ring at the bottom, the pinned Close band
@@ -177,6 +192,37 @@ function DialogFooter({
       )}
     </div>
   )
+}
+
+function flattenChildren(
+  children: React.ReactNode,
+  keyPrefix = ""
+): React.ReactNode[] {
+  return React.Children.toArray(children).flatMap((child) => {
+    if (!React.isValidElement<{ children?: React.ReactNode }>(child)) {
+      return [child]
+    }
+    if (child.type === React.Fragment) {
+      return flattenChildren(
+        child.props.children,
+        `${keyPrefix}${String(child.key)}/`
+      )
+    }
+    return keyPrefix === ""
+      ? [child]
+      : [React.cloneElement(child, { key: `${keyPrefix}${String(child.key)}` })]
+  })
+}
+
+function warnOnFooterInBody(body: HTMLElement | null): void {
+  if (!import.meta.env.DEV) return
+  if (body?.querySelector('[data-slot="dialog-footer"]')) {
+    console.error(
+      "DialogContent: a DialogFooter rendered inside the scrolling body. " +
+        "Pass <DialogFooter> as a child of DialogContent (directly, in a " +
+        "fragment or a conditional), not from inside another component."
+    )
+  }
 }
 
 function isDialogFooter(node: React.ReactNode): boolean {

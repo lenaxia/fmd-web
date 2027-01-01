@@ -205,6 +205,9 @@ export function ImportFavoritesDialog(props: {
             variant="outline"
             className="w-fit max-w-full"
             data-testid="import-choose-file"
+            // The name truncates; the tooltip shows it in full. The
+            // accessible name is the span's full text either way.
+            title={fileName === '' ? undefined : fileName}
             onClick={(): void => fileInput.current?.click()}
           >
             <FileUp aria-hidden="true" />
