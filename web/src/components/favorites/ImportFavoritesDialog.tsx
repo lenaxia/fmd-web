@@ -168,7 +168,14 @@ export function ImportFavoritesDialog(props: {
 
   return (
     <Dialog open={open} onOpenChange={(next): void => { if (!next) close(); }}>
-      <DialogContent className="import-favorites-dialog" data-testid="import-favorites-dialog">
+      <DialogContent
+        className="import-favorites-dialog"
+        // A grid item's min-width is its min-content, so a long file name
+        // widened the track past the body and the body scrolled sideways;
+        // min-w-0 lets the name truncate instead.
+        bodyClassName="*:min-w-0"
+        data-testid="import-favorites-dialog"
+      >
         <DialogHeader>
           <DialogTitle>Import favorites list</DialogTitle>
           <DialogDescription>
@@ -179,7 +186,7 @@ export function ImportFavoritesDialog(props: {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-3 py-1">
+        <div className="grid gap-3 py-1 *:min-w-0">
           <input
             ref={fileInput}
             type="file"
@@ -211,32 +218,40 @@ export function ImportFavoritesDialog(props: {
           ) : null}
 
           {rows.length > 0 ? (
-            <div className="grid gap-2">
+            <div className="grid gap-2 *:min-w-0">
               <p className="text-sm text-muted-foreground" data-testid="import-summary">
                 {imported} imported · {failed} failed · {pending.length} pending
               </p>
-              <ul
-                className="import-report max-h-56 divide-y overflow-y-auto rounded-md border"
+              {/* A labelled scroll region a keyboard user can focus and
+                  scroll (axe scrollable-region-focusable): the rows hold
+                  no focusable control of their own. The region wraps the
+                  list so the rows keep their list semantics. */}
+              <div
+                className="import-report max-h-56 overflow-y-auto rounded-md border outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                role="region"
+                tabIndex={0}
                 aria-label="Import report"
                 data-testid="import-report"
               >
-                {rows.map((row, index): ReactElement => (
-                  <li key={`${row.entry.url}-${String(index)}`} className="flex items-center gap-2 px-3 py-1.5 text-sm">
-                    <span className="min-w-0 flex-1 truncate" title={row.entry.label}>
-                      {row.entry.label}
-                    </span>
-                    {row.status === 'imported' ? (
-                      <Badge variant="success">imported</Badge>
-                    ) : row.status === 'failed' ? (
-                      <Badge variant="destructive" title={row.error}>
-                        failed: {row.error}
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline">pending</Badge>
-                    )}
-                  </li>
-                ))}
-              </ul>
+                <ul className="divide-y">
+                  {rows.map((row, index): ReactElement => (
+                    <li key={`${row.entry.url}-${String(index)}`} className="flex items-center gap-2 px-3 py-1.5 text-sm">
+                      <span className="min-w-0 flex-1 truncate" title={row.entry.label}>
+                        {row.entry.label}
+                      </span>
+                      {row.status === 'imported' ? (
+                        <Badge variant="success">imported</Badge>
+                      ) : row.status === 'failed' ? (
+                        <Badge variant="destructive" title={row.error}>
+                          failed: {row.error}
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline">pending</Badge>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
           ) : null}
           {importFavorite.isError && rows.length === 0 ? <ErrorBanner error={importFavorite.error} /> : null}
