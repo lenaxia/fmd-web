@@ -10,16 +10,22 @@
  *     form must be at least 44 × 44 on a coarse pointer there (740×360,
  *     below md, guards that the width-keyed floor still holds), and with
  *     a fine pointer at 844×390 and 1280×800 the desktop sizes stay.
+ *     The whole section counts, not only the per-site form: with more
+ *     than UNSTORED_ACCOUNT_CAP (24) sites without an account, the "Show
+ *     all N sites" expander (the only way to reach the rest; production
+ *     lists hundreds) was 209×32 at 844×390, 932×430 and 1024×768.
  *  2. The Import list report (the focusable, scrolling list of rows) is
  *     max-h-56 (224 px); at 740×360 the dialog body that holds it is
  *     shorter than that, so the focused report could never be fully in
- *     view: its bottom (or top) sat cut off by the body. The focused
- *     report must fit whole inside the body, clear of the Close and the
- *     footer, and its last row must be reachable by scrolling it.
+ *     view: its bottom (or top) sat cut off by the body (at 568×320,
+ *     an iPhone SE held sideways, too). The focused report must fit
+ *     whole inside the body, clear of the Close and the footer, and its
+ *     last row must be reachable by scrolling it.
  */
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { MODULE_ID, module as moduleFixture } from './fixtures';
+import type { ModuleSummaryT } from '../src/api/hooks';
 import { installFixtures } from './dialog-fixtures';
 
 /** The touch token (--spacing-touch-target, 2.75rem) with 0.5 px rendering tolerance. */
@@ -31,10 +37,11 @@ interface Control {
   readonly height: number;
 }
 
-/** Every rendered control in the account form (disabled ones included:
+/** Every rendered control under `root` (the account form, or the whole
+ * Accounts section) (disabled ones included:
  * they are drawn and become targets once enabled) and its size. */
-async function controls(form: Locator): Promise<readonly Control[]> {
-  return form.evaluate((root): Control[] => {
+async function controls(scope: Locator): Promise<readonly Control[]> {
+  return scope.evaluate((root): Control[] => {
     const selector = 'button, a[href], input:not([type=hidden]), select, textarea, [role=checkbox], [role=switch]';
     return Array.from(root.querySelectorAll<HTMLElement>(selector))
       .filter((el): boolean => {
@@ -129,6 +136,74 @@ for (const viewport of [{ width: 844, height: 390 }, { width: 1280, height: 800 
   });
 }
 
+/** More account-capable sites than UNSTORED_ACCOUNT_CAP (24), none with
+ * an account, so the section renders its "Show all" expander. */
+const EXTRA_ACCOUNT_SITES = 30;
+
+/** Settings → Accounts with the fixture site's account stored and
+ * EXTRA_ACCOUNT_SITES more sites without one. */
+async function openCappedAccounts(page: Page): Promise<{ section: Locator; showAll: Locator }> {
+  await installFixtures(page, { posts: 0 });
+  const extra = Array.from({ length: EXTRA_ACCOUNT_SITES }, (_, index): ModuleSummaryT => ({
+    ...moduleFixture,
+    id: `a222${String(index).padStart(28, '0')}`,
+    name: `Account Site ${String(index + 1).padStart(2, '0')}`,
+    rootURL: `https://account-${String(index + 1)}.example`,
+    file: `modules/AccountSite${String(index + 1)}.lua`,
+  }));
+  const modules = [moduleFixture, ...extra];
+  await page.route(/\/api\/modules/, (route): void => {
+    void route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ modules, count: modules.length }) });
+  });
+  await page.route(/^https?:\/\/[^/]+\/api\/accounts(\?|$)/, (route): void => {
+    void route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ accounts: [{ moduleId: MODULE_ID, username: 'reader', enabled: true, status: 'asValid' }], count: 1 }),
+    });
+  });
+  await page.goto('/#/settings?section=accounts');
+  const section = page.getByTestId('accounts-section');
+  await expect(section.getByLabel(/^Username for /).first()).toHaveValue('reader');
+  const showAll = section.getByRole('button', { name: /^Show all \d+ sites/ });
+  await expect(showAll).toBeVisible();
+  await showAll.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  return { section, showAll };
+}
+
+for (const viewport of [
+  { width: 844, height: 390 },
+  { width: 932, height: 430 },
+  { width: 1024, height: 768 },
+  { width: 740, height: 360 },
+] as const) {
+  const size = `${String(viewport.width)}x${String(viewport.height)}`;
+  test.describe(`the whole Accounts section on a coarse pointer ${size}`, (): void => {
+    test.use({ viewport, isMobile: true, hasTouch: true });
+
+    test(`more than 24 sites @${size}: every control in the section, "Show all" included, is at least 44 x 44`, async ({ page }): Promise<void> => {
+      const { section } = await openCappedAccounts(page);
+      expect(await page.evaluate((): boolean => matchMedia('(pointer: coarse)').matches), 'coarse pointer').toBe(true);
+      const small = (await controls(section)).filter((c): boolean => c.width < TOUCH_MIN || c.height < TOUCH_MIN);
+      expect(small, `accounts section @${size}: controls under 44 px`).toEqual([]);
+    });
+  });
+}
+
+for (const viewport of [{ width: 844, height: 390 }, { width: 1280, height: 800 }] as const) {
+  const size = `${String(viewport.width)}x${String(viewport.height)}`;
+  test.describe(`"Show all" keeps desktop density with a fine pointer ${size}`, (): void => {
+    test.use({ viewport, isMobile: false, hasTouch: false });
+
+    test(`more than 24 sites @${size}: "Show all" is h-8`, async ({ page }): Promise<void> => {
+      const { showAll } = await openCappedAccounts(page);
+      expect(await page.evaluate((): boolean => matchMedia('(pointer: fine)').matches)).toBe(true);
+      expect(Math.round((await showAll.boundingBox())?.height ?? 0), 'Show all (h-8)').toBe(32);
+    });
+  });
+}
+
 /** Open Import list with `count` rows loaded. */
 async function openImport(page: Page, count: number): Promise<Locator> {
   await installFixtures(page, { posts: 0 });
@@ -201,6 +276,7 @@ async function reportFit(report: Locator): Promise<Fit> {
 
 const IMPORT_VIEWPORTS = [
   { viewport: { width: 740, height: 360 }, touch: true },
+  { viewport: { width: 568, height: 320 }, touch: true },
   { viewport: { width: 844, height: 390 }, touch: true },
   { viewport: { width: 844, height: 390 }, touch: false },
   { viewport: { width: 360, height: 740 }, touch: true },
@@ -225,8 +301,10 @@ for (const { viewport, touch } of IMPORT_VIEWPORTS) {
         expect(fit.inBody, `report @${size} ${JSON.stringify(fit)}: whole inside the body`).toBe(true);
         expect(fit.inViewport, `report @${size} ${JSON.stringify(fit)}: whole inside the viewport`).toBe(true);
         expect(fit.covered, `report @${size} ${JSON.stringify(fit)}: edges covered`).toEqual([]);
-        // The list still scrolls, at a usable height (3 rows or more).
-        expect(fit.report.height, `report @${size}: at least three rows tall`).toBeGreaterThanOrEqual(3 * 32);
+        // The list still scrolls, at a usable height (the 5rem floor:
+        // two rows or more at 568x320, three or more from 360 px high).
+        const rows = viewport.height < 360 ? 2 : 3;
+        expect(fit.report.height, `report @${size}: at least ${String(rows)} rows tall`).toBeGreaterThanOrEqual(rows * 32);
         await page.keyboard.press('End');
         const last = report.locator('li').last();
         await expect(last).toContainText(`Imported title number ${String(count - 1)}`);

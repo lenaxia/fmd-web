@@ -130,8 +130,9 @@ function AccountCard(props: {
   // Story 82 follow-up (PR #76 review): the primitives' `max-md:` touch
   // floor is keyed on width, so a phone held sideways (>= md, coarse
   // pointer) got the desktop sizes here (Save 32 px, Cookies… 28 px).
-  // TOUCH below lifts every control of the form to the 44 px token on a
-  // coarse pointer from md up; a fine pointer keeps desktop density.
+  // TOUCH below lifts every control of the form (and the section's
+  // "Show all" expander) to the 44 px token on a coarse pointer from md
+  // up; a fine pointer keeps desktop density.
   return (
     <form
       className="account-card flex flex-col gap-2 rounded-lg border bg-surface/40 p-4"
@@ -334,7 +335,7 @@ export function AccountsSection(props: {
               type="button"
               variant="outline"
               size="sm"
-              className="mt-3"
+              className={cn('mt-3', TOUCH)}
               onClick={(): void => {
                 setShowAll(true);
               }}
