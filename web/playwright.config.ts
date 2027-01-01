@@ -97,7 +97,7 @@ export default defineConfig({
       // (story 82): 44 px dialog controls on a coarse pointer at 844x390,
       // desktop density with a fine pointer, the X clear of the title.
       testMatch:
-        /(search-home|mobile-parity|mobile-a11y|touch-audit|perf-mobile|arrival-experience|site-install-handoff|onboarding|install-progress-parity|first-screen|dialog-viewport|dialog-focus|dialog-a11y-followups|dialog-touch-landscape)\.spec\.ts/,
+        /(search-home|mobile-parity|mobile-a11y|touch-audit|perf-mobile|arrival-experience|site-install-handoff|onboarding|install-progress-parity|first-screen|dialog-viewport|dialog-focus|dialog-a11y-followups|dialog-touch-landscape|touch-followups)\.spec\.ts/,
     },
   ],
 });
