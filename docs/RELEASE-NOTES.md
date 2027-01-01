@@ -3,9 +3,9 @@
 ## 1.0.0 — 2026-12-31
 
 **Released:** 2026-12-31 · **Tag:** `v1.0.0` (annotated, after
-`v1.0.0-rc1` and the pre-tag audit) · **Commits:** `v0.7.0..` → main
-`b127e0d` (PRs #43, #45, #47, #49, #51–#61, #63 and #64) → the
-release-prep commit (story 33)
+`v1.0.0-rc1`, `v1.0.0-rc2`, `v1.0.0-rc3` and the pre-tag audit) ·
+**Commits:** `v0.7.0..v1.0.0` (PRs #43, #45, #47, #49, #51–#68, #70,
+#72–#75, #77 and #79)
 
 The first stable release. In December 2026 fmd-web went from 0.4.4, an
 app that was open to its whole LAN, to a self-hosted FMD2 you can follow
@@ -381,11 +381,11 @@ Then, also from 0.4.x:
 
 ### Known issues
 
-Checked against main `b127e0d` (code reads, the readiness audit and the
-evidence of each 1.0 story). Fixed since 0.7.0 and removed from this
-list: MangaPill covers (story 61), a `failure.digest` window dropped at
-shutdown (story 72), MangaKatana Server 1 on upgraded data dirs
-(story 73).
+Checked against main `9ccaa21` (code reads, the readiness audit, the
+evidence of each 1.0 story and the #76/#78 review sweeps). Fixed since
+0.7.0 and removed from this list: MangaPill covers (story 61), a
+`failure.digest` window dropped at shutdown (story 72), MangaKatana
+Server 1 on upgraded data dirs (story 73).
 
 **Sites and modules**
 - **MangaKakalot and MangaNato chapter pages are challenged from
@@ -464,6 +464,12 @@ shutdown (story 72), MangaKatana Server 1 on upgraded data dirs
   tall (for example "Check mapping" and the site options in Transfer
   site, "Choose list file" in Import list, and the top navigation). They
   meet the WCAG AA 24 px minimum, not 44 px.
+- In Settings → Accounts on a phone held sideways, the Add account form
+  keeps desktop sizes: its fields, Show password, Save, Check login and
+  Cookies… are 28–36 px tall (the Add account button itself is 44 px).
+- In Import list on a short landscape screen (740 × 360), the Import
+  report is taller than the dialog body, so while it has keyboard focus
+  part of it is cut off; scroll the dialog to see the rest.
 
 **Upgrades**
 - A fresh 1.0 install logs the MangaKatana migration line ("already
