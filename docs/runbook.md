@@ -524,6 +524,10 @@ directory page, then tries up to 3 random series through the real
 download pipeline. Results go to `server/tools/sitecheck/liveness.json`
 (per-site counters) and `liveness.report.json` (this run). They are
 committed back on `main` only and are uploaded as an artifact on every run.
+The commit (`.github/scripts/commit-liveness-state.sh`) is marked
+`[skip ci]`. If `main` moved during the run, it fetches, rebases and
+retries the push up to 5 times. When nothing changed it commits nothing
+and stays green.
 
 How the run is bounded:
 
