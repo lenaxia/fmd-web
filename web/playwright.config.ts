@@ -93,9 +93,11 @@ export default defineConfig({
       // dialog-viewport (MA-03): dialogs fit 320/360/390 portrait and
       // 844x390 landscape, actions on screen and 44 px. dialog-focus
       // (story 80): no Tab stop hides under the dialog footer (its 200 %
-      // zoom case turns touch off per describe).
+      // zoom case turns touch off per describe). dialog-touch-landscape
+      // (story 82): 44 px dialog controls on a coarse pointer at 844x390,
+      // desktop density with a fine pointer, the X clear of the title.
       testMatch:
-        /(search-home|mobile-parity|mobile-a11y|touch-audit|perf-mobile|arrival-experience|site-install-handoff|onboarding|install-progress-parity|first-screen|dialog-viewport|dialog-focus|dialog-a11y-followups)\.spec\.ts/,
+        /(search-home|mobile-parity|mobile-a11y|touch-audit|perf-mobile|arrival-experience|site-install-handoff|onboarding|install-progress-parity|first-screen|dialog-viewport|dialog-focus|dialog-a11y-followups|dialog-touch-landscape)\.spec\.ts/,
     },
   ],
 });
