@@ -95,7 +95,7 @@ export default defineConfig({
       // (story 80): no Tab stop hides under the dialog footer (its 200 %
       // zoom case turns touch off per describe).
       testMatch:
-        /(search-home|mobile-parity|mobile-a11y|touch-audit|perf-mobile|arrival-experience|site-install-handoff|onboarding|install-progress-parity|first-screen|dialog-viewport|dialog-focus)\.spec\.ts/,
+        /(search-home|mobile-parity|mobile-a11y|touch-audit|perf-mobile|arrival-experience|site-install-handoff|onboarding|install-progress-parity|first-screen|dialog-viewport|dialog-focus|dialog-a11y-followups)\.spec\.ts/,
     },
   ],
 });
