@@ -24,8 +24,8 @@
  * page, not a dialog: its Save must scroll into reach and take a tap.
  */
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { MODULE_ID, entries, installMockApi, module as moduleFixture, starWrapModules } from './fixtures';
-import type { FavoriteT } from '../src/api/hooks';
+import { MODULE_ID, module as moduleFixture } from './fixtures';
+import { FAVORITE_ID, TARGET, installFixtures, type Transfers } from './dialog-fixtures';
 
 const VIEWPORTS = [
   { width: 320, height: 568 },
@@ -36,62 +36,6 @@ const VIEWPORTS = [
 
 /** The touch token (--spacing-touch-target, 2.75rem) with 0.5 px rendering tolerance. */
 const TOUCH_MIN = 43.5;
-
-const FAVORITE_ID = `${MODULE_ID}${entries[0]?.link ?? ''}`.toLowerCase();
-const FAVORITE: FavoriteT = {
-  id: FAVORITE_ID,
-  moduleId: MODULE_ID,
-  url: entries[0]?.link ?? '',
-  title: 'One Piece - Johnny & Yosaku Become Pirate Hunters Again (Doujinshi) Extended Edition',
-  status: 'Ongoing',
-  enabled: true,
-  autoDownload: false,
-  currentChapter: null,
-  saveTo: '',
-  dateAdded: '2026-11-12T00:00:00Z',
-  coverLink: null,
-  lastCheck: null,
-  lastUpdated: null,
-  newChapterCount: 0,
-  unseenCount: 0,
-};
-const TARGET = starWrapModules[2] ?? moduleFixture;
-const TARGET_URL =
-  'https://reader.tenshi-scans.example/manga/one-piece-johnny-and-yosaku-become-pirate-hunters-again-doujinshi-extended-edition';
-
-interface Transfers {
-  posts: number;
-}
-
-async function installFixtures(page: Page, transfers: Transfers): Promise<void> {
-  await installMockApi(page);
-  const modules = [moduleFixture, ...starWrapModules];
-  await page.route(/\/api\/modules/, (route): void => {
-    void route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ modules, count: modules.length }) });
-  });
-  await page.route(/\/api\/favorites(\?|$)/, (route): void => {
-    if (route.request().method() === 'GET') {
-      void route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ favorites: [FAVORITE] }) });
-    } else {
-      void route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ favorite: FAVORITE }) });
-    }
-  });
-  await page.route(/\/api\/favorites\/[^/]+\/transfer\/preview$/, (route): void => {
-    void route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ valid: true, targetModuleId: TARGET.id, targetUrl: TARGET_URL, matchedTitle: FAVORITE.title }),
-    });
-  });
-  await page.route(/\/api\/favorites\/[^/]+\/transfer$/, (route): void => {
-    transfers.posts += 1;
-    void route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ favorite: { ...FAVORITE, moduleId: TARGET.id, url: TARGET_URL }, reloadedFromServer: false }),
-    });
-  });
-}
 
 interface Reach {
   readonly box: { x: number; y: number; width: number; height: number };
@@ -137,7 +81,8 @@ async function expectTappable(action: Locator, at: string): Promise<void> {
 }
 
 async function scrollDialog(dialog: Locator, to: 'top' | 'bottom'): Promise<void> {
-  await dialog.evaluate((el, where): void => {
+  // Story 80: the dialog's body is the scroller (the footer sits below it).
+  await dialog.locator('[data-slot="dialog-body"]').evaluate((el, where): void => {
     el.scrollTop = where === 'top' ? 0 : el.scrollHeight;
   }, to);
 }
@@ -191,7 +136,7 @@ for (const viewport of VIEWPORTS) {
       await expectActionsReachable(page, dialog, [cancel, apply], `transfer @${size} after preview`);
 
       // The dialog is scrolled to the top here (Close was the last
-      // check): the sticky footer still takes a real tap.
+      // check): the footer still takes a real tap.
       await apply.tap();
       await expect.poll((): number => transfers.posts).toBe(1);
       await expect(dialog).toBeHidden();
