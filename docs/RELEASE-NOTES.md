@@ -118,6 +118,14 @@ in the sections below for each earlier release.
   filtered-out option, and every dialog is capped at the screen height
   and scrolls, with its buttons on screen and at least 44 px tall on
   touch screens (narrow-screen leftovers: Known issues).
+- **Dialogs and keyboard focus (stories 80, 81; after `v1.0.0-rc2`).**
+  Only a dialog's content scrolls and its buttons sit below it, so a
+  control reached with Tab is never hidden under them and "Check mapping"
+  in Transfer site is never covered. The Close button stays in its
+  corner. In Import list the entry report is a labelled scroll region
+  you can reach with Tab, and a long file name truncates instead of
+  scrolling the dialog sideways. The palette's Close no longer covers the
+  search box.
 - **Library (story 63).** A chapter in the downloaded list that this
   server never stored a file for (FMD2 history, a transfer) reads **no
   file recorded** instead of a red `missing`, and a download after a site
@@ -426,15 +434,17 @@ shutdown (story 72), MangaKatana Server 1 on upgraded data dirs
 - A changed module option applies to the next module request; a manga
   page fetched in the last minute comes from the 60 s info cache.
 
-**Narrow phones (320–390 px)**
-- In *Import favorites list*, a long file name on the file button does
-  not truncate, so the dialog scrolls sideways (by about 88 px at 320,
-  48 at 360 and 18 at 390). The Close and Import buttons still work.
-- At 320 px the dialog's Close button (X) can cover the last word of a
-  long title, such as "Import favorites list".
+**Phones (320–390 px wide, and held sideways)**
+- At 320 and 360 px the dialog's Close button (X) can cover the last
+  word of a long title, such as "Import favorites list".
 - The confirm dialogs (delete a download, a Library file or a favorite,
   disable all sites, delete completed) reach the screen edges at 320 and
   360 px instead of keeping a 16 px margin.
+- On a phone held sideways (about 768 px wide or more), controls other
+  than a dialog's buttons and its Close keep desktop sizes: 32–36 px
+  tall (for example "Check mapping" and the site options in Transfer
+  site, "Choose list file" in Import list, and the top navigation). They
+  meet the WCAG AA 24 px minimum, not 44 px.
 
 **Upgrades**
 - A fresh 1.0 install logs the MangaKatana migration line ("already
