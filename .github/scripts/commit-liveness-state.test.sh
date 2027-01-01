@@ -159,5 +159,34 @@ if run && ! git -C "$work/origin.git" cat-file -e main:stray.txt 2>/dev/null; th
   pass "unrelated files are not committed"
 else fail "unrelated files"; cat "$work/out"; fi
 
+# 10. A tracked file left dirty by the run plus a concurrent push: a plain
+#     rebase refuses the dirty tree ("cannot rebase: You have unstaged
+#     changes") and the old `git rebase --abort` died with exit 128
+#     (pr-75.review.md). --autostash rebases around it and restores it.
+setup
+peer_push web/app.ts 'merged during the run' 'unrelated merge'
+echo 'dirtied by the run' >> "$work/runner/server/tools/sitecheck/run.ts"
+write_state w9
+if run && grep -q 'attempt 2' "$work/out" && ! grep -q 'rebase conflicted' "$work/out" \
+  && [ "$(origin_log | head -2 | tr '\n' '|')" = 'site-liveness weekly run [sitecheck] [skip ci]|unrelated merge|' ] \
+  && [ "$(origin_show "$state")" = '{"week":"w9"}' ] && [ "$(origin_show web/app.ts)" = 'merged during the run' ] \
+  && [ "$(origin_show server/tools/sitecheck/run.ts)" = 'export {}' ] \
+  && [ "$(git -C "$work/runner" status --porcelain)" = ' M server/tools/sitecheck/run.ts' ] \
+  && [ -z "$(git -C "$work/runner" stash list)" ]; then
+  pass "dirty tracked file + concurrent push: autostashed, pushed on attempt 2, dirty edit kept local only"
+else fail "dirty tree + push race"; cat "$work/out"; origin_log; fi
+
+# 11. The same dirty file when the state file conflicts too: the fallback
+#     still re-commits this run's copies (and drops the stray edit).
+setup
+peer_push "$state" '{"week":"w0"}' 'state w0'
+echo 'dirtied by the run' >> "$work/runner/server/tools/sitecheck/run.ts"
+write_state w10
+if run && grep -q 'rebase conflicted' "$work/out" && [ "$(origin_show "$state")" = '{"week":"w10"}' ] \
+  && [ "$(origin_log | head -2 | tr '\n' '|')" = 'site-liveness weekly run [sitecheck] [skip ci]|state w0|' ] \
+  && [ "$(origin_show server/tools/sitecheck/run.ts)" = 'export {}' ]; then
+  pass "dirty tracked file + conflicting state on main: fallback re-commits this run's files"
+else fail "dirty tree + conflict"; cat "$work/out"; origin_log; fi
+
 echo
 if [ "$fails" -eq 0 ]; then echo "all scenarios passed"; else echo "$fails scenario(s) failed"; exit 1; fi

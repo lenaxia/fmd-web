@@ -14,6 +14,11 @@
 #   rebase conflicts (only another liveness run writes these files, and the
 #   workflow's concurrency group serializes those), this run's files win:
 #   the commit is re-made on the fresh tip from the saved copies.
+# - The rebase runs with --autostash: a tracked file the run left dirty
+#   (nothing known does, but a plain rebase refuses a dirty tree and the
+#   step died with exit 128) is stashed around the rebase and restored.
+#   Any rebase that fails, for whatever reason, takes the fallback above;
+#   its hard reset drops such a stray edit (the runner is thrown away).
 #
 # Env: LIVENESS_REMOTE (origin), LIVENESS_BRANCH (main),
 #      LIVENESS_PUSH_ATTEMPTS (5), LIVENESS_RETRY_SLEEP (seconds, base of a
@@ -70,9 +75,10 @@ for ((i = 1; i <= attempts; i++)); do
   echo "push rejected (attempt $i of $attempts): fetching $remote/$branch and rebasing"
   sleep $((retry_sleep * i))
   git fetch --quiet "$remote" "$branch"
-  if ! git rebase --quiet FETCH_HEAD; then
-    git rebase --abort
-    echo "rebase conflicted on the state files: re-committing this run's copies on $remote/$branch"
+  if ! git rebase --quiet --autostash FETCH_HEAD; then
+    # No rebase is in progress when it failed before starting.
+    git rebase --abort 2>/dev/null || true
+    echo "rebase conflicted or could not run: re-committing this run's copies on $remote/$branch"
     git reset --quiet --hard FETCH_HEAD
     for f in "${files[@]}"; do
       mkdir -p "$(dirname "$f")"

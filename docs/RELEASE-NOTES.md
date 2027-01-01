@@ -417,6 +417,18 @@ shutdown (story 72), MangaKatana Server 1 on upgraded data dirs
   reason in the report: 338 of 454 in the proof run. MangaDex walks its
   whole catalog and is skipped every week, never checked. A site that is
   challenged every week stays `blocked` and never becomes `failed`.
+- **A green site-liveness run means the check ran, not that every site
+  works.** The job fails only when the harness itself fails (a crash, a
+  timeout, setup, build or the state commit); a site in `warn` or
+  `blocked` does not turn it red. On the rc1 run (dispatch 53010167208),
+  81 of the 116 sites checked were in `warn` (none of up to 3 random
+  series downloaded a chapter that week), 34 were `ok` and 1 `blocked`.
+  Per-site health is in the state files the scheduled run commits to
+  `main`: `server/tools/sitecheck/liveness.json` (each site's `status`:
+  ok, warn, failed after 3 warn weeks, or blocked, with `lastError`) and
+  `liveness.report.json` (that run's outcome per site). The first
+  scheduled run on `main` creates them; each run also uploads both as the
+  `site-liveness-<run id>` artifact (kept 30 days) on the Actions page.
 - **XPath differences left:** `node-name()`, and `name()` over JSON
   values, still differ from FMD2.
 - **The 60 s module event deadline is applied after the event returns.**
