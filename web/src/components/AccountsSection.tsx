@@ -20,6 +20,7 @@ import {
   type AccountStatusT,
   type ModuleSummaryT,
 } from '../api/hooks';
+import { cn } from 'cn';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -56,6 +57,8 @@ function AccountStatusBadge(props: { status: AccountStatusT | undefined }): Reac
     </Badge>
   );
 }
+
+const TOUCH = 'md:pointer-coarse:min-h-touch-target md:pointer-coarse:min-w-touch-target';
 
 function AccountCard(props: {
   readonly module: ModuleSummaryT;
@@ -124,6 +127,12 @@ function AccountCard(props: {
     );
   }
 
+  // Story 82 follow-up (PR #76 review): the primitives' `max-md:` touch
+  // floor is keyed on width, so a phone held sideways (>= md, coarse
+  // pointer) got the desktop sizes here (Save 32 px, Cookies… 28 px).
+  // TOUCH below lifts every control of the form (and the section's
+  // "Show all" expander) to the 44 px token on a coarse pointer from md
+  // up; a fine pointer keeps desktop density.
   return (
     <form
       className="account-card flex flex-col gap-2 rounded-lg border bg-surface/40 p-4"
@@ -151,7 +160,7 @@ function AccountCard(props: {
         </label>
         <Input
           id={`account-username-${module.id}`}
-          className="w-44"
+          className="w-44 md:pointer-coarse:h-touch-target"
           autoComplete="off"
           placeholder="username"
           value={username}
@@ -165,7 +174,7 @@ function AccountCard(props: {
         <div className="relative">
           <Input
             id={`account-password-${module.id}`}
-            className="w-44 pr-9 max-md:pr-11"
+            className="w-44 pr-9 max-md:pr-11 md:pointer-coarse:h-touch-target md:pointer-coarse:pr-11"
             type={showPassword ? 'text' : 'password'}
             autoComplete="new-password"
             placeholder={stored !== undefined ? 'password (unchanged)' : 'password'}
@@ -178,7 +187,7 @@ function AccountCard(props: {
             type="button"
             aria-label={showPassword ? `Hide password for ${module.name}` : `Show password for ${module.name}`}
             aria-pressed={showPassword}
-            className="absolute inset-y-0 right-0 flex w-9 max-md:w-11 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+            className="absolute inset-y-0 right-0 flex w-9 max-md:w-11 md:pointer-coarse:w-11 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
             onClick={(): void => {
               setShowPassword((prev) => !prev);
             }}
@@ -189,13 +198,14 @@ function AccountCard(props: {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" size="sm" disabled={upsert.isPending || (username.trim() === '' && stored === undefined)}>
+        <Button type="submit" size="sm" className={TOUCH} disabled={upsert.isPending || (username.trim() === '' && stored === undefined)}>
           Save
         </Button>
         <Button
           type="button"
           variant="outline"
           size="sm"
+          className={TOUCH}
           disabled={check.isPending || (stored === undefined && upsert.data === undefined)}
           onClick={(): void => {
             check.mutate(module.id);
@@ -208,7 +218,7 @@ function AccountCard(props: {
           type="button"
           variant="outline"
           size="sm"
-          className="h-7"
+          className={cn('h-7', TOUCH)}
           onClick={(): void => {
             props.onOpenCookies(module.id);
           }}
@@ -219,7 +229,7 @@ function AccountCard(props: {
           type="button"
           variant="ghost"
           size="sm"
-          className="ml-auto text-destructive hover:text-destructive"
+          className={cn('ml-auto text-destructive hover:text-destructive', TOUCH)}
           disabled={remove.isPending || (stored === undefined && upsert.data === undefined)}
           onClick={(): void => {
             remove.mutate(module.id);
@@ -325,7 +335,7 @@ export function AccountsSection(props: {
               type="button"
               variant="outline"
               size="sm"
-              className="mt-3"
+              className={cn('mt-3', TOUCH)}
               onClick={(): void => {
                 setShowAll(true);
               }}

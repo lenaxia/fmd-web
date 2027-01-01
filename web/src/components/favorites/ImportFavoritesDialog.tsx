@@ -226,8 +226,15 @@ export function ImportFavoritesDialog(props: {
                   scroll (axe scrollable-region-focusable): the rows hold
                   no focusable control of their own. The region wraps the
                   list so the rows keep their list semantics. */}
+              {/* Story 82 follow-up (PR #76 review): 14rem is taller than the
+                  body of a 360 px-high landscape phone (the dialog, its
+                  footer and the body's 4rem top scroll-padding under the
+                  Close take ~11.2rem; ~14.4rem at 320 px high), so the
+                  focused report could never be whole in view. It caps at
+                  the room left, with a 5rem floor (two and a half rows)
+                  that keeps the list usable. */}
               <div
-                className="import-report max-h-56 overflow-y-auto rounded-md border outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                className="import-report max-h-[min(14rem,max(5rem,calc(100dvh-15rem)))] overflow-y-auto rounded-md border outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                 role="region"
                 tabIndex={0}
                 aria-label="Import report"

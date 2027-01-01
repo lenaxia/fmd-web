@@ -254,6 +254,31 @@
       scroll-padding-bottom: calc(var(--spacing-bottom-nav) + var(--spacing-safe-bottom) + 1rem);
     }
   }
+  /* R3 touch floor in dialogs on a landscape phone (story 82, rc2 axe
+   * NEW-2): below md the primitives' `max-md:` classes give every
+   * control 44px, but a phone held sideways (844x390) is at or above md
+   * with a coarse pointer and got desktop sizes ('Check mapping' 32px,
+   * the target-site options 32px, inputs 36px). Inside a dialog, every
+   * control, and a label that wraps a checkbox, floors at the touch
+   * token there. A fine pointer keeps desktop density. The 16px
+   * checkbox itself stays drawn at 16px: its 44px label is the target.
+   * Close and the footer actions size themselves (dialog.tsx). */
+  @media (min-width: 48rem) and (pointer: coarse) {
+    [data-slot='dialog-content']
+      :is(
+        button,
+        a[href],
+        input:not([type='checkbox'], [type='radio'], [type='hidden'], [type='file']),
+        select,
+        textarea,
+        [role='option'],
+        [role='menuitem'],
+        label:has(input, button, [role='checkbox'], [role='radio'], [role='switch'])
+      ):not([role='checkbox'], [role='radio'], [role='switch'], .sr-only, [data-slot='dialog-close']) {
+      min-height: var(--spacing-touch-target);
+      min-width: var(--spacing-touch-target);
+    }
+  }
   code,
   pre,
   kbd {

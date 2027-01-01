@@ -142,7 +142,20 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-2 text-center sm:text-left", className)}
+      // VENDORED PATCH (story 82, rc2 axe NEW-3): the Close is absolute
+      // in the top-right corner, 12px in (44px on touch and below md,
+      // 24px from md up with a fine pointer), and the header ran under
+      // it: a long title's text sat beneath the X at 320 and 360 px.
+      // The header reserves that corner so its text wraps clear of the
+      // X: 36px (44 + 12 - the body's 24px padding, plus a 4px gap) on
+      // touch and below md, symmetric while the text is centred (<sm);
+      // 16px from md up with a fine pointer. wrap-anywhere lets an
+      // unbreakable run (a path, `moduleid`/`link`) wrap instead of
+      // widening the body.
+      className={cn(
+        "flex flex-col gap-2 text-center wrap-anywhere sm:text-left max-sm:px-9 sm:pr-9 md:pr-4 md:pointer-coarse:pr-9",
+        className
+      )}
       {...props}
     />
   )
